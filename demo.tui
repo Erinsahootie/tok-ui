@@ -1,0 +1,57 @@
+// tok-ui demo: a rustos desktop in a handful of lines.
+// Same source -> demo.html (browser) and demo.png (native scene).
+window "rustos" {
+  row gap=3 pad=4 grow=1 {
+    panel w=210 {
+      label "Places" dim bold
+      list {
+        item "Home" icon=home
+        item "Documents" icon=folder sel
+        item "Pictures" icon=image
+        item "Music" icon=music
+        item "Trash" icon=trash
+      }
+      spacer
+      badge "3 updates"
+    }
+    col grow=1 gap=3 {
+      row gap=3 {
+        card grow=1 {
+          label "Storage" bold
+          progress 62
+          label "62% used" dim
+        }
+        card grow=1 {
+          label "Battery" bold
+          progress 100
+          label "Full" dim
+        }
+      }
+      panel grow=1 {
+        heading "Welcome back"
+        label "The same source renders in a browser and on rustos."
+        row gap=2 {
+          button "Open" icon=folder primary id=open-btn
+          button "Terminal" icon=term
+          button "Delete" icon=trash danger
+          button "Later" ghost
+        }
+        row gap=3 {
+          toggle "Wi-Fi" on
+          toggle "Bluetooth"
+          slider 40
+        }
+        input "Search files"
+      }
+    }
+  }
+  dock {
+    button "Files" icon=folder primary
+    button "Term" icon=term ghost
+    button "Web" icon=search ghost
+    button "Settings" icon=gear ghost
+    spacer
+    avatar "EJ"
+    label "21:59" icon=clock dim
+  }
+}

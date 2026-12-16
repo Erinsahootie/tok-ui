@@ -1,0 +1,2797 @@
+use "font.tok"
+
+// tokui — Stage 1+2 compiler for the tok-ui framework (see SPEC.md).
+// One .tui source -> HTML+CSS for the browser, a native scene
+// (JSON), and a formal draw list (JSON + binary .tdl) that a CPU
+// rasterizer in Tok paints to PPM — the same ops a browser canvas,
+// Pluto, the rustos framebuffer, or RustV bare metal would paint.
+// Structure+style+layout only: no reactivity/state/events yet.
+//
+// Flat parallel arrays throughout (Tok has no nested slices);
+// nodes and paint ops are indices into these tables.
+
+K_ROW := 1
+K_COL := 2
+K_GRID := 3
+K_STACK := 4
+K_SPACER := 5
+K_DIVIDER := 6
+K_SCROLL := 7
+K_PANEL := 8
+K_CARD := 9
+K_WINDOW := 10
+K_DOCK := 11
+K_MENU := 12
+K_DIALOG := 13
+K_TABS := 14
+K_TAB := 15
+K_BUTTON := 16
+K_LABEL := 17
+K_INPUT := 18
+K_TOGGLE := 19
+K_SLIDER := 20
+K_PROGRESS := 21
+K_BADGE := 22
+K_ICON := 23
+K_IMAGE := 24
+K_LIST := 25
+K_ITEM := 26
+K_HEADING := 27
+K_AVATAR := 28
+K_SPINNER := 29
+K_TOAST := 30
+
+F_PRIMARY := 1
+F_GHOST := 2
+F_DANGER := 4
+F_SEL := 8
+F_ON := 16
+F_DIM := 32
+F_BOLD := 64
+
+C_BG := 0x2E2E2E
+C_SURFACE := 0x383838
+C_HOVER := 0x434343
+C_BORDER := 0x4A4A4A
+C_TEXT := 0xF2F2F2
+C_DIM := 0xA8A8A8
+C_ACCENT := 0x3E88FF
+C_SECOND := 0xA1C0EB
+C_PURPLE := 0xCF7DFF
+C_DANGER := 0xE5484D
+C_OK := 0x46A758
+C_WHITE := 0xFFFFFF
+
+NCAP := 8192
+n_kind := alloc(i64, 8192)
+n_parent := alloc(i64, 8192)
+n_first := alloc(i64, 8192)
+n_next := alloc(i64, 8192)
+n_last := alloc(i64, 8192)
+n_toff := alloc(i64, 8192)
+n_tlen := alloc(i64, 8192)
+n_ioff := alloc(i64, 8192)
+n_ilen := alloc(i64, 8192)
+n_doff := alloc(i64, 8192)
+n_dlen := alloc(i64, 8192)
+n_gap := alloc(i64, 8192)
+n_pad := alloc(i64, 8192)
+n_w := alloc(i64, 8192)
+n_h := alloc(i64, 8192)
+n_grow := alloc(i64, 8192)
+n_cols := alloc(i64, 8192)
+n_align := alloc(i64, 8192)
+n_just := alloc(i64, 8192)
+n_flags := alloc(i64, 8192)
+n_val := alloc(i64, 8192)
+n_line := alloc(i64, 8192)
+n_x := alloc(i64, 8192)
+n_y := alloc(i64, 8192)
+n_rw := alloc(i64, 8192)
+n_rh := alloc(i64, 8192)
+n_mw := alloc(i64, 8192)
+n_mh := alloc(i64, 8192)
+g_nnodes := 0
+g_root := -1
+
+g_pool := alloc(u8, 262144)
+g_pooln := 0
+
+OCAP := 32768
+o_kind := alloc(i64, 32768)
+o_x := alloc(i64, 32768)
+o_y := alloc(i64, 32768)
+o_w := alloc(i64, 32768)
+o_h := alloc(i64, 32768)
+o_col := alloc(i64, 32768)
+o_r := alloc(i64, 32768)
+o_toff := alloc(i64, 32768)
+o_tlen := alloc(i64, 32768)
+o_scale := alloc(i64, 32768)
+o_ioff := alloc(i64, 32768)
+o_ilen := alloc(i64, 32768)
+o_doff := alloc(i64, 32768)
+o_dlen := alloc(i64, 32768)
+o_aux := alloc(i64, 32768)
+o_cx := alloc(i64, 32768)
+o_cy := alloc(i64, 32768)
+o_cw := alloc(i64, 32768)
+o_ch := alloc(i64, 32768)
+g_nops := 0
+g_clipx := 0
+g_clipy := 0
+g_clipw := 0
+g_cliph := 0
+g_cur_doff := 0
+g_cur_dlen := 0
+
+g_src := ""
+g_pos := 0
+g_line := 1
+g_failed := false
+g_err := ""
+g_err_line := 1
+g_file := ""
+
+g_out := alloc(u8, 8388608)
+g_outn := 0
+g_vw := 960
+g_vh := 640
+
+fn fail(msg:[]u8) {
+  if !g_failed {
+    g_failed = true
+    g_err = msg
+    g_err_line = g_line
+  }
+}
+fn fail_at(msg:[]u8, line:i64) {
+  if !g_failed {
+    g_failed = true
+    g_err = msg
+    g_err_line = line
+  }
+}
+
+fn eq(a:[]u8, b:[]u8) -> bool {
+  if len(a) != len(b) { ret false }
+  for i in 0..len(a) { if a[i] != b[i] { ret false } }
+  ret true
+}
+fn pool_eq(off:i64, ln:i64, b:[]u8) -> bool {
+  if ln != len(b) { ret false }
+  for i in 0..ln { if g_pool[off + i] != b[i] { ret false } }
+  ret true
+}
+fn pool_add(s:[]u8) -> i64 {
+  off := g_pooln
+  for i in 0..len(s) {
+    if g_pooln < 262144 { g_pool[g_pooln] = s[i]; g_pooln += 1 }
+  }
+  ret off
+}
+fn has_flag(node:i64, bit:i64) -> bool {
+  ret (n_flags[node] / bit) % 2 == 1
+}
+fn imax(a:i64, b:i64) -> i64 { if a > b { ret a } ret b }
+fn imin(a:i64, b:i64) -> i64 { if a < b { ret a } ret b }
+fn iabs(a:i64) -> i64 { if a < 0 { ret 0 - a } ret a }
+
+// ---- output buffer ----
+fn out_reset() { g_outn = 0 }
+fn out_c(c:u8) {
+  if g_outn < 8388608 { g_out[g_outn] = c; g_outn += 1 }
+}
+fn out_s(s:[]u8) { for i in 0..len(s) { out_c(s[i]) } }
+fn out_pool(off:i64, ln:i64) {
+  for i in 0..ln { out_c(g_pool[off + i]) }
+}
+fn out_i(n:i64) {
+  if n < 0 { out_c('-'); n = 0 - n }
+  if n == 0 { out_c('0'); ret }
+  buf := alloc(u8, 24)
+  k := 0
+  for n > 0 {
+    buf[k] = u8(48 + n % 10)
+    k += 1
+    n = n / 10
+  }
+  for k > 0 { k -= 1; out_c(buf[k]) }
+}
+fn out_hex2(v:i64) {
+  d := "0123456789ABCDEF"
+  out_c(d[v / 16 % 16])
+  out_c(d[v % 16])
+}
+fn out_col(rgb:i64) {
+  out_c('#')
+  out_hex2(rgb / 65536)
+  out_hex2(rgb / 256)
+  out_hex2(rgb)
+}
+fn out_esc_html(off:i64, ln:i64) {
+  for i in 0..ln {
+    c := g_pool[off + i]
+    if c == '&' { out_s("&amp;") }
+    else if c == '<' { out_s("&lt;") }
+    else if c == '>' { out_s("&gt;") }
+    else if c == '"' { out_s("&quot;") }
+    else { out_c(c) }
+  }
+}
+fn out_esc_json(off:i64, ln:i64) {
+  for i in 0..ln {
+    c := g_pool[off + i]
+    if c == '"' { out_s("\\\"") }
+    else if c == '\\' { out_s("\\\\") }
+    else if c == '\n' { out_s("\\n") }
+    else if i64(c) < 32 { out_c(' ') }
+    else { out_c(c) }
+  }
+}
+fn out_slice() -> []u8 { ret sub(g_out, 0, g_outn) }
+
+fn kind_of(name:[]u8) -> i64 {
+  if eq(name, "row") { ret K_ROW }
+  if eq(name, "col") { ret K_COL }
+  if eq(name, "grid") { ret K_GRID }
+  if eq(name, "stack") { ret K_STACK }
+  if eq(name, "spacer") { ret K_SPACER }
+  if eq(name, "divider") { ret K_DIVIDER }
+  if eq(name, "scroll") { ret K_SCROLL }
+  if eq(name, "panel") { ret K_PANEL }
+  if eq(name, "card") { ret K_CARD }
+  if eq(name, "window") { ret K_WINDOW }
+  if eq(name, "dock") { ret K_DOCK }
+  if eq(name, "menu") { ret K_MENU }
+  if eq(name, "dialog") { ret K_DIALOG }
+  if eq(name, "tabs") { ret K_TABS }
+  if eq(name, "tab") { ret K_TAB }
+  if eq(name, "button") { ret K_BUTTON }
+  if eq(name, "label") { ret K_LABEL }
+  if eq(name, "input") { ret K_INPUT }
+  if eq(name, "toggle") { ret K_TOGGLE }
+  if eq(name, "slider") { ret K_SLIDER }
+  if eq(name, "progress") { ret K_PROGRESS }
+  if eq(name, "badge") { ret K_BADGE }
+  if eq(name, "icon") { ret K_ICON }
+  if eq(name, "image") { ret K_IMAGE }
+  if eq(name, "list") { ret K_LIST }
+  if eq(name, "item") { ret K_ITEM }
+  if eq(name, "heading") { ret K_HEADING }
+  if eq(name, "avatar") { ret K_AVATAR }
+  if eq(name, "spinner") { ret K_SPINNER }
+  if eq(name, "toast") { ret K_TOAST }
+  ret 0
+}
+fn kind_name(k:i64) -> []u8 {
+  if k == K_ROW { ret "row" }
+  if k == K_COL { ret "col" }
+  if k == K_GRID { ret "grid" }
+  if k == K_STACK { ret "stack" }
+  if k == K_SPACER { ret "spacer" }
+  if k == K_DIVIDER { ret "divider" }
+  if k == K_SCROLL { ret "scroll" }
+  if k == K_PANEL { ret "panel" }
+  if k == K_CARD { ret "card" }
+  if k == K_WINDOW { ret "window" }
+  if k == K_DOCK { ret "dock" }
+  if k == K_MENU { ret "menu" }
+  if k == K_DIALOG { ret "dialog" }
+  if k == K_TABS { ret "tabs" }
+  if k == K_TAB { ret "tab" }
+  if k == K_BUTTON { ret "button" }
+  if k == K_LABEL { ret "label" }
+  if k == K_INPUT { ret "input" }
+  if k == K_TOGGLE { ret "toggle" }
+  if k == K_SLIDER { ret "slider" }
+  if k == K_PROGRESS { ret "progress" }
+  if k == K_BADGE { ret "badge" }
+  if k == K_ICON { ret "icon" }
+  if k == K_IMAGE { ret "image" }
+  if k == K_LIST { ret "list" }
+  if k == K_ITEM { ret "item" }
+  if k == K_HEADING { ret "heading" }
+  if k == K_AVATAR { ret "avatar" }
+  if k == K_SPINNER { ret "spinner" }
+  if k == K_TOAST { ret "toast" }
+  ret "?"
+}
+fn is_container(k:i64) -> bool {
+  ret k == K_ROW || k == K_COL || k == K_GRID || k == K_STACK ||
+    k == K_SCROLL || k == K_PANEL || k == K_CARD || k == K_WINDOW ||
+    k == K_DOCK || k == K_MENU || k == K_DIALOG || k == K_TABS ||
+    k == K_LIST || k == K_TOAST
+}
+fn flag_of(name:[]u8) -> i64 {
+  if eq(name, "primary") { ret F_PRIMARY }
+  if eq(name, "ghost") { ret F_GHOST }
+  if eq(name, "danger") { ret F_DANGER }
+  if eq(name, "sel") { ret F_SEL }
+  if eq(name, "on") { ret F_ON }
+  if eq(name, "dim") { ret F_DIM }
+  if eq(name, "bold") { ret F_BOLD }
+  ret 0
+}
+fn icon_ok(name:[]u8) -> bool {
+  ret eq(name, "folder") || eq(name, "file") || eq(name, "term") ||
+    eq(name, "clock") || eq(name, "wifi") || eq(name, "gear") ||
+    eq(name, "search") || eq(name, "home") || eq(name, "star") ||
+    eq(name, "plus") || eq(name, "x") || eq(name, "check") ||
+    eq(name, "trash") || eq(name, "music") || eq(name, "image") ||
+    eq(name, "user") || eq(name, "bell") || eq(name, "power") ||
+    eq(name, "arrow")
+}
+fn text_w(ln:i64, scale:i64) -> i64 { ret ln * 6 * scale }
+
+// ---- lexer / parser ----
+fn at_eof() -> bool { ret g_pos >= len(g_src) }
+fn peek() -> u8 {
+  if at_eof() { ret 0 }
+  ret g_src[g_pos]
+}
+fn skip_ws() {
+  for !at_eof() {
+    c := peek()
+    if c == '\n' { g_line += 1; g_pos += 1 }
+    else if c == ' ' || c == '\t' || c == '\r' { g_pos += 1 }
+    else if c == '/' && g_pos + 1 < len(g_src) && g_src[g_pos + 1] == '/' {
+      for !at_eof() && peek() != '\n' { g_pos += 1 }
+    } else { ret }
+  }
+}
+fn is_ident_start(c:u8) -> bool {
+  ret (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
+}
+fn is_ident(c:u8) -> bool {
+  ret is_ident_start(c) || (c >= '0' && c <= '9') || c == '-'
+}
+fn read_ident() -> []u8 {
+  start := g_pos
+  for !at_eof() && is_ident(peek()) { g_pos += 1 }
+  ret sub(g_src, start, g_pos)
+}
+// Lookahead: the ident at the cursor without consuming it.
+fn peek_ident() -> []u8 {
+  save := g_pos
+  s := read_ident()
+  g_pos = save
+  ret s
+}
+fn read_int() -> i64 {
+  neg := false
+  if peek() == '-' { neg = true; g_pos += 1 }
+  n := 0
+  for !at_eof() && peek() >= '0' && peek() <= '9' {
+    n = n * 10 + i64(peek() - '0')
+    g_pos += 1
+  }
+  if neg { ret 0 - n }
+  ret n
+}
+// Read a string literal into the pool; sets off/len via globals.
+g_str_off := 0
+g_str_len := 0
+fn read_string() {
+  // cursor on opening quote
+  g_pos += 1
+  g_str_off = g_pooln
+  g_str_len = 0
+  for !at_eof() {
+    c := peek()
+    if c == '"' { g_pos += 1; ret }
+    if c == '\n' { fail("unterminated string"); ret }
+    if c == '\\' {
+      g_pos += 1
+      if at_eof() { fail("unterminated string"); ret }
+      e := peek()
+      g_pos += 1
+      if e == 'n' { c = '\n' }
+      else if e == 't' { c = '\t' }
+      else if e == '"' { c = '"' }
+      else if e == '\\' { c = '\\' }
+      else { fail("bad escape in string (only \\n \\t \\\" \\\\)"); ret }
+    } else {
+      g_pos += 1
+    }
+    if g_pooln < 262144 { g_pool[g_pooln] = c; g_pooln += 1; g_str_len += 1 }
+  }
+  fail("unterminated string")
+}
+
+fn new_node(kind:i64, parent:i64, line:i64) -> i64 {
+  if g_nnodes >= NCAP { fail("too many components (cap 8192)"); ret -1 }
+  i := g_nnodes
+  g_nnodes += 1
+  n_kind[i] = kind
+  n_parent[i] = parent
+  n_first[i] = -1
+  n_next[i] = -1
+  n_last[i] = -1
+  n_toff[i] = 0
+  n_tlen[i] = 0
+  n_ioff[i] = 0
+  n_ilen[i] = 0
+  n_doff[i] = 0
+  n_dlen[i] = 0
+  n_gap[i] = -1
+  n_pad[i] = -1
+  n_w[i] = -1
+  n_h[i] = -1
+  n_grow[i] = 0
+  n_cols[i] = -1
+  n_align[i] = -1
+  n_just[i] = -1
+  n_flags[i] = 0
+  n_val[i] = -1
+  n_line[i] = line
+  n_mw[i] = -1
+  n_mh[i] = -1
+  if parent >= 0 {
+    if n_first[parent] < 0 { n_first[parent] = i }
+    else { n_next[n_last[parent]] = i }
+    n_last[parent] = i
+  }
+  ret i
+}
+
+fn is_prop(name:[]u8) -> bool {
+  ret eq(name, "gap") || eq(name, "pad") || eq(name, "w") ||
+    eq(name, "h") || eq(name, "grow") || eq(name, "cols") ||
+    eq(name, "align") || eq(name, "justify") || eq(name, "icon") ||
+    eq(name, "id")
+}
+fn align_of(name:[]u8) -> i64 {
+  if eq(name, "start") { ret 0 }
+  if eq(name, "center") { ret 1 }
+  if eq(name, "end") { ret 2 }
+  if eq(name, "stretch") { ret 3 }
+  ret -1
+}
+fn just_of(name:[]u8) -> i64 {
+  if eq(name, "start") { ret 0 }
+  if eq(name, "center") { ret 1 }
+  if eq(name, "end") { ret 2 }
+  if eq(name, "between") { ret 3 }
+  ret -1
+}
+
+fn apply_prop(node:i64, name:[]u8) {
+  // cursor just past prop name; expect = value
+  skip_ws()
+  if peek() != '=' { fail("expected = after prop"); ret }
+  g_pos += 1
+  skip_ws()
+  if eq(name, "icon") || eq(name, "id") {
+    if peek() == '"' {
+      read_string()
+      if g_failed { ret }
+      if eq(name, "icon") {
+        n_ioff[node] = g_str_off; n_ilen[node] = g_str_len
+        if !icon_ok(sub(g_pool, g_str_off, g_str_off + g_str_len)) {
+          fail("unknown icon")
+        }
+      } else {
+        n_doff[node] = g_str_off; n_dlen[node] = g_str_len
+      }
+      ret
+    }
+    if !is_ident_start(peek()) { fail("expected a name as prop value"); ret }
+    v := read_ident()
+    off := pool_add(v)
+    if eq(name, "icon") {
+      n_ioff[node] = off; n_ilen[node] = len(v)
+      if !icon_ok(v) { fail("unknown icon") }
+    } else {
+      n_doff[node] = off; n_dlen[node] = len(v)
+    }
+    ret
+  }
+  if eq(name, "align") || eq(name, "justify") {
+    if !is_ident_start(peek()) { fail("expected a name as prop value"); ret }
+    v := read_ident()
+    if eq(name, "align") {
+      a := align_of(v)
+      if a < 0 { fail("align must be start, center, end or stretch"); ret }
+      n_align[node] = a
+    } else {
+      j := just_of(v)
+      if j < 0 { fail("justify must be start, center, end or between"); ret }
+      n_just[node] = j
+    }
+    ret
+  }
+  // numeric props
+  if !(peek() >= '0' && peek() <= '9') && peek() != '-' {
+    fail("expected a number as prop value")
+    ret
+  }
+  v := read_int()
+  if eq(name, "gap") {
+    if v < 0 || v > 16 { fail("gap must be 0..16 (4px steps)"); ret }
+    n_gap[node] = v
+  } else if eq(name, "pad") {
+    if v < 0 || v > 16 { fail("pad must be 0..16 (4px steps)"); ret }
+    n_pad[node] = v
+  } else if eq(name, "w") {
+    if v <= 0 { fail("w must be positive"); ret }
+    n_w[node] = v
+  } else if eq(name, "h") {
+    if v <= 0 { fail("h must be positive"); ret }
+    n_h[node] = v
+  } else if eq(name, "grow") {
+    if v < 0 { fail("grow must not be negative"); ret }
+    n_grow[node] = v
+  } else if eq(name, "cols") {
+    if v < 1 { fail("cols must be at least 1"); ret }
+    n_cols[node] = v
+  }
+}
+
+fn parse_node(parent:i64, depth:i64) -> i64 {
+  skip_ws()
+  line := g_line
+  if depth > 64 { fail("nesting too deep (cap 64)"); ret -1 }
+  if at_eof() || !is_ident_start(peek()) {
+    fail("expected a component name")
+    ret -1
+  }
+  name := read_ident()
+  kind := kind_of(name)
+  if kind == 0 {
+    // build a helpful message in the out buffer, keep it in pool
+    out_reset()
+    out_s("unknown component '")
+    out_s(name)
+    out_s("'")
+    off := pool_add(out_slice())
+    g_failed = true
+    g_err = sub(g_pool, off, off + g_outn)
+    g_err_line = line
+    ret -1
+  }
+  node := new_node(kind, parent, line)
+  if node < 0 { ret -1 }
+  // positional argument: "text", a value, or an icon name
+  skip_ws()
+  if peek() == '"' {
+    read_string()
+    if g_failed { ret -1 }
+    n_toff[node] = g_str_off
+    n_tlen[node] = g_str_len
+  } else if peek() >= '0' && peek() <= '9' {
+    n_val[node] = read_int()
+  } else if kind == K_ICON && is_ident_start(peek()) {
+    v := peek_ident()
+    if icon_ok(v) {
+      read_ident()
+      n_ioff[node] = pool_add(v)
+      n_ilen[node] = len(v)
+    }
+  }
+  if kind == K_ICON && n_ilen[node] == 0 && n_tlen[node] > 0 {
+    // icon "folder" form: text is the icon name
+    n_ioff[node] = n_toff[node]
+    n_ilen[node] = n_tlen[node]
+    n_tlen[node] = 0
+    if !icon_ok(sub(g_pool, n_ioff[node], n_ioff[node] + n_ilen[node])) {
+      fail_at("unknown icon", line)
+      ret -1
+    }
+  }
+  // props and flags
+  for !g_failed {
+    skip_ws()
+    if at_eof() || !is_ident_start(peek()) { break }
+    pname := peek_ident()
+    // "icon" is both a prop and a primitive: it is a prop only
+    // when an = follows, otherwise it starts a sibling icon node.
+    icon_is_prop := true
+    if eq(pname, "icon") {
+      save2 := g_pos
+      read_ident()
+      skip_ws()
+      icon_is_prop = peek() == '='
+      g_pos = save2
+    }
+    if is_prop(pname) && icon_is_prop {
+      read_ident()
+      apply_prop(node, pname)
+    } else if flag_of(pname) != 0 {
+      read_ident()
+      bit := flag_of(pname)
+      if !has_flag(node, bit) { n_flags[node] += bit }
+    } else {
+      // ident followed by '=' that is not a known prop: error.
+      // Otherwise it starts the next sibling/child.
+      save := g_pos
+      read_ident()
+      skip_ws()
+      bad := peek() == '='
+      g_pos = save
+      if bad {
+        out_reset()
+        out_s("unknown prop '")
+        out_s(pname)
+        out_s("'")
+        off := pool_add(out_slice())
+        g_failed = true
+        g_err = sub(g_pool, off, off + g_outn)
+        g_err_line = g_line
+        ret -1
+      }
+      break
+    }
+  }
+  if g_failed { ret -1 }
+  // children
+  skip_ws()
+  if peek() == '{' {
+    if !is_container(kind) {
+      out_reset()
+      out_s(kind_name(kind))
+      out_s(" takes no children")
+      off := pool_add(out_slice())
+      g_failed = true
+      g_err = sub(g_pool, off, off + g_outn)
+      g_err_line = line
+      ret -1
+    }
+    g_pos += 1
+    for true {
+      skip_ws()
+      if at_eof() { fail_at("unclosed {", line); ret -1 }
+      if peek() == '}' { g_pos += 1; break }
+      parse_node(node, depth + 1)
+      if g_failed { ret -1 }
+    }
+  }
+  ret node
+}
+
+fn parse_file() -> bool {
+  g_pos = 0
+  g_line = 1
+  skip_ws()
+  if at_eof() { fail("empty file: expected a component"); ret false }
+  g_root = parse_node(-1, 0)
+  if g_failed { ret false }
+  skip_ws()
+  if !at_eof() {
+    fail("trailing content after the root component (one root per file)")
+    ret false
+  }
+  ret true
+}
+
+// ---- layout ----
+fn def_gap(node:i64) -> i64 {
+  if n_gap[node] >= 0 { ret n_gap[node] * 4 }
+  k := n_kind[node]
+  if k == K_LIST || k == K_MENU { ret 0 }
+  if k == K_TABS { ret 4 }
+  ret 8
+}
+fn def_pad(node:i64) -> i64 {
+  if n_pad[node] >= 0 { ret n_pad[node] * 4 }
+  k := n_kind[node]
+  if k == K_PANEL || k == K_CARD || k == K_WINDOW || k == K_DIALOG {
+    ret 16
+  }
+  if k == K_DOCK { ret 8 }
+  if k == K_MENU { ret 4 }
+  if k == K_TOAST { ret 12 }
+  ret 0
+}
+fn dir_of(node:i64) -> i64 {
+  k := n_kind[node]
+  if k == K_ROW || k == K_DOCK || k == K_TABS { ret 1 }
+  if k == K_GRID { ret 2 }
+  if k == K_STACK { ret 3 }
+  ret 0
+}
+fn align_of_node(node:i64) -> i64 {
+  if n_align[node] >= 0 { ret n_align[node] }
+  k := n_kind[node]
+  if k == K_DOCK || k == K_TABS { ret 1 }
+  ret 3
+}
+fn just_of_node(node:i64) -> i64 {
+  if n_just[node] >= 0 { ret n_just[node] }
+  ret 0
+}
+fn grow_of(node:i64) -> i64 {
+  g := n_grow[node]
+  if n_kind[node] == K_SPACER && g < 1 { g = 1 }
+  ret g
+}
+fn child_count(node:i64) -> i64 {
+  n := 0
+  c := n_first[node]
+  for c >= 0 { n += 1; c = n_next[c] }
+  ret n
+}
+
+fn measure(node:i64) {
+  if n_mw[node] >= 0 { ret }
+  k := n_kind[node]
+  w := 0
+  h := 0
+  if !is_container(k) {
+    if k == K_LABEL { w = text_w(n_tlen[node], 2); if n_ilen[node] > 0 { w += 26 } h = 18 }
+    else if k == K_HEADING { w = text_w(n_tlen[node], 3); h = 30 }
+    else if k == K_BADGE { w = text_w(n_tlen[node], 2) + 16; h = 20 }
+    else if k == K_BUTTON {
+      w = text_w(n_tlen[node], 2) + 28
+      if n_ilen[node] > 0 { w += 26 }
+      h = 36
+    } else if k == K_TAB {
+      w = text_w(n_tlen[node], 2) + 24
+      if n_ilen[node] > 0 { w += 26 }
+      h = 36
+    } else if k == K_ITEM {
+      w = text_w(n_tlen[node], 2) + 24
+      if n_ilen[node] > 0 { w += 28 }
+      h = 36
+    } else if k == K_INPUT { w = 180; h = 36 }
+    else if k == K_TOGGLE { w = text_w(n_tlen[node], 2) + 52; h = 28 }
+    else if k == K_SLIDER { w = 160; h = 28 }
+    else if k == K_PROGRESS { w = 160; h = 10 }
+    else if k == K_ICON { w = 20; h = 20 }
+    else if k == K_IMAGE { w = 160; h = 100 }
+    else if k == K_AVATAR { w = 36; h = 36 }
+    else if k == K_SPINNER { w = 24; h = 24 }
+    else if k == K_DIVIDER { w = 1; h = 1 }
+    else { w = 0; h = 0 }
+  } else {
+    p := def_pad(node)
+    g := def_gap(node)
+    dir := dir_of(node)
+    cnt := child_count(node)
+    if dir == 1 {
+      c := n_first[node]
+      for c >= 0 {
+        measure(c)
+        w += n_mw[c]
+        h = imax(h, n_mh[c])
+        c = n_next[c]
+      }
+      if cnt > 1 { w += g * (cnt - 1) }
+      w += p * 2
+      h += p * 2
+      if k == K_DOCK { h = imax(h, 56) }
+    } else if dir == 2 {
+      cols := n_cols[node]
+      if cols < 1 { cols = 2 }
+      track := 0
+      c := n_first[node]
+      for c >= 0 { measure(c); track = imax(track, n_mw[c]); c = n_next[c] }
+      w = track * cols + g * (cols - 1) + p * 2
+      // rows
+      idx := 0
+      rowh := 0
+      rows := 0
+      c = n_first[node]
+      for c >= 0 {
+        rowh = imax(rowh, n_mh[c])
+        idx += 1
+        if idx % cols == 0 {
+          h += rowh
+          rows += 1
+          rowh = 0
+        }
+        c = n_next[c]
+      }
+      if idx % cols != 0 { h += rowh; rows += 1 }
+      if rows > 1 { h += g * (rows - 1) }
+      h += p * 2
+    } else if dir == 3 {
+      c := n_first[node]
+      for c >= 0 {
+        measure(c)
+        w = imax(w, n_mw[c])
+        h = imax(h, n_mh[c])
+        c = n_next[c]
+      }
+      w += p * 2
+      h += p * 2
+    } else {
+      c := n_first[node]
+      for c >= 0 {
+        measure(c)
+        w = imax(w, n_mw[c])
+        h += n_mh[c]
+        c = n_next[c]
+      }
+      if cnt > 1 { h += g * (cnt - 1) }
+      w += p * 2
+      h += p * 2
+      if k == K_WINDOW || k == K_DIALOG { h += 40 }
+      if k == K_MENU { w = imax(w, 180) }
+      if k == K_TOAST { w = imax(w, 240) }
+    }
+  }
+  if n_w[node] >= 0 { w = n_w[node] }
+  if n_h[node] >= 0 { h = n_h[node] }
+  n_mw[node] = w
+  n_mh[node] = h
+}
+
+fn arrange(node:i64, x:i64, y:i64, w:i64, h:i64) {
+  n_x[node] = x
+  n_y[node] = y
+  n_rw[node] = w
+  n_rh[node] = h
+  if !is_container(n_kind[node]) { ret }
+  p := def_pad(node)
+  g := def_gap(node)
+  cx := x + p
+  cy := y + p
+  cw := w - p * 2
+  ch := h - p * 2
+  if n_kind[node] == K_WINDOW || n_kind[node] == K_DIALOG {
+    cy = y + 40 + p
+    ch = h - 40 - p * 2
+  }
+  if cw < 0 { cw = 0 }
+  if ch < 0 { ch = 0 }
+  dir := dir_of(node)
+  cnt := child_count(node)
+  if cnt == 0 { ret }
+  if dir == 3 {
+    c := n_first[node]
+    for c >= 0 {
+      bw := cw
+      bh := ch
+      if n_w[c] >= 0 { bw = n_w[c] }
+      if n_h[c] >= 0 { bh = n_h[c] }
+      arrange(c, cx, cy, bw, bh)
+      c = n_next[c]
+    }
+    ret
+  }
+  if dir == 2 {
+    cols := n_cols[node]
+    if cols < 1 { cols = 2 }
+    track := (cw - g * (cols - 1)) / cols
+    if track < 0 { track = 0 }
+    idx := 0
+    yy := cy
+    rowh := 0
+    c := n_first[node]
+    for c >= 0 {
+      col := idx % cols
+      if col == 0 && idx > 0 { yy += rowh + g; rowh = 0 }
+      // row height = tallest intrinsic in this row
+      rh := 0
+      d := c
+      j := 0
+      for d >= 0 && j < cols - col {
+        rh = imax(rh, n_mh[d])
+        d = n_next[d]
+        j += 1
+      }
+      rowh = rh
+      bw := track
+      if n_w[c] >= 0 { bw = imin(n_w[c], track) }
+      bh := rh
+      if n_h[c] >= 0 { bh = n_h[c] }
+      arrange(c, cx + col * (track + g), yy, bw, bh)
+      idx += 1
+      c = n_next[c]
+    }
+    ret
+  }
+  if dir == 1 {
+    // row: distribute widths
+    total := 0
+    tgrow := 0
+    c := n_first[node]
+    for c >= 0 {
+      total += n_mw[c]
+      tgrow += grow_of(c)
+      c = n_next[c]
+    }
+    gaps := 0
+    if cnt > 1 { gaps = g * (cnt - 1) }
+    leftover := cw - total - gaps
+    extra_gap := 0
+    off := 0
+    if tgrow == 0 && leftover > 0 {
+      j := just_of_node(node)
+      if j == 1 { off = leftover / 2 }
+      else if j == 2 { off = leftover }
+      else if j == 3 && cnt > 1 { extra_gap = leftover / (cnt - 1) }
+    }
+    xx := cx + off
+    given := 0
+    seen_grow := 0
+    c = n_first[node]
+    for c >= 0 {
+      bw := n_mw[c]
+      gr := grow_of(c)
+      if gr > 0 && leftover > 0 && tgrow > 0 {
+        seen_grow += gr
+        share := leftover * seen_grow / tgrow - given
+        given += share
+        bw += share
+      }
+      bh := n_mh[c]
+      by := cy
+      a := align_of_node(node)
+      if n_h[c] < 0 && a == 3 { bh = ch }
+      else if a == 1 { by = cy + (ch - bh) / 2 }
+      else if a == 2 { by = cy + ch - bh }
+      arrange(c, xx, by, bw, bh)
+      xx += bw + g + extra_gap
+      c = n_next[c]
+    }
+    ret
+  }
+  // column: distribute heights
+  total := 0
+  tgrow := 0
+  c := n_first[node]
+  for c >= 0 {
+    total += n_mh[c]
+    tgrow += grow_of(c)
+    c = n_next[c]
+  }
+  gaps := 0
+  if cnt > 1 { gaps = g * (cnt - 1) }
+  leftover := ch - total - gaps
+  extra_gap := 0
+  off := 0
+  if tgrow == 0 && leftover > 0 {
+    j := just_of_node(node)
+    if j == 1 { off = leftover / 2 }
+    else if j == 2 { off = leftover }
+    else if j == 3 && cnt > 1 { extra_gap = leftover / (cnt - 1) }
+  }
+  yy := cy + off
+  given := 0
+  seen_grow := 0
+  c = n_first[node]
+  for c >= 0 {
+    bh := n_mh[c]
+    gr := grow_of(c)
+    if gr > 0 && leftover > 0 && tgrow > 0 {
+      seen_grow += gr
+      share := leftover * seen_grow / tgrow - given
+      given += share
+      bh += share
+    }
+    bw := n_mw[c]
+    bx := cx
+    a := align_of_node(node)
+    if n_w[c] < 0 && a == 3 { bw = cw }
+    else if a == 1 { bx = cx + (cw - bw) / 2 }
+    else if a == 2 { bx = cx + cw - bw }
+    arrange(c, bx, yy, bw, bh)
+    yy += bh + g + extra_gap
+    c = n_next[c]
+  }
+}
+
+// ---- display list (native scene) ----
+// op kinds: 0 rect, 1 text, 2 icon, 3 line, 4 circle, 5 ring,
+// 6 border (o_col = border colour, o_aux = fill, o_scale = width)
+g_op_r := 0
+fn add_op(kind:i64, x:i64, y:i64, w:i64, h:i64, col:i64) -> i64 {
+  if g_nops >= OCAP { ret -1 }
+  i := g_nops
+  g_nops += 1
+  o_kind[i] = kind
+  o_x[i] = x
+  o_y[i] = y
+  o_w[i] = w
+  o_h[i] = h
+  o_col[i] = col
+  o_r[i] = g_op_r
+  g_op_r = 0
+  o_toff[i] = 0
+  o_tlen[i] = 0
+  o_scale[i] = 2
+  o_ioff[i] = 0
+  o_ilen[i] = 0
+  o_aux[i] = 0
+  o_doff[i] = g_cur_doff
+  o_dlen[i] = g_cur_dlen
+  o_cx[i] = g_clipx
+  o_cy[i] = g_clipy
+  o_cw[i] = g_clipw
+  o_ch[i] = g_cliph
+  ret i
+}
+fn op_rect(x:i64, y:i64, w:i64, h:i64, col:i64, r:i64) {
+  if w > 0 && h > 0 { g_op_r = r; add_op(0, x, y, w, h, col) }
+}
+fn op_border(x:i64, y:i64, w:i64, h:i64, fill:i64, r:i64) {
+  if w > 0 && h > 0 {
+    g_op_r = r
+    i := add_op(6, x, y, w, h, C_BORDER)
+    if i >= 0 { o_aux[i] = fill; o_scale[i] = 1 }
+  }
+}
+fn op_text(x:i64, y:i64, node:i64, col:i64, scale:i64) {
+  if n_tlen[node] == 0 { ret }
+  i := add_op(1, x, y, text_w(n_tlen[node], scale), 7 * scale, col)
+  if i >= 0 {
+    o_toff[i] = n_toff[node]
+    o_tlen[i] = n_tlen[node]
+    o_scale[i] = scale
+  }
+}
+fn op_icon(x:i64, y:i64, size:i64, off:i64, ln:i64, col:i64) {
+  if ln == 0 { ret }
+  i := add_op(2, x, y, size, size, col)
+  if i >= 0 { o_ioff[i] = off; o_ilen[i] = ln }
+}
+fn op_line(x1:i64, y1:i64, x2:i64, y2:i64, col:i64) {
+  add_op(3, x1, y1, x2, y2, col)
+}
+fn op_circle(cx:i64, cy:i64, r:i64, col:i64) {
+  add_op(4, cx, cy, r, r, col)
+}
+fn text_y(node:i64, scale:i64) -> i64 {
+  ret n_y[node] + (n_rh[node] - 7 * scale) / 2
+}
+fn label_col(node:i64) -> i64 {
+  if has_flag(node, F_DIM) { ret C_DIM }
+  ret C_TEXT
+}
+
+fn emit(node:i64) {
+  k := n_kind[node]
+  x := n_x[node]
+  y := n_y[node]
+  w := n_rw[node]
+  h := n_rh[node]
+  g_cur_doff = n_doff[node]
+  g_cur_dlen = n_dlen[node]
+  if k == K_PANEL || k == K_CARD || k == K_MENU || k == K_TOAST {
+    r := 10
+    if k == K_TOAST { r = 12 }
+    op_border(x, y, w, h, C_SURFACE, r)
+    if k == K_TOAST { op_rect(x, y + 8, 4, h - 16, C_ACCENT, 2) }
+  } else if k == K_DOCK {
+    op_border(x, y, w, h, C_SURFACE, 14)
+  } else if k == K_WINDOW || k == K_DIALOG {
+    op_border(x, y, w, h, C_BG, 14)
+    op_rect(x + 1, y + 1, w - 2, 39, C_HOVER, 13)
+    op_rect(x + 1, y + 28, w - 2, 12, C_HOVER, 0)
+    op_circle(x + 20, y + 20, 6, C_DANGER)
+    op_circle(x + 40, y + 20, 6, 0xE5C07B)
+    op_circle(x + 60, y + 20, 6, C_OK)
+    op_text(x + 76, y + 13, node, C_TEXT, 2)
+  } else if k == K_BUTTON {
+    bg := C_HOVER
+    fg := C_TEXT
+    if has_flag(node, F_PRIMARY) { bg = C_ACCENT; fg = C_WHITE }
+    if has_flag(node, F_DANGER) { bg = C_DANGER; fg = C_WHITE }
+    if has_flag(node, F_GHOST) { bg = C_BG }
+    op_rect(x, y, w, h, bg, 6)
+    content := text_w(n_tlen[node], 2)
+    if n_ilen[node] > 0 { content += 26 }
+    sx := x + (w - content) / 2
+    if n_ilen[node] > 0 {
+      op_icon(sx, y + (h - 20) / 2, 20, n_ioff[node], n_ilen[node], fg)
+      sx += 26
+    }
+    op_text(sx, text_y(node, 2), node, fg, 2)
+  } else if k == K_LABEL {
+    sx := x
+    if n_ilen[node] > 0 {
+      op_icon(x, y + (h - 20) / 2, 20, n_ioff[node], n_ilen[node], label_col(node))
+      sx += 26
+    }
+    op_text(sx, text_y(node, 2), node, label_col(node), 2)
+  } else if k == K_HEADING {
+    op_text(x, text_y(node, 3), node, C_TEXT, 3)
+  } else if k == K_BADGE {
+    bg := C_ACCENT
+    if has_flag(node, F_DANGER) { bg = C_DANGER }
+    if has_flag(node, F_DIM) { bg = C_HOVER }
+    op_rect(x, y, w, h, bg, h / 2)
+    op_text(x + (w - text_w(n_tlen[node], 2)) / 2, text_y(node, 2), node, C_WHITE, 2)
+  } else if k == K_ITEM {
+    fg := C_TEXT
+    if has_flag(node, F_SEL) {
+      op_rect(x, y, w, h, C_ACCENT, 6)
+      fg = C_WHITE
+    }
+    sx := x + 12
+    if n_ilen[node] > 0 {
+      op_icon(sx, y + (h - 20) / 2, 20, n_ioff[node], n_ilen[node], fg)
+      sx += 28
+    }
+    op_text(sx, text_y(node, 2), node, fg, 2)
+  } else if k == K_TAB {
+    fg := C_DIM
+    if has_flag(node, F_SEL) { fg = C_TEXT }
+    content := text_w(n_tlen[node], 2)
+    if n_ilen[node] > 0 { content += 26 }
+    sx := x + (w - content) / 2
+    if n_ilen[node] > 0 {
+      op_icon(sx, y + (h - 20) / 2, 20, n_ioff[node], n_ilen[node], fg)
+      sx += 26
+    }
+    op_text(sx, text_y(node, 2), node, fg, 2)
+    if has_flag(node, F_SEL) { op_rect(x + 8, y + h - 3, w - 16, 3, C_ACCENT, 1) }
+  } else if k == K_INPUT {
+    op_border(x, y, w, h, 0x242424, 6)
+    op_text(x + 12, text_y(node, 2), node, C_DIM, 2)
+  } else if k == K_TOGGLE {
+    on := has_flag(node, F_ON)
+    track := C_HOVER
+    if on { track = C_ACCENT }
+    op_rect(x, y + (h - 22) / 2, 40, 22, track, 11)
+    kx := x + 11
+    if on { kx = x + 29 }
+    op_circle(kx, y + h / 2, 8, C_WHITE)
+    op_text(x + 48, text_y(node, 2), node, C_TEXT, 2)
+  } else if k == K_SLIDER || k == K_PROGRESS {
+    v := n_val[node]
+    if v < 0 { v = 0 }
+    if v > 100 { v = 100 }
+    th := 4
+    if k == K_PROGRESS { th = h }
+    ty := y + (h - th) / 2
+    op_rect(x, ty, w, th, C_HOVER, th / 2)
+    fw := w * v / 100
+    fc := C_ACCENT
+    if k == K_PROGRESS && v >= 100 { fc = C_OK }
+    if fw > 0 { op_rect(x, ty, fw, th, fc, th / 2) }
+    if k == K_SLIDER { op_circle(x + fw, y + h / 2, 9, C_WHITE) }
+  } else if k == K_DIVIDER {
+    op_rect(x, y, w, h, C_BORDER, 0)
+  } else if k == K_ICON {
+    op_icon(x, y, imin(w, h), n_ioff[node], n_ilen[node], label_col(node))
+  } else if k == K_IMAGE {
+    op_border(x, y, w, h, C_SURFACE, 8)
+    op_line(x + 2, y + h - 2, x + w - 2, y + 2, C_BORDER)
+    op_line(x + 2, y + 2, x + w - 2, y + h - 2, C_BORDER)
+  } else if k == K_AVATAR {
+    op_circle(x + w / 2, y + h / 2, imin(w, h) / 2, C_PURPLE)
+    op_text(x + (w - text_w(n_tlen[node], 2)) / 2, text_y(node, 2), node, C_WHITE, 2)
+  } else if k == K_SPINNER {
+    add_op(5, x, y, w, h, C_ACCENT)
+  }
+  // children
+  if is_container(k) {
+    sx := g_clipx
+    sy := g_clipy
+    sw := g_clipw
+    sh := g_cliph
+    if k == K_SCROLL {
+      // intersect clip with this box
+      nx := imax(g_clipx, x)
+      ny := imax(g_clipy, y)
+      nx2 := imin(g_clipx + g_clipw, x + w)
+      ny2 := imin(g_clipy + g_cliph, y + h)
+      g_clipx = nx
+      g_clipy = ny
+      g_clipw = imax(nx2 - nx, 0)
+      g_cliph = imax(ny2 - ny, 0)
+    }
+    c := n_first[node]
+    for c >= 0 { emit(c); c = n_next[c] }
+    g_clipx = sx
+    g_clipy = sy
+    g_clipw = sw
+    g_cliph = sh
+  }
+}
+
+fn build_scene() {
+  g_nops = 0
+  g_clipx = 0
+  g_clipy = 0
+  g_clipw = g_vw
+  g_cliph = g_vh
+  g_cur_doff = 0
+  g_cur_dlen = 0
+  op_rect(0, 0, g_vw, g_vh, C_BG, 0)
+  emit(g_root)
+}
+
+fn scene_json() {
+  out_reset()
+  out_s("{\"viewport\":[")
+  out_i(g_vw)
+  out_c(',')
+  out_i(g_vh)
+  out_s("],\"ops\":[")
+  for i in 0..g_nops {
+    if i > 0 { out_c(',') }
+    out_s("{\"op\":")
+    k := o_kind[i]
+    if k == 0 { out_s("\"rect\"") }
+    else if k == 1 { out_s("\"text\"") }
+    else if k == 2 { out_s("\"icon\"") }
+    else if k == 3 { out_s("\"line\"") }
+    else if k == 4 { out_s("\"circle\"") }
+    else if k == 6 { out_s("\"border\"") }
+    else { out_s("\"ring\"") }
+    if k == 3 {
+      out_s(",\"x1\":"); out_i(o_x[i])
+      out_s(",\"y1\":"); out_i(o_y[i])
+      out_s(",\"x2\":"); out_i(o_w[i])
+      out_s(",\"y2\":"); out_i(o_h[i])
+    } else if k == 4 {
+      out_s(",\"cx\":"); out_i(o_x[i])
+      out_s(",\"cy\":"); out_i(o_y[i])
+      out_s(",\"r\":"); out_i(o_w[i])
+    } else {
+      out_s(",\"x\":"); out_i(o_x[i])
+      out_s(",\"y\":"); out_i(o_y[i])
+      out_s(",\"w\":"); out_i(o_w[i])
+      out_s(",\"h\":"); out_i(o_h[i])
+    }
+    if k == 0 || k == 6 { out_s(",\"r\":"); out_i(o_r[i]) }
+    if k == 6 {
+      out_s(",\"width\":"); out_i(o_scale[i])
+      out_s(",\"fill\":\""); out_col(o_aux[i]); out_c('"')
+    }
+    if k == 1 {
+      out_s(",\"text\":\"")
+      out_esc_json(o_toff[i], o_tlen[i])
+      out_s("\",\"scale\":")
+      out_i(o_scale[i])
+    }
+    if k == 2 {
+      out_s(",\"icon\":\"")
+      out_esc_json(o_ioff[i], o_ilen[i])
+      out_c('"')
+    }
+    out_s(",\"color\":\"")
+    out_col(o_col[i])
+    out_c('"')
+    if o_dlen[i] > 0 {
+      out_s(",\"id\":\"")
+      out_esc_json(o_doff[i], o_dlen[i])
+      out_c('"')
+    }
+    if o_cx[i] != 0 || o_cy[i] != 0 || o_cw[i] != g_vw || o_ch[i] != g_vh {
+      out_s(",\"clip\":[")
+      out_i(o_cx[i]); out_c(',')
+      out_i(o_cy[i]); out_c(',')
+      out_i(o_cw[i]); out_c(',')
+      out_i(o_ch[i])
+      out_c(']')
+    }
+    out_c('}')
+  }
+  out_s("]}\n")
+}
+
+// ---- draw list (Stage 2) ----
+// The formal paint contract. Stage 1 scene ops lower to this;
+// hosts (browser canvas, Pluto, rustos framebuffer, RustV bare
+// metal) paint only this. Op kinds:
+//  0 clip_push   x y w h            (intersect with current clip)
+//  1 clip_pop
+//  2 fill_rect   x y w h r color+alpha
+//  3 border_rect x y w h r width(aux) fill(color+alpha)
+//                border(auxcol+auxalpha)
+//  4 glyph_blit  dst x y, size w h, atlas ax ay, tint color+alpha
+//  5 line        x1 y1 x2 y2 (in x y w h) width(aux) color+alpha
+//  6 fill_circle cx cy (x y) r color+alpha
+//  7 ring        cx cy (x y) r width(aux) partial(ax) color+alpha
+// Colours are 0xRRGGBB plus a separate alpha byte. Paint order is
+// op order. Text is resolved to glyph_blits at compile time; ids
+// stay in the scene/HTML, the draw list is paint-only.
+DCAP := 131072
+d_kind := alloc(i64, 131072)
+d_x := alloc(i64, 131072)
+d_y := alloc(i64, 131072)
+d_w := alloc(i64, 131072)
+d_h := alloc(i64, 131072)
+d_r := alloc(i64, 131072)
+d_col := alloc(i64, 131072)
+d_alpha := alloc(i64, 131072)
+d_aux := alloc(i64, 131072)
+d_auxcol := alloc(i64, 131072)
+d_auxalpha := alloc(i64, 131072)
+d_ax := alloc(i64, 131072)
+d_ay := alloc(i64, 131072)
+g_ndraw := 0
+g_d_r := 0
+g_d_alpha := 255
+g_d_aux := 0
+g_d_auxcol := 0
+g_d_auxalpha := 255
+g_d_ax := 0
+g_d_ay := 0
+
+fn add_draw(kind:i64, x:i64, y:i64, w:i64, h:i64, col:i64) -> i64 {
+  if g_ndraw >= DCAP {
+    fail("draw list overflow (131072 ops)")
+    ret -1
+  }
+  i := g_ndraw
+  g_ndraw += 1
+  d_kind[i] = kind
+  d_x[i] = x
+  d_y[i] = y
+  d_w[i] = w
+  d_h[i] = h
+  d_col[i] = col
+  d_r[i] = g_d_r
+  d_alpha[i] = g_d_alpha
+  d_aux[i] = g_d_aux
+  d_auxcol[i] = g_d_auxcol
+  d_auxalpha[i] = g_d_auxalpha
+  d_ax[i] = g_d_ax
+  d_ay[i] = g_d_ay
+  g_d_r = 0
+  g_d_alpha = 255
+  g_d_aux = 0
+  g_d_auxcol = 0
+  g_d_auxalpha = 255
+  g_d_ax = 0
+  g_d_ay = 0
+  ret i
+}
+fn d_fill(x:i64, y:i64, w:i64, h:i64, col:i64, r:i64) {
+  if w > 0 && h > 0 { g_d_r = r; add_draw(2, x, y, w, h, col) }
+}
+fn d_line(x1:i64, y1:i64, x2:i64, y2:i64, col:i64, width:i64) {
+  g_d_aux = width
+  add_draw(5, x1, y1, x2, y2, col)
+}
+fn d_circle(cx:i64, cy:i64, r:i64, col:i64) {
+  g_d_r = r
+  add_draw(6, cx, cy, 0, 0, col)
+}
+fn d_ring(cx:i64, cy:i64, r:i64, col:i64, width:i64, partial:i64) {
+  g_d_r = r
+  g_d_aux = width
+  g_d_ax = partial
+  add_draw(7, cx, cy, 0, 0, col)
+}
+fn d_outline(x:i64, y:i64, w:i64, h:i64, col:i64) {
+  // border_rect with transparent fill
+  g_d_alpha = 0
+  g_d_aux = 2
+  g_d_auxcol = col
+  add_draw(3, x, y, w, h, 0)
+}
+
+// ---- glyph atlas (shelf packing) ----
+// Glyphs (char, scale) pack left-to-right into shelves (rows) of
+// a 256px-wide alpha atlas; a shelf is as tall as its tallest
+// glyph, 1px padding between glyphs. General mechanism: entry
+// sizes vary (10x14 at scale 2, 15x21 at scale 3 today).
+ACAP := 512
+a_ch := alloc(i64, 512)
+a_scale := alloc(i64, 512)
+a_x := alloc(i64, 512)
+a_y := alloc(i64, 512)
+a_w := alloc(i64, 512)
+a_h := alloc(i64, 512)
+g_natlas := 0
+g_atlas := alloc(u8, 262144)
+g_atlas_w := 256
+g_atlas_h := 0
+g_shelf_x := 0
+g_shelf_y := 0
+g_shelf_h := 0
+
+fn atlas_reset() {
+  g_natlas = 0
+  g_atlas_h = 0
+  g_shelf_x = 0
+  g_shelf_y = 0
+  g_shelf_h = 0
+  for i in 0..262144 { g_atlas[i] = 0 }
+}
+fn ensure_glyph(ch:i64, scale:i64) -> i64 {
+  for i in 0..g_natlas {
+    if a_ch[i] == ch && a_scale[i] == scale { ret i }
+  }
+  if g_natlas >= ACAP {
+    fail("glyph atlas overflow (512 glyphs)")
+    ret -1
+  }
+  w := 5 * scale
+  h := 7 * scale
+  if g_shelf_x + w > g_atlas_w {
+    g_shelf_y += g_shelf_h + 1
+    g_shelf_x = 0
+    g_shelf_h = 0
+  }
+  if g_shelf_y + h > 512 {
+    fail("glyph atlas overflow (512px tall)")
+    ret -1
+  }
+  i := g_natlas
+  g_natlas += 1
+  a_ch[i] = ch
+  a_scale[i] = scale
+  a_x[i] = g_shelf_x
+  a_y[i] = g_shelf_y
+  a_w[i] = w
+  a_h[i] = h
+  // paint the 5x7 bitmap scaled into the atlas as alpha
+  for row in 0..7 {
+    bits := glyph_row(u8(ch), row)
+    div := 16
+    for col_i in 0..5 {
+      if (bits / div) % 2 == 1 {
+        for dy in 0..scale {
+          for dx in 0..scale {
+            px := a_x[i] + col_i * scale + dx
+            py := a_y[i] + row * scale + dy
+            g_atlas[py * g_atlas_w + px] = 255
+          }
+        }
+      }
+      div = div / 2
+    }
+  }
+  g_shelf_x += w + 1
+  if h > g_shelf_h { g_shelf_h = h }
+  g_atlas_h = g_shelf_y + g_shelf_h
+  ret i
+}
+
+// icon geometry lowered to line/circle/ring/border draw ops, so
+// the draw list is self-contained (no icon names for hosts).
+fn ic(v:i64, s:i64, a:i64) -> i64 { ret v + s * a / 24 }
+fn emit_icon(x:i64, y:i64, s:i64, off:i64, ln:i64, col:i64) {
+  if pool_eq(off, ln, "folder") {
+    d_line(ic(x,s,3), ic(y,s,7), ic(x,s,3), ic(y,s,19), col, 2)
+    d_line(ic(x,s,3), ic(y,s,19), ic(x,s,21), ic(y,s,19), col, 2)
+    d_line(ic(x,s,21), ic(y,s,19), ic(x,s,21), ic(y,s,8), col, 2)
+    d_line(ic(x,s,21), ic(y,s,8), ic(x,s,11), ic(y,s,8), col, 2)
+    d_line(ic(x,s,11), ic(y,s,8), ic(x,s,9), ic(y,s,5), col, 2)
+    d_line(ic(x,s,9), ic(y,s,5), ic(x,s,3), ic(y,s,5), col, 2)
+    d_line(ic(x,s,3), ic(y,s,5), ic(x,s,3), ic(y,s,7), col, 2)
+  } else if pool_eq(off, ln, "file") {
+    d_outline(ic(x,s,6), ic(y,s,3), s * 12 / 24, s * 18 / 24, col)
+    d_line(ic(x,s,14), ic(y,s,3), ic(x,s,14), ic(y,s,8), col, 2)
+    d_line(ic(x,s,14), ic(y,s,8), ic(x,s,18), ic(y,s,8), col, 2)
+  } else if pool_eq(off, ln, "term") {
+    d_outline(ic(x,s,3), ic(y,s,4), s * 18 / 24, s * 16 / 24, col)
+    d_line(ic(x,s,7), ic(y,s,9), ic(x,s,10), ic(y,s,12), col, 2)
+    d_line(ic(x,s,10), ic(y,s,12), ic(x,s,7), ic(y,s,15), col, 2)
+    d_line(ic(x,s,12), ic(y,s,15), ic(x,s,17), ic(y,s,15), col, 2)
+  } else if pool_eq(off, ln, "clock") {
+    d_ring(ic(x,s,12), ic(y,s,12), s * 9 / 24, col, 3, 0)
+    d_line(ic(x,s,12), ic(y,s,12), ic(x,s,12), ic(y,s,7), col, 2)
+    d_line(ic(x,s,12), ic(y,s,12), ic(x,s,15), ic(y,s,14), col, 2)
+  } else if pool_eq(off, ln, "wifi") {
+    d_ring(ic(x,s,12), ic(y,s,18), s * 10 / 24, col, 3, 1)
+    d_ring(ic(x,s,12), ic(y,s,18), s * 6 / 24, col, 3, 1)
+    d_circle(ic(x,s,12), ic(y,s,19), 2, col)
+  } else if pool_eq(off, ln, "gear") {
+    d_ring(ic(x,s,12), ic(y,s,12), s * 4 / 24, col, 3, 0)
+    d_line(ic(x,s,12), ic(y,s,2), ic(x,s,12), ic(y,s,6), col, 2)
+    d_line(ic(x,s,12), ic(y,s,18), ic(x,s,12), ic(y,s,22), col, 2)
+    d_line(ic(x,s,2), ic(y,s,12), ic(x,s,6), ic(y,s,12), col, 2)
+    d_line(ic(x,s,18), ic(y,s,12), ic(x,s,22), ic(y,s,12), col, 2)
+    d_line(ic(x,s,5), ic(y,s,5), ic(x,s,8), ic(y,s,8), col, 2)
+    d_line(ic(x,s,16), ic(y,s,16), ic(x,s,19), ic(y,s,19), col, 2)
+    d_line(ic(x,s,19), ic(y,s,5), ic(x,s,16), ic(y,s,8), col, 2)
+    d_line(ic(x,s,8), ic(y,s,16), ic(x,s,5), ic(y,s,19), col, 2)
+  } else if pool_eq(off, ln, "search") {
+    d_ring(ic(x,s,11), ic(y,s,11), s * 7 / 24, col, 3, 0)
+    d_line(ic(x,s,16), ic(y,s,16), ic(x,s,21), ic(y,s,21), col, 2)
+  } else if pool_eq(off, ln, "home") {
+    d_line(ic(x,s,3), ic(y,s,11), ic(x,s,12), ic(y,s,3), col, 2)
+    d_line(ic(x,s,12), ic(y,s,3), ic(x,s,21), ic(y,s,11), col, 2)
+    d_line(ic(x,s,5), ic(y,s,10), ic(x,s,5), ic(y,s,20), col, 2)
+    d_line(ic(x,s,19), ic(y,s,10), ic(x,s,19), ic(y,s,20), col, 2)
+    d_line(ic(x,s,5), ic(y,s,20), ic(x,s,19), ic(y,s,20), col, 2)
+  } else if pool_eq(off, ln, "star") {
+    d_line(ic(x,s,12), ic(y,s,3), ic(x,s,15), ic(y,s,10), col, 2)
+    d_line(ic(x,s,15), ic(y,s,10), ic(x,s,21), ic(y,s,10), col, 2)
+    d_line(ic(x,s,21), ic(y,s,10), ic(x,s,16), ic(y,s,15), col, 2)
+    d_line(ic(x,s,16), ic(y,s,15), ic(x,s,18), ic(y,s,21), col, 2)
+    d_line(ic(x,s,18), ic(y,s,21), ic(x,s,12), ic(y,s,17), col, 2)
+    d_line(ic(x,s,12), ic(y,s,17), ic(x,s,6), ic(y,s,21), col, 2)
+    d_line(ic(x,s,6), ic(y,s,21), ic(x,s,8), ic(y,s,15), col, 2)
+    d_line(ic(x,s,8), ic(y,s,15), ic(x,s,3), ic(y,s,10), col, 2)
+    d_line(ic(x,s,3), ic(y,s,10), ic(x,s,9), ic(y,s,10), col, 2)
+    d_line(ic(x,s,9), ic(y,s,10), ic(x,s,12), ic(y,s,3), col, 2)
+  } else if pool_eq(off, ln, "plus") {
+    d_line(ic(x,s,12), ic(y,s,5), ic(x,s,12), ic(y,s,19), col, 2)
+    d_line(ic(x,s,5), ic(y,s,12), ic(x,s,19), ic(y,s,12), col, 2)
+  } else if pool_eq(off, ln, "x") {
+    d_line(ic(x,s,5), ic(y,s,5), ic(x,s,19), ic(y,s,19), col, 2)
+    d_line(ic(x,s,19), ic(y,s,5), ic(x,s,5), ic(y,s,19), col, 2)
+  } else if pool_eq(off, ln, "check") {
+    d_line(ic(x,s,4), ic(y,s,13), ic(x,s,9), ic(y,s,18), col, 2)
+    d_line(ic(x,s,9), ic(y,s,18), ic(x,s,20), ic(y,s,6), col, 2)
+  } else if pool_eq(off, ln, "trash") {
+    d_line(ic(x,s,4), ic(y,s,7), ic(x,s,20), ic(y,s,7), col, 2)
+    d_line(ic(x,s,9), ic(y,s,7), ic(x,s,9), ic(y,s,4), col, 2)
+    d_line(ic(x,s,9), ic(y,s,4), ic(x,s,15), ic(y,s,4), col, 2)
+    d_line(ic(x,s,15), ic(y,s,4), ic(x,s,15), ic(y,s,7), col, 2)
+    d_line(ic(x,s,6), ic(y,s,7), ic(x,s,7), ic(y,s,20), col, 2)
+    d_line(ic(x,s,18), ic(y,s,7), ic(x,s,17), ic(y,s,20), col, 2)
+    d_line(ic(x,s,7), ic(y,s,20), ic(x,s,17), ic(y,s,20), col, 2)
+  } else if pool_eq(off, ln, "music") {
+    d_line(ic(x,s,9), ic(y,s,18), ic(x,s,9), ic(y,s,5), col, 2)
+    d_line(ic(x,s,9), ic(y,s,5), ic(x,s,20), ic(y,s,3), col, 2)
+    d_line(ic(x,s,20), ic(y,s,3), ic(x,s,20), ic(y,s,16), col, 2)
+    d_circle(ic(x,s,6), ic(y,s,18), s * 3 / 24, col)
+    d_circle(ic(x,s,17), ic(y,s,16), s * 3 / 24, col)
+  } else if pool_eq(off, ln, "image") {
+    d_outline(ic(x,s,3), ic(y,s,5), s * 18 / 24, s * 14 / 24, col)
+    d_circle(ic(x,s,9), ic(y,s,10), 2, col)
+    d_line(ic(x,s,3), ic(y,s,17), ic(x,s,8), ic(y,s,13), col, 2)
+    d_line(ic(x,s,8), ic(y,s,13), ic(x,s,12), ic(y,s,16), col, 2)
+    d_line(ic(x,s,12), ic(y,s,16), ic(x,s,16), ic(y,s,12), col, 2)
+    d_line(ic(x,s,16), ic(y,s,12), ic(x,s,21), ic(y,s,17), col, 2)
+  } else if pool_eq(off, ln, "user") {
+    d_ring(ic(x,s,12), ic(y,s,8), s * 4 / 24, col, 3, 0)
+    d_line(ic(x,s,4), ic(y,s,21), ic(x,s,7), ic(y,s,16), col, 2)
+    d_line(ic(x,s,7), ic(y,s,16), ic(x,s,17), ic(y,s,16), col, 2)
+    d_line(ic(x,s,17), ic(y,s,16), ic(x,s,20), ic(y,s,21), col, 2)
+  } else if pool_eq(off, ln, "bell") {
+    d_line(ic(x,s,6), ic(y,s,16), ic(x,s,6), ic(y,s,11), col, 2)
+    d_line(ic(x,s,6), ic(y,s,11), ic(x,s,12), ic(y,s,5), col, 2)
+    d_line(ic(x,s,12), ic(y,s,5), ic(x,s,18), ic(y,s,11), col, 2)
+    d_line(ic(x,s,18), ic(y,s,11), ic(x,s,18), ic(y,s,16), col, 2)
+    d_line(ic(x,s,4), ic(y,s,19), ic(x,s,20), ic(y,s,19), col, 2)
+    d_circle(ic(x,s,12), ic(y,s,21), 2, col)
+  } else if pool_eq(off, ln, "power") {
+    d_line(ic(x,s,12), ic(y,s,3), ic(x,s,12), ic(y,s,11), col, 2)
+    d_ring(ic(x,s,12), ic(y,s,13), s * 8 / 24, col, 3, 0)
+  } else if pool_eq(off, ln, "arrow") {
+    d_line(ic(x,s,4), ic(y,s,12), ic(x,s,19), ic(y,s,12), col, 2)
+    d_line(ic(x,s,13), ic(y,s,6), ic(x,s,19), ic(y,s,12), col, 2)
+    d_line(ic(x,s,19), ic(y,s,12), ic(x,s,13), ic(y,s,18), col, 2)
+  } else {
+    d_ring(x + s / 2, y + s / 2, s / 2 - 1, col, 3, 0)
+  }
+}
+
+// scene ops -> draw list. Clip changes become clip_push/pop
+// pairs (pop back to viewport, push the new absolute clip).
+fn lower_scene() {
+  g_ndraw = 0
+  atlas_reset()
+  lc_x := 0
+  lc_y := 0
+  lc_w := g_vw
+  lc_h := g_vh
+  depth := 0
+  for i in 0..g_nops {
+    if o_cx[i] != lc_x || o_cy[i] != lc_y || o_cw[i] != lc_w ||
+       o_ch[i] != lc_h {
+      if depth > 0 { add_draw(1, 0, 0, 0, 0, 0); depth = 0 }
+      if o_cx[i] != 0 || o_cy[i] != 0 || o_cw[i] != g_vw ||
+         o_ch[i] != g_vh {
+        add_draw(0, o_cx[i], o_cy[i], o_cw[i], o_ch[i], 0)
+        depth = 1
+      }
+      lc_x = o_cx[i]
+      lc_y = o_cy[i]
+      lc_w = o_cw[i]
+      lc_h = o_ch[i]
+    }
+    k := o_kind[i]
+    if k == 0 {
+      d_fill(o_x[i], o_y[i], o_w[i], o_h[i], o_col[i], o_r[i])
+    } else if k == 6 {
+      // border: o_col = border colour, o_aux = fill, o_scale = width
+      g_d_r = o_r[i]
+      g_d_aux = o_scale[i]
+      g_d_auxcol = o_col[i]
+      add_draw(3, o_x[i], o_y[i], o_w[i], o_h[i], o_aux[i])
+    } else if k == 1 {
+      scale := o_scale[i]
+      for ci in 0..o_tlen[i] {
+        ch := i64(g_pool[o_toff[i] + ci])
+        if ch != 32 {
+          e := ensure_glyph(ch, scale)
+          if e >= 0 {
+            g_d_ax = a_x[e]
+            g_d_ay = a_y[e]
+            add_draw(4, o_x[i] + ci * 6 * scale, o_y[i],
+              a_w[e], a_h[e], o_col[i])
+          }
+        }
+      }
+    } else if k == 2 {
+      emit_icon(o_x[i], o_y[i], o_w[i], o_ioff[i], o_ilen[i], o_col[i])
+    } else if k == 3 {
+      d_line(o_x[i], o_y[i], o_w[i], o_h[i], o_col[i], 2)
+    } else if k == 4 {
+      d_circle(o_x[i], o_y[i], o_w[i], o_col[i])
+    } else if k == 5 {
+      d_ring(o_x[i] + o_w[i] / 2, o_y[i] + o_h[i] / 2,
+        imin(o_w[i], o_h[i]) / 2 - 1, o_col[i], 3, 1)
+    }
+  }
+  if depth > 0 { add_draw(1, 0, 0, 0, 0, 0) }
+}
+
+// ---- draw list JSON encoding ----
+fn out_col_a(col:i64, alpha:i64) {
+  out_col(col)
+  out_hex2(alpha)
+}
+fn out_b64_atlas() {
+  t := "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+  n := g_atlas_w * g_atlas_h
+  i := 0
+  for i + 3 <= n {
+    v := i64(g_atlas[i]) * 65536 + i64(g_atlas[i + 1]) * 256 +
+      i64(g_atlas[i + 2])
+    out_c(t[v / 262144 % 64])
+    out_c(t[v / 4096 % 64])
+    out_c(t[v / 64 % 64])
+    out_c(t[v % 64])
+    i += 3
+  }
+  if n - i == 1 {
+    v := i64(g_atlas[i]) * 65536
+    out_c(t[v / 262144 % 64])
+    out_c(t[v / 4096 % 64])
+    out_s("==")
+  } else if n - i == 2 {
+    v := i64(g_atlas[i]) * 65536 + i64(g_atlas[i + 1]) * 256
+    out_c(t[v / 262144 % 64])
+    out_c(t[v / 4096 % 64])
+    out_c(t[v / 64 % 64])
+    out_c('=')
+  }
+}
+fn draw_json_body() {
+  out_s("{\"format\":\"tok-ui-draw\",\"version\":1,\"viewport\":[")
+  out_i(g_vw)
+  out_c(',')
+  out_i(g_vh)
+  out_s("],\"atlas\":{\"w\":")
+  out_i(g_atlas_w)
+  out_s(",\"h\":")
+  out_i(g_atlas_h)
+  out_s(",\"alpha_b64\":\"")
+  out_b64_atlas()
+  out_s("\"},\"ops\":[")
+  for i in 0..g_ndraw {
+    if i > 0 { out_c(',') }
+    k := d_kind[i]
+    if k == 0 {
+      out_s("{\"op\":\"clip_push\",\"x\":"); out_i(d_x[i])
+      out_s(",\"y\":"); out_i(d_y[i])
+      out_s(",\"w\":"); out_i(d_w[i])
+      out_s(",\"h\":"); out_i(d_h[i]); out_c('}')
+    } else if k == 1 {
+      out_s("{\"op\":\"clip_pop\"}")
+    } else if k == 2 {
+      out_s("{\"op\":\"fill_rect\",\"x\":"); out_i(d_x[i])
+      out_s(",\"y\":"); out_i(d_y[i])
+      out_s(",\"w\":"); out_i(d_w[i])
+      out_s(",\"h\":"); out_i(d_h[i])
+      out_s(",\"r\":"); out_i(d_r[i])
+      out_s(",\"color\":\""); out_col_a(d_col[i], d_alpha[i])
+      out_s("\"}")
+    } else if k == 3 {
+      out_s("{\"op\":\"border_rect\",\"x\":"); out_i(d_x[i])
+      out_s(",\"y\":"); out_i(d_y[i])
+      out_s(",\"w\":"); out_i(d_w[i])
+      out_s(",\"h\":"); out_i(d_h[i])
+      out_s(",\"r\":"); out_i(d_r[i])
+      out_s(",\"width\":"); out_i(d_aux[i])
+      out_s(",\"fill\":\""); out_col_a(d_col[i], d_alpha[i])
+      out_s("\",\"color\":\""); out_col_a(d_auxcol[i], d_auxalpha[i])
+      out_s("\"}")
+    } else if k == 4 {
+      out_s("{\"op\":\"glyph_blit\",\"ax\":"); out_i(d_ax[i])
+      out_s(",\"ay\":"); out_i(d_ay[i])
+      out_s(",\"w\":"); out_i(d_w[i])
+      out_s(",\"h\":"); out_i(d_h[i])
+      out_s(",\"x\":"); out_i(d_x[i])
+      out_s(",\"y\":"); out_i(d_y[i])
+      out_s(",\"color\":\""); out_col_a(d_col[i], d_alpha[i])
+      out_s("\"}")
+    } else if k == 5 {
+      out_s("{\"op\":\"line\",\"x1\":"); out_i(d_x[i])
+      out_s(",\"y1\":"); out_i(d_y[i])
+      out_s(",\"x2\":"); out_i(d_w[i])
+      out_s(",\"y2\":"); out_i(d_h[i])
+      out_s(",\"width\":"); out_i(d_aux[i])
+      out_s(",\"color\":\""); out_col_a(d_col[i], d_alpha[i])
+      out_s("\"}")
+    } else if k == 6 {
+      out_s("{\"op\":\"fill_circle\",\"cx\":"); out_i(d_x[i])
+      out_s(",\"cy\":"); out_i(d_y[i])
+      out_s(",\"r\":"); out_i(d_r[i])
+      out_s(",\"color\":\""); out_col_a(d_col[i], d_alpha[i])
+      out_s("\"}")
+    } else {
+      out_s("{\"op\":\"ring\",\"cx\":"); out_i(d_x[i])
+      out_s(",\"cy\":"); out_i(d_y[i])
+      out_s(",\"r\":"); out_i(d_r[i])
+      out_s(",\"width\":"); out_i(d_aux[i])
+      out_s(",\"partial\":"); out_i(d_ax[i])
+      out_s(",\"color\":\""); out_col_a(d_col[i], d_alpha[i])
+      out_s("\"}")
+    }
+  }
+  out_s("]}\n")
+}
+fn draw_json() {
+  out_reset()
+  draw_json_body()
+}
+
+// ---- draw list binary encoding (.tdl) ----
+// Header (16 bytes): "TDL" + version u8, viewport w/h u16le,
+// atlas w/h u16le, op count u32le. Then atlas alpha bytes
+// (w*h). Then ops, fixed 32 bytes each, little-endian:
+//   0 kind u8   1 alpha u8   2 r u16   4 x i16   6 y i16
+//   8 w i16    10 h i16     12 col RGB  15 auxcol RGB
+//  18 aux i16  20 ax u16    22 ay u16  24 auxalpha u8  25..31 zero
+// Field meanings per op match the JSON names (line: w/h are
+// x2/y2; circle/ring: x/y are cx/cy, w/h unused; ring ax=partial).
+fn put_u16(v:i64) {
+  out_c(u8(v % 256))
+  out_c(u8(v / 256 % 256))
+}
+fn put_i16(v:i64) {
+  if v < 0 { v += 65536 }
+  put_u16(v)
+}
+fn put_rgb(col:i64) {
+  out_c(u8(col / 65536 % 256))
+  out_c(u8(col / 256 % 256))
+  out_c(u8(col % 256))
+}
+fn draw_bin() {
+  out_reset()
+  out_s("TDL")
+  out_c(u8(1))
+  put_u16(g_vw)
+  put_u16(g_vh)
+  put_u16(g_atlas_w)
+  put_u16(g_atlas_h)
+  n := g_ndraw
+  out_c(u8(n % 256))
+  out_c(u8(n / 256 % 256))
+  out_c(u8(n / 65536 % 256))
+  out_c(u8(n / 16777216 % 256))
+  for i in 0..g_atlas_w * g_atlas_h { out_c(g_atlas[i]) }
+  for i in 0..g_ndraw {
+    out_c(u8(d_kind[i]))
+    out_c(u8(d_alpha[i]))
+    put_u16(d_r[i])
+    put_i16(d_x[i])
+    put_i16(d_y[i])
+    put_i16(d_w[i])
+    put_i16(d_h[i])
+    put_rgb(d_col[i])
+    put_rgb(d_auxcol[i])
+    put_i16(d_aux[i])
+    put_u16(d_ax[i])
+    put_u16(d_ay[i])
+    out_c(u8(d_auxalpha[i]))
+    for j in 0..7 { out_c(u8(0)) }
+  }
+}
+
+// ---- binary draw list parser (the host side) ----
+g_tdl_err := ""
+fn rd_u16(data:[]u8, off:i64) -> i64 {
+  ret i64(data[off]) + i64(data[off + 1]) * 256
+}
+fn rd_i16(data:[]u8, off:i64) -> i64 {
+  v := rd_u16(data, off)
+  if v >= 32768 { v -= 65536 }
+  ret v
+}
+fn rd_rgb(data:[]u8, off:i64) -> i64 {
+  ret i64(data[off]) * 65536 + i64(data[off + 1]) * 256 +
+    i64(data[off + 2])
+}
+fn parse_tdl(data:[]u8) -> bool {
+  if len(data) < 16 || data[0] != 'T' || data[1] != 'D' ||
+     data[2] != 'L' {
+    g_tdl_err = "not a tok-ui draw list (bad magic)"
+    ret false
+  }
+  if data[3] != 1 {
+    g_tdl_err = "unsupported draw list version"
+    ret false
+  }
+  g_vw = rd_u16(data, 4)
+  g_vh = rd_u16(data, 6)
+  aw := rd_u16(data, 8)
+  ah := rd_u16(data, 10)
+  nops := i64(data[12]) + i64(data[13]) * 256 +
+    i64(data[14]) * 65536 + i64(data[15]) * 16777216
+  if g_vw < 1 || g_vw > 1920 || g_vh < 1 || g_vh > 1200 {
+    g_tdl_err = "draw list viewport out of range"
+    ret false
+  }
+  if aw > 512 || ah > 512 || nops > DCAP {
+    g_tdl_err = "draw list too large"
+    ret false
+  }
+  need := 16 + aw * ah + nops * 32
+  if len(data) < need {
+    g_tdl_err = "truncated draw list"
+    ret false
+  }
+  atlas_reset()
+  g_atlas_w = aw
+  g_atlas_h = ah
+  for i in 0..aw * ah { g_atlas[i] = data[16 + i] }
+  g_ndraw = 0
+  base := 16 + aw * ah
+  for i in 0..nops {
+    o := base + i * 32
+    d_kind[i] = i64(data[o])
+    d_alpha[i] = i64(data[o + 1])
+    d_r[i] = rd_u16(data, o + 2)
+    d_x[i] = rd_i16(data, o + 4)
+    d_y[i] = rd_i16(data, o + 6)
+    d_w[i] = rd_i16(data, o + 8)
+    d_h[i] = rd_i16(data, o + 10)
+    d_col[i] = rd_rgb(data, o + 12)
+    d_auxcol[i] = rd_rgb(data, o + 15)
+    d_aux[i] = rd_i16(data, o + 18)
+    d_ax[i] = rd_u16(data, o + 20)
+    d_ay[i] = rd_u16(data, o + 22)
+    d_auxalpha[i] = i64(data[o + 24])
+    g_ndraw += 1
+  }
+  ret true
+}
+
+// ---- HTML + CSS codegen ----
+fn icon_inner(off:i64, ln:i64) -> []u8 {
+  if pool_eq(off, ln, "folder") { ret "<path d='M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z'/>" }
+  if pool_eq(off, ln, "file") { ret "<path d='M6 2h8l4 4v16H6z'/><path d='M14 2v4h4'/>" }
+  if pool_eq(off, ln, "term") { ret "<rect x='3' y='4' width='18' height='16' rx='2'/><path d='M7 9l3 3-3 3'/><path d='M12 15h5'/>" }
+  if pool_eq(off, ln, "clock") { ret "<circle cx='12' cy='12' r='9'/><path d='M12 7v5l3 2'/>" }
+  if pool_eq(off, ln, "wifi") { ret "<path d='M2 9a15 15 0 0 1 20 0'/><path d='M5.5 12.5a10 10 0 0 1 13 0'/><path d='M9 16a5 5 0 0 1 6 0'/><circle cx='12' cy='19' r='1' fill='currentColor'/>" }
+  if pool_eq(off, ln, "gear") { ret "<circle cx='12' cy='12' r='3'/><path d='M12 2v3M12 19v3M2 12h3M19 12h3M4.5 4.5l2 2M17.5 17.5l2 2M19.5 4.5l-2 2M6.5 17.5l-2 2'/>" }
+  if pool_eq(off, ln, "search") { ret "<circle cx='11' cy='11' r='7'/><path d='M21 21l-4.3-4.3'/>" }
+  if pool_eq(off, ln, "home") { ret "<path d='M3 11l9-8 9 8'/><path d='M5 10v10h14V10'/>" }
+  if pool_eq(off, ln, "star") { ret "<path d='M12 3l2.7 5.6 6.1.8-4.5 4.2 1.1 6L12 16.7 6.6 19.6l1.1-6L3.2 9.4l6.1-.8z'/>" }
+  if pool_eq(off, ln, "plus") { ret "<path d='M12 5v14M5 12h14'/>" }
+  if pool_eq(off, ln, "x") { ret "<path d='M5 5l14 14M19 5L5 19'/>" }
+  if pool_eq(off, ln, "check") { ret "<path d='M4 12.5l5 5L20 6.5'/>" }
+  if pool_eq(off, ln, "trash") { ret "<path d='M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13'/>" }
+  if pool_eq(off, ln, "music") { ret "<path d='M9 18V5l11-2v13'/><circle cx='6' cy='18' r='3'/><circle cx='17' cy='16' r='3'/>" }
+  if pool_eq(off, ln, "image") { ret "<rect x='3' y='5' width='18' height='14' rx='2'/><circle cx='9' cy='10' r='2'/><path d='M3 17l5-4 4 3 4-4 5 5'/>" }
+  if pool_eq(off, ln, "user") { ret "<circle cx='12' cy='8' r='4'/><path d='M4 21c1-4 4-6 8-6s7 2 8 6'/>" }
+  if pool_eq(off, ln, "bell") { ret "<path d='M6 16v-5a6 6 0 0 1 12 0v5l1.5 3h-15z'/><path d='M10 21a2 2 0 0 0 4 0'/>" }
+  if pool_eq(off, ln, "power") { ret "<path d='M12 3v8'/><path d='M6.3 6.5a8 8 0 1 0 11.4 0'/>" }
+  if pool_eq(off, ln, "arrow") { ret "<path d='M4 12h15M13 6l6 6-6 6'/>" }
+  ret "<circle cx='12' cy='12' r='8'/>"
+}
+fn out_icon_svg(off:i64, ln:i64) {
+  if ln == 0 { ret }
+  out_s("<span class=\"t-ic\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\">")
+  out_s(icon_inner(off, ln))
+  out_s("</svg></span>")
+}
+fn align_css(a:i64) -> []u8 {
+  if a == 0 { ret "flex-start" }
+  if a == 1 { ret "center" }
+  if a == 2 { ret "flex-end" }
+  ret "stretch"
+}
+fn just_css(j:i64) -> []u8 {
+  if j == 1 { ret "center" }
+  if j == 2 { ret "flex-end" }
+  if j == 3 { ret "space-between" }
+  ret "flex-start"
+}
+
+fn html_style(node:i64, is_root:bool) {
+  out_s(" style=\"")
+  if is_root { out_s("width:100vw;height:100vh;") }
+  if is_container(n_kind[node]) {
+    out_s("gap:")
+    out_i(def_gap(node))
+    out_s("px;padding:")
+    out_i(def_pad(node))
+    out_s("px;align-items:")
+    out_s(align_css(align_of_node(node)))
+    out_s(";justify-content:")
+    out_s(just_css(just_of_node(node)))
+    out_c(';')
+    if n_kind[node] == K_GRID {
+      cols := n_cols[node]
+      if cols < 1 { cols = 2 }
+      out_s("grid-template-columns:repeat(")
+      out_i(cols)
+      out_s(",1fr);")
+    }
+  }
+  if n_w[node] >= 0 && !is_root {
+    out_s("width:"); out_i(n_w[node]); out_s("px;")
+  }
+  if n_h[node] >= 0 && !is_root {
+    out_s("height:"); out_i(n_h[node]); out_s("px;")
+  }
+  if grow_of(node) > 0 && !is_root {
+    out_s("flex-grow:"); out_i(grow_of(node)); out_c(';')
+  }
+  out_c('"')
+}
+fn html_attrs(node:i64, is_root:bool) {
+  out_s(" class=\"t-")
+  out_s(kind_name(n_kind[node]))
+  if has_flag(node, F_PRIMARY) { out_s(" primary") }
+  if has_flag(node, F_GHOST) { out_s(" ghost") }
+  if has_flag(node, F_DANGER) { out_s(" danger") }
+  if has_flag(node, F_SEL) { out_s(" sel") }
+  if has_flag(node, F_ON) { out_s(" on") }
+  if has_flag(node, F_DIM) { out_s(" dim") }
+  if has_flag(node, F_BOLD) { out_s(" bold") }
+  out_c('"')
+  out_s(" data-kind=\"")
+  out_s(kind_name(n_kind[node]))
+  out_c('"')
+  if n_dlen[node] > 0 {
+    out_s(" id=\"")
+    out_esc_html(n_doff[node], n_dlen[node])
+    out_c('"')
+  }
+  html_style(node, is_root)
+}
+fn html_children(node:i64) {
+  c := n_first[node]
+  for c >= 0 { html_node(c, false); c = n_next[c] }
+}
+fn html_text(node:i64) { out_esc_html(n_toff[node], n_tlen[node]) }
+
+fn html_node(node:i64, is_root:bool) {
+  k := n_kind[node]
+  if k == K_WINDOW || k == K_DIALOG {
+    out_s("<div")
+    html_attrs(node, is_root)
+    out_s("><div class=\"t-titlebar\"><span class=\"t-dot danger\"></span><span class=\"t-dot warn\"></span><span class=\"t-dot ok\"></span><span class=\"t-title\">")
+    html_text(node)
+    out_s("</span></div><div class=\"t-winbody\" style=\"gap:")
+    out_i(def_gap(node))
+    out_s("px;padding:")
+    out_i(def_pad(node))
+    out_s("px;align-items:")
+    out_s(align_css(align_of_node(node)))
+    out_s(";justify-content:")
+    out_s(just_css(just_of_node(node)))
+    out_s("\">")
+    html_children(node)
+    out_s("</div></div>")
+    ret
+  }
+  if k == K_BUTTON || k == K_TAB {
+    out_s("<button")
+    html_attrs(node, is_root)
+    out_c('>')
+    out_icon_svg(n_ioff[node], n_ilen[node])
+    html_text(node)
+    out_s("</button>")
+    ret
+  }
+  if k == K_LABEL {
+    out_s("<span")
+    html_attrs(node, is_root)
+    out_c('>')
+    out_icon_svg(n_ioff[node], n_ilen[node])
+    html_text(node)
+    out_s("</span>")
+    ret
+  }
+  if k == K_HEADING {
+    out_s("<h2")
+    html_attrs(node, is_root)
+    out_c('>')
+    html_text(node)
+    out_s("</h2>")
+    ret
+  }
+  if k == K_INPUT {
+    out_s("<input")
+    html_attrs(node, is_root)
+    out_s(" placeholder=\"")
+    out_esc_html(n_toff[node], n_tlen[node])
+    out_s("\">")
+    ret
+  }
+  if k == K_ITEM {
+    out_s("<li")
+    html_attrs(node, is_root)
+    out_c('>')
+    out_icon_svg(n_ioff[node], n_ilen[node])
+    html_text(node)
+    out_s("</li>")
+    ret
+  }
+  if k == K_TOGGLE {
+    out_s("<label")
+    html_attrs(node, is_root)
+    out_s("><span class=\"t-track\"><span class=\"t-knob\"></span></span>")
+    html_text(node)
+    out_s("</label>")
+    ret
+  }
+  if k == K_SLIDER || k == K_PROGRESS {
+    v := n_val[node]
+    if v < 0 { v = 0 }
+    if v > 100 { v = 100 }
+    out_s("<div")
+    html_attrs(node, is_root)
+    out_s("><div class=\"t-fill\" style=\"width:")
+    out_i(v)
+    out_s("%\">")
+    if k == K_SLIDER { out_s("<span class=\"t-knob\"></span>") }
+    out_s("</div></div>")
+    ret
+  }
+  if k == K_ICON {
+    out_s("<span")
+    html_attrs(node, is_root)
+    out_c('>')
+    out_icon_svg(n_ioff[node], n_ilen[node])
+    out_s("</span>")
+    ret
+  }
+  if k == K_LIST || k == K_MENU {
+    out_s("<ul")
+    html_attrs(node, is_root)
+    out_c('>')
+    html_children(node)
+    out_s("</ul>")
+    ret
+  }
+  // generic div: containers and remaining leaves
+  out_s("<div")
+  html_attrs(node, is_root)
+  out_c('>')
+  if k == K_BADGE || k == K_AVATAR { html_text(node) }
+  if is_container(k) { html_children(node) }
+  out_s("</div>")
+}
+
+fn html_page() {
+  out_reset()
+  out_s("<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">")
+  out_s("<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">")
+  out_s("<title>tok-ui</title><style>\n")
+  out_s(":root{--bg:#2E2E2E;--surface:#383838;--hover:#434343;--border:#4A4A4A;--text:#F2F2F2;--dim:#A8A8A8;--accent:#3E88FF;--secondary:#A1C0EB;--purple:#CF7DFF;--danger:#E5484D;--ok:#46A758}\n")
+  out_s("*{box-sizing:border-box}html,body{margin:0;height:100%}body{background:var(--bg);color:var(--text);font:14px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}\n")
+  out_s(".t-row,.t-dock,.t-tabs{display:flex;flex-direction:row}.t-col,.t-panel,.t-card,.t-menu,.t-list,.t-scroll,.t-toast,.t-winbody{display:flex;flex-direction:column}\n")
+  out_s(".t-grid{display:grid}.t-stack{position:relative}.t-stack>*{position:absolute;inset:0}.t-scroll{overflow:auto}\n")
+  out_s(".t-panel,.t-card{background:var(--surface);border:1px solid var(--border);border-radius:10px}\n")
+  out_s(".t-dock{background:var(--surface);border:1px solid var(--border);border-radius:14px;min-height:56px}\n")
+  out_s(".t-menu,.t-list{list-style:none;margin:0}.t-menu{background:var(--surface);border:1px solid var(--border);border-radius:10px;min-width:180px}\n")
+  out_s(".t-window,.t-dialog{background:var(--bg);border:1px solid var(--border);border-radius:14px;display:flex;flex-direction:column;overflow:hidden}\n")
+  out_s(".t-titlebar{height:40px;background:var(--hover);display:flex;align-items:center;gap:8px;padding:0 14px;flex:none}\n")
+  out_s(".t-dot{width:12px;height:12px;border-radius:50%}.t-dot.danger{background:var(--danger)}.t-dot.warn{background:#E5C07B}.t-dot.ok{background:var(--ok)}.t-title{margin-left:8px}\n")
+  out_s(".t-winbody{flex:1;min-height:0}\n")
+  out_s(".t-button{height:36px;padding:0 14px;border:0;border-radius:6px;background:var(--hover);color:var(--text);font:inherit;display:inline-flex;align-items:center;justify-content:center;gap:6px;cursor:pointer}\n")
+  out_s(".t-button:hover{filter:brightness(1.15)}.t-button.primary{background:var(--accent);color:#fff}.t-button.danger{background:var(--danger);color:#fff}.t-button.ghost{background:transparent}\n")
+  out_s(".t-tab{height:36px;padding:0 12px;border:0;background:transparent;color:var(--dim);font:inherit;display:inline-flex;align-items:center;gap:6px;cursor:pointer;border-bottom:3px solid transparent}\n")
+  out_s(".t-tab.sel{color:var(--text);border-bottom-color:var(--accent)}\n")
+  out_s(".t-label{display:inline-flex;align-items:center;gap:6px;min-height:18px}.t-label.dim,.dim{color:var(--dim)}.bold{font-weight:700}\n")
+  out_s(".t-heading{font-size:20px;margin:0;font-weight:700}\n")
+  out_s(".t-input{height:36px;width:180px;background:#242424;border:1px solid var(--border);border-radius:6px;color:var(--text);font:inherit;padding:0 12px}\n")
+  out_s(".t-item{height:36px;padding:0 12px;display:flex;align-items:center;gap:8px;border-radius:6px;cursor:pointer}.t-item:hover{background:var(--hover)}.t-item.sel{background:var(--accent);color:#fff}\n")
+  out_s(".t-toggle{display:inline-flex;align-items:center;gap:8px;min-height:28px;cursor:pointer}.t-track{width:40px;height:22px;border-radius:11px;background:var(--hover);position:relative;flex:none}\n")
+  out_s(".t-toggle .t-knob{position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:#fff}.t-toggle.on .t-track{background:var(--accent)}.t-toggle.on .t-knob{left:21px}\n")
+  out_s(".t-slider{height:28px;width:160px;background:transparent;position:relative;display:flex;align-items:center}.t-slider::before{content:'';position:absolute;left:0;right:0;height:4px;border-radius:2px;background:var(--hover)}\n")
+  out_s(".t-slider .t-fill{height:4px;border-radius:2px;background:var(--accent);position:relative}.t-slider .t-knob{position:absolute;right:-9px;top:50%;transform:translateY(-50%);width:18px;height:18px;border-radius:50%;background:#fff}\n")
+  out_s(".t-progress{height:10px;width:160px;background:var(--hover);border-radius:5px;overflow:hidden}.t-progress .t-fill{height:100%;background:var(--accent)}\n")
+  out_s(".t-badge{display:inline-flex;align-items:center;justify-content:center;height:20px;padding:0 8px;border-radius:10px;background:var(--accent);color:#fff}.t-badge.danger{background:var(--danger)}.t-badge.dim{background:var(--hover);color:var(--text)}\n")
+  out_s(".t-icon{display:inline-flex}.t-ic{display:inline-flex}.t-ic svg{width:20px;height:20px}\n")
+  out_s(".t-image{width:160px;height:100px;background:linear-gradient(to top right,transparent calc(50% - 1px),var(--border) 50%,transparent calc(50% + 1px)),linear-gradient(to bottom right,transparent calc(50% - 1px),var(--border) 50%,transparent calc(50% + 1px)),var(--surface);border:1px solid var(--border);border-radius:8px}\n")
+  out_s(".t-avatar{width:36px;height:36px;border-radius:50%;background:var(--purple);color:#fff;display:inline-flex;align-items:center;justify-content:center}\n")
+  out_s(".t-spinner{width:24px;height:24px;border-radius:50%;border:3px solid var(--hover);border-top-color:var(--accent);animation:t-spin 0.8s linear infinite}@keyframes t-spin{to{transform:rotate(360deg)}}\n")
+  out_s(".t-toast{background:var(--surface);border:1px solid var(--border);border-left:4px solid var(--accent);border-radius:12px;min-width:240px}\n")
+  out_s(".t-divider{background:var(--border);min-width:1px;min-height:1px}.t-spacer{flex-grow:1}\n")
+  out_s(":focus-visible{outline:2px solid var(--accent);outline-offset:1px}\n")
+  out_s("</style></head><body>")
+  html_node(g_root, true)
+  out_s("</body></html>\n")
+}
+
+// ---- CPU rasterizer (Stage 2 reference painter) ----
+// Paints a draw list into an RGBA framebuffer. Rounded corners,
+// circles, rings and lines use signed-distance coverage sampled
+// at pixel centres in 1/256px fixed point:
+//   coverage = clamp(128 - d, 0, 256), d = signed distance in
+//   1/256px (negative inside). Interior spans take a fast path;
+//   SDF runs only near edges/corners.
+// Blending is source-over, true SWAR (Tok bitwise ops landed
+// 2026-12-16): one pixel channel-parallel, R and B in 32-bit
+// lanes of one i64 (R<<32|B), G via the same lane math. Two
+// pixels per i64 does not fit cleanly: the framebuffer is one
+// packed pixel per i64 and a neighbouring pixel is not
+// guaranteed the same paint, coverage or clip. Exact same
+// integer formula as SPEC: opaque dst divides by 255 with
+// (n + (n>>8) + 1) >> 8, exact for n <= 65152 (our max);
+// partial-alpha dst keeps parallel mul-add in the lanes and
+// divides each lane by the variable denom. See SPEC.
+// framebuffer: one packed 0xRRGGBBAA pixel per i64
+g_fb := alloc(i64, 2304000)
+g_rcx := 0
+g_rcy := 0
+g_rcw := 0
+g_rch := 0
+cs_x := alloc(i64, 64)
+cs_y := alloc(i64, 64)
+cs_w := alloc(i64, 64)
+cs_h := alloc(i64, 64)
+g_clip_depth := 0
+// SDF rect params (arg budget: 6)
+g_sdf_x := 0
+g_sdf_y := 0
+g_sdf_w := 0
+g_sdf_h := 0
+g_sdf_r := 0
+
+fn isqrt(n:i64) -> i64 {
+  if n <= 0 { ret 0 }
+  // seed above the root by doubling, then Newton down
+  x := 1
+  for x * x <= n { x *= 2 }
+  y := (x + n / x) / 2
+  for y < x {
+    x = y
+    y = (x + n / x) / 2
+  }
+  ret x
+}
+fn clamp_cov(d:i64) -> i64 {
+  c := 128 - d
+  if c < 0 { ret 0 }
+  if c > 256 { ret 256 }
+  ret c
+}
+// Current paint colour, pre-packed once per op: SWAR R/B lanes
+// (R<<32|B), G channel, and the opaque packed pixel.
+g_src_rb := 0
+g_sg := 0
+g_packed := 255
+g_sa := 255
+fn set_paint(col:i64, alpha:i64) {
+  // col is 0xRRGGBB
+  g_src_rb = ((col & 0xFF0000) << 16) | (col & 255)
+  g_sg = (col >> 8) & 255
+  g_packed = (col << 8) | 255
+  g_sa = alpha
+}
+
+fn blend_px(x:i64, y:i64, cov:i64) {
+  if cov <= 0 { ret }
+  if x < g_rcx || y < g_rcy || x >= g_rcx + g_rcw ||
+     y >= g_rcy + g_rch {
+    ret
+  }
+  if x < 0 || y < 0 || x >= g_vw || y >= g_vh { ret }
+  a := (g_sa * cov + 128) >> 8
+  if a <= 0 { ret }
+  if a > 255 { a = 255 }
+  i := y * g_vw + x
+  if a == 255 {
+    g_fb[i] = g_packed
+    ret
+  }
+  dst := g_fb[i]
+  da := dst & 255
+  inv := 255 - a
+  // dst R/B into 32-bit SWAR lanes: R<<32|B
+  dst_rb := ((dst & 0xFF000000) << 8) | ((dst >> 8) & 255)
+  if da == 255 {
+    // SPEC formula with da=255, out_a=255 reduces exactly to
+    // (s*a + d*inv + 127) / 255 per channel. Lane value
+    // n <= 255*255+127 = 65152, and (n+(n>>8)+1)>>8 == n/255
+    // exactly over that range, so no division at all.
+    n_rb := g_src_rb * a + dst_rb * inv + 0x7F0000007F
+    t := n_rb + (((n_rb >> 8) & 0xFF000000FF) + 0x100000001)
+    n_g := g_sg * a + ((dst >> 16) & 255) * inv + 127
+    g := (n_g + (n_g >> 8) + 1) >> 8
+    g_fb[i] = ((t >> 16) & 0xFF000000) | (g << 16) |
+      (t & 0xFF00) | 255
+    ret
+  }
+  // Partial-alpha dst (cold path): same SPEC formula, R/B
+  // numerators mul-added in parallel lanes (each < 2^24, so
+  // lanes never carry into each other), then each lane
+  // divided by the variable denom.
+  out_a := a + (da * inv + 127) / 255
+  if out_a <= 0 { ret }
+  denom := 255 * out_a
+  half := denom / 2
+  num_rb := g_src_rb * (a * 255) + dst_rb * (da * inv) +
+    ((half << 32) | half)
+  n_g := g_sg * a * 255 + ((dst >> 16) & 255) * da * inv + half
+  g_fb[i] = (((num_rb >> 32) / denom) << 24) |
+    ((n_g / denom) << 16) |
+    (((num_rb & 0xFFFFFFFF) / denom) << 8) | out_a
+}
+fn span_fill(x0:i64, x1:i64, y:i64, cov:i64) {
+  // clamp once per span; opaque full-coverage spans write bytes
+  // directly, everything else goes through blend_px
+  if y < g_rcy || y >= g_rcy + g_rch || y < 0 || y >= g_vh { ret }
+  if x0 < g_rcx { x0 = g_rcx }
+  if x0 < 0 { x0 = 0 }
+  if x1 >= g_rcx + g_rcw { x1 = g_rcx + g_rcw - 1 }
+  if x1 >= g_vw { x1 = g_vw - 1 }
+  if cov == 256 && g_sa == 255 {
+    i := y * g_vw + x0
+    for x in x0..x1 + 1 {
+      g_fb[i] = g_packed
+      i += 1
+    }
+    ret
+  }
+  for x in x0..x1 + 1 { blend_px(x, y, cov) }
+}
+// SDF coverage of pixel (px,py) for rect in g_sdf_*
+fn sdf_rect_cov(px:i64, py:i64) -> i64 {
+  cx := g_sdf_x * 256 + g_sdf_w * 128
+  cy := g_sdf_y * 256 + g_sdf_h * 128
+  qx := iabs((2 * px + 1) * 128 - cx) - (g_sdf_w * 128 - g_sdf_r * 256)
+  qy := iabs((2 * py + 1) * 128 - cy) - (g_sdf_h * 128 - g_sdf_r * 256)
+  ax := imax(qx, 0)
+  ay := imax(qy, 0)
+  len := ax
+  if ay > 0 {
+    if ax == 0 { len = ay }
+    else { len = isqrt(ax * ax + ay * ay) }
+  }
+  d := len + imin(imax(qx, qy), 0) - g_sdf_r * 256
+  ret clamp_cov(d)
+}
+fn set_sdf(x:i64, y:i64, w:i64, h:i64, r:i64) {
+  g_sdf_x = x
+  g_sdf_y = y
+  g_sdf_w = w
+  g_sdf_h = h
+  g_sdf_r = r
+}
+fn fill_rect_params(x:i64, y:i64, w:i64, h:i64, r:i64) {
+  if w <= 0 || h <= 0 { ret }
+  if r > w / 2 { r = w / 2 }
+  if r > h / 2 { r = h / 2 }
+  if r < 0 { r = 0 }
+  if r == 0 {
+    for yy in y..y + h { span_fill(x, x + w - 1, yy, 256) }
+    ret
+  }
+  set_sdf(x, y, w, h, r)
+  // middle rows: full span, no SDF
+  for yy in y + r..y + h - r {
+    span_fill(x, x + w - 1, yy, 256)
+  }
+  // top and bottom bands: middle span + SDF corners
+  for band in 0..2 {
+    y0 := y
+    if band == 1 { y0 = y + h - r }
+    for yy in y0..y0 + r {
+      span_fill(x + r, x + w - r - 1, yy, 256)
+      for xx in x..x + r {
+        blend_px(xx, yy, sdf_rect_cov(xx, yy))
+      }
+      for xx in x + w - r..x + w {
+        blend_px(xx, yy, sdf_rect_cov(xx, yy))
+      }
+    }
+  }
+}
+fn ring_cov_at(xx:i64, yy:i64, x:i64, y:i64, w:i64, h:i64) -> i64 {
+  // uses g_sdf_r for outer radius, g_ring_wd/g_ring_r for inner
+  set_sdf(x, y, w, h, g_sdf_r)
+  cov_o := sdf_rect_cov(xx, yy)
+  if cov_o <= 0 { ret 0 }
+  set_sdf(x + g_ring_wd, y + g_ring_wd, w - 2 * g_ring_wd,
+    h - 2 * g_ring_wd, g_ring_r)
+  cov := cov_o - sdf_rect_cov(xx, yy)
+  if cov < 0 { ret 0 }
+  ret cov
+}
+g_ring_wd := 1
+g_ring_r := 0
+fn border_draw(i:i64) {
+  x := d_x[i]
+  y := d_y[i]
+  w := d_w[i]
+  h := d_h[i]
+  r := d_r[i]
+  wd := d_aux[i]
+  if w <= 0 || h <= 0 { ret }
+  if r > w / 2 { r = w / 2 }
+  if r > h / 2 { r = h / 2 }
+  if r < 0 { r = 0 }
+  if wd < 1 { wd = 1 }
+  // fill first (inner rect), then the border ring over it
+  if d_alpha[i] > 0 {
+    set_paint(d_col[i], d_alpha[i])
+    fill_rect_params(x + wd, y + wd, w - 2 * wd, h - 2 * wd,
+      imax(r - wd, 0))
+  }
+  set_paint(d_auxcol[i], d_auxalpha[i])
+  g_ring_wd = wd
+  g_ring_r = imax(r - wd, 0)
+  // ring coverage = outer SDF cov - inner SDF cov. Straight
+  // sections are full-coverage spans; SDF only in corner squares
+  // and where the corner curve crosses the side bands.
+  for band in 0..2 {
+    y0 := y
+    if band == 1 { y0 = y + h - wd }
+    for yy in y0..y0 + wd {
+      span_fill(x + r, x + w - r - 1, yy, 256)
+      for xx in x..x + r {
+        g_sdf_r = r
+        blend_px(xx, yy, ring_cov_at(xx, yy, x, y, w, h))
+      }
+      for xx in x + w - r..x + w {
+        g_sdf_r = r
+        blend_px(xx, yy, ring_cov_at(xx, yy, x, y, w, h))
+      }
+    }
+  }
+  for yy in y + wd..y + h - wd {
+    if yy >= y + r && yy < y + h - r {
+      span_fill(x, x + wd - 1, yy, 256)
+      span_fill(x + w - wd, x + w - 1, yy, 256)
+    } else {
+      for xx in x..x + wd {
+        g_sdf_r = r
+        blend_px(xx, yy, ring_cov_at(xx, yy, x, y, w, h))
+      }
+      for xx in x + w - wd..x + w {
+        g_sdf_r = r
+        blend_px(xx, yy, ring_cov_at(xx, yy, x, y, w, h))
+      }
+    }
+  }
+}
+fn glyph_draw(i:i64) {
+  set_paint(d_col[i], d_alpha[i])
+  for dy in 0..d_h[i] {
+    ay := d_ay[i] + dy
+    if ay >= 0 && ay < g_atlas_h {
+      for dx in 0..d_w[i] {
+        ax := d_ax[i] + dx
+        if ax >= 0 && ax < g_atlas_w {
+          a := i64(g_atlas[ay * g_atlas_w + ax])
+          if a > 0 {
+            blend_px(d_x[i] + dx, d_y[i] + dy, a * 256 / 255)
+          }
+        }
+      }
+    }
+  }
+}
+fn line_draw(i:i64) {
+  x1 := d_x[i]
+  y1 := d_y[i]
+  x2 := d_w[i]
+  y2 := d_h[i]
+  wd := d_aux[i]
+  if wd < 1 { wd = 1 }
+  set_paint(d_col[i], d_alpha[i])
+  pad := wd / 2 + 1
+  bx0 := imin(x1, x2) - pad
+  bx1 := imax(x1, x2) + pad
+  by0 := imin(y1, y2) - pad
+  by1 := imax(y1, y2) + pad
+  ax := (2 * x1 + 1) * 128
+  ay := (2 * y1 + 1) * 128
+  dx := (2 * x2 + 1) * 128 - ax
+  dy := (2 * y2 + 1) * 128 - ay
+  len2 := dx * dx + dy * dy
+  for yy in by0..by1 + 1 {
+    for xx in bx0..bx1 + 1 {
+      px := (2 * xx + 1) * 128
+      py := (2 * yy + 1) * 128
+      cx := ax
+      cy := ay
+      if len2 > 0 {
+        t := (px - ax) * dx + (py - ay) * dy
+        if t >= len2 { cx = ax + dx; cy = ay + dy }
+        else if t > 0 {
+          cx = ax + dx * t / len2
+          cy = ay + dy * t / len2
+        }
+      }
+      ddx := px - cx
+      ddy := py - cy
+      dist := isqrt(ddx * ddx + ddy * ddy)
+      cov := clamp_cov(dist - wd * 128)
+      if cov > 0 { blend_px(xx, yy, cov) }
+    }
+  }
+}
+fn circle_draw(i:i64) {
+  cx := d_x[i]
+  cy := d_y[i]
+  r := d_r[i]
+  set_paint(d_col[i], d_alpha[i])
+  ccx := (2 * cx + 1) * 128
+  ccy := (2 * cy + 1) * 128
+  for yy in cy - r - 1..cy + r + 2 {
+    for xx in cx - r - 1..cx + r + 2 {
+      ddx := (2 * xx + 1) * 128 - ccx
+      ddy := (2 * yy + 1) * 128 - ccy
+      dist := isqrt(ddx * ddx + ddy * ddy)
+      cov := clamp_cov(dist - r * 256)
+      if cov > 0 { blend_px(xx, yy, cov) }
+    }
+  }
+}
+fn ring_draw(i:i64) {
+  cx := d_x[i]
+  cy := d_y[i]
+  r := d_r[i]
+  wd := d_aux[i]
+  if wd < 1 { wd = 1 }
+  set_paint(d_col[i], d_alpha[i])
+  ccx := (2 * cx + 1) * 128
+  ccy := (2 * cy + 1) * 128
+  pad := r + wd / 2 + 1
+  for yy in cy - pad..cy + pad + 1 {
+    for xx in cx - pad..cx + pad + 1 {
+      if d_ax[i] == 1 && xx < cx && yy > cy { continue }
+      ddx := (2 * xx + 1) * 128 - ccx
+      ddy := (2 * yy + 1) * 128 - ccy
+      dist := isqrt(ddx * ddx + ddy * ddy)
+      cov := clamp_cov(iabs(dist - r * 256) - wd * 128)
+      if cov > 0 { blend_px(xx, yy, cov) }
+    }
+  }
+}
+fn paint_draw() {
+  // framebuffer starts transparent; skip the clear when the
+  // first paint op is an opaque fill covering the viewport
+  covered := false
+  for i in 0..g_ndraw {
+    if d_kind[i] == 2 && d_alpha[i] == 255 && d_r[i] == 0 &&
+       d_x[i] <= 0 && d_y[i] <= 0 && d_x[i] + d_w[i] >= g_vw &&
+       d_y[i] + d_h[i] >= g_vh {
+      covered = true
+    }
+    if d_kind[i] != 0 && d_kind[i] != 1 { break }
+  }
+  if !covered {
+    for i in 0..g_vw * g_vh { g_fb[i] = 0 }
+  }
+  g_rcx = 0
+  g_rcy = 0
+  g_rcw = g_vw
+  g_rch = g_vh
+  g_clip_depth = 0
+  for i in 0..g_ndraw {
+    k := d_kind[i]
+    if k == 0 {
+      if g_clip_depth < 64 {
+        cs_x[g_clip_depth] = g_rcx
+        cs_y[g_clip_depth] = g_rcy
+        cs_w[g_clip_depth] = g_rcw
+        cs_h[g_clip_depth] = g_rch
+        g_clip_depth += 1
+        nx := imax(g_rcx, d_x[i])
+        ny := imax(g_rcy, d_y[i])
+        nx2 := imin(g_rcx + g_rcw, d_x[i] + d_w[i])
+        ny2 := imin(g_rcy + g_rch, d_y[i] + d_h[i])
+        g_rcx = nx
+        g_rcy = ny
+        g_rcw = imax(nx2 - nx, 0)
+        g_rch = imax(ny2 - ny, 0)
+      }
+    } else if k == 1 {
+      if g_clip_depth > 0 {
+        g_clip_depth -= 1
+        g_rcx = cs_x[g_clip_depth]
+        g_rcy = cs_y[g_clip_depth]
+        g_rcw = cs_w[g_clip_depth]
+        g_rch = cs_h[g_clip_depth]
+      }
+    } else if k == 2 {
+      set_paint(d_col[i], d_alpha[i])
+      fill_rect_params(d_x[i], d_y[i], d_w[i], d_h[i], d_r[i])
+    } else if k == 3 {
+      border_draw(i)
+    } else if k == 4 {
+      glyph_draw(i)
+    } else if k == 5 {
+      line_draw(i)
+    } else if k == 6 {
+      circle_draw(i)
+    } else if k == 7 {
+      ring_draw(i)
+    }
+    // unknown op kinds are skipped, never a crash
+  }
+}
+fn ppm_bytes() {
+  out_reset()
+  out_s("P6\n")
+  out_i(g_vw)
+  out_c(' ')
+  out_i(g_vh)
+  out_s("\n255\n")
+  for p in 0..g_vw * g_vh {
+    px := g_fb[p]
+    out_c(u8((px >> 24) & 255))
+    out_c(u8((px >> 16) & 255))
+    out_c(u8((px >> 8) & 255))
+  }
+}
+
+// ---- browser canvas replay page ----
+// Embeds the draw list JSON plus a small JS painter that replays
+// the same ops on a <canvas>. Canvas anti-aliasing is the
+// browser's, not our SDF, so pixels will differ slightly at
+// edges; geometry, colours and glyphs are the same ops.
+fn canvas_page() {
+  out_reset()
+  out_s("<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">")
+  out_s("<title>tok-ui draw list on canvas</title>")
+  out_s("<style>body{margin:0;background:#1c1c1c;color:#F2F2F2;")
+  out_s("font:14px ui-monospace,Menlo,Consolas,monospace}")
+  out_s("p{margin:12px}canvas{display:block;margin:0 auto}</style>")
+  out_s("</head><body>")
+  out_s("<p>tok-ui draw list replayed on canvas (same ops the Tok ")
+  out_s("CPU rasterizer paints; edge anti-aliasing is the ")
+  out_s("browser's, so corner pixels differ slightly).</p>")
+  out_s("<canvas id=\"c\"></canvas>")
+  out_s("<script type=\"application/json\" id=\"draw\">")
+  draw_json_body()
+  out_s("</script><script>\n")
+  out_s("const D=JSON.parse(document.getElementById('draw').textContent);\n")
+  out_s("const cv=document.getElementById('c');")
+  out_s("cv.width=D.viewport[0];cv.height=D.viewport[1];")
+  out_s("const ctx=cv.getContext('2d');\n")
+  out_s("function rgba(h){const n=parseInt(h.slice(1),16);")
+  out_s("return 'rgba('+((n>>>24)&255)+','+((n>>>16)&255)+','+")
+  out_s("((n>>>8)&255)+','+((n&255)/255)+')'}\n")
+  out_s("const raw=atob(D.atlas.alpha_b64);")
+  out_s("const atlas=document.createElement('canvas');")
+  out_s("atlas.width=D.atlas.w;atlas.height=Math.max(D.atlas.h,1);")
+  out_s("const actx=atlas.getContext('2d');")
+  out_s("const img=actx.createImageData(D.atlas.w,Math.max(D.atlas.h,1));")
+  out_s("for(let i=0;i<raw.length;i++){img.data[i*4]=255;")
+  out_s("img.data[i*4+1]=255;img.data[i*4+2]=255;")
+  out_s("img.data[i*4+3]=raw.charCodeAt(i)}\n")
+  out_s("actx.putImageData(img,0,0);\n")
+  out_s("const tints={};function tinted(color){")
+  out_s("if(tints[color])return tints[color];")
+  out_s("const c=document.createElement('canvas');")
+  out_s("c.width=atlas.width;c.height=atlas.height;")
+  out_s("const g=c.getContext('2d');g.drawImage(atlas,0,0);")
+  out_s("g.globalCompositeOperation='source-in';")
+  out_s("g.fillStyle=rgba(color);g.fillRect(0,0,c.width,c.height);")
+  out_s("tints[color]=c;return c}\n")
+  out_s("for(const o of D.ops){\n")
+  out_s("if(o.op==='clip_push'){ctx.save();ctx.beginPath();")
+  out_s("ctx.rect(o.x,o.y,o.w,o.h);ctx.clip()}\n")
+  out_s("else if(o.op==='clip_pop'){ctx.restore()}\n")
+  out_s("else if(o.op==='fill_rect'){ctx.beginPath();")
+  out_s("ctx.roundRect(o.x,o.y,o.w,o.h,o.r);")
+  out_s("ctx.fillStyle=rgba(o.color);ctx.fill()}\n")
+  out_s("else if(o.op==='border_rect'){ctx.beginPath();")
+  out_s("ctx.roundRect(o.x,o.y,o.w,o.h,o.r);")
+  out_s("ctx.fillStyle=rgba(o.fill);ctx.fill();")
+  out_s("ctx.beginPath();")
+  out_s("ctx.roundRect(o.x+o.width/2,o.y+o.width/2,o.w-o.width,")
+  out_s("o.h-o.width,Math.max(o.r-o.width/2,0));")
+  out_s("ctx.lineWidth=o.width;ctx.strokeStyle=rgba(o.color);")
+  out_s("ctx.stroke()}\n")
+  out_s("else if(o.op==='glyph_blit'){")
+  out_s("ctx.drawImage(tinted(o.color),o.ax,o.ay,o.w,o.h,o.x,o.y,o.w,o.h)}\n")
+  out_s("else if(o.op==='line'){ctx.beginPath();")
+  out_s("ctx.moveTo(o.x1+0.5,o.y1+0.5);ctx.lineTo(o.x2+0.5,o.y2+0.5);")
+  out_s("ctx.lineWidth=o.width;ctx.lineCap='round';")
+  out_s("ctx.strokeStyle=rgba(o.color);ctx.stroke()}\n")
+  out_s("else if(o.op==='fill_circle'){ctx.beginPath();")
+  out_s("ctx.arc(o.cx+0.5,o.cy+0.5,o.r,0,Math.PI*2);")
+  out_s("ctx.fillStyle=rgba(o.color);ctx.fill()}\n")
+  out_s("else if(o.op==='ring'){ctx.beginPath();")
+  out_s("if(o.partial)ctx.arc(o.cx+0.5,o.cy+0.5,o.r,Math.PI,Math.PI/2);")
+  out_s("else ctx.arc(o.cx+0.5,o.cy+0.5,o.r,0,Math.PI*2);")
+  out_s("ctx.lineWidth=o.width;ctx.strokeStyle=rgba(o.color);")
+  out_s("ctx.stroke()}\n")
+  out_s("}\n</script></body></html>\n")
+}
+
+// ---- CLI ----
+fn parse_i64(s:[]u8) -> i64 {
+  n := 0
+  neg := false
+  i := 0
+  if len(s) > 0 && s[0] == '-' { neg = true; i = 1 }
+  for i < len(s) {
+    if s[i] < '0' || s[i] > '9' { ret -999999 }
+    n = n * 10 + i64(s[i] - '0')
+    i += 1
+  }
+  if neg { ret 0 - n }
+  ret n
+}
+fn usage() !io {
+  eprint("usage: tokui FILE.tui [--html OUT] [--scene OUT] [--draw OUT.json] [--drawbin OUT.tdl] [--canvas OUT.html] [--ppm OUT] [--w N] [--h N] [--check] [--bench-paint N]\n")
+  eprint("       tokui --paint FILE.tdl [--ppm OUT] [--check] [--bench-paint N]\n")
+  exit(2)
+}
+fn write_out(path:[]u8) -> bool !io {
+  if !writefile(path, out_slice()) {
+    eprint("tokui: cannot write ")
+    eprint(path)
+    eprint("\n")
+    ret false
+  }
+  ret true
+}
+fn main() -> i64 !io {
+  font_init()
+  in_path := ""
+  paint_path := ""
+  html_path := ""
+  scene_path := ""
+  draw_path := ""
+  drawbin_path := ""
+  canvas_path := ""
+  ppm_path := ""
+  check := false
+  bench_paint := 0
+  i := 1
+  for i < nargs() {
+    a := arg(i)
+    if eq(a, "--html") && i + 1 < nargs() { html_path = arg(i + 1); i += 2 }
+    else if eq(a, "--scene") && i + 1 < nargs() { scene_path = arg(i + 1); i += 2 }
+    else if eq(a, "--draw") && i + 1 < nargs() { draw_path = arg(i + 1); i += 2 }
+    else if eq(a, "--drawbin") && i + 1 < nargs() { drawbin_path = arg(i + 1); i += 2 }
+    else if eq(a, "--canvas") && i + 1 < nargs() { canvas_path = arg(i + 1); i += 2 }
+    else if eq(a, "--paint") && i + 1 < nargs() { paint_path = arg(i + 1); i += 2 }
+    else if eq(a, "--ppm") && i + 1 < nargs() { ppm_path = arg(i + 1); i += 2 }
+    else if eq(a, "--w") && i + 1 < nargs() { g_vw = parse_i64(arg(i + 1)); i += 2 }
+    else if eq(a, "--h") && i + 1 < nargs() { g_vh = parse_i64(arg(i + 1)); i += 2 }
+    else if eq(a, "--bench-paint") && i + 1 < nargs() {
+      bench_paint = parse_i64(arg(i + 1))
+      i += 2
+    }
+    else if eq(a, "--check") { check = true; i += 1 }
+    else if len(a) > 0 && a[0] == '-' { usage(); i += 1 }
+    else if len(in_path) == 0 { in_path = a; i += 1 }
+    else { usage(); i += 1 }
+  }
+  // host mode: paint a binary draw list file
+  if len(paint_path) > 0 {
+    data := readfile(paint_path)
+    if len(data) == 0 {
+      eprint("tokui: ")
+      eprint(paint_path)
+      eprint(": cannot read file (missing or empty)\n")
+      ret 1
+    }
+    if !parse_tdl(data) {
+      eprint("tokui: ")
+      eprint(paint_path)
+      eprint(": ")
+      eprint(g_tdl_err)
+      eprint("\n")
+      ret 1
+    }
+    if check {
+      print("ok: draw list v1, ")
+      print(g_ndraw)
+      print(" ops, viewport ")
+      print(g_vw)
+      print("x")
+      print(g_vh)
+      print("\n")
+    }
+    if bench_paint > 0 {
+      for f in 0..bench_paint { paint_draw() }
+      print("painted ")
+      print(bench_paint)
+      print(" frames, ")
+      print(g_ndraw)
+      print(" ops, ")
+      print(g_vw)
+      print("x")
+      print(g_vh)
+      print("\n")
+    }
+    if len(ppm_path) > 0 {
+      paint_draw()
+      ppm_bytes()
+      if !write_out(ppm_path) { ret 1 }
+    }
+    ret 0
+  }
+  if len(in_path) == 0 { usage() }
+  if g_vw < 64 || g_vw > 1920 || g_vh < 64 || g_vh > 1200 {
+    eprint("tokui: viewport must be 64..1920 x 64..1200\n")
+    ret 2
+  }
+  if !check && bench_paint <= 0 && len(html_path) == 0 &&
+     len(scene_path) == 0 && len(draw_path) == 0 &&
+     len(drawbin_path) == 0 && len(canvas_path) == 0 &&
+     len(ppm_path) == 0 {
+    usage()
+  }
+  g_file = in_path
+  g_src = readfile(in_path)
+  if len(g_src) == 0 {
+    eprint("tokui: ")
+    eprint(in_path)
+    eprint(": cannot read file (missing or empty)\n")
+    ret 1
+  }
+  if !parse_file() {
+    eprint("tokui: ")
+    eprint(g_file)
+    eprint(": line ")
+    eprint(g_err_line)
+    eprint(": ")
+    eprint(g_err)
+    eprint("\n")
+    ret 1
+  }
+  measure(g_root)
+  arrange(g_root, 0, 0, g_vw, g_vh)
+  build_scene()
+  lower_scene()
+  if g_failed {
+    eprint("tokui: ")
+    eprint(g_file)
+    eprint(": ")
+    eprint(g_err)
+    eprint("\n")
+    ret 1
+  }
+  if check {
+    print("ok: ")
+    print(g_nnodes)
+    print(" components, ")
+    print(g_nops)
+    print(" scene ops, ")
+    print(g_ndraw)
+    print(" draw ops, ")
+    print(g_natlas)
+    print(" atlas glyphs\n")
+  }
+  if len(html_path) > 0 {
+    html_page()
+    if !write_out(html_path) { ret 1 }
+  }
+  if len(scene_path) > 0 {
+    scene_json()
+    if !write_out(scene_path) { ret 1 }
+  }
+  if len(draw_path) > 0 {
+    draw_json()
+    if !write_out(draw_path) { ret 1 }
+  }
+  if len(drawbin_path) > 0 {
+    draw_bin()
+    if !write_out(drawbin_path) { ret 1 }
+  }
+  if len(canvas_path) > 0 {
+    canvas_page()
+    if !write_out(canvas_path) { ret 1 }
+  }
+  if bench_paint > 0 {
+    for f in 0..bench_paint { paint_draw() }
+    print("painted ")
+    print(bench_paint)
+    print(" frames, ")
+    print(g_ndraw)
+    print(" ops, ")
+    print(g_vw)
+    print("x")
+    print(g_vh)
+    print("\n")
+  }
+  if len(ppm_path) > 0 {
+    paint_draw()
+    ppm_bytes()
+    if !write_out(ppm_path) { ret 1 }
+  }
+  ret 0
+}

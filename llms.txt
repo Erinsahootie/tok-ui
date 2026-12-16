@@ -1,0 +1,52 @@
+# tok-ui
+
+> A small opinionated UI framework written in Tok, for the web
+> AND for rustos. A compiler (tokui.tok, in Tok) turns one
+> token-lean .tui source into HTML+CSS for the browser and a
+> native JSON display-list scene for rustos/Pluto, same layout
+> rules and Pluto palette tokens both sides. 30 primitives,
+> flex/grid layout engine in Tok, software rasterizer to PPM
+> with a 5x7 bitmap font. Stage 1: structure+style+layout only,
+> no reactivity/events yet (HTML carries id/data-kind for later
+> tok-js binding).
+
+## Use
+
+- Build: ./build.sh (needs ../tok-lang; regenerates demo)
+- Compile: ./tokui demo.tui --html demo.html --scene demo.json --draw demo.draw.json --drawbin demo.tdl --canvas demo-canvas.html --ppm demo.ppm --w 960 --h 640
+- Paint a draw list (host mode): ./tokui --paint demo.tdl --ppm demo.ppm
+- Check only: ./tokui FILE.tui --check
+- Tests: python3 tests/run_tests.py (parser, layout, goldens,
+  draw list + binary round-trip, pixel tests, canvas replay,
+  all-30-primitives, compile + paint bench)
+
+## Docs
+
+- SPEC.md: syntax, 30 primitives, tokens, layout rules, both
+  output formats, honest NOT-here list
+- README.md: build/run, limits, Stage 2 sketch
+- demo.tui -> demo.html / demo.json / demo.draw.json / demo.tdl /
+  demo-canvas.html / demo.png: worked example (43 components,
+  75 scene ops, 312 draw ops, 52 atlas glyphs, 960x640)
+
+## Facts
+
+- Caps: 8192 components, 32768 scene ops, 131072 draw ops,
+  512 atlas glyphs, 256KiB text pool, viewport 64..1920 x
+  64..1200. Compile errors carry line numbers, exit 1; bad
+  CLI exits 2; bad draw list (magic/version/truncated) exit 1.
+- Blend is true SWAR: R/B in 32-bit lanes of one i64, G same
+  lane math, exact SPEC formula (opaque dst: division-free
+  divide-by-255 lane trick). Needs bitwise-capable Tok
+  (landed local in tok-lang 2026-12-16, unpushed then;
+  RISC-V asm compiles, RISC-V run proof of bitwise still
+  owed on the Tok side).
+- Bench (sandbox, noisy): Stage 2 baselines demo paint
+  ~10.7ms/frame (312 ops), heavy 1920x1080 ~50ms/frame
+  (2986 ops). SWAR swap interleaved old/new same machine
+  2026-12-16: demo median 7.8 -> 7.5ms, heavy 89.6 ->
+  87.0ms — within noise; blend is not the paint bottleneck
+  (opaque interiors bypass it; SDF/spans dominate). A
+  blend-dominated synthetic (4 translucent full-screen
+  rects, 2.46M blends/frame) went 353.8 -> 180.0ms median.
+- Local only, no GitHub repo yet.

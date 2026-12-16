@@ -1,0 +1,495 @@
+#!/usr/bin/env python3
+"""tok-ui tests: parser, layout, goldens, draw list, raster, bench.
+Run: python3 tests/run_tests.py  (builds ./tokui first)"""
+import base64, json, math, os, re, shutil, struct, subprocess, sys, tempfile, time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+TOKC = os.path.join(ROOT, "..", "tok-lang", "tokc.py")
+BIN = os.path.join(ROOT, "tokui")
+TMP = tempfile.mkdtemp(prefix="tokui-test-")
+passed = failed = 0
+failures = []
+
+def check(name, cond, detail=""):
+    global passed, failed
+    if cond:
+        passed += 1
+    else:
+        failed += 1
+        failures.append(f"{name}: {detail}")
+
+def build():
+    r = subprocess.run([sys.executable, TOKC, os.path.join(ROOT, "tokui.tok"),
+                        "--target", "x86_64", "--elf", "-o", "/tmp/tokui-test.elf"],
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    subprocess.run(["cp", "/tmp/tokui-test.elf", BIN], check=True)
+
+def run(src, w=400, h=300, extra=("--scene", "--html", "--ppm")):
+    inp = os.path.join(TMP, "in.tui")
+    open(inp, "w").write(src)
+    args = [BIN, inp, "--w", str(w), "--h", str(h)]
+    outs = {}
+    for flag in extra:
+        p = os.path.join(TMP, "out" + flag.replace("--", "."))
+        args += [flag, p]
+        outs[flag] = p
+    r = subprocess.run(args, capture_output=True, text=True)
+    scene = html = ppm = None
+    if r.returncode == 0:
+        if "--scene" in outs: scene = json.load(open(outs["--scene"]))
+        if "--html" in outs: html = open(outs["--html"]).read()
+        if "--ppm" in outs: ppm = open(outs["--ppm"], "rb").read()
+    return r, scene, html, ppm
+
+def ops(scene, kind=None, text=None, color=None):
+    out = scene["ops"]
+    if kind: out = [o for o in out if o["op"] == kind]
+    if text is not None: out = [o for o in out if o.get("text") == text]
+    if color: out = [o for o in out if o.get("color") == color]
+    return out
+
+def main():
+    build()
+
+    # ---- parser errors: clean message + line number, exit 1 ----
+    err_cases = [
+        ("unknown component", 'window "x" {\n  wobble "y"\n}', 2, "unknown component 'wobble'"),
+        ("unknown prop", 'row colour=red { label "a" }', 1, "unknown prop 'colour'"),
+        ("bad align", 'row align=middle { label "a" }', 1, "align must be"),
+        ("bad justify", 'row justify=spread { label "a" }', 1, "justify must be"),
+        ("unknown icon", 'button "x" icon=rocket', 1, "unknown icon"),
+        ("leaf children", 'button "x" { label "y" }', 1, "takes no children"),
+        ("unclosed", 'window "x" {\n  label "a"\n', 1, "unclosed"),
+        ("trailing root", 'label "a"\nlabel "b"', 2, "trailing content"),
+        ("gap range", 'row gap=99 { label "a" }', 1, "gap must be 0..16"),
+        ("cols zero", 'grid cols=0 { label "a" }', 1, "cols must be at least 1"),
+        ("empty", '', 0, "cannot read file"),
+        ("unterminated string", 'label "abc', 1, "unterminated string"),
+    ]
+    for name, src, line, frag in err_cases:
+        r, *_ = run(src)
+        check(f"error/{name}", r.returncode == 1 and (line == 0 or f"line {line}:" in r.stderr)
+              and frag in r.stderr, f"rc={r.returncode} err={r.stderr.strip()}")
+
+    # ---- layout math ----
+    r, scene, _, _ = run('row pad=0 gap=0 { panel w=100 panel w=1 grow=1 panel w=1 grow=3 }')
+    rects = [o for o in ops(scene, "border", color="#4A4A4A")]
+    widths = sorted(o["w"] for o in rects)
+    check("layout/flex-grow", r.returncode == 0 and widths == [75, 100, 225], str(widths))
+
+    r, scene, _, _ = run('row pad=0 gap=0 justify=between { button "A" button "B" }')
+    btns = ops(scene, "rect", color="#434343")
+    check("layout/justify-between", len(btns) == 2 and btns[1]["x"] + btns[1]["w"] == 400,
+          str(btns))
+
+    r, scene, _, _ = run('col pad=0 align=center { label "Hi" }')
+    t = ops(scene, "text", text="Hi")
+    check("layout/align-center", t and t[0]["x"] == (400 - 24) // 2, str(t))
+
+    r, scene, _, _ = run('grid cols=3 gap=0 pad=0 { panel h=50 panel h=50 panel h=50 '
+                         'panel h=50 panel h=50 panel h=50 }')
+    rects = sorted(ops(scene, "border", color="#4A4A4A"), key=lambda o: (o["y"], o["x"]))
+    xs = [o["x"] for o in rects[:3]]
+    check("layout/grid-tracks", xs == [0, 133, 266] and rects[3]["y"] == 50, str(xs))
+
+    r, scene, _, _ = run('dock { button "A" spacer label "B" }')
+    t = ops(scene, "text", text="B")
+    check("layout/spacer", t and t[0]["x"] > 350, str(t))
+
+    r, scene, _, _ = run('window "T" { panel { label "in" } }')
+    t = ops(scene, "text", text="in")
+    check("layout/window-content-below-titlebar", t and t[0]["y"] >= 56, str(t))
+
+    r, scene, _, _ = run('col { scroll h=50 { col { label "a" label "b" label "c" label "d" } } }')
+    clipped = [o for o in scene["ops"] if "clip" in o]
+    check("layout/scroll-clip", len(clipped) >= 1, str(len(clipped)))
+
+    # ---- goldens ----
+    r, scene, html, _ = run('label "Hi"', w=100, h=64)
+    check("golden/scene", scene["viewport"] == [100, 64] and
+          scene["ops"][0] == {"op": "rect", "x": 0, "y": 0, "w": 100, "h": 64,
+                              "r": 0, "color": "#2E2E2E"} and
+          ops(scene, "text", text="Hi")[0]["scale"] == 2, str(scene)[:200])
+    check("golden/html-tokens", "--accent:#3E88FF" in html and "--bg:#2E2E2E" in html
+          and 'data-kind="label"' in html, html[:200])
+
+    r, scene, html, _ = run('button "Go" primary id=go-btn')
+    check("golden/html-button", '<button class="t-button primary" data-kind="button" id="go-btn"' in html, html[-300:])
+    check("golden/scene-id", any(o.get("id") == "go-btn" for o in scene["ops"]), str(scene)[:200])
+
+    r, scene, html, _ = run('label "<b>&"')
+    check("golden/html-escape", "&lt;b&gt;&amp;" in html, html[-200:])
+
+    # ---- all 30 primitives compile in both outputs ----
+    all_src = '''window "All" {
+      tabs { tab "One" sel tab "Two" }
+      row { menu { item "Open" item "Quit" }
+            dialog "Sure?" { label "Really?" row { button "Yes" primary button "No" ghost } } }
+      grid cols=3 { card { label "A" } panel { heading "H" } stack { image badge "new" } }
+      list { item "only" }
+      scroll h=80 { col { label "a" label "b" } }
+      row { avatar "EJ" spinner icon star divider toggle "T" on slider 10 progress 20 input "x" }
+      toast { label "Saved" }
+      dock { spacer label "end" }
+    }'''
+    r, scene, html, ppm = run(all_src, w=960, h=800)
+    kinds = set(re.findall(r'data-kind="([^"]+)"', html or ""))
+    check("all30/html", r.returncode == 0 and len(kinds) == 30,
+          f"rc={r.returncode} kinds={len(kinds)} err={r.stderr.strip()}")
+    check("all30/scene", scene is not None and len(scene["ops"]) > 40,
+          str(len(scene["ops"]) if scene else None))
+
+    # ---- rasterizer pixels ----
+    r, scene, html, ppm = run('window "T" { button "Go" primary }', w=320, h=200)
+    check("raster/ppm-header", ppm[:2] == b"P6", str(ppm[:20]))
+    # parse P6: header lines then binary
+    parts = ppm.split(b"\n", 3)
+    pix = parts[3]
+    W = 320
+    def px(x, y):
+        i = (y * W + x) * 3
+        return tuple(pix[i:i+3])
+    check("raster/bg-corner", px(2, 60) == (0x2E, 0x2E, 0x2E), str(px(2, 60)))
+    btn = ops(scene, "rect", color="#3E88FF")[0]
+    cx, cy = btn["x"] + 4, btn["y"] + btn["h"] // 2
+    check("raster/button-accent", px(cx, cy) == (0x3E, 0x88, 0xFF), str(px(cx, cy)))
+    white = sum(1 for i in range(0, len(pix), 3)
+                if pix[i] > 230 and pix[i+1] > 230 and pix[i+2] > 230)
+    check("raster/text-pixels", white > 50, str(white))
+
+    # ---- demo compiles ----
+    demo = open(os.path.join(ROOT, "demo.tui")).read()
+    r, scene, html, ppm = run(demo, w=960, h=640)
+    check("demo/compiles", r.returncode == 0 and len(scene["ops"]) >= 70,
+          f"rc={r.returncode} err={r.stderr.strip()}")
+
+
+    # ---- Stage 2: draw list ----
+    def run_draw(src, w=960, h=640, tag="draw"):
+        inp = os.path.join(TMP, tag + ".tui")
+        open(inp, "w").write(src)
+        paths = {f: os.path.join(TMP, tag + f.replace("--", "."))
+                 for f in ("--draw", "--drawbin", "--canvas", "--ppm", "--scene")}
+        args = [BIN, inp, "--w", str(w), "--h", str(h)]
+        for f, p in paths.items():
+            args += [f, p]
+        r = subprocess.run(args, capture_output=True, text=True)
+        out = {}
+        if r.returncode == 0:
+            out["draw"] = json.load(open(paths["--draw"]))
+            out["scene"] = json.load(open(paths["--scene"]))
+            out["tdl"] = open(paths["--drawbin"], "rb").read()
+            out["canvas"] = open(paths["--canvas"]).read()
+            out["ppm"] = open(paths["--ppm"], "rb").read()
+            out["tdl_path"] = paths["--drawbin"]
+        return r, out
+
+    demo_src = open(os.path.join(ROOT, "demo.tui")).read()
+    r, out = run_draw(demo_src)
+    draw = out.get("draw", {})
+    check("draw/header", r.returncode == 0 and draw.get("format") == "tok-ui-draw"
+          and draw.get("version") == 1 and draw.get("viewport") == [960, 640],
+          f"rc={r.returncode} err={r.stderr.strip()}")
+    kinds = [o["op"] for o in draw.get("ops", [])]
+    check("draw/op-kinds", set(kinds) <= {"clip_push", "clip_pop", "fill_rect",
+          "border_rect", "glyph_blit", "line", "fill_circle", "ring"}
+          and "border_rect" in kinds and "glyph_blit" in kinds, str(set(kinds)))
+    atlas = draw.get("atlas", {})
+    raw_atlas = base64.b64decode(atlas.get("alpha_b64", ""))
+    check("draw/atlas", atlas.get("w") == 256 and atlas.get("h", 0) > 0
+          and len(raw_atlas) == atlas["w"] * atlas["h"]
+          and set(raw_atlas) <= {0, 255}, str({k: atlas.get(k) for k in ("w", "h")}))
+    # every non-space scene text char became exactly one glyph blit
+    text_chars = sum(len(o["text"].replace(" ", ""))
+                     for o in out["scene"]["ops"] if o["op"] == "text")
+    blits = [o for o in draw["ops"] if o["op"] == "glyph_blit"]
+    check("draw/glyph-blits", len(blits) == text_chars,
+          f"blits={len(blits)} chars={text_chars}")
+    # shelf packing: unique glyph rects inside atlas, non-overlapping
+    rects = sorted({(o["ax"], o["ay"], o["w"], o["h"]) for o in blits})
+    overlap = any(a[0] < b[0] + b[2] and b[0] < a[0] + a[2]
+                  and a[1] < b[1] + b[3] and b[1] < a[1] + a[3]
+                  for i, a in enumerate(rects) for b in rects[i + 1:])
+    inside = all(x + w <= atlas["w"] and y + h <= atlas["h"]
+                 for x, y, w, h in rects)
+    check("draw/atlas-shelf", inside and not overlap and len(rects) >= 40,
+          f"glyphs={len(rects)} inside={inside} overlap={overlap}")
+
+    # clip push/pop from scroll, balanced
+    r, out2 = run_draw('col { scroll h=50 { col { label "a" label "b" label "c" } } }',
+                       w=400, h=300, tag="scroll")
+    dk = [o["op"] for o in out2["draw"]["ops"]]
+    check("draw/clip-balanced", dk.count("clip_push") >= 1
+          and dk.count("clip_push") == dk.count("clip_pop"), str(dk))
+
+    # ---- Stage 2: binary encoding round-trip ----
+    tdl = out["tdl"]
+    check("tdl/header", tdl[:3] == b"TDL" and tdl[3] == 1
+          and struct.unpack("<HH", tdl[4:8]) == (960, 640), str(tdl[:16]))
+    aw, ah = struct.unpack("<HH", tdl[8:12])
+    nops = struct.unpack("<I", tdl[12:16])[0]
+    check("tdl/size", (aw, ah) == (atlas["w"], atlas["h"])
+          and nops == len(draw["ops"])
+          and len(tdl) == 16 + aw * ah + nops * 32
+          and tdl[16:16 + aw * ah] == raw_atlas,
+          f"aw={aw} ah={ah} nops={nops} len={len(tdl)}")
+    kind_ids = {"clip_push": 0, "clip_pop": 1, "fill_rect": 2, "border_rect": 3,
+                "glyph_blit": 4, "line": 5, "fill_circle": 6, "ring": 7}
+    def hex8(h):
+        n = int(h[1:], 16)
+        return (n >> 8) & 0xFFFFFF, n & 255
+    rt_ok = True
+    for i, o in enumerate(draw["ops"]):
+        b = tdl[16 + aw * ah + i * 32: 16 + aw * ah + (i + 1) * 32]
+        kind, alpha, rr, x, y, w, h = struct.unpack("<BBHhhhh", b[:12])
+        col = (b[12] << 16) | (b[13] << 8) | b[14]
+        auxcol = (b[15] << 16) | (b[16] << 8) | b[17]
+        aux, ax, ay, auxa = struct.unpack("<hHHB", b[18:25])
+        if kind != kind_ids[o["op"]] or b[25:] != b"\0" * 7:
+            rt_ok = False
+        if o["op"] == "fill_rect":
+            c, a = hex8(o["color"])
+            rt_ok &= (x, y, w, h, rr, col, alpha) == (o["x"], o["y"], o["w"], o["h"], o["r"], c, a)
+        elif o["op"] == "border_rect":
+            c, a = hex8(o["fill"]); bc, ba = hex8(o["color"])
+            rt_ok &= (x, y, w, h, rr, aux, col, alpha, auxcol, auxa) == \
+                     (o["x"], o["y"], o["w"], o["h"], o["r"], o["width"], c, a, bc, ba)
+        elif o["op"] == "glyph_blit":
+            c, a = hex8(o["color"])
+            rt_ok &= (x, y, w, h, ax, ay, col, alpha) == \
+                     (o["x"], o["y"], o["w"], o["h"], o["ax"], o["ay"], c, a)
+        elif o["op"] == "line":
+            rt_ok &= (x, y, w, h, aux) == (o["x1"], o["y1"], o["x2"], o["y2"], o["width"])
+    check("tdl/roundtrip", rt_ok, "binary fields differ from JSON")
+
+    # host mode: painting the .tdl gives byte-identical PPM
+    ppm2 = os.path.join(TMP, "from-tdl.ppm")
+    r = subprocess.run([BIN, "--paint", out["tdl_path"], "--ppm", ppm2],
+                       capture_output=True, text=True)
+    check("tdl/paint-identical", r.returncode == 0
+          and open(ppm2, "rb").read() == out["ppm"], r.stderr.strip())
+
+    # version / magic / truncation rejection
+    for name, blob, frag in [
+            ("version", tdl[:3] + bytes([2]) + tdl[4:], "unsupported draw list version"),
+            ("magic", b"XXX" + tdl[3:], "bad magic"),
+            ("truncated", tdl[:100], "truncated")]:
+        p = os.path.join(TMP, f"bad-{name}.tdl")
+        open(p, "wb").write(blob)
+        r = subprocess.run([BIN, "--paint", p, "--check"],
+                           capture_output=True, text=True)
+        check(f"tdl/reject-{name}", r.returncode == 1 and frag in r.stderr,
+              f"rc={r.returncode} err={r.stderr.strip()}")
+
+    # ---- Stage 2: canvas replay page ----
+    check("canvas/replay", 'id="draw"' in out["canvas"]
+          and "glyph_blit" in out["canvas"] and "roundRect" in out["canvas"]
+          and "clip_push" in out["canvas"], out["canvas"][:120])
+
+
+    # canvas replay actually runs (Node + canvas stubs, if present)
+    node = shutil.which("node")
+    if node:
+        m = re.search(r'<script type="application/json" id="draw">(.*?)</script>'
+                      r'<script>\n(.*?)</script>', out["canvas"], re.S)
+        open(os.path.join(TMP, "embedded.json"), "w").write(m.group(1))
+        open(os.path.join(TMP, "replay.js"), "w").write(m.group(2))
+        stub = """
+const fs=require('fs');const calls={};
+function ctxStub(){return new Proxy({},{get(t,p){if(p in t)return t[p];
+return (...a)=>{calls[p]=(calls[p]||0)+1;
+if(p==='createImageData')return{data:new Uint8ClampedArray(a[0]*a[1]*4)};};},
+set(t,p,v){t[p]=v;return true;}});}
+function canvasStub(){return{width:0,height:0,getContext:()=>ctxStub()};}
+global.document={getElementById:id=>id==='draw'
+?{textContent:fs.readFileSync(process.argv[2],'utf8')}:canvasStub(),
+createElement:()=>canvasStub()};
+eval(fs.readFileSync(process.argv[3],'utf8'));
+console.log(JSON.stringify(calls));
+"""
+        stub_path = os.path.join(TMP, "run-replay.js")
+        open(stub_path, "w").write(stub)
+        r = subprocess.run([node, stub_path, os.path.join(TMP, "embedded.json"),
+                            os.path.join(TMP, "replay.js")],
+                           capture_output=True, text=True)
+        calls = json.loads(r.stdout) if r.returncode == 0 else {}
+        n_fill = kinds.count("fill_rect"); n_bord = kinds.count("border_rect")
+        check("canvas/replay-runs", r.returncode == 0
+              and calls.get("roundRect") == n_fill + 2 * n_bord
+              and calls.get("moveTo") == kinds.count("line")
+              and calls.get("drawImage", 0) >= kinds.count("glyph_blit"),
+              f"rc={r.returncode} calls={calls} err={r.stderr.strip()[:200]}")
+
+    # ---- Stage 2: pixel tests on a crafted draw list ----
+    # Independent python implementation of the SPEC formulas:
+    # SDF coverage clamp(128-d,0,256) in 1/256px, source-over blend.
+    def cov_rect(px, py, x, y, w, h, r):
+        cx, cy = x * 256 + w * 128, y * 256 + h * 128
+        qx = abs((2 * px + 1) * 128 - cx) - (w * 128 - r * 256)
+        qy = abs((2 * py + 1) * 128 - cy) - (h * 128 - r * 256)
+        ax, ay = max(qx, 0), max(qy, 0)
+        length = ax if ay == 0 else ay if ax == 0 else math.isqrt(ax * ax + ay * ay)
+        d = length + min(max(qx, qy), 0) - r * 256
+        return max(0, min(256, 128 - d))
+    def blend(s, sa, cov, d, da=255):
+        a = (sa * cov + 128) // 256
+        if a <= 0:
+            return d
+        if a >= 255:
+            return s
+        inv = 255 - a
+        out_a = a + (da * inv + 127) // 255
+        denom = 255 * out_a
+        return tuple((s[i] * a * 255 + d[i] * da * inv + denom // 2) // denom
+                     for i in range(3))
+    def mk_tdl(vw, vh, atlas_w, atlas_h, atlas_bytes, ops):
+        blob = b"TDL" + bytes([1]) + struct.pack("<HHHHI", vw, vh, atlas_w, atlas_h, len(ops))
+        blob += atlas_bytes
+        for kind, alpha, rr, x, y, w, h, col, auxcol, aux, ax, ay, auxa in ops:
+            blob += struct.pack("<BBHhhhh", kind, alpha, rr, x, y, w, h)
+            blob += bytes([(col >> 16) & 255, (col >> 8) & 255, col & 255,
+                           (auxcol >> 16) & 255, (auxcol >> 8) & 255, auxcol & 255])
+            blob += struct.pack("<hHHB", aux, ax, ay, auxa) + b"\0" * 7
+        return blob
+    # atlas 4x4: row0 = 255,128,0,255
+    craft_atlas = bytes([255, 128, 0, 255] + [0] * 12)
+    craft_ops = [
+        (2, 255, 0, 0, 0, 128, 96, 0x000000, 0, 0, 0, 0, 255),          # bg
+        (2, 255, 8, 8, 8, 32, 32, 0xFF0000, 0, 0, 0, 0, 255),          # SDF rect
+        (3, 255, 8, 48, 8, 32, 32, 0x0000FF, 0x00FF00, 3, 0, 0, 255),  # border
+        (2, 128, 0, 8, 48, 32, 32, 0xFFFFFF, 0, 0, 0, 0, 255),         # alpha
+        (0, 255, 0, 48, 48, 16, 16, 0, 0, 0, 0, 0, 255),               # clip push
+        (2, 255, 0, 40, 40, 64, 64, 0xFFFF00, 0, 0, 0, 0, 255),        # clipped
+        (1, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255),                   # clip pop
+        (2, 255, 0, 88, 48, 8, 8, 0xFF00FF, 0, 0, 0, 0, 255),          # after pop
+        (4, 255, 0, 88, 8, 4, 4, 0x00FFFF, 0, 0, 0, 0, 255),           # glyph
+        (6, 255, 10, 104, 72, 0, 0, 0xCF7DFF, 0, 0, 0, 0, 255),        # circle
+        (7, 255, 10, 24, 80, 0, 0, 0x3E88FF, 0, 3, 0, 0, 255),         # ring
+        (5, 255, 0, 88, 88, 120, 88, 0xFFFFFF, 0, 2, 0, 0, 255),       # line
+    ]
+    craft = os.path.join(TMP, "craft.tdl")
+    open(craft, "wb").write(mk_tdl(128, 96, 4, 4, craft_atlas, craft_ops))
+    craft_ppm = os.path.join(TMP, "craft.ppm")
+    r = subprocess.run([BIN, "--paint", craft, "--ppm", craft_ppm],
+                       capture_output=True, text=True)
+    pix = open(craft_ppm, "rb").read().split(b"\n", 3)[3]
+    def cpx(x, y):
+        i = (y * 128 + x) * 3
+        return tuple(pix[i:i + 3])
+    check("pixel/sdf-corner-out", cpx(8, 8) == (0, 0, 0), str(cpx(8, 8)))
+    exp = blend((255, 0, 0), 255, cov_rect(10, 10, 8, 8, 32, 32, 8), (0, 0, 0))
+    check("pixel/sdf-corner-aa", cpx(10, 10) == exp,
+          f"got {cpx(10, 10)} want {exp} cov={cov_rect(10, 10, 8, 8, 32, 32, 8)}")
+    check("pixel/sdf-interior", cpx(24, 24) == (255, 0, 0), str(cpx(24, 24)))
+    check("pixel/border-ring", cpx(64, 8) == (0, 255, 0)
+          and cpx(48, 24) == (0, 255, 0), f"{cpx(64, 8)} {cpx(48, 24)}")
+    check("pixel/border-fill", cpx(64, 24) == (0, 0, 255), str(cpx(64, 24)))
+    ring_cov = cov_rect(50, 10, 48, 8, 32, 32, 8) - cov_rect(50, 10, 51, 11, 26, 26, 5)
+    exp = blend((0, 255, 0), 255, max(ring_cov, 0),
+                blend((0, 0, 255), 255, cov_rect(50, 10, 51, 11, 26, 26, 5), (0, 0, 0)))
+    check("pixel/border-corner-aa", cpx(50, 10) == exp,
+          f"got {cpx(50, 10)} want {exp}")
+    check("pixel/alpha-blend", cpx(24, 64) == (128, 128, 128), str(cpx(24, 64)))
+    check("pixel/clip-inside", cpx(56, 56) == (255, 255, 0), str(cpx(56, 56)))
+    check("pixel/clip-outside", cpx(46, 46) == (0, 0, 0)
+          and cpx(70, 56) == (0, 0, 0), f"{cpx(46, 46)} {cpx(70, 56)}")
+    check("pixel/clip-pop-restores", cpx(92, 52) == (255, 0, 255), str(cpx(92, 52)))
+    check("pixel/glyph-tint", cpx(88, 8) == (0, 255, 255), str(cpx(88, 8)))
+    exp = blend((0, 255, 255), 255, 128 * 256 // 255, (0, 0, 0))
+    check("pixel/glyph-alpha", cpx(89, 8) == exp, f"got {cpx(89, 8)} want {exp}")
+    check("pixel/glyph-transparent", cpx(90, 8) == (0, 0, 0), str(cpx(90, 8)))
+    check("pixel/circle-centre", cpx(104, 72) == (0xCF, 0x7D, 0xFF), str(cpx(104, 72)))
+    check("pixel/ring-top", cpx(24, 70) == (0x3E, 0x88, 0xFF), str(cpx(24, 70)))
+    check("pixel/line", cpx(104, 88) == (255, 255, 255), str(cpx(104, 88)))
+
+    # ---- SWAR blend: alpha sweep 0..255 vs scalar reference ----
+    # Row 0: opaque dst. Row 1: partial-alpha dst (alpha 77 over
+    # transparent). Row 2: transparent dst. fg over each, every
+    # alpha, compared to the scalar SPEC formula above.
+    fg, bg = (200, 30, 99), (10, 220, 130)
+    fg_c = (fg[0] << 16) | (fg[1] << 8) | fg[2]
+    bg_c = (bg[0] << 16) | (bg[1] << 8) | bg[2]
+    sweep_ops = [(2, 255, 0, 0, 0, 256, 1, bg_c, 0, 0, 0, 0, 255),
+                 (2, 77, 0, 0, 1, 256, 1, 0xFF4000, 0, 0, 0, 0, 255)]
+    for a in range(256):
+        sweep_ops.append((2, a, 0, a, 0, 1, 1, fg_c, 0, 0, 0, 0, 255))
+        sweep_ops.append((2, a, 0, a, 1, 1, 1, fg_c, 0, 0, 0, 0, 255))
+        sweep_ops.append((2, a, 0, a, 2, 1, 1, fg_c, 0, 0, 0, 0, 255))
+    sweep = os.path.join(TMP, "sweep.tdl")
+    open(sweep, "wb").write(mk_tdl(256, 64, 4, 4, craft_atlas, sweep_ops))
+    sweep_ppm = os.path.join(TMP, "sweep.ppm")
+    r = subprocess.run([BIN, "--paint", sweep, "--ppm", sweep_ppm],
+                       capture_output=True, text=True)
+    spix = open(sweep_ppm, "rb").read().split(b"\n", 3)[3]
+    def spx(x, y):
+        i = (y * 256 + x) * 3
+        return tuple(spix[i:i + 3])
+    partial = blend((255, 64, 0), 77, 256, (0, 0, 0), da=0)
+    for name, y, dst, da in (("opaque", 0, bg, 255),
+                             ("partial", 1, partial, 77),
+                             ("transparent", 2, (0, 0, 0), 0)):
+        bad = [(a, spx(a, y), blend(fg, a, 256, dst, da=da))
+               for a in range(256)
+               if spx(a, y) != blend(fg, a, 256, dst, da=da)]
+        check(f"pixel/swar-sweep-{name}", r.returncode == 0 and not bad,
+              f"first mismatches {bad[:3]}")
+
+    # ---- Stage 2: paint bench (demo + heavy 1920x1080) ----
+    def bench_paint(path, frames):
+        t0 = time.perf_counter()
+        r = subprocess.run([BIN, "--paint", path, "--bench-paint", str(frames)],
+                           capture_output=True, text=True)
+        assert r.returncode == 0, r.stderr
+        return (time.perf_counter() - t0) * 1000 / frames
+    ms = bench_paint(out["tdl_path"], 100)
+    print(f"bench: demo paint 960x640, {len(draw['ops'])} ops, {ms:.1f} ms/frame")
+    check("bench/paint-demo", ms < 100, f"{ms:.1f} ms/frame")
+    rows = []
+    for rr_ in range(24):
+        cards = [f'card grow=1 {{ label "Item {rr_}-{c}" bold '
+                 f'progress {(rr_ * 6 + c) % 100} '
+                 f'row gap=2 {{ button "Open" primary button "Info" ghost }} }}'
+                 for c in range(6)]
+        rows.append("row gap=3 { " + " ".join(cards) + " }")
+    heavy_src = ('window "Heavy" {\ncol gap=3 pad=4 {\n' + "\n".join(rows) +
+                 '\n}\ndock { button "Files" primary spacer label "21:59" dim }\n}')
+    heavy_in = os.path.join(TMP, "heavy.tui")
+    open(heavy_in, "w").write(heavy_src)
+    heavy_tdl = os.path.join(TMP, "heavy.tdl")
+    r = subprocess.run([BIN, heavy_in, "--drawbin", heavy_tdl,
+                        "--w", "1920", "--h", "1080", "--check"],
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    print("heavy:", r.stdout.strip())
+    ms = bench_paint(heavy_tdl, 30)
+    print(f"bench: heavy paint 1920x1080, {ms:.1f} ms/frame")
+    check("bench/paint-heavy", ms < 500, f"{ms:.1f} ms/frame")
+
+    # ---- bench: ~1,100 components ----
+    rows = "\n".join('row { ' + " ".join(f'button "B{i}"' for i in range(10)) + " }"
+                     for _ in range(100))
+    bench_src = "col scroll=0 {\n" + rows + "\n}"
+    bench_src = "scroll {\ncol {\n" + rows + "\n}\n}"
+    inp = os.path.join(TMP, "bench.tui")
+    open(inp, "w").write(bench_src)
+    out = os.path.join(TMP, "bench.json")
+    times = []
+    for _ in range(20):
+        t0 = time.perf_counter()
+        r = subprocess.run([BIN, inp, "--scene", out, "--w", "1200", "--h", "900"],
+                           capture_output=True, text=True)
+        times.append((time.perf_counter() - t0) * 1000)
+    assert r.returncode == 0, r.stderr
+    avg = sum(times) / len(times)
+    check("bench/1100-components", avg < 1000, f"avg {avg:.1f}ms")
+    print(f"bench: 1102 components, scene compile avg {avg:.1f} ms "
+          f"(min {min(times):.1f}, max {max(times):.1f}, 20 runs)")
+
+    print(f"{passed} passed, {failed} failed")
+    for f in failures:
+        print("FAIL", f)
+    sys.exit(1 if failed else 0)
+
+if __name__ == "__main__":
+    main()
