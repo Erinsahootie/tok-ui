@@ -49,4 +49,14 @@
   (opaque interiors bypass it; SDF/spans dominate). A
   blend-dominated synthetic (4 translucent full-screen
   rects, 2.46M blends/frame) went 353.8 -> 180.0ms median.
-- Local only, no GitHub repo yet.
+- Runtime v1 (runtime/): Tok host embedding
+  tok-js; one component (.tui + .js) vs rust-services NDJSON
+  socket; services.call Promise (denial rejects visibly),
+  ui.template/update/on/setText; token host-side only,
+  __tokHost deleted before component code; frames via tokui
+  subprocess (scene/draw/PPM); --click scripted input seam.
+  Demo files panel; 28 e2e checks; click->repaint ~37ms
+  median sandbox. NOT here: real input, compositor host,
+  component reuse, shell v1.
+- Erinsahootie/tok-ui: Stages 1+2 at f8f75d7, runtime v1
+  in the follow-up commit.

@@ -1,0 +1,21 @@
+// Files panel initial structure, shown before the JS logic
+// first renders (and the ids the logic binds to).
+window "Files" {
+  col gap=3 pad=4 grow=1 {
+    label "loading system info" dim id=sys-line
+    panel grow=1 {
+      label "Files" bold
+      list {
+        item "(loading)"
+      }
+    }
+    row gap=2 {
+      button "Run echo" icon=term primary id=run-btn
+      label "loading" id=status
+    }
+    panel {
+      label "Output" bold
+      label "(nothing yet)" id=output
+    }
+  }
+}

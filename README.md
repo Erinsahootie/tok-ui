@@ -58,8 +58,8 @@ sandbox, process startup included).
 
 ## Honest limits (Stages 1+2)
 
-- No reactivity, state, events, or data binding. HTML carries
-  `id`/`data-kind` for later tok-js binding; nothing binds yet.
+- The compiler alone has no reactivity; the runtime (below)
+  binds ids/events/state through tok-js.
 - No text wrapping/shrink: long text overflows its box.
 - `image` is a placeholder box; no file loading.
 - Native scene is resolved for one viewport; no breakpoints.
@@ -74,9 +74,18 @@ sandbox, process startup included).
   mono advance ≠ exactly 12px); boxes match, glyphs may differ
   by a few pixels.
 
-Stage 3 sketch: tok-js binding over the same tree, component
-definitions/reuse, text wrapping, real images, a Pluto/rustos
-host painting draw lists, and a wgpu painter.
+Stage 3 / runtime v1: `runtime/` hosts one component
+(.tui + tok-js logic) against the rust-services hardware
+layer -- services.call Promises with capability denial as a
+visible rejection, ui.template/update rendering through the
+draw list, scripted click injection, demo files panel, 28
+end-to-end checks, click->repaint median ~37 ms. Honest
+seams: rendering shells out to the tokui compiler per frame,
+clicks are scripted until real seat input lands, and it runs
+one component at a time. Build/run in runtime/README.md
+(`bash build.sh` if the exec bit is missing). Still ahead:
+real input, compositor host, component reuse, text wrapping,
+real images, wgpu painter, shell v1.
 
-Local only for now; no repo yet (Erin creates repos).
-MIT, like the rest of the Tok family.
+Erinsahootie/tok-ui (Stages 1+2 at f8f75d7, runtime v1 in
+the follow-up commit). MIT, like the rest of the Tok family.

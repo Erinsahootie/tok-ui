@@ -1,0 +1,466 @@
+// tok-ui component runtime v1 (Stage 3 slice): one real component
+// -- .tui structure + tok-js logic -- talking to the rust-services
+// hardware layer, reacting to events, rendering through the
+// tok-ui draw list.
+//
+// The host is a dumb pipe with the keys: it holds the capability
+// token (never exposed to JS), frames services.call requests as
+// NDJSON over the Unix socket, routes replies and process events
+// back into JS, and turns ui.render(.tui) into a frame by running
+// the tokui compiler (scene + draw list + PPM). In-process
+// rendering waits for tokui to become a library; the subprocess
+// seam is documented in README.md.
+//
+// JS reaches the host only via __tokHost ops 2000/2001, queued by
+// host_shim.c (a Tok host cannot define tok-js's externs itself).
+use "../../tok-js/js.tok"
+
+extern fn socket(domain:i32, typ:i32, protocol:i32) -> i32 !io
+extern fn connect(fd:i32, addr:i64, len:i32) -> i32 !io
+extern fn read(fd:i32, ptr:i64, n:i64) -> i64 !io
+extern fn write(fd:i32, ptr:i64, n:i64) -> i64 !io
+extern fn close(fd:i32) -> i32 !io
+extern fn poll(fds:i64, nfds:i64, timeout:i32) -> i32 !io
+extern fn system(cmd:i64) -> i32 !io
+extern fn rt_poll_request(buf:[]u8) -> i64 !io
+extern fn rt_poll_render(buf:[]u8) -> i64 !io
+extern fn rt_now_ms() -> i64 !io
+extern fn rt_sleep_ms(ms:i64) -> i64 !io
+
+g_rtbuf := alloc(u8, 524288)
+g_rtbufn := 0
+g_rtin := alloc(u8, 262144)
+g_rtin0 := 0
+g_rtin1 := 0
+g_rtfd := 0 - 1
+g_rtpending := 0
+g_rtframe := 0
+g_rtprefix := "frame"
+g_rttokui := "../tokui"
+g_rtw := 800
+g_rth := 520
+g_rtlastframe_ms := 0
+// Static buffers: Tok's arena never frees, so nothing in the
+// settle loop may alloc per iteration.
+g_rtreqbuf := alloc(u8, 65536)
+g_rtrenderbuf := alloc(u8, 262144)
+g_rtpfd := alloc(u8, 8)
+g_rttmp := alloc(u8, 24)
+g_rtbasebuf := alloc(u8, 1024)
+
+fn rt_reset() { g_rtbufn = 0 }
+fn rt_c(c:u8) {
+  if g_rtbufn < 524288 { g_rtbuf[g_rtbufn] = c; g_rtbufn += 1 }
+}
+fn rt_s(s:[]u8) { for i in 0..len(s) { rt_c(s[i]) } }
+fn rt_i(n:i64) {
+  if n == 0 { rt_c('0'); ret }
+  if n < 0 { rt_c('-'); n = 0 - n }
+  tmp := g_rttmp
+  k := 0
+  for n > 0 { tmp[k] = u8(48 + n % 10); k += 1; n = n / 10 }
+  for k > 0 { k -= 1; rt_c(tmp[k]) }
+}
+fn rt_slice() -> []u8 { ret sub(g_rtbuf, 0, g_rtbufn) }
+fn rt_eq(a:[]u8, b:[]u8) -> bool {
+  if len(a) != len(b) { ret false }
+  for i in 0..len(a) { if a[i] != b[i] { ret false } }
+  ret true
+}
+fn rt_contains(s:[]u8, needle:[]u8) -> bool {
+  if len(needle) == 0 { ret true }
+  if len(s) < len(needle) { ret false }
+  for i in 0..len(s) - len(needle) + 1 {
+    ok := true
+    for j in 0..len(needle) {
+      if s[i + j] != needle[j] { ok = false }
+    }
+    if ok { ret true }
+  }
+  ret false
+}
+fn rt_parse_i64(s:[]u8) -> i64 {
+  n := 0
+  i := 0
+  for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+    n = n * 10 + i64(s[i] - '0')
+    i += 1
+  }
+  ret n
+}
+
+// Eval JS; a component error is reported, never fatal to the host.
+fn rt_eval(src:[]u8, what:[]u8) -> bool !io {
+  if jsEval(src) { ret true }
+  eprint("runtime: js error in ")
+  eprint(what)
+  eprint(" (kind ")
+  eprint(jsLastErrorKind())
+  eprint("): ")
+  eprint(sub(jsErrBuf, 0, jsErrLen))
+  eprint("\n")
+  ret false
+}
+
+// ---- services socket (NDJSON, token held host-side) ----
+fn rt_connect(path:[]u8) -> bool !io {
+  fd := socket(1, 1, 0)
+  if fd < 0 { ret false }
+  addrbuf := alloc(u8, 128)
+  for i in 0..128 { addrbuf[i] = 0 }
+  addrbuf[0] = 1
+  addrbuf[1] = 0
+  for i in 0..len(path) {
+    if i < 107 { addrbuf[2 + i] = path[i] }
+  }
+  if connect(fd, addr(addrbuf), i32(2 + len(path) + 1)) != 0 {
+    close(fd)
+    ret false
+  }
+  g_rtfd = i64(fd)
+  ret true
+}
+fn rt_send(line:[]u8) -> bool !io {
+  off := 0
+  for off < len(line) {
+    n := write(i32(g_rtfd), addr(line) + off, len(line) - off)
+    if n <= 0 { ret false }
+    off += n
+  }
+  ret true
+}
+// Wait up to timeout_ms for socket data; append to the in-buffer.
+fn rt_pump(timeout_ms:i64) -> bool !io {
+  pfd := g_rtpfd
+  for i in 0..8 { pfd[i] = 0 }
+  pfd[0] = u8(g_rtfd & 255)
+  pfd[1] = u8((g_rtfd >> 8) & 255)
+  pfd[2] = u8((g_rtfd >> 16) & 255)
+  pfd[3] = u8((g_rtfd >> 24) & 255)
+  pfd[4] = 1
+  pfd[5] = 0
+  r := poll(addr(pfd), 1, i32(timeout_ms))
+  if r <= 0 { ret false }
+  if g_rtin1 >= 262144 {
+    // compact consumed prefix
+    keep := g_rtin1 - g_rtin0
+    for i in 0..keep { g_rtin[i] = g_rtin[g_rtin0 + i] }
+    g_rtin0 = 0
+    g_rtin1 = keep
+  }
+  n := read(i32(g_rtfd), addr(g_rtin) + g_rtin1, 262144 - g_rtin1)
+  if n <= 0 { ret false }
+  g_rtin1 += n
+  ret true
+}
+// Next complete NDJSON line, or empty slice.
+fn rt_next_line() -> []u8 {
+  for i in g_rtin0..g_rtin1 {
+    if g_rtin[i] == 10 {
+      line := sub(g_rtin, g_rtin0, i)
+      g_rtin0 = i + 1
+      if g_rtin0 >= g_rtin1 { g_rtin0 = 0; g_rtin1 = 0 }
+      ret line
+    }
+  }
+  ret sub(g_rtin, 0, 0)
+}
+fn rt_hello(token:[]u8) -> bool !io {
+  rt_reset()
+  rt_s("{\"v\":1,\"type\":\"hello\",\"token\":\"")
+  for i in 0..len(token) {
+    if token[i] == '"' || token[i] == 92 { rt_c(92) }
+    rt_c(token[i])
+  }
+  rt_s("\"}\n")
+  if !rt_send(rt_slice()) { ret false }
+  deadline := rt_now_ms() + 5000
+  for rt_now_ms() < deadline {
+    line := rt_next_line()
+    if len(line) > 0 {
+      if rt_contains(line, "\"ok\":true") {
+        print("runtime: hello ok, capabilities ")
+        // print just the capabilities array tail for the log
+        print(line)
+        print("\n")
+        ret true
+      }
+      eprint("runtime: hello refused: ")
+      eprint(line)
+      eprint("\n")
+      ret false
+    }
+    rt_pump(100)
+  }
+  eprint("runtime: hello timed out\n")
+  ret false
+}
+
+// Route one daemon line into JS (__rtReply). The line is JSON;
+// it crosses as a JS string literal, escaped here.
+fn rt_dispatch_line(line:[]u8) !io {
+  if rt_contains(line, "\"type\":\"reply\"") && g_rtpending > 0 {
+    g_rtpending -= 1
+  }
+  rt_reset()
+  rt_s("__rtReply('")
+  for i in 0..len(line) {
+    c := line[i]
+    if c == 92 || c == 39 { rt_c(92); rt_c(c) }
+    else if c < 32 { rt_c(' ') }
+    else { rt_c(c) }
+  }
+  rt_s("')")
+  rt_eval(rt_slice(), "reply dispatch")
+}
+
+// Drain queued JS->host services requests onto the socket.
+fn rt_drain_requests() -> i64 !io {
+  sent := 0
+  buf := g_rtreqbuf
+  for true {
+    n := rt_poll_request(buf)
+    if n == 0 { ret sent }
+    if n > 65536 {
+      eprint("runtime: services request too large, dropped\n")
+      ret sent
+    }
+    // queued form: id \t method \t paramsJson
+    req := sub(buf, 0, n)
+    t1 := 0 - 1
+    t2 := 0 - 1
+    for i in 0..len(req) {
+      if req[i] == 9 {
+        if t1 < 0 { t1 = i } else if t2 < 0 { t2 = i }
+      }
+    }
+    if t1 < 0 || t2 < 0 { ret sent }
+    rt_reset()
+    rt_s("{\"v\":1,\"id\":")
+    rt_s(sub(req, 0, t1))
+    rt_s(",\"type\":\"request\",\"method\":\"")
+    rt_s(sub(req, t1 + 1, t2))
+    rt_s("\",\"params\":")
+    rt_s(sub(req, t2 + 1, len(req)))
+    rt_s("}\n")
+    if rt_send(rt_slice()) {
+      g_rtpending += 1
+      sent += 1
+    } else {
+      eprint("runtime: socket write failed\n")
+      ret sent
+    }
+  }
+  ret sent
+}
+
+// ---- rendering: .tui -> tokui compile -> scene/draw/PPM frame ----
+fn rt_render(tui_src:[]u8) -> bool !io {
+  n := g_rtframe
+  rt_reset()
+  rt_s(g_rtprefix)
+  rt_s(".frame")
+  rt_i(n)
+  base := rt_slice()
+  // copy base out of the shared buffer before reuse
+  basebuf := g_rtbasebuf
+  for i in 0..len(base) { basebuf[i] = base[i] }
+  base = sub(basebuf, 0, len(base))
+
+  rt_reset(); rt_s(base); rt_s(".tui")
+  if !writefile(rt_slice(), tui_src) {
+    eprint("runtime: cannot write frame .tui\n")
+    ret false
+  }
+  rt_reset()
+  rt_s(g_rttokui)
+  rt_c(' '); rt_s(base); rt_s(".tui")
+  rt_s(" --scene "); rt_s(base); rt_s(".scene.json")
+  rt_s(" --draw "); rt_s(base); rt_s(".draw.json")
+  rt_s(" --ppm "); rt_s(base); rt_s(".ppm")
+  rt_s(" --w "); rt_i(g_rtw)
+  rt_s(" --h "); rt_i(g_rth)
+  rt_c(0)
+  cmd := rt_slice()
+  status := system(addr(cmd))
+  if status != 0 {
+    eprint("runtime: tokui compile failed for frame ")
+    eprint(n)
+    eprint(" (status ")
+    eprint(status)
+    eprint(")\n")
+    ret false
+  }
+  g_rtframe += 1
+  g_rtlastframe_ms = rt_now_ms()
+  print("frame ")
+  print(n)
+  print(" scene=")
+  print(base)
+  print(".scene.json ppm=")
+  print(base)
+  print(".ppm\n")
+  ret true
+}
+fn rt_drain_render() -> bool !io {
+  buf := g_rtrenderbuf
+  n := rt_poll_render(buf)
+  if n == 0 { ret false }
+  if n > 262144 {
+    eprint("runtime: render source too large, dropped\n")
+    ret false
+  }
+  ret rt_render(sub(buf, 0, n))
+}
+
+// Run until quiet: no pending replies, no socket data, no render,
+// no queued JS jobs -- for a sustained window (process output
+// events can trail the reply). Bounded by a hard deadline.
+fn rt_settle() !io {
+  deadline := rt_now_ms() + 15000
+  quiet := 0
+  for rt_now_ms() < deadline {
+    activity := false
+    if rt_drain_requests() > 0 { activity = true }
+    if rt_pump(25) {
+      activity = true
+      for true {
+        line := rt_next_line()
+        if len(line) == 0 { break }
+        rt_dispatch_line(line)
+      }
+    }
+    if jsDrainJobs() > 0 { activity = true }
+    if rt_drain_requests() > 0 { activity = true }
+    if rt_drain_render() { activity = true }
+    if activity || g_rtpending > 0 {
+      quiet = 0
+    } else {
+      quiet += 1
+      if quiet >= 10 { ret }
+    }
+  }
+  eprint("runtime: settle deadline hit (pending=")
+  eprint(g_rtpending)
+  eprint(")\n")
+}
+
+fn rt_usage() !io {
+  eprint("usage: runtime --socket PATH --token T --js FILE.js [--tui FILE.tui] [--root PATH] [--out PREFIX] [--tokui PATH] [--prelude PATH] [--w N] [--h N] [--click ID]...\n")
+  exit(2)
+}
+
+fn main() -> i64 !io {
+  sock_path := ""
+  token := ""
+  js_path := ""
+  tui_path := ""
+  root := "/"
+  prelude_path := "prelude.js"
+  clicks := alloc(u8, 8192)
+  clicks_n := 0
+  i := 1
+  for i < nargs() {
+    a := arg(i)
+    if rt_eq(a, "--socket") && i + 1 < nargs() { sock_path = arg(i + 1); i += 2 }
+    else if rt_eq(a, "--token") && i + 1 < nargs() { token = arg(i + 1); i += 2 }
+    else if rt_eq(a, "--js") && i + 1 < nargs() { js_path = arg(i + 1); i += 2 }
+    else if rt_eq(a, "--tui") && i + 1 < nargs() { tui_path = arg(i + 1); i += 2 }
+    else if rt_eq(a, "--root") && i + 1 < nargs() { root = arg(i + 1); i += 2 }
+    else if rt_eq(a, "--out") && i + 1 < nargs() { g_rtprefix = arg(i + 1); i += 2 }
+    else if rt_eq(a, "--tokui") && i + 1 < nargs() { g_rttokui = arg(i + 1); i += 2 }
+    else if rt_eq(a, "--prelude") && i + 1 < nargs() { prelude_path = arg(i + 1); i += 2 }
+    else if rt_eq(a, "--w") && i + 1 < nargs() { g_rtw = rt_parse_i64(arg(i + 1)); i += 2 }
+    else if rt_eq(a, "--h") && i + 1 < nargs() { g_rth = rt_parse_i64(arg(i + 1)); i += 2 }
+    else if rt_eq(a, "--click") && i + 1 < nargs() {
+      id := arg(i + 1)
+      for j in 0..len(id) {
+        if clicks_n < 8191 { clicks[clicks_n] = id[j]; clicks_n += 1 }
+      }
+      if clicks_n < 8191 { clicks[clicks_n] = 10; clicks_n += 1 }
+      i += 2
+    }
+    else { rt_usage() }
+  }
+  if len(sock_path) == 0 || len(token) == 0 || len(js_path) == 0 {
+    rt_usage()
+  }
+  if !rt_connect(sock_path) {
+    eprint("runtime: cannot connect to ")
+    eprint(sock_path)
+    eprint("\n")
+    ret 1
+  }
+  if !rt_hello(token) { ret 1 }
+
+  jsInit()
+  prelude := readfile(prelude_path)
+  if len(prelude) == 0 { prelude = readfile("runtime/prelude.js") }
+  if len(prelude) == 0 {
+    eprint("runtime: cannot read prelude.js\n")
+    ret 1
+  }
+  if !rt_eval(prelude, "prelude") { ret 1 }
+  rt_reset()
+  rt_s("__rtConfig({\"root\":\"")
+  for j in 0..len(root) {
+    if root[j] == '"' || root[j] == 92 { rt_c(92) }
+    rt_c(root[j])
+  }
+  rt_s("\"})")
+  rt_eval(rt_slice(), "config")
+
+  if len(tui_path) > 0 {
+    initial := readfile(tui_path)
+    if len(initial) > 0 { rt_render(initial) }
+  }
+
+  comp := readfile(js_path)
+  if len(comp) == 0 {
+    eprint("runtime: cannot read ")
+    eprint(js_path)
+    eprint("\n")
+    ret 1
+  }
+  t0 := rt_now_ms()
+  rt_eval(comp, js_path)
+  rt_settle()
+  print("runtime: initial settle ")
+  print(rt_now_ms() - t0)
+  print(" ms, frames=")
+  print(g_rtframe)
+  print("\n")
+
+  // Scripted events: the test seam now, real input later.
+  pos := 0
+  for pos < clicks_n {
+    end := pos
+    for end < clicks_n && clicks[end] != 10 { end += 1 }
+    id := sub(clicks, pos, end)
+    pos = end + 1
+    if len(id) == 0 { continue }
+    frames_before := g_rtframe
+    click_t0 := rt_now_ms()
+    rt_reset()
+    rt_s("__rtDispatch('")
+    rt_s(id)
+    rt_s("','click')")
+    rt_eval(rt_slice(), "click dispatch")
+    rt_settle()
+    print("bench click ")
+    print(id)
+    print(" -> repaint ")
+    if g_rtframe > frames_before {
+      print(g_rtlastframe_ms - click_t0)
+    } else {
+      print(-1)
+    }
+    print(" ms (frames=")
+    print(g_rtframe)
+    print(")\n")
+  }
+  print("runtime: done frames=")
+  print(g_rtframe)
+  print("\n")
+  ret 0
+}
