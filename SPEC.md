@@ -1,4 +1,4 @@
-# tok-ui — SPEC (Stages 1–3)
+# tok-ui — SPEC (Stages 1–4 + library)
 
 A small, opinionated UI framework written in Tok, for the web AND
 for rustos. Grid/flex/Tailwind/Bootstrap-style, but ours: fast,
@@ -128,8 +128,11 @@ Defaults that carry the opinion:
 - Containers lay out as a column unless named otherwise
   (`row`, `dock`, `tabs` are rows; `grid` is a grid; `stack`
   overlaps children full-box, paint order = source order).
-- `window`/`dialog` get a 40px title bar (title text + window
-  dots) and padded content. `dock` is a 56px centred bar.
+- `window`/`dialog` get a 40px title bar (title text left,
+  controls right in Windows order: green horizontal line =
+  minimize, yellow square outline = maximize/unmaximize,
+  red circle with X = close; centres x+w-60/-40/-20, y+20)
+  and padded content. `dock` is a 56px centred bar.
   `menu`/`list` are tight columns of `item`s. `scroll` is a
   column that clips (native) / scrolls (web).
 - `button` is 36px tall; default is the hover-grey surface,
@@ -146,7 +149,10 @@ Defaults that carry the opinion:
 
 ## Design tokens
 
-Pluto palette, one source of truth, emitted as CSS custom
+House palette (Pluto + RustyIDE purple; base/hover/
+divider/white/accent/secondary/purple are the exact house
+hexes, surface/border derived neutral shades, no Ubuntu
+colours), one source of truth, emitted as CSS custom
 properties on the web side and as the same hex values in the
 native scene:
 
@@ -156,11 +162,12 @@ native scene:
 | `--surface` | `#383838` | panel/card/dock fill |
 | `--hover` | `#434343` | hover / default button |
 | `--border` | `#4A4A4A` | hairlines |
-| `--text` | `#F2F2F2` | primary text |
-| `--dim` | `#A8A8A8` | muted text |
-| `--accent` | `#3E88FF` | primary actions, selection |
+| `--divider` | `#C0C0C0` | dividers, on-colour |
+| `--text` | `#FFFFFF` | primary text (white) |
+| `--dim` | `#C0C0C0` | muted text (on-colour) |
+| `--accent` | `#3E88FF` | Pluto blue: primary actions, selection |
 | `--secondary` | `#A1C0EB` | secondary accents |
-| `--purple` | `#CF7DFF` | highlights |
+| `--purple` | `#CF7DFF` | RustyIDE purple: focus ring, avatar, highlights |
 | `--danger` | `#E5484D` | destructive |
 | `--ok` | `#46A758` | success |
 
@@ -243,8 +250,8 @@ attributes are emitted for later tok-js binding.
 ```json
 {"viewport":[960,640],"ops":[
   {"op":"rect","x":0,"y":0,"w":960,"h":640,"fill":"#2E2E2E","r":0},
-  {"op":"text","x":24,"y":18,"text":"Files","color":"#F2F2F2","scale":2},
-  {"op":"icon","x":16,"y":580,"w":20,"h":20,"icon":"folder","color":"#F2F2F2"}
+  {"op":"text","x":24,"y":18,"text":"Files","color":"#FFFFFF","scale":2},
+  {"op":"icon","x":16,"y":580,"w":20,"h":20,"icon":"folder","color":"#FFFFFF"}
 ]}
 ```
 
@@ -406,7 +413,14 @@ clean errors naming the layer: 131,072 ops incl. clip ops,
 like `--paint`; merged bytes are built and re-parsed in
 memory before writing, so errors never leave partial output.
 Compile-mode viewport minimum is 16×16 so small component
-regions (a 960×56 taskbar) compile.
+regions (a 960×56 taskbar) compile. Synthetic chrome items
+interleave with layers in argument (paint) order:
+`--rect X,Y,W,H,RRGGBB,ALPHA,RADIUS` emits one fill_rect,
+`--ring X,Y,W,H,RRGGBB,ALPHA,RADIUS,WIDTH` one border_rect
+with transparent fill (caps: 64 items, 48 rects, 16 layers).
+The shell host uses them for desktop background, window
+shadow strips, focus ring, unfocused title dim and the
+snap ghost, so chrome needs no extra component compiles.
 
 ## NOT here (honestly)
 
@@ -446,9 +460,11 @@ advance:MS` + `--clock` are the deterministic test seam).
 The host holds the capability token (never exposed to JS;
 `--token-env`/`--token-fd` preferred over argv), owns
 open/focus/z-order, and the prelude captures the `__tokHost`
-bridge and deletes the global. Frames render by invoking
-the tokui compiler per changed component and compositing
-draw lists (above) until tokui is a library. Scripted
+bridge and deletes the global. Frames render in-process
+through the tokui library (below): compile per changed
+component, composite draw lists, paint — no subprocess per
+frame (`--shellout` keeps the old path as fallback).
+Scripted
 `--click`/`--event click:COMP:ID|type:COMP:TEXT|key:COMP:KEY`
 injection is the input seam; real seat input feeds the same
 `__rtDispatch`. Shell v1 (`--shell DIR`, 960×640): taskbar
@@ -457,9 +473,93 @@ injection is the input seam; real seat input feeds the same
 history, streamed process.run; command-at-a-time, no PTY in
 rust-services yet), files panel, sysinfo. Demo:
 `python3 runtime/shell/run_demo.py` → `runtime/shell-demo.png`.
-56 end-to-end checks; shell event->repaint median ~59 ms,
-single click ~34 ms in the sandbox. See runtime/README.md.
+See runtime/README.md for checks and measured repaint
+medians (sandbox load varies).
+
+Window management (host-owned, runtime/README.md has the
+full semantics): every non-taskbar component is a window
+with geometry/focus/z-order in the host; pointer seam
+`--event pointer:down|move|up|dblclick:X,Y` (viewport px,
+topmost-first hit test, minimized never hit) drives title
+drag (capture, clamp, pure move recompiles nothing),
+8-handle edge resize (min size, re-layout), minimize/
+restore/maximize via the right-side title controls
+(minimize/maximize/close, above) and taskbar toggle,
+edge snap with ghost preview and
+drag-unsnap restoring pre-snap geometry, close/reopen.
+Body clicks dispatch to the scene control id under the
+point. Cursor shape is named in state/scene, not painted.
+Real seat input feeds the same `rt_pointer` calls.
+
+## Library: tokui in-process (for the rustos host)
+
+`tokui.tok` is a library (no `main`); `tokui_cli.tok` is the
+thin CLI wrapper preserving the exact CLI behaviour above.
+Two ways to link it:
+
+- **Tok host**: `use "tokui.tok"`, call the `tu_*` API.
+- **C / Rust / any host**: `tokc tokui_lib.tok --lib` emits a
+  standalone object with its own globals and private 64 MiB
+  arena; declarations + full contract in `tokui.h`. This is
+  how the component runtime links it (tok-js pools alone are
+  ~63 MiB of its arena, so `use` cannot fit there) and how
+  the rustos compositor host should: link `tokui_lib.s`,
+  call `tokui_init()` once, then `tokui_compile` /
+  `tokui_comp_*` / `tokui_paint` per frame. One library
+  object per host binary; export wrappers auto-initialise
+  globals on first call.
+
+Model: one current component / draw list at a time,
+single-threaded. Every compile/composite resets first, so
+state never leaks between components or frames; errors are
+values, never exit/abort; steady-state rendering allocates
+nothing from the arena (600-render long-session test:
+arena byte-identical after warm-up, `tokui_arena_used()`).
+
+Tok API (`tu_*`; C ABI mirrors it as `tokui_*`, slices as
+ptr+len, outputs as length + `tokui_out_addr()`):
+
+- `tu_compile(src, label, w, h) -> status` — 0 ok, 1 parse/
+  image error (`tu_error_line()` valid), 2 layout/lower
+  error, 3 bad viewport (16..1920 × 16..1200). `label` names
+  the source; image paths resolve relative to it.
+  `tu_error()` is the message.
+- Outputs fill a shared 8 MiB out buffer, valid only until
+  the next output call — copy/write before calling again:
+  `tu_scene_json()`, `tu_draw_json()`, `tu_draw_bin()`,
+  `tu_html()`, `tu_canvas()`, `tu_ppm()` (after
+  `tu_paint()`). Counts: `tu_nodes/scene_ops/draw_ops/
+  atlas_glyphs/images/viewport_w/h/tdl_version()`.
+- `tu_parse_tdl(data) -> bool` loads a v1/v2 draw list as
+  current; `tu_paint()` rasterises the current list.
+- In-memory composite: `tu_comp_begin(w,h)`, then items in
+  paint order — `tu_comp_region(x,y,w,h)` sets the pending
+  region, `tu_comp_layer(label, data)` copies layer bytes
+  into staging (caller buffer reusable immediately; staging
+  overlays the framebuffer, next paint overwrites it),
+  `tu_comp_rect(kind, col, alpha, radius, width)` (1 fill,
+  2 ring). `tu_comp_finish()` validates everything before
+  emitting; on false `tu_comp_error()` +
+  `tu_comp_error_label()` say why and nothing was emitted;
+  on true `tu_out()` is the merged `.tdl` and the merged
+  list is current. Caps: 16 layers, 64 items, 48 rects,
+  9,216,000 total staged layer bytes, cumulative op/image/
+  atlas caps as CLI composite.
+- Component store (hosts with no arena room): 8 slots in
+  the library arena, scene cap 65,536 / draw list cap
+  524,288 bytes. `tu_stage_scene_from_out(n)` +
+  `tu_commit_staged(slot, scenelen, tdllen)` store both
+  atomically (cap failure keeps the last good pair);
+  `tu_stored_scene/tdl(slot)`, `tu_comp_layer_stored(slot,
+  label)` composites a stored list.
+
+Caps overall: 8,192 components, 32,768 scene ops, 131,072
+draw ops, 64 images / 524,288 px; coordinates are i16 on
+the wire, so source paint and `.tdl` paint agree exactly.
+Draw ops are stored as 32-byte wire records and the
+framebuffer packs 2 px/i64, keeping library globals
+~35 MiB of its arena.
 
 Still NOT here: real input devices, Pluto/compositor/
-scanout host (rustos side), component imports/reuse, window
-drag/resize, wgpu painter.
+scanout host (rustos side), component imports/reuse, wgpu
+painter, cursor sprite.

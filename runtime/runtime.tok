@@ -9,11 +9,14 @@
 // token (never exposed to JS), frames services.call requests as
 // NDJSON over the Unix socket, routes replies and process events
 // back into JS, owns shell state (open/focus/z-order), and turns
-// ui.render(.tui) into frames by running the tokui compiler per
-// component and compositing the draw lists (tokui --composite:
-// offset + per-region clip, paint order = z-order). In-process
-// rendering waits for tokui to become a library; the subprocess
-// seam is documented in README.md.
+// ui.render(.tui) into frames in-process through the tokui
+// library (../tokui_lib.tok --lib object, tokui_* C ABI in
+// ../tokui.h, own arena beside tok-js): compile per changed
+// component, composite draw lists (offset + per-region clip,
+// paint order = z-order), paint to PPM. No subprocess per
+// frame. --shellout (or TOKUI_SHELLOUT=1) keeps the old
+// subprocess path through the tokui binary (--tokui PATH) as
+// a documented fallback; see README.md.
 //
 // JS reaches the host only via __tokHost ops 2000..2003, queued
 // by host_shim.c (a Tok host cannot define tok-js's externs):
@@ -25,6 +28,41 @@
 // drives prelude setTimeout/setInterval; --event advance:MS is
 // the deterministic test seam.
 use "../../tok-js/js.tok"
+// tokui library, linked as a separate --lib object with its
+// own arena (tok-js pools leave no room in this one); C ABI
+// in ../tokui.h. Outputs land in the library out buffer:
+// length returned, bytes at tokui_out_addr(), copied out
+// via rt_memcpy / written via fd before the next call.
+extern fn tokui_init() -> i64 !io
+extern fn tokui_compile(src:[]u8, label:[]u8, w:i64,
+                        h:i64) -> i64 !io
+extern fn tokui_scene_json() -> i64 !io
+extern fn tokui_draw_json() -> i64 !io
+extern fn tokui_draw_bin() -> i64 !io
+extern fn tokui_paint() -> i64 !io
+extern fn tokui_ppm() -> i64 !io
+extern fn tokui_out_addr() -> i64 !io
+extern fn tokui_error_addr() -> i64 !io
+extern fn tokui_error_len() -> i64 !io
+extern fn tokui_error_line() -> i64 !io
+extern fn tokui_comp_begin(w:i64, h:i64) -> i64 !io
+extern fn tokui_comp_region(x:i64, y:i64, w:i64, h:i64) -> i64 !io
+extern fn tokui_comp_layer(label:[]u8, data:[]u8) -> i64 !io
+extern fn tokui_comp_rect(kind:i64, col:i64, alpha:i64,
+                          rad:i64, width:i64) -> i64 !io
+extern fn tokui_comp_finish() -> i64 !io
+extern fn tokui_comp_out_len() -> i64 !io
+extern fn tokui_comp_error_addr() -> i64 !io
+extern fn tokui_comp_error_len() -> i64 !io
+extern fn tokui_comp_error_label_addr() -> i64 !io
+extern fn tokui_comp_error_label_len() -> i64 !io
+extern fn rt_memcpy(dst:[]u8, src:i64, n:i64) -> i64 !io
+extern fn tokui_stage_scene(n:i64) -> i64 !io
+extern fn tokui_commit_staged(slot:i64, scenelen:i64,
+                              tdllen:i64) -> i64 !io
+extern fn tokui_stored_scene_addr(slot:i64) -> i64 !io
+extern fn tokui_comp_layer_stored(slot:i64,
+                                  label:[]u8) -> i64 !io
 
 extern fn socket(domain:i32, typ:i32, protocol:i32) -> i32 !io
 extern fn connect(fd:i32, addr:i64, len:i32) -> i32 !io
@@ -41,16 +79,19 @@ extern fn rt_env(name:[]u8, buf:[]u8) -> i64 !io
 extern fn rt_now_ms() -> i64 !io
 extern fn rt_sleep_ms(ms:i64) -> i64 !io
 
-g_rtbuf := alloc(u8, 262144)
+g_rtbuf := alloc(u8, 65536)
 g_rtbufn := 0
-g_rtin := alloc(u8, 131072)
+g_rtin := alloc(u8, 65536)
 g_rtin0 := 0
 g_rtin1 := 0
 g_rtfd := 0 - 1
 g_rtpending := 0
+g_rtprocs := 0
 g_rtframe := 0
 g_rtprefix := "frame"
 g_rttokui := "../tokui"
+g_rtshellout := 0
+g_errbuf := alloc(u8, 512)
 g_rtw := 800
 g_rth := 520
 g_rtlastframe_ms := 0
@@ -91,11 +132,52 @@ c_dirty := alloc(i64, 8)
 c_has_tdl := alloc(i64, 8)
 c_srclen := alloc(i64, 8)
 c_src := alloc(u8, 262144)
+// Compiled outputs live in the tokui library store (its
+// arena; this one is full of tok-js pools): scene cap
+// 65536, draw list cap 524288 per component. Oversize
+// output keeps the last good frame / error panel;
+// --shellout has no such cap. Lengths mirrored here.
+c_tdllen := alloc(i64, 8)
+c_scenelen := alloc(i64, 8)
 c_z := alloc(i64, 8)
+// window management state (host-owned; taskbar is not a window)
+c_min := alloc(i64, 8)
+c_max := alloc(i64, 8)
+c_snap := alloc(i64, 8)
+c_sx := alloc(i64, 8)
+c_sy := alloc(i64, 8)
+c_sw := alloc(i64, 8)
+c_sh := alloc(i64, 8)
+c_minw := alloc(i64, 8)
+c_minh := alloc(i64, 8)
+// pointer capture: mode 0 none, 1 drag, 2 resize, 3 control-press
+g_ptr_mode := 0
+g_ptr_comp := 0 - 1
+g_ptr_zone := 0
+g_ptr_handle := 0
+g_ptr_dx := 0
+g_ptr_dy := 0
+g_ptr_ox := 0
+g_ptr_oy := 0
+g_ptr_ow := 0
+g_ptr_oh := 0
+g_ptr_sx := 0
+g_ptr_sy := 0
+g_ghost := 0
+g_cursor := 0
+g_hit_comp := 0 - 1
+g_hit_zone := 0
+g_hit_handle := 0
+g_last_down_ms := 0 - 10000
+g_last_down_x := 0
+g_last_down_y := 0
+g_last_down_comp := 0 - 1
+g_scenebuf := alloc(u8, 65536)
+g_idbuf := alloc(u8, 128)
 
 fn rt_reset() { g_rtbufn = 0 }
 fn rt_c(c:u8) {
-  if g_rtbufn < 262144 { g_rtbuf[g_rtbufn] = c; g_rtbufn += 1 }
+  if g_rtbufn < 65536 { g_rtbuf[g_rtbufn] = c; g_rtbufn += 1 }
 }
 fn rt_s(s:[]u8) { for i in 0..len(s) { rt_c(s[i]) } }
 fn rt_i(n:i64) {
@@ -192,6 +274,9 @@ fn rt_add_comp(name:[]u8, title:[]u8) -> i64 {
   c_x[i] = 0; c_y[i] = 0; c_w[i] = g_rtw; c_h[i] = g_rth
   c_open[i] = 1; c_dirty[i] = 1; c_has_tdl[i] = 0; c_srclen[i] = 0
   c_z[i] = i
+  c_min[i] = 0; c_max[i] = 0; c_snap[i] = 0
+  c_sx[i] = 0; c_sy[i] = 0; c_sw[i] = g_rtw; c_sh[i] = g_rth
+  c_minw[i] = 200; c_minh[i] = 140
   ret i
 }
 // paths for the most recently added component (6-arg budget:
@@ -203,6 +288,44 @@ fn rt_add_paths(js:[]u8, tui:[]u8) {
 }
 fn rt_geo(i:i64, x:i64, y:i64, w:i64, h:i64, open:i64) {
   c_x[i] = x; c_y[i] = y; c_w[i] = w; c_h[i] = h; c_open[i] = open
+  c_sx[i] = x; c_sy[i] = y; c_sw[i] = w; c_sh[i] = h
+  if w < c_minw[i] { c_minw[i] = w }
+  if h < c_minh[i] { c_minh[i] = h }
+}
+fn rt_clamp(v:i64, lo:i64, hi:i64) -> i64 {
+  if hi < lo { hi = lo }
+  if v < lo { ret lo }
+  if v > hi { ret hi }
+  ret v
+}
+fn rt_is_window(i:i64) -> bool {
+  ret g_rtsingle == 0 && !rt_eq(c_name_of(i), "taskbar")
+}
+fn rt_visible(i:i64) -> bool {
+  ret c_open[i] == 1 && c_min[i] == 0
+}
+// Work area: viewport above the taskbar (full height without one).
+fn rt_work_h() -> i64 {
+  tb := rt_find_comp("taskbar")
+  if tb >= 0 && c_open[tb] == 1 { ret g_rth - c_h[tb] }
+  ret g_rth
+}
+fn rt_set_geo(i:i64, x:i64, y:i64, w:i64, h:i64) {
+  if w != c_w[i] || h != c_h[i] { c_dirty[i] = 1 }
+  c_x[i] = x; c_y[i] = y; c_w[i] = w; c_h[i] = h
+}
+fn rt_save_geo(i:i64) {
+  // during a drag the pre-drag geometry is already saved
+  if g_ptr_mode == 1 { ret }
+  if c_max[i] == 0 && c_snap[i] == 0 {
+    c_sx[i] = c_x[i]; c_sy[i] = c_y[i]
+    c_sw[i] = c_w[i]; c_sh[i] = c_h[i]
+  }
+}
+fn rt_restore_geo(i:i64) {
+  rt_set_geo(i, c_sx[i], c_sy[i], c_sw[i], c_sh[i])
+  c_max[i] = 0
+  c_snap[i] = 0
 }
 
 // Eval JS; a component error is reported, never fatal to the host.
@@ -256,13 +379,13 @@ fn rt_pump(timeout_ms:i64) -> bool !io {
   pfd[5] = 0
   r := poll(addr(pfd), 1, i32(timeout_ms))
   if r <= 0 { ret false }
-  if g_rtin1 >= 131072 {
+  if g_rtin1 >= 65536 {
     keep := g_rtin1 - g_rtin0
     for i in 0..keep { g_rtin[i] = g_rtin[g_rtin0 + i] }
     g_rtin0 = 0
     g_rtin1 = keep
   }
-  n := read(i32(g_rtfd), addr(g_rtin) + g_rtin1, 131072 - g_rtin1)
+  n := read(i32(g_rtfd), addr(g_rtin) + g_rtin1, 65536 - g_rtin1)
   if n <= 0 { ret false }
   g_rtin1 += n
   ret true
@@ -308,6 +431,13 @@ fn rt_hello(token:[]u8) -> bool !io {
 fn rt_dispatch_line(line:[]u8) !io {
   if rt_contains(line, "\"type\":\"reply\"") && g_rtpending > 0 {
     g_rtpending -= 1
+    // a denied process.run gets no exit event; don't wedge settle
+    if rt_contains(line, "\"ok\":false") && g_rtprocs > 0 {
+      g_rtprocs -= 1
+    }
+  }
+  if rt_contains(line, "process.exit") && g_rtprocs > 0 {
+    g_rtprocs -= 1
   }
   rt_reset()
   rt_s("__rtReply('")
@@ -345,6 +475,9 @@ fn rt_drain_requests() -> i64 !io {
     rt_s("}\n")
     if rt_send(rt_slice()) {
       g_rtpending += 1
+      if rt_eq(sub(req, t1 + 1, t2), "process.run") {
+        g_rtprocs += 1
+      }
       sent += 1
     } else {
       eprint("runtime: socket write failed\n")
@@ -386,6 +519,17 @@ fn rt_shell_log() !io {
   }
   print(" focused=")
   if g_focus >= 0 { print(c_name_of(g_focus)) } else { print("-") }
+  print(" minimized=")
+  first = true
+  for zi in 0..g_ncomp {
+    i := c_z[zi]
+    if c_open[i] == 1 && c_min[i] == 1 {
+      if !first { print(",") }
+      print(c_name_of(i))
+      first = false
+    }
+  }
+  if first { print("-") }
   print("\n")
 }
 fn rt_broadcast_state() !io {
@@ -401,7 +545,13 @@ fn rt_broadcast_state() !io {
       first = false
     }
   }
-  rt_s("],\"focused\":\"")
+  rt_s("],\"cursor\":\"")
+  rt_s(rt_cursor_name())
+  rt_s("\",\"ghost\":\"")
+  if g_ghost == 1 { rt_s("left") }
+  else if g_ghost == 2 { rt_s("right") }
+  else if g_ghost == 3 { rt_s("maximize") }
+  rt_s("\",\"focused\":\"")
   if g_focus >= 0 { rt_json_esc(c_name_of(g_focus)) }
   rt_s("\",\"components\":[")
   for zi in 0..g_ncomp {
@@ -414,11 +564,89 @@ fn rt_broadcast_state() !io {
     rt_s(",\"focused\":")
     if i == g_focus { rt_s("true") } else { rt_s("false") }
     rt_s(",\"z\":"); rt_i(zi)
+    rt_s(",\"minimized\":")
+    if c_min[i] == 1 { rt_s("true") } else { rt_s("false") }
+    rt_s(",\"maximized\":")
+    if c_max[i] == 1 { rt_s("true") } else { rt_s("false") }
+    rt_s(",\"snapped\":\"")
+    if c_snap[i] == 1 { rt_s("left") }
+    else if c_snap[i] == 2 { rt_s("right") }
+    rt_s("\",\"x\":"); rt_i(c_x[i])
+    rt_s(",\"y\":"); rt_i(c_y[i])
+    rt_s(",\"w\":"); rt_i(c_w[i])
+    rt_s(",\"h\":"); rt_i(c_h[i])
     rt_c('}')
   }
   rt_s("]}')")
   rt_eval(rt_slice(), "shell state")
   rt_shell_log()
+}
+// Focus falls to the topmost visible window (never taskbar).
+fn rt_focus_fallback() {
+  g_focus = 0 - 1
+  zi := g_ncomp - 1
+  for zi >= 0 {
+    i := c_z[zi]
+    if rt_visible(i) && rt_is_window(i) {
+      g_focus = i
+      zi = 0 - 1
+    } else { zi -= 1 }
+  }
+}
+fn rt_focus_window(idx:i64) {
+  c_open[idx] = 1
+  c_min[idx] = 0
+  if c_srclen[idx] == 0 { c_dirty[idx] = 1 }
+  rt_raise(idx)
+  g_focus = idx
+}
+fn rt_minimize(idx:i64) -> bool {
+  if !rt_is_window(idx) || c_open[idx] == 0 || c_min[idx] == 1 {
+    ret false
+  }
+  c_min[idx] = 1
+  if g_focus == idx { rt_focus_fallback() }
+  ret true
+}
+fn rt_toggle_max(idx:i64) -> bool {
+  if !rt_is_window(idx) || c_open[idx] == 0 { ret false }
+  c_min[idx] = 0
+  if c_max[idx] == 1 {
+    rt_restore_geo(idx)
+  } else {
+    rt_save_geo(idx)
+    c_snap[idx] = 0
+    c_max[idx] = 1
+    rt_set_geo(idx, 0, 0, g_rtw, rt_work_h())
+  }
+  rt_raise(idx)
+  g_focus = idx
+  ret true
+}
+// side: 1 left half, 2 right half of the work area.
+fn rt_snap_to(idx:i64, side:i64) -> bool {
+  if !rt_is_window(idx) || c_open[idx] == 0 { ret false }
+  c_min[idx] = 0
+  rt_save_geo(idx)
+  c_max[idx] = 0
+  c_snap[idx] = side
+  half := g_rtw / 2
+  if side == 1 {
+    rt_set_geo(idx, 0, 0, half, rt_work_h())
+  } else {
+    rt_set_geo(idx, half, 0, g_rtw - half, rt_work_h())
+  }
+  rt_raise(idx)
+  g_focus = idx
+  ret true
+}
+fn rt_close_window(idx:i64) -> bool {
+  if c_open[idx] == 0 { ret false }
+  c_open[idx] = 0
+  c_min[idx] = 0
+  if c_max[idx] == 1 || c_snap[idx] != 0 { rt_restore_geo(idx) }
+  if g_focus == idx { rt_focus_fallback() }
+  ret true
 }
 // Apply one shell action; returns true if state changed.
 fn rt_shell_action(action:[]u8, target:[]u8) -> bool !io {
@@ -429,29 +657,26 @@ fn rt_shell_action(action:[]u8, target:[]u8) -> bool !io {
     eprint("\n")
     ret false
   }
-  if rt_eq(action, "open") || rt_eq(action, "focus") {
-    changed := c_open[idx] == 0 || g_focus != idx
-    c_open[idx] = 1
-    if c_srclen[idx] == 0 { c_dirty[idx] = 1 }
-    rt_raise(idx)
-    g_focus = idx
+  if rt_eq(action, "open") || rt_eq(action, "focus") ||
+     rt_eq(action, "restore") {
+    changed := c_open[idx] == 0 || c_min[idx] == 1 ||
+      g_focus != idx
+    rt_focus_window(idx)
     ret changed
   }
-  if rt_eq(action, "close") {
-    if c_open[idx] == 0 { ret false }
-    c_open[idx] = 0
-    if g_focus == idx {
-      g_focus = 0 - 1
-      zi := g_ncomp - 1
-      for zi >= 0 {
-        i := c_z[zi]
-        if c_open[i] == 1 && !rt_eq(c_name_of(i), "taskbar") {
-          g_focus = i
-          zi = 0 - 1
-        } else { zi -= 1 }
-      }
+  if rt_eq(action, "close") { ret rt_close_window(idx) }
+  if rt_eq(action, "minimize") { ret rt_minimize(idx) }
+  if rt_eq(action, "maximize") {
+    if c_max[idx] == 1 && c_min[idx] == 0 {
+      changed := g_focus != idx
+      rt_raise(idx)
+      g_focus = idx
+      ret changed
     }
-    ret true
+    ret rt_toggle_max(idx)
+  }
+  if rt_eq(action, "toggle-maximize") {
+    ret rt_toggle_max(idx)
   }
   eprint("runtime: unknown shell action ")
   eprint(action)
@@ -503,29 +728,106 @@ fn rt_frame_base(n:i64) -> []u8 {
   for i in 0..len(base) { g_rtbasebuf[i] = base[i] }
   ret sub(g_rtbasebuf, 0, len(base))
 }
+// Write data to base+suffix; false on IO error.
+fn rt_write_suf(base:[]u8, suf:[]u8, data:[]u8) -> bool !io {
+  rt_reset(); rt_s(base); rt_s(suf)
+  ret writefile(rt_slice(), data)
+}
+// Write the library out buffer (len bytes at tokui_out_addr)
+// to base+suffix without copying it into this arena.
+fn rt_write_out_suf(base:[]u8, suf:[]u8, n:i64) -> bool !io {
+  ret rt_write_addr_suf(base, suf, tokui_out_addr(), n)
+}
+fn rt_write_addr_suf(base:[]u8, suf:[]u8, src:i64,
+                     n:i64) -> bool !io {
+  rt_reset(); rt_s(base); rt_s(suf)
+  path := rt_slice()
+  for i in 0..len(path) { g_rtcmdbuf[i] = path[i] }
+  g_rtcmdbuf[len(path)] = 0
+  fd := open(addr(g_rtcmdbuf), 577, 420)
+  if fd < 0 { ret false }
+  off := 0
+  for off < n {
+    w := write(fd, src + off, n - off)
+    if w <= 0 { close(fd); ret false }
+    off += w
+  }
+  close(fd)
+  ret true
+}
+// Library error strings copied into a local slice for eprint.
+fn rt_err_slice(addr_v:i64, n:i64) -> []u8 !io {
+  if n > 511 { n = 511 }
+  if n < 0 { n = 0 }
+  rt_memcpy(g_errbuf, addr_v, n)
+  ret sub(g_errbuf, 0, n)
+}
+fn rt_tu_err() -> []u8 !io {
+  ret rt_err_slice(tokui_error_addr(), tokui_error_len())
+}
+fn rt_comp_err() -> []u8 !io {
+  ret rt_err_slice(tokui_comp_error_addr(),
+                   tokui_comp_error_len())
+}
+fn rt_comp_label() -> []u8 !io {
+  ret rt_err_slice(tokui_comp_error_label_addr(),
+                   tokui_comp_error_label_len())
+}
 // Single-component frame (v1 behaviour, exact file names).
 fn rt_render_single(tui_src:[]u8) -> bool !io {
   n := g_rtframe
   base := rt_frame_base(n)
-  rt_reset(); rt_s(base); rt_s(".tui")
-  if !writefile(rt_slice(), tui_src) {
+  if !rt_write_suf(base, ".tui", tui_src) {
     eprint("runtime: cannot write frame .tui\n")
     ret false
   }
-  rt_reset()
-  rt_s(g_rttokui)
-  rt_c(' '); rt_s(base); rt_s(".tui")
-  rt_s(" --scene "); rt_s(base); rt_s(".scene.json")
-  rt_s(" --draw "); rt_s(base); rt_s(".draw.json")
-  rt_s(" --ppm "); rt_s(base); rt_s(".ppm")
-  rt_s(" --w "); rt_i(g_rtw)
-  rt_s(" --h "); rt_i(g_rth)
-  cmd := rt_cmd()
-  if system(addr(cmd)) != 0 {
-    eprint("runtime: tokui compile failed for frame ")
-    eprint(n)
-    eprint("\n")
-    ret false
+  if g_rtshellout == 0 {
+    // in-process: label is the frame .tui path, so image
+    // resolution matches the subprocess path exactly
+    rt_reset(); rt_s(base); rt_s(".tui")
+    label := rt_slice()
+    for i in 0..len(label) { g_rtscratch[i] = label[i] }
+    label = sub(g_rtscratch, 0, len(label))
+    status := tokui_compile(tui_src, label, g_rtw, g_rth)
+    if status != 0 {
+      eprint("runtime: tokui compile failed for frame ")
+      eprint(n)
+      eprint(": ")
+      if status == 1 {
+        eprint("line ")
+        eprint(tokui_error_line())
+        eprint(": ")
+      }
+      eprint(rt_tu_err())
+      eprint("\n")
+      ret false
+    }
+    if !rt_write_out_suf(base, ".scene.json",
+          tokui_scene_json()) ||
+       !rt_write_out_suf(base, ".draw.json",
+          tokui_draw_json()) {
+      ret false
+    }
+    tokui_paint()
+    if !rt_write_out_suf(base, ".ppm", tokui_ppm()) {
+      ret false
+    }
+  } else {
+    rt_reset()
+    rt_s(g_rttokui)
+    rt_c(' '); rt_s(base); rt_s(".tui")
+    rt_s(" --scene "); rt_s(base); rt_s(".scene.json")
+    rt_s(" --draw "); rt_s(base); rt_s(".draw.json")
+    rt_s(" --ppm "); rt_s(base); rt_s(".ppm")
+    rt_s(" --w "); rt_i(g_rtw)
+    rt_s(" --h "); rt_i(g_rth)
+    cmd := rt_cmd()
+    if system(addr(cmd)) != 0 {
+      eprint("runtime: tokui compile failed for frame ")
+      eprint(n)
+      eprint("\n")
+      ret false
+    }
   }
   g_rtframe += 1
   g_rtlastframe_ms = rt_now_ms()
@@ -538,6 +840,70 @@ fn rt_render_single(tui_src:[]u8) -> bool !io {
   print(".ppm\n")
   ret true
 }
+// Compile src for component idx at its region size into
+// PREFIX.comp-NAME.{scene.json,tdl} plus the in-memory
+// buffers. False on compile/IO/cap failure (last good
+// buffers untouched).
+fn rt_try_compile(idx:i64, base:[]u8, src:[]u8) -> bool !io {
+  if g_rtshellout == 1 {
+    rt_reset()
+    rt_s(g_rttokui)
+    rt_c(' '); rt_s(base); rt_s(".tui")
+    rt_s(" --scene "); rt_s(base); rt_s(".scene.json")
+    rt_s(" --drawbin "); rt_s(base); rt_s(".tdl")
+    rt_s(" --w "); rt_i(c_w[idx])
+    rt_s(" --h "); rt_i(c_h[idx])
+    cmd := rt_cmd()
+    ret system(addr(cmd)) == 0
+  }
+  rt_reset(); rt_s(base); rt_s(".tui")
+  label := rt_slice()
+  for i in 0..len(label) { g_rtscratch[i] = label[i] }
+  label = sub(g_rtscratch, 0, len(label))
+  status := tokui_compile(src, label, c_w[idx], c_h[idx])
+  if status != 0 {
+    eprint("runtime: component ")
+    eprint(c_name_of(idx))
+    eprint(" compile error: ")
+    if status == 1 {
+      eprint("line ")
+      eprint(tokui_error_line())
+      eprint(": ")
+    }
+    eprint(rt_tu_err())
+    eprint("\n")
+    ret false
+  }
+  scenelen := tokui_scene_json()
+  if scenelen > 65536 {
+    eprint("runtime: component ")
+    eprint(c_name_of(idx))
+    eprint(" scene too large (cap 65536 bytes)\n")
+    ret false
+  }
+  // stage scene in rtbuf until the draw list also fits, so
+  // a cap failure never clobbers the last good pair
+  if tokui_stage_scene(scenelen) == 0 { ret false }
+  tdllen := tokui_draw_bin()
+  if tdllen > 524288 {
+    eprint("runtime: component ")
+    eprint(c_name_of(idx))
+    eprint(" draw list too large (cap 524288 bytes)\n")
+    ret false
+  }
+  if tokui_commit_staged(idx, scenelen, tdllen) == 0 {
+    ret false
+  }
+  c_tdllen[idx] = tdllen
+  c_scenelen[idx] = scenelen
+  // files for inspection, written from the library buffers
+  if !rt_write_addr_suf(base, ".scene.json",
+        tokui_stored_scene_addr(idx), scenelen) {
+    ret false
+  }
+  if !rt_write_out_suf(base, ".tdl", tdllen) { ret false }
+  ret true
+}
 // Compile one component to PREFIX.comp-NAME.{tui,scene.json,tdl}.
 // Failure keeps the last good draw list; with none, a visible
 // error panel is compiled instead (isolation: shell survives).
@@ -547,22 +913,20 @@ fn rt_compile_comp(idx:i64) -> bool !io {
   base := rt_slice()
   for i in 0..len(base) { g_rtbasebuf[i] = base[i] }
   base = sub(g_rtbasebuf, 0, len(base))
-  rt_reset(); rt_s(base); rt_s(".tui")
-  if !writefile(rt_slice(), c_src_of(idx)) {
+  if !rt_write_suf(base, ".tui", c_src_of(idx)) {
     eprint("runtime: cannot write component .tui\n")
     ret c_has_tdl[idx] == 1
   }
-  rt_reset()
-  rt_s(g_rttokui)
-  rt_c(' '); rt_s(base); rt_s(".tui")
-  rt_s(" --scene "); rt_s(base); rt_s(".scene.json")
-  rt_s(" --drawbin "); rt_s(base); rt_s(".tdl")
-  rt_s(" --w "); rt_i(c_w[idx])
-  rt_s(" --h "); rt_i(c_h[idx])
-  cmd := rt_cmd()
-  if system(addr(cmd)) == 0 {
+  if rt_try_compile(idx, base, c_src_of(idx)) {
     c_has_tdl[idx] = 1
     c_dirty[idx] = 0
+    print("compile ")
+    print(c_name_of(idx))
+    print(" ")
+    print(c_w[idx])
+    print("x")
+    print(c_h[idx])
+    print("\n")
     ret true
   }
   eprint("runtime: component ")
@@ -583,19 +947,11 @@ fn rt_compile_comp(idx:i64) -> bool !io {
   rt_s(" failed to render; shell is still alive\" wrap } }\n")
   err_src := rt_slice()
   // copy out of rtbuf before reuse
-  errbuf := g_rtscratch
+  errbuf := g_rtscratch2
   for i in 0..len(err_src) { errbuf[i] = err_src[i] }
-  rt_reset(); rt_s(base); rt_s(".tui")
-  writefile(rt_slice(), sub(errbuf, 0, len(err_src)))
-  rt_reset()
-  rt_s(g_rttokui)
-  rt_c(' '); rt_s(base); rt_s(".tui")
-  rt_s(" --scene "); rt_s(base); rt_s(".scene.json")
-  rt_s(" --drawbin "); rt_s(base); rt_s(".tdl")
-  rt_s(" --w "); rt_i(c_w[idx])
-  rt_s(" --h "); rt_i(c_h[idx])
-  cmd2 := rt_cmd()
-  if system(addr(cmd2)) == 0 {
+  err_src = sub(errbuf, 0, len(err_src))
+  rt_write_suf(base, ".tui", err_src)
+  if rt_try_compile(idx, base, err_src) {
     c_has_tdl[idx] = 1
     c_dirty[idx] = 0
     ret true
@@ -632,7 +988,13 @@ fn rt_write_shell_scene(base:[]u8) !io {
   }
   rt_reset()
   rt_s("{\"viewport\":["); rt_i(g_rtw); rt_c(','); rt_i(g_rth)
-  rt_s("],\"focused\":\"")
+  rt_s("],\"cursor\":\"")
+  rt_s(rt_cursor_name())
+  rt_s("\",\"ghost\":\"")
+  if g_ghost == 1 { rt_s("left") }
+  else if g_ghost == 2 { rt_s("right") }
+  else if g_ghost == 3 { rt_s("maximize") }
+  rt_s("\",\"focused\":\"")
   if g_focus >= 0 { rt_json_esc(c_name_of(g_focus)) }
   rt_s("\",\"components\":[")
   rt_fd_flush(fd)
@@ -651,7 +1013,14 @@ fn rt_write_shell_scene(base:[]u8) !io {
     if c_open[i] == 1 { rt_s("true") } else { rt_s("false") }
     rt_s(",\"focused\":")
     if i == g_focus { rt_s("true") } else { rt_s("false") }
-    rt_s(",\"scene\":")
+    rt_s(",\"minimized\":")
+    if c_min[i] == 1 { rt_s("true") } else { rt_s("false") }
+    rt_s(",\"maximized\":")
+    if c_max[i] == 1 { rt_s("true") } else { rt_s("false") }
+    rt_s(",\"snapped\":\"")
+    if c_snap[i] == 1 { rt_s("left") }
+    else if c_snap[i] == 2 { rt_s("right") }
+    rt_s("\",\"scene\":")
     rt_fd_flush(fd)
     pathbuf := g_rtscratch
     pn := 0
@@ -664,8 +1033,22 @@ fn rt_write_shell_scene(base:[]u8) !io {
     suf3 := ".scene.json"
     for j in 0..len(suf3) { pathbuf[pn] = suf3[j]; pn += 1 }
     scene := ""
-    if c_has_tdl[i] == 1 { scene = readfile(sub(pathbuf, 0, pn)) }
-    if len(scene) > 0 { rt_fd_write(fd, scene) } else {
+    if c_has_tdl[i] == 1 && g_rtshellout == 0 {
+      rt_memcpy(g_scenebuf, tokui_stored_scene_addr(i),
+                c_scenelen[i])
+      scene = sub(g_scenebuf, 0, c_scenelen[i])
+    } else if c_has_tdl[i] == 1 {
+      mark := arena_mark()
+      scene = readfile(sub(pathbuf, 0, pn))
+      if len(scene) > 0 { rt_fd_write(fd, scene) } else {
+        rt_fd_write(fd, "null")
+      }
+      arena_reset(mark)
+      scene = "x"
+    }
+    if len(scene) > 0 && scene[0] != 'x' {
+      rt_fd_write(fd, scene)
+    } else if len(scene) == 0 {
       rt_fd_write(fd, "null")
     }
     rt_fd_write(fd, "}")
@@ -673,12 +1056,70 @@ fn rt_write_shell_scene(base:[]u8) !io {
   rt_fd_write(fd, "]}")
   close(fd)
 }
-// Composite all open components into one frame.
+// Cursor codes: 0 default, 1 pointer, 2 move, 3 ew, 4 ns,
+// 5 nwse, 6 nesw. Naming only: no cursor sprite is painted
+// (the seat host owns the real cursor); state/scene carry it.
+fn rt_cursor_name() -> []u8 {
+  if g_cursor == 1 { ret "pointer" }
+  if g_cursor == 2 { ret "move" }
+  if g_cursor == 3 { ret "ew-resize" }
+  if g_cursor == 4 { ret "ns-resize" }
+  if g_cursor == 5 { ret "nwse-resize" }
+  if g_cursor == 6 { ret "nesw-resize" }
+  ret "default"
+}
+// One synthetic composite chrome item: in-process it goes
+// straight to tu_comp_rect; shellout appends to the cmd.
+// kind 1 = --rect fill, 2 = --ring outline. Colours are the
+// Pluto palette (bg 2E2E2E, accent 3E88FF) or shadow black.
+// packed = kind*10000 + col*1000 + alpha (6-register budget);
+// kind 1 rect / 2 ring; col 0 shadow black, 1 Pluto bg,
+// 2 Pluto accent, 3 RustyIDE purple (focus ring accent;
+// Pluto blue stays the primary accent)
+fn rt_chrome(x:i64, y:i64, w:i64, h:i64, packed:i64) !io {
+  kind := packed / 10000
+  col := packed / 1000 % 10
+  alpha := packed % 1000
+  if g_rtshellout == 0 {
+    rgb := 0
+    if col == 1 { rgb = 0x2E2E2E }
+    if col == 2 { rgb = 0x3E88FF }
+    if col == 3 { rgb = 0xCF7DFF }
+    tokui_comp_region(x, y, w, h)
+    tokui_comp_rect(kind, rgb, alpha, 14, 2)
+    ret
+  }
+  if kind == 1 { rt_s(" --rect ") } else { rt_s(" --ring ") }
+  rt_i(x); rt_c(','); rt_i(y); rt_c(',')
+  rt_i(w); rt_c(','); rt_i(h); rt_c(',')
+  if col == 0 { rt_s("000000") }
+  if col == 1 { rt_s("2E2E2E") }
+  if col == 2 { rt_s("3E88FF") }
+  if col == 3 { rt_s("CF7DFF") }
+  rt_c(','); rt_i(alpha); rt_s(",14")
+  if kind == 2 { rt_s(",2") }
+}
+fn rt_ghost_chrome() !io {
+  if g_ghost == 0 { ret }
+  half := g_rtw / 2
+  gx := 0
+  gw := g_rtw
+  if g_ghost == 1 { gw = half }
+  if g_ghost == 2 { gx = half; gw = g_rtw - half }
+  rt_chrome(gx, 0, gw, rt_work_h(), 12060)
+  rt_chrome(gx, 0, gw, rt_work_h(), 22255)
+}
+// Composite all visible components into one frame. Window
+// chrome is host-drawn around each component layer: shadow
+// under, dim overlay when unfocused, accent ring when
+// focused; the component's own window title bar (controls
+// right: minimize/maximize/close) is the title chrome. A pure move
+// recompiles nothing: only the composite offsets change.
 fn rt_render_shell() -> bool !io {
   layers := 0
   for zi in 0..g_ncomp {
     i := c_z[zi]
-    if c_open[i] == 1 && (c_dirty[i] == 1 || c_has_tdl[i] == 0) {
+    if rt_visible(i) && (c_dirty[i] == 1 || c_has_tdl[i] == 0) {
       if c_srclen[i] > 0 { rt_compile_comp(i) }
     }
   }
@@ -688,33 +1129,113 @@ fn rt_render_shell() -> bool !io {
   basecopy := g_rtscratch2
   for i in 0..len(base) { basecopy[i] = base[i] }
   base = sub(basecopy, 0, len(base))
-  rt_reset()
-  rt_s(g_rttokui)
-  rt_s(" --composite "); rt_s(base); rt_s(".tdl")
-  rt_s(" --w "); rt_i(g_rtw)
-  rt_s(" --h "); rt_i(g_rth)
+  if g_rtshellout == 0 {
+    if tokui_comp_begin(g_rtw, g_rth) == 0 {
+      eprint("runtime: composite failed for frame ")
+      eprint(n)
+      eprint(": ")
+      eprint(rt_comp_err())
+      eprint("\n")
+      ret false
+    }
+    // desktop background (Pluto --bg), so shadow/dim read
+    tokui_comp_region(0, 0, g_rtw, g_rth)
+    tokui_comp_rect(1, 0x2E2E2E, 255, 0, 1)
+  } else {
+    rt_reset()
+    rt_s(g_rttokui)
+    rt_s(" --composite "); rt_s(base); rt_s(".tdl")
+    rt_s(" --w "); rt_i(g_rtw)
+    rt_s(" --h "); rt_i(g_rth)
+    rt_s(" --rect 0,0,"); rt_i(g_rtw); rt_c(','); rt_i(g_rth)
+    rt_s(",2E2E2E,255,0")
+  }
+  ghost_done := false
   for zi in 0..g_ncomp {
     i := c_z[zi]
-    if c_open[i] == 1 && c_has_tdl[i] == 1 {
-      rt_s(" --layer "); rt_s(g_rtprefix); rt_s(".comp-")
-      rt_s(c_name_of(i)); rt_s(".tdl@")
-      rt_i(c_x[i]); rt_c(','); rt_i(c_y[i]); rt_c(',')
-      rt_i(c_w[i]); rt_c(','); rt_i(c_h[i])
+    if rt_eq(c_name_of(i), "taskbar") && !ghost_done {
+      rt_ghost_chrome()
+      ghost_done = true
+    }
+    if rt_visible(i) && c_has_tdl[i] == 1 {
+      win := rt_is_window(i)
+      if win && c_max[i] == 0 {
+        // shadow as two thin strips (right + bottom): a full
+        // offset rect would alpha-blend the whole window area
+        // under the window for an L-shaped visible result
+        rt_chrome(c_x[i] + c_w[i], c_y[i] + 10, 6, c_h[i],
+                  10090)
+        rt_chrome(c_x[i] + 6, c_y[i] + c_h[i], c_w[i], 10,
+                  10090)
+      }
+      if g_rtshellout == 0 {
+        tokui_comp_region(c_x[i], c_y[i], c_w[i], c_h[i])
+        if tokui_comp_layer_stored(i, c_name_of(i)) == 0 {
+          eprint("runtime: composite layer ")
+          eprint(c_name_of(i))
+          eprint(" failed: ")
+          eprint(rt_comp_err())
+          eprint("\n")
+          ret false
+        }
+      } else {
+        rt_s(" --layer "); rt_s(g_rtprefix); rt_s(".comp-")
+        rt_s(c_name_of(i)); rt_s(".tdl@")
+        rt_i(c_x[i]); rt_c(','); rt_i(c_y[i]); rt_c(',')
+        rt_i(c_w[i]); rt_c(','); rt_i(c_h[i])
+      }
       layers += 1
+      if win && i != g_focus {
+        // dim the title bar only: full-window alpha dim is a
+        // full-screen blend per unfocused window per frame
+        rt_chrome(c_x[i] + 1, c_y[i] + 1, c_w[i] - 2, 39,
+                  11110)
+      }
+      if win && i == g_focus {
+        // RustyIDE purple focus ring (house accent #2)
+        rt_chrome(c_x[i], c_y[i], c_w[i], c_h[i], 23255)
+      }
     }
   }
-  rt_s(" --ppm "); rt_s(base); rt_s(".ppm")
-  rt_s(" --draw "); rt_s(base); rt_s(".draw.json")
-  cmd := rt_cmd()
+  if !ghost_done { rt_ghost_chrome() }
   if layers == 0 {
     eprint("runtime: no open component has a frame yet\n")
     ret false
   }
-  if system(addr(cmd)) != 0 {
-    eprint("runtime: composite failed for frame ")
-    eprint(n)
-    eprint("\n")
-    ret false
+  if g_rtshellout == 0 {
+    if tokui_comp_finish() == 0 {
+      eprint("runtime: composite failed for frame ")
+      eprint(n)
+      eprint(": ")
+      if tokui_comp_error_label_len() > 0 {
+        eprint(rt_comp_label())
+        eprint(": ")
+      }
+      eprint(rt_comp_err())
+      eprint("\n")
+      ret false
+    }
+    if !rt_write_out_suf(base, ".tdl", tokui_comp_out_len()) {
+      ret false
+    }
+    if !rt_write_out_suf(base, ".draw.json",
+          tokui_draw_json()) {
+      ret false
+    }
+    tokui_paint()
+    if !rt_write_out_suf(base, ".ppm", tokui_ppm()) {
+      ret false
+    }
+  } else {
+    rt_s(" --ppm "); rt_s(base); rt_s(".ppm")
+    rt_s(" --draw "); rt_s(base); rt_s(".draw.json")
+    cmd := rt_cmd()
+    if system(addr(cmd)) != 0 {
+      eprint("runtime: composite failed for frame ")
+      eprint(n)
+      eprint("\n")
+      ret false
+    }
   }
   rt_write_shell_scene(base)
   g_rtframe += 1
@@ -784,6 +1305,452 @@ fn rt_drain_render() -> bool !io {
   ret any
 }
 
+// ---- pointer input + window management ----
+// Coordinates are viewport pixels, origin top-left, the same
+// space components are composited in. Scripted seam:
+// --event pointer:down:X,Y | pointer:move:X,Y |
+// pointer:up:X,Y | pointer:dblclick:X,Y. Real seat input
+// (rustos) feeds the same rt_pointer calls. Hit-testing is
+// topmost-first (taskbar pinned above windows), minimized or
+// closed windows are never hit. Zones: 0 none, 1 body,
+// 2 title, 3 close, 4 minimize, 5 maximize (title-bar
+// controls), 6 resize edge (handle bits 1 L, 2 R, 4 T,
+// 8 B), 7 taskbar. Controls sit on the RIGHT in Windows
+// order minimize/maximize/close (green line, yellow square
+// outline, red circle+X), centres x+w-60/-40/-20, y+20 in
+// the 40px title bar -- the window primitive paints them,
+// the host hit-tests the same centres.
+fn rt_abs(v:i64) -> i64 {
+  if v < 0 { ret 0 - v }
+  ret v
+}
+fn rt_zone_name(zone:i64) -> []u8 {
+  if zone == 1 { ret "body" }
+  if zone == 2 { ret "title" }
+  if zone == 3 { ret "close" }
+  if zone == 4 { ret "minimize" }
+  if zone == 5 { ret "maximize" }
+  if zone == 6 { ret "edge" }
+  if zone == 7 { ret "taskbar" }
+  ret "none"
+}
+fn rt_cursor_for(zone:i64, handle:i64) -> i64 {
+  if zone == 3 || zone == 4 || zone == 5 || zone == 7 {
+    ret 1
+  }
+  if zone == 2 { ret 2 }
+  if zone == 6 {
+    lr := handle & 3
+    tb := handle & 12
+    if lr != 0 && tb != 0 {
+      if (handle & 1) != 0 && (handle & 4) != 0 { ret 5 }
+      if (handle & 2) != 0 && (handle & 8) != 0 { ret 5 }
+      ret 6
+    }
+    if lr != 0 { ret 3 }
+    ret 4
+  }
+  ret 0
+}
+fn rt_hit(x:i64, y:i64) {
+  g_hit_comp = 0 - 1
+  g_hit_zone = 0
+  g_hit_handle = 0
+  if g_rtsingle == 1 { ret }
+  tb := rt_find_comp("taskbar")
+  if tb >= 0 && rt_visible(tb) &&
+     x >= c_x[tb] && x < c_x[tb] + c_w[tb] &&
+     y >= c_y[tb] && y < c_y[tb] + c_h[tb] {
+    g_hit_comp = tb
+    g_hit_zone = 7
+    ret
+  }
+  zi := g_ncomp - 1
+  for zi >= 0 {
+    i := c_z[zi]
+    zi -= 1
+    if !rt_is_window(i) || !rt_visible(i) { continue }
+    m := 0
+    if c_max[i] == 0 && c_snap[i] == 0 { m = 6 }
+    if x < c_x[i] - m || x >= c_x[i] + c_w[i] + m ||
+       y < c_y[i] - m || y >= c_y[i] + c_h[i] + m {
+      continue
+    }
+    g_hit_comp = i
+    if m > 0 {
+      handle := 0
+      if x < c_x[i] + 6 { handle = handle | 1 }
+      if x >= c_x[i] + c_w[i] - 6 { handle = handle | 2 }
+      if y < c_y[i] + 6 { handle = handle | 4 }
+      if y >= c_y[i] + c_h[i] - 6 { handle = handle | 8 }
+      // title bar top edge still drags unless it is a corner
+      if handle == 4 && y >= c_y[i] { handle = 0 }
+      if handle != 0 {
+        g_hit_zone = 6
+        g_hit_handle = handle
+        ret
+      }
+    }
+    if y < c_y[i] + 40 {
+      ctl := 0
+      for d in 0..3 {
+        // d 0 minimize, 1 maximize, 2 close (right side)
+        cx := c_x[i] + c_w[i] - 60 + d * 20
+        if rt_abs(x - cx) <= 10 &&
+           rt_abs(y - (c_y[i] + 20)) <= 11 {
+          if d == 0 { ctl = 4 }
+          else if d == 1 { ctl = 5 }
+          else { ctl = 3 }
+        }
+      }
+      if ctl != 0 {
+        g_hit_zone = ctl
+        ret
+      }
+      g_hit_zone = 2
+      ret
+    }
+    g_hit_zone = 1
+    ret
+  }
+}
+// Find a control id at local (lx,ly) in a component's last
+// scene: scan ops for "id":"..." whose x/y/w/h box contains
+// the point; last match wins (paint order). Returns id length
+// in g_idbuf, 0 for none. Static buffer: no arena growth.
+fn rt_scene_num(from:i64, to:i64, key:[]u8) -> i64 {
+  k := from
+  for k + len(key) <= to {
+    ok := true
+    for j in 0..len(key) {
+      if g_scenebuf[k + j] != key[j] { ok = false }
+    }
+    if ok {
+      v := 0
+      neg := false
+      p := k + len(key)
+      if p < to && g_scenebuf[p] == '-' {
+        neg = true
+        p += 1
+      }
+      seen := false
+      for p < to && g_scenebuf[p] >= '0' &&
+          g_scenebuf[p] <= '9' {
+        v = v * 10 + i64(g_scenebuf[p] - '0')
+        p += 1
+        seen = true
+      }
+      if !seen { ret 999999 }
+      if neg { ret 0 - v }
+      ret v
+    }
+    k += 1
+  }
+  ret 999999
+}
+fn rt_scene_id(idx:i64, lx:i64, ly:i64) -> i64 !io {
+  path := g_rtscratch
+  pn := 0
+  for j in 0..len(g_rtprefix) {
+    path[pn] = g_rtprefix[j]
+    pn += 1
+  }
+  suf := ".comp-"
+  for j in 0..len(suf) { path[pn] = suf[j]; pn += 1 }
+  nm := c_name_of(idx)
+  for j in 0..len(nm) { path[pn] = nm[j]; pn += 1 }
+  suf2 := ".scene.json"
+  for j in 0..len(suf2) { path[pn] = suf2[j]; pn += 1 }
+  path[pn] = 0
+  total := 0
+  if g_rtshellout == 0 {
+    total = c_scenelen[idx]
+    rt_memcpy(g_scenebuf, tokui_stored_scene_addr(idx), total)
+  } else {
+    fd := open(addr(path), 0, 0)
+    if fd < 0 { ret 0 }
+    for total < 65536 {
+      n := read(fd, addr(g_scenebuf) + total, 65536 - total)
+      if n <= 0 { break }
+      total += n
+    }
+    close(fd)
+  }
+  best := 0
+  i := 0
+  for i + 6 < total {
+    if g_scenebuf[i] == '"' && g_scenebuf[i + 1] == 'i' &&
+       g_scenebuf[i + 2] == 'd' && g_scenebuf[i + 3] == '"' &&
+       g_scenebuf[i + 4] == ':' && g_scenebuf[i + 5] == '"' {
+      idstart := i + 6
+      idend := idstart
+      for idend < total && g_scenebuf[idend] != '"' {
+        idend += 1
+      }
+      // op object start: last '{' before the id
+      opstart := i
+      for opstart > 0 && g_scenebuf[opstart] != '{' {
+        opstart -= 1
+      }
+      ox := rt_scene_num(opstart, i, "\"x\":")
+      oy := rt_scene_num(opstart, i, "\"y\":")
+      ow := rt_scene_num(opstart, i, "\"w\":")
+      oh := rt_scene_num(opstart, i, "\"h\":")
+      if ox != 999999 && oy != 999999 && ow != 999999 &&
+         oh != 999999 && lx >= ox && lx < ox + ow &&
+         ly >= oy && ly < oy + oh && idend > idstart &&
+         idend - idstart < 128 {
+        best = idend - idstart
+        for j in 0..best {
+          g_idbuf[j] = g_scenebuf[idstart + j]
+        }
+      }
+      i = idend
+    }
+    i += 1
+  }
+  ret best
+}
+fn rt_dispatch_click(idx:i64, x:i64, y:i64) !io {
+  idlen := rt_scene_id(idx, x - c_x[idx], y - c_y[idx])
+  if idlen == 0 { ret }
+  print("pointer click ")
+  print(c_name_of(idx))
+  print(":")
+  print(sub(g_idbuf, 0, idlen))
+  print("\n")
+  rt_reset()
+  rt_s("__rtDispatch('")
+  rt_js_esc(c_name_of(idx))
+  rt_s("','")
+  rt_js_esc(sub(g_idbuf, 0, idlen))
+  rt_s("','click','{}')")
+  rt_eval(rt_slice(), "pointer click dispatch")
+}
+fn rt_pointer_log(kind:[]u8, x:i64, y:i64) !io {
+  print("pointer ")
+  print(kind)
+  print(" ")
+  print(x)
+  print(",")
+  print(y)
+  print(" -> ")
+  if g_hit_comp >= 0 {
+    print(c_name_of(g_hit_comp))
+  } else {
+    print("-")
+  }
+  print(" ")
+  print(rt_zone_name(g_hit_zone))
+  if g_hit_zone == 6 {
+    print(" handle=")
+    print(g_hit_handle)
+  }
+  print(" cursor=")
+  print(rt_cursor_name())
+  print("\n")
+}
+fn rt_ghost_for(x:i64, y:i64) -> i64 {
+  if y <= 2 { ret 3 }
+  if x <= 2 { ret 1 }
+  if x >= g_rtw - 3 { ret 2 }
+  ret 0
+}
+// kind: 0 down, 1 move, 2 up, 3 dblclick
+fn rt_pointer(kind:i64, x:i64, y:i64) !io {
+  if g_rtsingle == 1 {
+    eprint("runtime: pointer events need shell/multi mode\n")
+    ret
+  }
+  if kind == 1 && g_ptr_mode == 1 {
+    i := g_ptr_comp
+    // unsnap/unmaximize once the drag actually moves
+    if (c_max[i] == 1 || c_snap[i] != 0) &&
+       (rt_abs(x - g_ptr_sx) > 4 || rt_abs(y - g_ptr_sy) > 4) {
+      ratio_num := g_ptr_dx
+      ratio_den := c_w[i]
+      rt_restore_geo(i)
+      if ratio_den > 0 {
+        g_ptr_dx = ratio_num * c_w[i] / ratio_den
+      }
+      if g_ptr_dx > c_w[i] - 40 { g_ptr_dx = c_w[i] - 40 }
+      if g_ptr_dx < 20 { g_ptr_dx = 20 }
+    }
+    if c_max[i] == 0 && c_snap[i] == 0 {
+      nx := rt_clamp(x - g_ptr_dx, 0 - (c_w[i] - 80),
+                     g_rtw - 80)
+      ny := rt_clamp(y - g_ptr_dy, 0, rt_work_h() - 40)
+      rt_set_geo(i, nx, ny, c_w[i], c_h[i])
+    }
+    g_ghost = rt_ghost_for(x, y)
+    g_cursor = 2
+    g_hit_comp = i
+    g_hit_zone = 2
+    rt_pointer_log("move", x, y)
+    g_rtneed_frame = 1
+    ret
+  }
+  if kind == 1 && g_ptr_mode == 2 {
+    i := g_ptr_comp
+    nx := g_ptr_ox
+    ny := g_ptr_oy
+    nw := g_ptr_ow
+    nh := g_ptr_oh
+    dx := x - g_ptr_sx
+    dy := y - g_ptr_sy
+    if (g_ptr_handle & 2) != 0 { nw = g_ptr_ow + dx }
+    if (g_ptr_handle & 8) != 0 { nh = g_ptr_oh + dy }
+    if (g_ptr_handle & 1) != 0 {
+      nx = g_ptr_ox + dx
+      nw = g_ptr_ow - dx
+    }
+    if (g_ptr_handle & 4) != 0 {
+      ny = g_ptr_oy + dy
+      nh = g_ptr_oh - dy
+    }
+    if nw < c_minw[i] {
+      if (g_ptr_handle & 1) != 0 {
+        nx = nx - (c_minw[i] - nw)
+      }
+      nw = c_minw[i]
+    }
+    if nh < c_minh[i] {
+      if (g_ptr_handle & 4) != 0 {
+        ny = ny - (c_minh[i] - nh)
+      }
+      nh = c_minh[i]
+    }
+    // clamp only the moving edge: the fixed edge stays put
+    // even if it hangs offscreen (drag clamp keeps title in)
+    if (g_ptr_handle & 1) != 0 && nx < 0 {
+      nw = nw + nx
+      nx = 0
+    }
+    if (g_ptr_handle & 4) != 0 && ny < 0 {
+      nh = nh + ny
+      ny = 0
+    }
+    if (g_ptr_handle & 2) != 0 && nx + nw > g_rtw {
+      nw = g_rtw - nx
+    }
+    if (g_ptr_handle & 8) != 0 && ny + nh > rt_work_h() {
+      nh = rt_work_h() - ny
+    }
+    rt_set_geo(i, nx, ny, nw, nh)
+    g_cursor = rt_cursor_for(6, g_ptr_handle)
+    g_hit_comp = i
+    g_hit_zone = 6
+    g_hit_handle = g_ptr_handle
+    rt_pointer_log("move", x, y)
+    g_rtneed_frame = 1
+    ret
+  }
+  rt_hit(x, y)
+  g_cursor = rt_cursor_for(g_hit_zone, g_hit_handle)
+  if kind == 1 {
+    rt_pointer_log("move", x, y)
+    ret
+  }
+  if kind == 3 {
+    rt_pointer_log("dblclick", x, y)
+    if g_hit_zone == 2 && g_hit_comp >= 0 {
+      rt_toggle_max(g_hit_comp)
+      g_rtneed_frame = 1
+      rt_broadcast_state()
+    }
+    ret
+  }
+  if kind == 2 {
+    rt_pointer_log("up", x, y)
+    if g_ptr_mode == 3 {
+      // control press: act only if released on the same control
+      if g_hit_comp == g_ptr_comp && g_hit_zone == g_ptr_zone {
+        i := g_ptr_comp
+        if g_ptr_zone == 3 { rt_close_window(i) }
+        if g_ptr_zone == 4 { rt_minimize(i) }
+        if g_ptr_zone == 5 { rt_toggle_max(i) }
+        g_rtneed_frame = 1
+        rt_broadcast_state()
+      }
+    } else if g_ptr_mode == 1 {
+      i := g_ptr_comp
+      if g_ghost == 1 { rt_snap_to(i, 1) }
+      if g_ghost == 2 { rt_snap_to(i, 2) }
+      if g_ghost == 3 && c_max[i] == 0 { rt_toggle_max(i) }
+      g_ghost = 0
+      g_rtneed_frame = 1
+      rt_broadcast_state()
+    } else if g_ptr_mode == 2 {
+      g_rtneed_frame = 1
+      rt_broadcast_state()
+    }
+    g_ptr_mode = 0
+    g_ptr_comp = 0 - 1
+    ret
+  }
+  // down
+  rt_pointer_log("down", x, y)
+  if g_hit_comp < 0 {
+    if g_focus >= 0 {
+      g_focus = 0 - 1
+      g_rtneed_frame = 1
+      rt_broadcast_state()
+    }
+    ret
+  }
+  i := g_hit_comp
+  if g_hit_zone == 7 {
+    rt_dispatch_click(i, x, y)
+    ret
+  }
+  changed := g_focus != i
+  rt_raise(i)
+  g_focus = i
+  if g_hit_zone >= 3 && g_hit_zone <= 5 {
+    g_ptr_mode = 3
+    g_ptr_comp = i
+    g_ptr_zone = g_hit_zone
+  } else if g_hit_zone == 2 {
+    now := rt_now_ms()
+    if g_last_down_comp == i && now - g_last_down_ms <= 400 &&
+       rt_abs(x - g_last_down_x) <= 6 &&
+       rt_abs(y - g_last_down_y) <= 6 {
+      g_last_down_ms = 0 - 10000
+      rt_toggle_max(i)
+      changed = true
+    } else {
+      g_last_down_ms = now
+      g_last_down_x = x
+      g_last_down_y = y
+      g_last_down_comp = i
+      g_ptr_mode = 1
+      g_ptr_comp = i
+      if c_max[i] == 0 && c_snap[i] == 0 {
+        c_sx[i] = c_x[i]; c_sy[i] = c_y[i]
+        c_sw[i] = c_w[i]; c_sh[i] = c_h[i]
+      }
+      g_ptr_dx = x - c_x[i]
+      g_ptr_dy = y - c_y[i]
+      g_ptr_sx = x
+      g_ptr_sy = y
+    }
+  } else if g_hit_zone == 6 {
+    g_ptr_mode = 2
+    g_ptr_comp = i
+    g_ptr_handle = g_hit_handle
+    g_ptr_ox = c_x[i]
+    g_ptr_oy = c_y[i]
+    g_ptr_ow = c_w[i]
+    g_ptr_oh = c_h[i]
+    g_ptr_sx = x
+    g_ptr_sy = y
+  } else if g_hit_zone == 1 {
+    rt_dispatch_click(i, x, y)
+  }
+  g_rtneed_frame = 1
+  if changed { rt_broadcast_state() }
+}
+
 // Run until quiet: no pending replies, socket data, renders,
 // shell actions or JS jobs for a sustained window. Timers are
 // ticked each pass; a future timer does not block quiet (the
@@ -795,7 +1762,7 @@ fn rt_settle() !io {
   for rt_now_ms() < deadline {
     activity := false
     elapsed := rt_now_ms() - g_rtstart_ms
-    if elapsed - g_rtlasttick >= 50 {
+    if elapsed - g_rtlasttick >= 250 {
       g_rtlasttick = elapsed
       rt_reset()
       rt_s("__rtTick(")
@@ -820,7 +1787,7 @@ fn rt_settle() !io {
       rt_maybe_frame()
       activity = true
     }
-    if activity || g_rtpending > 0 {
+    if activity || g_rtpending > 0 || g_rtprocs > 0 {
       quiet = 0
     } else {
       quiet += 1
@@ -833,8 +1800,8 @@ fn rt_settle() !io {
 }
 
 fn rt_usage() !io {
-  eprint("usage: runtime --socket PATH (--token T | --token-env VAR | --token-fd N) --js FILE.js [--tui FILE.tui] [--root PATH] [--out PREFIX] [--tokui PATH] [--prelude PATH] [--w N] [--h N] [--click ID]... [--event SPEC]...\n")
-  eprint("   or: runtime --socket PATH --token-env VAR --shell DIR [--clock HH:MM:SS] [--event click:COMP:ID|type:COMP:TEXT|key:COMP:KEY|advance:MS]...\n")
+  eprint("usage: runtime --socket PATH (--token T | --token-env VAR | --token-fd N) --js FILE.js [--tui FILE.tui] [--root PATH] [--out PREFIX] [--tokui PATH] [--shellout] [--prelude PATH] [--w N] [--h N] [--click ID]... [--event SPEC]...\n")
+  eprint("   or: runtime --socket PATH --token-env VAR --shell DIR [--clock HH:MM:SS] [--event click:COMP:ID|type:COMP:TEXT|key:COMP:KEY|advance:MS|pointer:down:X,Y|pointer:move:X,Y|pointer:up:X,Y|pointer:dblclick:X,Y]...\n")
   eprint("   or: runtime ... --component name:js:tui:x:y:w:h:open ...\n")
   exit(2)
 }
@@ -864,7 +1831,12 @@ fn rt_join(dir:[]u8, file:[]u8) -> []u8 {
 }
 
 fn main() -> i64 !io {
+  tokui_init()
   g_rtstart_ms = rt_now_ms()
+  // TOKUI_SHELLOUT=1: subprocess rendering fallback
+  envbuf := alloc(u8, 64)
+  envn := rt_env("TOKUI_SHELLOUT", envbuf)
+  if envn == 1 && envbuf[0] == '1' { g_rtshellout = 1 }
   sock_path := ""
   token := ""
   token_env := ""
@@ -893,6 +1865,7 @@ fn main() -> i64 !io {
     else if rt_eq(a, "--root") && i + 1 < nargs() { root = arg(i + 1); i += 2 }
     else if rt_eq(a, "--out") && i + 1 < nargs() { g_rtprefix = arg(i + 1); i += 2 }
     else if rt_eq(a, "--tokui") && i + 1 < nargs() { g_rttokui = arg(i + 1); i += 2 }
+    else if rt_eq(a, "--shellout") { g_rtshellout = 1; i += 1 }
     else if rt_eq(a, "--prelude") && i + 1 < nargs() { prelude_path = arg(i + 1); i += 2 }
     else if rt_eq(a, "--w") && i + 1 < nargs() { g_rtw = rt_parse_i64(arg(i + 1)); w_set = true; i += 2 }
     else if rt_eq(a, "--h") && i + 1 < nargs() { g_rth = rt_parse_i64(arg(i + 1)); i += 2 }
@@ -1134,7 +2107,41 @@ fn main() -> i64 !io {
     }
     kind := sub(spec, 0, c1)
     rest := sub(spec, c1 + 1, len(spec))
-    if rt_eq(kind, "advance") {
+    if rt_eq(kind, "pointer") {
+      // pointer:down:X,Y | move | up | dblclick (viewport px)
+      c2 := rt_colon(rest, 0)
+      if c2 < 0 {
+        eprint("runtime: bad --event ")
+        eprint(spec)
+        eprint("\n")
+        continue
+      }
+      pkind := sub(rest, 0, c2)
+      coords := sub(rest, c2 + 1, len(rest))
+      comma := 0 - 1
+      for j in 0..len(coords) {
+        if coords[j] == ',' { comma = j }
+      }
+      if comma < 0 {
+        eprint("runtime: bad --event ")
+        eprint(spec)
+        eprint("\n")
+        continue
+      }
+      px := rt_parse_i64(sub(coords, 0, comma))
+      py := rt_parse_i64(sub(coords, comma + 1, len(coords)))
+      if rt_eq(pkind, "down") { rt_pointer(0, px, py) }
+      else if rt_eq(pkind, "move") { rt_pointer(1, px, py) }
+      else if rt_eq(pkind, "up") { rt_pointer(2, px, py) }
+      else if rt_eq(pkind, "dblclick") {
+        rt_pointer(3, px, py)
+      } else {
+        eprint("runtime: unknown pointer kind ")
+        eprint(pkind)
+        eprint("\n")
+        continue
+      }
+    } else if rt_eq(kind, "advance") {
       rt_reset()
       rt_s("__rtAdvance(")
       rt_i(rt_parse_i64(rest))
@@ -1195,6 +2202,9 @@ fn main() -> i64 !io {
         continue
       }
       rt_eval(rt_slice(), "event dispatch")
+      // a click always repaints, even if the render source is
+      // unchanged (identical output): the frame is the receipt
+      if rt_eq(kind, "click") { g_rtneed_frame = 1 }
     }
     rt_settle()
     if legacy_click {

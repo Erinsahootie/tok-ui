@@ -1,7 +1,9 @@
 # tok-ui
 
 > A small opinionated UI framework written in Tok, for the web
-> AND for rustos. A compiler (tokui.tok, in Tok) turns one
+> AND for rustos. A compiler/library (tokui.tok, in Tok;
+> tokui_cli.tok is the CLI wrapper, tokui_lib.tok + tokui.h
+> the C ABI) turns one
 > token-lean .tui source into HTML+CSS for the browser and a
 > native JSON display-list scene for rustos/Pluto, same layout
 > rules and Pluto palette tokens both sides. 30 primitives,
@@ -25,9 +27,17 @@
   (layers in paint/z order, offset + clip per region, atlases
   stacked, images concatenated; v1 layers ok)
 - Check only: ./tokui FILE.tui --check
+- Library: Tok hosts use "tokui.tok" (tu_* API); C/Rust
+  hosts link tokc tokui_lib.tok --lib object (own globals +
+  64MiB arena) per tokui.h -- tokui_compile/comp_*/paint,
+  errors are values, out buffer valid until next output
+  call, component store 8 slots in library arena. SPEC.md
+  "Library" section is the full contract for rustos host.
 - Tests: python3 tests/run_tests.py (parser, layout, goldens,
-  draw list + binary round-trip, pixel tests, canvas replay,
-  all-30-primitives, compile + paint bench)
+  draw list + binary round-trip, pixel/palette/control
+  tests, canvas replay, all-30-primitives, library API +
+  C ABI + 600/300-render long-session arena stability,
+  compile + paint bench)
 
 ## Docs
 
@@ -36,10 +46,17 @@
 - README.md: build/run, limits, Stage 2 sketch
 - demo.tui -> demo.html / demo.json / demo.draw.json / demo.tdl /
   demo-canvas.html / demo.png: worked example (48 components,
-  83 scene ops, 495 draw ops, 58 atlas glyphs, 1 image, 960x640)
+  85 scene ops, 497 draw ops, 58 atlas glyphs, 1 image, 960x640)
 
 ## Facts
 
+- Palette (house, exact): base #2E2E2E, hover #434343,
+  divider/on-colour #C0C0C0, white #FFFFFF, accent #3E88FF,
+  secondary #A1C0EB, RustyIDE purple #CF7DFF (focus ring/
+  avatar; blue stays primary). Surface #383838/border
+  #4A4A4A derived neutrals. No Ubuntu colours. Window
+  controls RIGHT, Windows order: green line minimize,
+  yellow square outline maximize, red circle+X close.
 - Caps: 8192 components, 32768 scene ops, 131072 draw ops,
   512 atlas glyphs, 256KiB text pool, viewport 16..1920 x
   16..1200 (small component regions compile), 64 images / 524288 image pixels total (PPM P6/P3,
@@ -68,19 +85,32 @@
   host-owned open/focus/z-order, taskbar pinned top) vs
   rust-services NDJSON socket; services.call Promise (denial
   rejects visibly), ui.template/update/on/onInput/onKey,
-  shell.open/focus/close/onState/time, setTimeout/setInterval
+  shell.open/focus/close/minimize/restore/maximize/onState/
+  time, setTimeout/setInterval
   (host-ticked, --event advance:MS test seam, --clock HH:MM:SS
   deterministic base); token host-side only (--token-env /
   --token-fd preferred over argv), __tokHost deleted before
-  component code; per-component tokui subprocess compile +
+  component code; in-process rendering via tokui library
+  object (own arena; --shellout/TOKUI_SHELLOUT=1 fallback
+  to tokui subprocess), compile per changed component +
   draw-list composite per frame (scene/draw/tdl/PPM);
-  --click/--event click:COMP:ID|type:COMP:TEXT|key:COMP:KEY
-  scripted input seam (real seat input feeds same dispatch).
+  --click/--event click:COMP:ID|type:COMP:TEXT|key:COMP:KEY|
+  pointer:down|move|up|dblclick:X,Y scripted input seam
+  (real seat input feeds same dispatch + rt_pointer).
+  Window management host-owned: title drag (capture/clamp,
+  no recompile on pure move), 8-handle resize, right-side
+  controls minimize/maximize/close, taskbar toggle, edge
+  snap + ghost, close/reopen; chrome via composite
+  rect/ring items (shadow/purple focus ring/dim title/
+  snap ghost); cursor named in
+  state/scene, not painted.
   Terminal is command-at-a-time (no PTY in rust-services).
   Demo: python3 runtime/shell/run_demo.py -> shell-demo.png.
-  56 e2e checks; shell event->repaint ~59ms median sandbox,
-  single click ~34ms. NOT here: real input devices,
-  compositor/scanout host (rustos chat), component
-  imports/reuse, wgpu painter.
+  e2e checks incl. in-process vs --shellout byte parity;
+  repaint medians in runtime/README (sandbox load varies).
+  NOT
+  here: real input devices, compositor/scanout host (rustos
+  chat), component imports/reuse, wgpu painter, cursor
+  sprite.
 - Erinsahootie/tok-ui: Stages 1+2 at f8f75d7, runtime v1
   in the follow-up commit.

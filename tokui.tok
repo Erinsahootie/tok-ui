@@ -1,6 +1,9 @@
 use "font.tok"
 
-// tokui — compiler for the tok-ui framework (see SPEC.md).
+// tokui — compiler for the tok-ui framework (see SPEC.md),
+// as a library: use "tokui.tok" and call the tu_* API at the
+// bottom of this file. tokui_cli.tok is the thin CLI wrapper
+// (the `tokui` binary); the runtime links this in-process.
 // Stages 1+2 layout/draw list; Stage 3 text wrap/shrink + images.
 // One .tui source -> HTML+CSS for the browser, a native scene
 // (JSON), and a formal draw list (JSON + binary .tdl) that a CPU
@@ -52,17 +55,24 @@ F_BOLD := 64
 F_WRAP := 128
 F_NOWRAP := 256
 
+// House palette (Pluto + RustyIDE purple, Erin 2026-12-16):
+// base/hover/divider/white/accent/secondary/purple are the
+// exact house hexes; surface/border are derived neutral
+// shades between base and hover; danger/ok/warn are the
+// window-control + status colours. No Ubuntu colours.
 C_BG := 0x2E2E2E
 C_SURFACE := 0x383838
 C_HOVER := 0x434343
 C_BORDER := 0x4A4A4A
-C_TEXT := 0xF2F2F2
-C_DIM := 0xA8A8A8
+C_DIVIDER := 0xC0C0C0
+C_TEXT := 0xFFFFFF
+C_DIM := 0xC0C0C0
 C_ACCENT := 0x3E88FF
 C_SECOND := 0xA1C0EB
 C_PURPLE := 0xCF7DFF
 C_DANGER := 0xE5484D
 C_OK := 0x46A758
+C_WARN := 0xE5C07B
 C_WHITE := 0xFFFFFF
 
 NCAP := 8192
@@ -195,10 +205,11 @@ fn out_s(s:[]u8) { for i in 0..len(s) { out_c(s[i]) } }
 fn out_pool(off:i64, ln:i64) {
   for i in 0..ln { out_c(g_pool[off + i]) }
 }
+g_numbuf := alloc(u8, 24)
 fn out_i(n:i64) {
   if n < 0 { out_c('-'); n = 0 - n }
   if n == 0 { out_c('0'); ret }
-  buf := alloc(u8, 24)
+  buf := g_numbuf
   k := 0
   for n > 0 {
     buf[k] = u8(48 + n % 10)
@@ -1029,6 +1040,10 @@ fn load_images(node:i64) !io {
       if n_img[node] < 0 {
         src := sub(g_pool, n_ioff[node], n_ioff[node] + n_ilen[node])
         data := ""
+        // mark/reset: decoded pixels are copied to the image
+        // pool, so the file bytes must not leak arena per
+        // compile (in-process hosts render for long sessions)
+        mark := arena_mark()
         // resolve relative to the .tui file first, then cwd
         if len(src) > 0 && src[0] != '/' {
           slash := -1
@@ -1044,6 +1059,7 @@ fn load_images(node:i64) !io {
         }
         if len(data) == 0 { data = readfile(src) }
         if len(data) == 0 {
+          arena_reset(mark)
           out_reset()
           out_s("cannot load image '")
           out_s(src)
@@ -1055,6 +1071,7 @@ fn load_images(node:i64) !io {
           ret
         }
         decode_image(data, node)
+        arena_reset(mark)
         if g_failed { ret }
       }
     }
@@ -1898,6 +1915,13 @@ fn op_border_clear(x:i64, y:i64, w:i64, h:i64, r:i64) {
     if i >= 0 { o_aux[i] = -1; o_scale[i] = 1 }
   }
 }
+// Square outline (transparent fill): window maximize glyph.
+fn op_outline(x:i64, y:i64, w:i64, h:i64, col:i64, width:i64) {
+  if w > 0 && h > 0 {
+    i := add_op(6, x, y, w, h, col)
+    if i >= 0 { o_aux[i] = -1; o_scale[i] = width }
+  }
+}
 fn op_icon(x:i64, y:i64, size:i64, off:i64, ln:i64, col:i64) {
   if ln == 0 { ret }
   i := add_op(2, x, y, size, size, col)
@@ -1917,7 +1941,7 @@ fn label_col(node:i64) -> i64 {
   ret C_TEXT
 }
 
-fn emit(node:i64) {
+fn emit_node(node:i64) {
   k := n_kind[node]
   x := n_x[node]
   y := n_y[node]
@@ -1952,10 +1976,18 @@ fn emit(node:i64) {
     op_border(x, y, w, h, C_BG, 14)
     op_rect(x + 1, y + 1, w - 2, 39, C_HOVER, 13)
     op_rect(x + 1, y + 28, w - 2, 12, C_HOVER, 0)
-    op_circle(x + 20, y + 20, 6, C_DANGER)
-    op_circle(x + 40, y + 20, 6, 0xE5C07B)
-    op_circle(x + 60, y + 20, 6, C_OK)
-    emit_text(node, x + 76, y + 13, text_avail(node, w), C_TEXT, 0)
+    // title controls on the RIGHT, Windows order (Erin,
+    // 2026-12-16): green horizontal line = minimize,
+    // yellow square outline = maximize/unmaximize,
+    // red circle with X = close (rightmost). Centres
+    // x+w-60/-40/-20, y+20; title text left, ellipsized
+    // before the controls (text_avail reserves the space).
+    op_rect(x + w - 66, y + 19, 12, 3, C_OK, 0)
+    op_outline(x + w - 46, y + 14, 12, 12, C_WARN, 2)
+    op_circle(x + w - 20, y + 20, 6, C_DANGER)
+    op_line(x + w - 23, y + 17, x + w - 17, y + 23, C_WHITE)
+    op_line(x + w - 23, y + 23, x + w - 17, y + 17, C_WHITE)
+    emit_text(node, x + 14, y + 13, text_avail(node, w), C_TEXT, 0)
   } else if k == K_BUTTON {
     bg := C_HOVER
     fg := C_TEXT
@@ -2028,7 +2060,7 @@ fn emit(node:i64) {
     emit_text(node, sx, text_y(node, 2), avail, fg, 0)
     if has_flag(node, F_SEL) { op_rect(x + 8, y + h - 3, w - 16, 3, C_ACCENT, 1) }
   } else if k == K_INPUT {
-    op_border(x, y, w, h, 0x242424, 6)
+    op_border(x, y, w, h, C_BG, 6)
     emit_text(node, x + 12, text_y(node, 2), text_avail(node, w),
       C_DIM, 0)
   } else if k == K_TOGGLE {
@@ -2055,7 +2087,7 @@ fn emit(node:i64) {
     if fw > 0 { op_rect(x, ty, fw, th, fc, th / 2) }
     if k == K_SLIDER { op_circle(x + fw, y + h / 2, 9, C_WHITE) }
   } else if k == K_DIVIDER {
-    op_rect(x, y, w, h, C_BORDER, 0)
+    op_rect(x, y, w, h, C_DIVIDER, 0)
   } else if k == K_ICON {
     op_icon(x, y, imin(w, h), n_ioff[node], n_ilen[node], label_col(node))
   } else if k == K_IMAGE {
@@ -2092,7 +2124,7 @@ fn emit(node:i64) {
       g_cliph = imax(ny2 - ny, 0)
     }
     c := n_first[node]
-    for c >= 0 { emit(c); c = n_next[c] }
+    for c >= 0 { emit_node(c); c = n_next[c] }
     g_clipx = svx
     g_clipy = svy
     g_clipw = svw
@@ -2109,7 +2141,7 @@ fn build_scene() {
   g_cur_doff = 0
   g_cur_dlen = 0
   op_rect(0, 0, g_vw, g_vh, C_BG, 0)
-  emit(g_root)
+  emit_node(g_root)
 }
 
 // Is scene op i's paint bounds fully inside this clip rect?
@@ -2240,24 +2272,69 @@ fn scene_json() {
 // op order. Text is resolved to glyph_blits at compile time; ids
 // stay in the scene/HTML, the draw list is paint-only.
 DCAP := 131072
-d_kind := alloc(i64, 131072)
-d_x := alloc(i64, 131072)
-d_y := alloc(i64, 131072)
-d_w := alloc(i64, 131072)
-d_h := alloc(i64, 131072)
-d_r := alloc(i64, 131072)
-d_col := alloc(i64, 131072)
-d_alpha := alloc(i64, 131072)
-d_aux := alloc(i64, 131072)
-d_auxcol := alloc(i64, 131072)
-d_auxalpha := alloc(i64, 131072)
-d_ax := alloc(i64, 131072)
-d_ay := alloc(i64, 131072)
-d_img := alloc(i64, 131072)
-d_sx := alloc(i64, 131072)
-d_sy := alloc(i64, 131072)
-d_sw := alloc(i64, 131072)
-d_sh := alloc(i64, 131072)
+// Draw ops live in memory as their 32-byte wire records (the
+// .tdl op encoding, see draw_bin): 4 MiB at cap instead of
+// 18 MiB of parallel i64 arrays. That headroom is what lets
+// the runtime link tokui in-process next to tok-js inside
+// Tok's single 64 MiB arena. Field accessors decode on read;
+// writes happen only in add_draw / parse_tdl. Coordinates
+// therefore have wire range (i16): source paint and .tdl
+// paint now agree exactly, even off-viewport.
+d_rec := alloc(u8, 4194304)
+fn d_u16(i:i64, off:i64) -> i64 {
+  ret i64(d_rec[i * 32 + off]) +
+    i64(d_rec[i * 32 + off + 1]) * 256
+}
+fn d_i16(i:i64, off:i64) -> i64 {
+  v := d_u16(i, off)
+  if v >= 32768 { v -= 65536 }
+  ret v
+}
+fn d_rgb(i:i64, off:i64) -> i64 {
+  ret i64(d_rec[i * 32 + off]) * 65536 +
+    i64(d_rec[i * 32 + off + 1]) * 256 +
+    i64(d_rec[i * 32 + off + 2])
+}
+fn opkind(i:i64) -> i64 { ret i64(d_rec[i * 32]) }
+fn opalpha(i:i64) -> i64 { ret i64(d_rec[i * 32 + 1]) }
+fn opr(i:i64) -> i64 { ret d_u16(i, 2) }
+fn opx(i:i64) -> i64 { ret d_i16(i, 4) }
+fn opy(i:i64) -> i64 { ret d_i16(i, 6) }
+fn opw(i:i64) -> i64 { ret d_i16(i, 8) }
+fn oph(i:i64) -> i64 { ret d_i16(i, 10) }
+fn opcol(i:i64) -> i64 { ret d_rgb(i, 12) }
+fn opauxcol(i:i64) -> i64 { ret d_rgb(i, 15) }
+fn opaux(i:i64) -> i64 { ret d_i16(i, 18) }
+fn opax(i:i64) -> i64 { ret d_u16(i, 20) }
+fn opay(i:i64) -> i64 { ret d_u16(i, 22) }
+fn opauxalpha(i:i64) -> i64 { ret i64(d_rec[i * 32 + 24]) }
+fn opsw(i:i64) -> i64 { ret d_u16(i, 25) }
+fn opsh(i:i64) -> i64 { ret d_u16(i, 27) }
+fn opimg(i:i64) -> i64 {
+  if opkind(i) == 8 { ret opaux(i) }
+  ret -1
+}
+fn opsx(i:i64) -> i64 {
+  if opkind(i) == 8 { ret opax(i) }
+  ret 0
+}
+fn opsy(i:i64) -> i64 {
+  if opkind(i) == 8 { ret opay(i) }
+  ret 0
+}
+fn d_put_u16(i:i64, off:i64, v:i64) {
+  d_rec[i * 32 + off] = u8(v % 256)
+  d_rec[i * 32 + off + 1] = u8(v / 256 % 256)
+}
+fn d_put_i16(i:i64, off:i64, v:i64) {
+  if v < 0 { v += 65536 }
+  d_put_u16(i, off, v)
+}
+fn d_put_rgb(i:i64, off:i64, col:i64) {
+  d_rec[i * 32 + off] = u8(col / 65536 % 256)
+  d_rec[i * 32 + off + 1] = u8(col / 256 % 256)
+  d_rec[i * 32 + off + 2] = u8(col % 256)
+}
 g_ndraw := 0
 g_d_r := 0
 g_d_alpha := 255
@@ -2279,24 +2356,30 @@ fn add_draw(kind:i64, x:i64, y:i64, w:i64, h:i64, col:i64) -> i64 {
   }
   i := g_ndraw
   g_ndraw += 1
-  d_kind[i] = kind
-  d_x[i] = x
-  d_y[i] = y
-  d_w[i] = w
-  d_h[i] = h
-  d_col[i] = col
-  d_r[i] = g_d_r
-  d_alpha[i] = g_d_alpha
-  d_aux[i] = g_d_aux
-  d_auxcol[i] = g_d_auxcol
-  d_auxalpha[i] = g_d_auxalpha
-  d_ax[i] = g_d_ax
-  d_ay[i] = g_d_ay
-  d_img[i] = g_d_img
-  d_sx[i] = g_d_sx
-  d_sy[i] = g_d_sy
-  d_sw[i] = g_d_sw
-  d_sh[i] = g_d_sh
+  for j in 0..32 { d_rec[i * 32 + j] = u8(0) }
+  d_rec[i * 32] = u8(kind)
+  d_rec[i * 32 + 1] = u8(g_d_alpha)
+  d_put_u16(i, 2, g_d_r)
+  d_put_i16(i, 4, x)
+  d_put_i16(i, 6, y)
+  d_put_i16(i, 8, w)
+  d_put_i16(i, 10, h)
+  d_put_rgb(i, 12, col)
+  d_put_rgb(i, 15, g_d_auxcol)
+  aux := g_d_aux
+  ax := g_d_ax
+  ay := g_d_ay
+  if kind == 8 {
+    aux = g_d_img
+    ax = g_d_sx
+    ay = g_d_sy
+  }
+  d_put_i16(i, 18, aux)
+  d_put_u16(i, 20, ax)
+  d_put_u16(i, 22, ay)
+  d_rec[i * 32 + 24] = u8(g_d_auxalpha)
+  d_put_u16(i, 25, g_d_sw)
+  d_put_u16(i, 27, g_d_sh)
   g_d_r = 0
   g_d_alpha = 255
   g_d_aux = 0
@@ -2695,73 +2778,73 @@ fn draw_json_body() {
   out_s("],\"ops\":[")
   for i in 0..g_ndraw {
     if i > 0 { out_c(',') }
-    k := d_kind[i]
+    k := opkind(i)
     if k == 0 {
-      out_s("{\"op\":\"clip_push\",\"x\":"); out_i(d_x[i])
-      out_s(",\"y\":"); out_i(d_y[i])
-      out_s(",\"w\":"); out_i(d_w[i])
-      out_s(",\"h\":"); out_i(d_h[i]); out_c('}')
+      out_s("{\"op\":\"clip_push\",\"x\":"); out_i(opx(i))
+      out_s(",\"y\":"); out_i(opy(i))
+      out_s(",\"w\":"); out_i(opw(i))
+      out_s(",\"h\":"); out_i(oph(i)); out_c('}')
     } else if k == 1 {
       out_s("{\"op\":\"clip_pop\"}")
     } else if k == 2 {
-      out_s("{\"op\":\"fill_rect\",\"x\":"); out_i(d_x[i])
-      out_s(",\"y\":"); out_i(d_y[i])
-      out_s(",\"w\":"); out_i(d_w[i])
-      out_s(",\"h\":"); out_i(d_h[i])
-      out_s(",\"r\":"); out_i(d_r[i])
-      out_s(",\"color\":\""); out_col_a(d_col[i], d_alpha[i])
+      out_s("{\"op\":\"fill_rect\",\"x\":"); out_i(opx(i))
+      out_s(",\"y\":"); out_i(opy(i))
+      out_s(",\"w\":"); out_i(opw(i))
+      out_s(",\"h\":"); out_i(oph(i))
+      out_s(",\"r\":"); out_i(opr(i))
+      out_s(",\"color\":\""); out_col_a(opcol(i), opalpha(i))
       out_s("\"}")
     } else if k == 3 {
-      out_s("{\"op\":\"border_rect\",\"x\":"); out_i(d_x[i])
-      out_s(",\"y\":"); out_i(d_y[i])
-      out_s(",\"w\":"); out_i(d_w[i])
-      out_s(",\"h\":"); out_i(d_h[i])
-      out_s(",\"r\":"); out_i(d_r[i])
-      out_s(",\"width\":"); out_i(d_aux[i])
-      out_s(",\"fill\":\""); out_col_a(d_col[i], d_alpha[i])
-      out_s("\",\"color\":\""); out_col_a(d_auxcol[i], d_auxalpha[i])
+      out_s("{\"op\":\"border_rect\",\"x\":"); out_i(opx(i))
+      out_s(",\"y\":"); out_i(opy(i))
+      out_s(",\"w\":"); out_i(opw(i))
+      out_s(",\"h\":"); out_i(oph(i))
+      out_s(",\"r\":"); out_i(opr(i))
+      out_s(",\"width\":"); out_i(opaux(i))
+      out_s(",\"fill\":\""); out_col_a(opcol(i), opalpha(i))
+      out_s("\",\"color\":\""); out_col_a(opauxcol(i), opauxalpha(i))
       out_s("\"}")
     } else if k == 4 {
-      out_s("{\"op\":\"glyph_blit\",\"ax\":"); out_i(d_ax[i])
-      out_s(",\"ay\":"); out_i(d_ay[i])
-      out_s(",\"w\":"); out_i(d_w[i])
-      out_s(",\"h\":"); out_i(d_h[i])
-      out_s(",\"x\":"); out_i(d_x[i])
-      out_s(",\"y\":"); out_i(d_y[i])
-      out_s(",\"color\":\""); out_col_a(d_col[i], d_alpha[i])
+      out_s("{\"op\":\"glyph_blit\",\"ax\":"); out_i(opax(i))
+      out_s(",\"ay\":"); out_i(opay(i))
+      out_s(",\"w\":"); out_i(opw(i))
+      out_s(",\"h\":"); out_i(oph(i))
+      out_s(",\"x\":"); out_i(opx(i))
+      out_s(",\"y\":"); out_i(opy(i))
+      out_s(",\"color\":\""); out_col_a(opcol(i), opalpha(i))
       out_s("\"}")
     } else if k == 5 {
-      out_s("{\"op\":\"line\",\"x1\":"); out_i(d_x[i])
-      out_s(",\"y1\":"); out_i(d_y[i])
-      out_s(",\"x2\":"); out_i(d_w[i])
-      out_s(",\"y2\":"); out_i(d_h[i])
-      out_s(",\"width\":"); out_i(d_aux[i])
-      out_s(",\"color\":\""); out_col_a(d_col[i], d_alpha[i])
+      out_s("{\"op\":\"line\",\"x1\":"); out_i(opx(i))
+      out_s(",\"y1\":"); out_i(opy(i))
+      out_s(",\"x2\":"); out_i(opw(i))
+      out_s(",\"y2\":"); out_i(oph(i))
+      out_s(",\"width\":"); out_i(opaux(i))
+      out_s(",\"color\":\""); out_col_a(opcol(i), opalpha(i))
       out_s("\"}")
     } else if k == 6 {
-      out_s("{\"op\":\"fill_circle\",\"cx\":"); out_i(d_x[i])
-      out_s(",\"cy\":"); out_i(d_y[i])
-      out_s(",\"r\":"); out_i(d_r[i])
-      out_s(",\"color\":\""); out_col_a(d_col[i], d_alpha[i])
+      out_s("{\"op\":\"fill_circle\",\"cx\":"); out_i(opx(i))
+      out_s(",\"cy\":"); out_i(opy(i))
+      out_s(",\"r\":"); out_i(opr(i))
+      out_s(",\"color\":\""); out_col_a(opcol(i), opalpha(i))
       out_s("\"}")
     } else if k == 8 {
-      out_s("{\"op\":\"image_blit\",\"img\":"); out_i(d_img[i])
-      out_s(",\"x\":"); out_i(d_x[i])
-      out_s(",\"y\":"); out_i(d_y[i])
-      out_s(",\"w\":"); out_i(d_w[i])
-      out_s(",\"h\":"); out_i(d_h[i])
-      out_s(",\"r\":"); out_i(d_r[i])
-      out_s(",\"sx\":"); out_i(d_sx[i])
-      out_s(",\"sy\":"); out_i(d_sy[i])
-      out_s(",\"sw\":"); out_i(d_sw[i])
-      out_s(",\"sh\":"); out_i(d_sh[i]); out_c('}')
+      out_s("{\"op\":\"image_blit\",\"img\":"); out_i(opimg(i))
+      out_s(",\"x\":"); out_i(opx(i))
+      out_s(",\"y\":"); out_i(opy(i))
+      out_s(",\"w\":"); out_i(opw(i))
+      out_s(",\"h\":"); out_i(oph(i))
+      out_s(",\"r\":"); out_i(opr(i))
+      out_s(",\"sx\":"); out_i(opsx(i))
+      out_s(",\"sy\":"); out_i(opsy(i))
+      out_s(",\"sw\":"); out_i(opsw(i))
+      out_s(",\"sh\":"); out_i(opsh(i)); out_c('}')
     } else {
-      out_s("{\"op\":\"ring\",\"cx\":"); out_i(d_x[i])
-      out_s(",\"cy\":"); out_i(d_y[i])
-      out_s(",\"r\":"); out_i(d_r[i])
-      out_s(",\"width\":"); out_i(d_aux[i])
-      out_s(",\"partial\":"); out_i(d_ax[i])
-      out_s(",\"color\":\""); out_col_a(d_col[i], d_alpha[i])
+      out_s("{\"op\":\"ring\",\"cx\":"); out_i(opx(i))
+      out_s(",\"cy\":"); out_i(opy(i))
+      out_s(",\"r\":"); out_i(opr(i))
+      out_s(",\"width\":"); out_i(opaux(i))
+      out_s(",\"partial\":"); out_i(opax(i))
+      out_s(",\"color\":\""); out_col_a(opcol(i), opalpha(i))
       out_s("\"}")
     }
   }
@@ -2822,32 +2905,8 @@ fn draw_bin() {
       out_c(g_imgpool[img_off[i] + j])
     }
   }
-  for i in 0..g_ndraw {
-    out_c(u8(d_kind[i]))
-    out_c(u8(d_alpha[i]))
-    put_u16(d_r[i])
-    put_i16(d_x[i])
-    put_i16(d_y[i])
-    put_i16(d_w[i])
-    put_i16(d_h[i])
-    put_rgb(d_col[i])
-    put_rgb(d_auxcol[i])
-    aux := d_aux[i]
-    ax := d_ax[i]
-    ay := d_ay[i]
-    if d_kind[i] == 8 {
-      aux = d_img[i]
-      ax = d_sx[i]
-      ay = d_sy[i]
-    }
-    put_i16(aux)
-    put_u16(ax)
-    put_u16(ay)
-    out_c(u8(d_auxalpha[i]))
-    put_u16(d_sw[i])
-    put_u16(d_sh[i])
-    for j in 0..3 { out_c(u8(0)) }
-  }
+  // ops are already wire records in memory
+  for i in 0..g_ndraw * 32 { out_c(d_rec[i]) }
 }
 
 // ---- binary draw list parser (the host side) ----
@@ -2953,32 +3012,10 @@ fn parse_tdl(data:[]u8) -> bool {
   g_ndraw = 0
   for i in 0..nops {
     o := pos + i * 32
-    d_kind[i] = i64(data[o])
-    d_alpha[i] = i64(data[o + 1])
-    d_r[i] = rd_u16(data, o + 2)
-    d_x[i] = rd_i16(data, o + 4)
-    d_y[i] = rd_i16(data, o + 6)
-    d_w[i] = rd_i16(data, o + 8)
-    d_h[i] = rd_i16(data, o + 10)
-    d_col[i] = rd_rgb(data, o + 12)
-    d_auxcol[i] = rd_rgb(data, o + 15)
-    d_aux[i] = rd_i16(data, o + 18)
-    d_ax[i] = rd_u16(data, o + 20)
-    d_ay[i] = rd_u16(data, o + 22)
-    d_auxalpha[i] = i64(data[o + 24])
-    d_img[i] = -1
-    d_sx[i] = 0
-    d_sy[i] = 0
-    d_sw[i] = 0
-    d_sh[i] = 0
-    if g_tdl_version == 2 {
-      d_sw[i] = rd_u16(data, o + 25)
-      d_sh[i] = rd_u16(data, o + 27)
-    }
-    if d_kind[i] == 8 {
-      d_img[i] = d_aux[i]
-      d_sx[i] = d_ax[i]
-      d_sy[i] = d_ay[i]
+    for j in 0..32 { d_rec[i * 32 + j] = data[o + j] }
+    if g_tdl_version == 1 {
+      // v1 has no sw/sh; bytes 25..31 are reserved there
+      for j in 25..32 { d_rec[i * 32 + j] = u8(0) }
     }
     g_ndraw += 1
   }
@@ -3216,9 +3253,9 @@ fn html_node(node:i64, is_root:bool) {
   if k == K_WINDOW || k == K_DIALOG {
     out_s("<div")
     html_attrs(node, is_root)
-    out_s("><div class=\"t-titlebar\"><span class=\"t-dot danger\"></span><span class=\"t-dot warn\"></span><span class=\"t-dot ok\"></span><span class=\"t-title\">")
+    out_s("><div class=\"t-titlebar\"><span class=\"t-title\">")
     html_text(node)
-    out_s("</span></div><div class=\"t-winbody\" style=\"gap:")
+    out_s("</span><span class=\"t-ctl min\" title=\"minimize\">–</span><span class=\"t-ctl max\" title=\"maximize\">□</span><span class=\"t-ctl close\" title=\"close\">×</span></div><div class=\"t-winbody\" style=\"gap:")
     out_i(def_gap(node))
     out_s("px;padding:")
     out_i(def_pad(node))
@@ -3340,7 +3377,7 @@ fn html_page() {
   out_s("<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">")
   out_s("<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">")
   out_s("<title>tok-ui</title><style>\n")
-  out_s(":root{--bg:#2E2E2E;--surface:#383838;--hover:#434343;--border:#4A4A4A;--text:#F2F2F2;--dim:#A8A8A8;--accent:#3E88FF;--secondary:#A1C0EB;--purple:#CF7DFF;--danger:#E5484D;--ok:#46A758}\n")
+  out_s(":root{--bg:#2E2E2E;--surface:#383838;--hover:#434343;--border:#4A4A4A;--divider:#C0C0C0;--text:#FFFFFF;--dim:#C0C0C0;--accent:#3E88FF;--secondary:#A1C0EB;--purple:#CF7DFF;--danger:#E5484D;--ok:#46A758;--warn:#E5C07B}\n")
   out_s("*{box-sizing:border-box}html,body{margin:0;height:100%}body{background:var(--bg);color:var(--text);font:14px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}\n")
   out_s(".t-row,.t-dock,.t-tabs{display:flex;flex-direction:row}.t-col,.t-panel,.t-card,.t-menu,.t-list,.t-scroll,.t-toast,.t-winbody{display:flex;flex-direction:column}\n")
   out_s(".t-grid{display:grid}.t-stack{position:relative}.t-stack>*{position:absolute;inset:0}.t-scroll{overflow:auto}\n")
@@ -3349,7 +3386,7 @@ fn html_page() {
   out_s(".t-menu,.t-list{list-style:none;margin:0}.t-menu{background:var(--surface);border:1px solid var(--border);border-radius:10px;min-width:180px}\n")
   out_s(".t-window,.t-dialog{background:var(--bg);border:1px solid var(--border);border-radius:14px;display:flex;flex-direction:column;overflow:hidden}\n")
   out_s(".t-titlebar{height:40px;background:var(--hover);display:flex;align-items:center;gap:8px;padding:0 14px;flex:none}\n")
-  out_s(".t-dot{width:12px;height:12px;border-radius:50%}.t-dot.danger{background:var(--danger)}.t-dot.warn{background:#E5C07B}.t-dot.ok{background:var(--ok)}.t-title{margin-left:8px}\n")
+  out_s(".t-title{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.t-ctl{width:14px;height:14px;line-height:12px;text-align:center;font-size:14px;flex:none}.t-ctl.min{margin-left:auto;color:var(--ok)}.t-ctl.max{color:var(--warn)}.t-ctl.close{background:var(--danger);border-radius:50%;color:#fff;font-size:12px}\n")
   out_s(".t-winbody{flex:1;min-height:0}\n")
   out_s(".t-button{height:36px;padding:0 14px;border:0;border-radius:6px;background:var(--hover);color:var(--text);font:inherit;display:inline-flex;align-items:center;justify-content:center;gap:6px;cursor:pointer}\n")
   out_s(".t-button:hover{filter:brightness(1.15)}.t-button.primary{background:var(--accent);color:#fff}.t-button.danger{background:var(--danger);color:#fff}.t-button.ghost{background:transparent}\n")
@@ -3357,7 +3394,7 @@ fn html_page() {
   out_s(".t-tab.sel{color:var(--text);border-bottom-color:var(--accent)}\n")
   out_s(".t-label{display:inline-flex;align-items:center;gap:6px;min-height:18px}.t-label.dim,.dim{color:var(--dim)}.bold{font-weight:700}\n")
   out_s(".t-heading{font-size:20px;margin:0;font-weight:700}\n")
-  out_s(".t-input{height:36px;width:180px;background:#242424;border:1px solid var(--border);border-radius:6px;color:var(--text);font:inherit;padding:0 12px}\n")
+  out_s(".t-input{height:36px;width:180px;background:var(--bg);border:1px solid var(--border);border-radius:6px;color:var(--text);font:inherit;padding:0 12px}\n")
   out_s(".t-item{height:36px;padding:0 12px;display:flex;align-items:center;gap:8px;border-radius:6px;cursor:pointer}.t-item:hover{background:var(--hover)}.t-item.sel{background:var(--accent);color:#fff}\n")
   out_s(".t-toggle{display:inline-flex;align-items:center;gap:8px;min-height:28px;cursor:pointer}.t-track{width:40px;height:22px;border-radius:11px;background:var(--hover);position:relative;flex:none}\n")
   out_s(".t-toggle .t-knob{position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:#fff}.t-toggle.on .t-track{background:var(--accent)}.t-toggle.on .t-knob{left:21px}\n")
@@ -3397,8 +3434,24 @@ fn html_page() {
 // (n + (n>>8) + 1) >> 8, exact for n <= 65152 (our max);
 // partial-alpha dst keeps parallel mul-add in the lanes and
 // divides each lane by the variable denom. See SPEC.
-// framebuffer: one packed 0xRRGGBBAA pixel per i64
-g_fb := alloc(i64, 2304000)
+// framebuffer: two packed 0xRRGGBBAA pixels per i64
+// (low 32 bits = even pixel), 1920x1200 max viewport.
+// Halves the old 17.6 MiB to 8.8 MiB for in-process use.
+g_fb := alloc(i64, 1152000)
+fn fb_get(i:i64) -> i64 {
+  v := g_fb[i / 2]
+  if i % 2 == 0 { ret v & 0xFFFFFFFF }
+  ret (v >> 32) & 0xFFFFFFFF
+}
+fn fb_set(i:i64, px:i64) {
+  if i % 2 == 0 {
+    g_fb[i / 2] = (g_fb[i / 2] & 0xFFFFFFFF00000000) |
+      (px & 0xFFFFFFFF)
+  } else {
+    g_fb[i / 2] = (g_fb[i / 2] & 0xFFFFFFFF) |
+      ((px & 0xFFFFFFFF) << 32)
+  }
+}
 g_rcx := 0
 g_rcy := 0
 g_rcw := 0
@@ -3459,10 +3512,10 @@ fn blend_px(x:i64, y:i64, cov:i64) {
   if a > 255 { a = 255 }
   i := y * g_vw + x
   if a == 255 {
-    g_fb[i] = g_packed
+    fb_set(i, g_packed)
     ret
   }
-  dst := g_fb[i]
+  dst := fb_get(i)
   da := dst & 255
   inv := 255 - a
   // dst R/B into 32-bit SWAR lanes: R<<32|B
@@ -3476,8 +3529,8 @@ fn blend_px(x:i64, y:i64, cov:i64) {
     t := n_rb + (((n_rb >> 8) & 0xFF000000FF) + 0x100000001)
     n_g := g_sg * a + ((dst >> 16) & 255) * inv + 127
     g := (n_g + (n_g >> 8) + 1) >> 8
-    g_fb[i] = ((t >> 16) & 0xFF000000) | (g << 16) |
-      (t & 0xFF00) | 255
+    fb_set(i, ((t >> 16) & 0xFF000000) | (g << 16) |
+      (t & 0xFF00) | 255)
     ret
   }
   // Partial-alpha dst (cold path): same SPEC formula, R/B
@@ -3491,9 +3544,9 @@ fn blend_px(x:i64, y:i64, cov:i64) {
   num_rb := g_src_rb * (a * 255) + dst_rb * (da * inv) +
     ((half << 32) | half)
   n_g := g_sg * a * 255 + ((dst >> 16) & 255) * da * inv + half
-  g_fb[i] = (((num_rb >> 32) / denom) << 24) |
+  fb_set(i, (((num_rb >> 32) / denom) << 24) |
     ((n_g / denom) << 16) |
-    (((num_rb & 0xFFFFFFFF) / denom) << 8) | out_a
+    (((num_rb & 0xFFFFFFFF) / denom) << 8) | out_a)
 }
 fn span_fill(x0:i64, x1:i64, y:i64, cov:i64) {
   // clamp once per span; opaque full-coverage spans write bytes
@@ -3505,9 +3558,16 @@ fn span_fill(x0:i64, x1:i64, y:i64, cov:i64) {
   if x1 >= g_vw { x1 = g_vw - 1 }
   if cov == 256 && g_sa == 255 {
     i := y * g_vw + x0
-    for x in x0..x1 + 1 {
-      g_fb[i] = g_packed
-      i += 1
+    last := y * g_vw + x1
+    pair := g_packed | (g_packed << 32)
+    for i <= last {
+      if i % 2 == 0 && i + 1 <= last {
+        g_fb[i / 2] = pair
+        i += 2
+      } else {
+        fb_set(i, g_packed)
+        i += 1
+      }
     }
     ret
   }
@@ -3579,24 +3639,24 @@ fn ring_cov_at(xx:i64, yy:i64, x:i64, y:i64, w:i64, h:i64) -> i64 {
 g_ring_wd := 1
 g_ring_r := 0
 fn border_draw(i:i64) {
-  x := d_x[i]
-  y := d_y[i]
-  w := d_w[i]
-  h := d_h[i]
-  r := d_r[i]
-  wd := d_aux[i]
+  x := opx(i)
+  y := opy(i)
+  w := opw(i)
+  h := oph(i)
+  r := opr(i)
+  wd := opaux(i)
   if w <= 0 || h <= 0 { ret }
   if r > w / 2 { r = w / 2 }
   if r > h / 2 { r = h / 2 }
   if r < 0 { r = 0 }
   if wd < 1 { wd = 1 }
   // fill first (inner rect), then the border ring over it
-  if d_alpha[i] > 0 {
-    set_paint(d_col[i], d_alpha[i])
+  if opalpha(i) > 0 {
+    set_paint(opcol(i), opalpha(i))
     fill_rect_params(x + wd, y + wd, w - 2 * wd, h - 2 * wd,
       imax(r - wd, 0))
   }
-  set_paint(d_auxcol[i], d_auxalpha[i])
+  set_paint(opauxcol(i), opauxalpha(i))
   g_ring_wd = wd
   g_ring_r = imax(r - wd, 0)
   // ring coverage = outer SDF cov - inner SDF cov. Straight
@@ -3634,16 +3694,22 @@ fn border_draw(i:i64) {
   }
 }
 fn glyph_draw(i:i64) {
-  set_paint(d_col[i], d_alpha[i])
-  for dy in 0..d_h[i] {
-    ay := d_ay[i] + dy
+  set_paint(opcol(i), opalpha(i))
+  gx := opx(i)
+  gy := opy(i)
+  gw := opw(i)
+  gh := oph(i)
+  gax := opax(i)
+  gay := opay(i)
+  for dy in 0..gh {
+    ay := gay + dy
     if ay >= 0 && ay < g_atlas_h {
-      for dx in 0..d_w[i] {
-        ax := d_ax[i] + dx
+      for dx in 0..gw {
+        ax := gax + dx
         if ax >= 0 && ax < g_atlas_w {
           a := i64(g_atlas[ay * g_atlas_w + ax])
           if a > 0 {
-            blend_px(d_x[i] + dx, d_y[i] + dy, a * 256 / 255)
+            blend_px(gx + dx, gy + dy, a * 256 / 255)
           }
         }
       }
@@ -3651,13 +3717,13 @@ fn glyph_draw(i:i64) {
   }
 }
 fn line_draw(i:i64) {
-  x1 := d_x[i]
-  y1 := d_y[i]
-  x2 := d_w[i]
-  y2 := d_h[i]
-  wd := d_aux[i]
+  x1 := opx(i)
+  y1 := opy(i)
+  x2 := opw(i)
+  y2 := oph(i)
+  wd := opaux(i)
   if wd < 1 { wd = 1 }
-  set_paint(d_col[i], d_alpha[i])
+  set_paint(opcol(i), opalpha(i))
   pad := wd / 2 + 1
   bx0 := imin(x1, x2) - pad
   bx1 := imax(x1, x2) + pad
@@ -3691,10 +3757,10 @@ fn line_draw(i:i64) {
   }
 }
 fn circle_draw(i:i64) {
-  cx := d_x[i]
-  cy := d_y[i]
-  r := d_r[i]
-  set_paint(d_col[i], d_alpha[i])
+  cx := opx(i)
+  cy := opy(i)
+  r := opr(i)
+  set_paint(opcol(i), opalpha(i))
   ccx := (2 * cx + 1) * 128
   ccy := (2 * cy + 1) * 128
   for yy in cy - r - 1..cy + r + 2 {
@@ -3708,18 +3774,19 @@ fn circle_draw(i:i64) {
   }
 }
 fn ring_draw(i:i64) {
-  cx := d_x[i]
-  cy := d_y[i]
-  r := d_r[i]
-  wd := d_aux[i]
+  cx := opx(i)
+  cy := opy(i)
+  r := opr(i)
+  wd := opaux(i)
   if wd < 1 { wd = 1 }
-  set_paint(d_col[i], d_alpha[i])
+  set_paint(opcol(i), opalpha(i))
   ccx := (2 * cx + 1) * 128
   ccy := (2 * cy + 1) * 128
   pad := r + wd / 2 + 1
+  partial := opax(i)
   for yy in cy - pad..cy + pad + 1 {
     for xx in cx - pad..cx + pad + 1 {
-      if d_ax[i] == 1 && xx < cx && yy > cy { continue }
+      if partial == 1 && xx < cx && yy > cy { continue }
       ddx := (2 * xx + 1) * 128 - ccx
       ddy := (2 * yy + 1) * 128 - ccy
       dist := isqrt(ddx * ddx + ddy * ddy)
@@ -3729,25 +3796,32 @@ fn ring_draw(i:i64) {
   }
 }
 fn image_draw(i:i64) {
-  idx := d_img[i]
+  idx := opimg(i)
   if idx < 0 || idx >= g_nimg { ret }
-  dw := d_w[i]
-  dh := d_h[i]
-  if dw <= 0 || dh <= 0 || d_sw[i] <= 0 || d_sh[i] <= 0 { ret }
-  r := d_r[i]
+  dw := opw(i)
+  dh := oph(i)
+  sw := opsw(i)
+  sh := opsh(i)
+  if dw <= 0 || dh <= 0 || sw <= 0 || sh <= 0 { ret }
+  r := opr(i)
   if r > dw / 2 { r = dw / 2 }
   if r > dh / 2 { r = dh / 2 }
   if r < 0 { r = 0 }
-  set_sdf(d_x[i], d_y[i], dw, dh, r)
+  ix := opx(i)
+  iy := opy(i)
+  isx := opsx(i)
+  isy := opsy(i)
+  ialpha := opalpha(i)
+  set_sdf(ix, iy, dw, dh, r)
   for yy in 0..dh {
     // nearest-neighbour sample at pixel centres
-    srcy := d_sy[i] + (2 * yy + 1) * d_sh[i] / (2 * dh)
+    srcy := isy + (2 * yy + 1) * sh / (2 * dh)
     if srcy >= img_h[idx] { srcy = img_h[idx] - 1 }
     for xx in 0..dw {
-      srcx := d_sx[i] + (2 * xx + 1) * d_sw[i] / (2 * dw)
+      srcx := isx + (2 * xx + 1) * sw / (2 * dw)
       if srcx >= img_w[idx] { srcx = img_w[idx] - 1 }
       base := img_off[idx] + (srcy * img_w[idx] + srcx) * 4
-      a := i64(g_imgpool[base + 3]) * d_alpha[i] / 255
+      a := i64(g_imgpool[base + 3]) * ialpha / 255
       if a > 0 {
         col := i64(g_imgpool[base]) * 65536 +
           i64(g_imgpool[base + 1]) * 256 + i64(g_imgpool[base + 2])
@@ -3755,9 +3829,9 @@ fn image_draw(i:i64) {
         cov := 256
         if r > 0 && (xx < r || xx >= dw - r || yy < r ||
             yy >= dh - r) {
-          cov = sdf_rect_cov(d_x[i] + xx, d_y[i] + yy)
+          cov = sdf_rect_cov(ix + xx, iy + yy)
         }
-        if cov > 0 { blend_px(d_x[i] + xx, d_y[i] + yy, cov) }
+        if cov > 0 { blend_px(ix + xx, iy + yy, cov) }
       }
     }
   }
@@ -3767,15 +3841,15 @@ fn paint_draw() {
   // first paint op is an opaque fill covering the viewport
   covered := false
   for i in 0..g_ndraw {
-    if d_kind[i] == 2 && d_alpha[i] == 255 && d_r[i] == 0 &&
-       d_x[i] <= 0 && d_y[i] <= 0 && d_x[i] + d_w[i] >= g_vw &&
-       d_y[i] + d_h[i] >= g_vh {
+    if opkind(i) == 2 && opalpha(i) == 255 && opr(i) == 0 &&
+       opx(i) <= 0 && opy(i) <= 0 && opx(i) + opw(i) >= g_vw &&
+       opy(i) + oph(i) >= g_vh {
       covered = true
     }
-    if d_kind[i] != 0 && d_kind[i] != 1 { break }
+    if opkind(i) != 0 && opkind(i) != 1 { break }
   }
   if !covered {
-    for i in 0..g_vw * g_vh { g_fb[i] = 0 }
+    for i in 0..(g_vw * g_vh + 1) / 2 { g_fb[i] = 0 }
   }
   g_rcx = 0
   g_rcy = 0
@@ -3783,7 +3857,7 @@ fn paint_draw() {
   g_rch = g_vh
   g_clip_depth = 0
   for i in 0..g_ndraw {
-    k := d_kind[i]
+    k := opkind(i)
     if k == 0 {
       if g_clip_depth < 64 {
         cs_x[g_clip_depth] = g_rcx
@@ -3791,10 +3865,10 @@ fn paint_draw() {
         cs_w[g_clip_depth] = g_rcw
         cs_h[g_clip_depth] = g_rch
         g_clip_depth += 1
-        nx := imax(g_rcx, d_x[i])
-        ny := imax(g_rcy, d_y[i])
-        nx2 := imin(g_rcx + g_rcw, d_x[i] + d_w[i])
-        ny2 := imin(g_rcy + g_rch, d_y[i] + d_h[i])
+        nx := imax(g_rcx, opx(i))
+        ny := imax(g_rcy, opy(i))
+        nx2 := imin(g_rcx + g_rcw, opx(i) + opw(i))
+        ny2 := imin(g_rcy + g_rch, opy(i) + oph(i))
         g_rcx = nx
         g_rcy = ny
         g_rcw = imax(nx2 - nx, 0)
@@ -3809,8 +3883,8 @@ fn paint_draw() {
         g_rch = cs_h[g_clip_depth]
       }
     } else if k == 2 {
-      set_paint(d_col[i], d_alpha[i])
-      fill_rect_params(d_x[i], d_y[i], d_w[i], d_h[i], d_r[i])
+      set_paint(opcol(i), opalpha(i))
+      fill_rect_params(opx(i), opy(i), opw(i), oph(i), opr(i))
     } else if k == 3 {
       border_draw(i)
     } else if k == 4 {
@@ -3835,7 +3909,7 @@ fn ppm_bytes() {
   out_i(g_vh)
   out_s("\n255\n")
   for p in 0..g_vw * g_vh {
-    px := g_fb[p]
+    px := fb_get(p)
     out_c(u8((px >> 24) & 255))
     out_c(u8((px >> 16) & 255))
     out_c(u8((px >> 8) & 255))
@@ -3851,7 +3925,7 @@ fn canvas_page() {
   out_reset()
   out_s("<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">")
   out_s("<title>tok-ui draw list on canvas</title>")
-  out_s("<style>body{margin:0;background:#1c1c1c;color:#F2F2F2;")
+  out_s("<style>body{margin:0;background:#2E2E2E;color:#FFFFFF;")
   out_s("font:14px ui-monospace,Menlo,Consolas,monospace}")
   out_s("p{margin:12px}canvas{display:block;margin:0 auto}</style>")
   out_s("</head><body>")
@@ -3930,154 +4004,374 @@ fn canvas_page() {
   out_s("}\n</script></body></html>\n")
 }
 
-// ---- CLI ----
-fn parse_i64(s:[]u8) -> i64 {
-  n := 0
-  neg := false
-  i := 0
-  if len(s) > 0 && s[0] == '-' { neg = true; i = 1 }
-  for i < len(s) {
-    if s[i] < '0' || s[i] > '9' { ret -999999 }
-    n = n * 10 + i64(s[i] - '0')
-    i += 1
+// ---- library API (tu_*) ----
+// tokui.tok is a library: use "tokui.tok" from a Tok host
+// (the runtime does; tokui_cli.tok is the thin CLI wrapper).
+// One current component / draw list at a time, single
+// threaded: every tu_compile / tu_parse_tdl / tu_comp_finish
+// replaces the shared tables. Errors are values, never exit:
+// tu_error() + tu_error_line() after a failing call. Output
+// slices point into one shared 8 MiB out buffer and stay
+// valid only until the next tu_* output call -- copy or
+// write them out before calling again. No call allocates
+// from the arena in steady state (image file bytes are
+// mark/reset; buffers are fixed globals), so a host can
+// render for a long session without growth. Caps: 8192
+// components, 32768 scene ops, 131072 draw ops, 64 images /
+// 524288 px, viewport 16..1920 x 16..1200 to compile,
+// 1..1920 x 1..1200 to composite/paint.
+g_tu_err := ""
+g_tu_err_line := 0
+fn tu_init() { font_init() }
+fn tu_error() -> []u8 { ret g_tu_err }
+fn tu_error_line() -> i64 { ret g_tu_err_line }
+fn tu_nodes() -> i64 { ret g_nnodes }
+fn tu_scene_ops() -> i64 { ret g_nops }
+fn tu_draw_ops() -> i64 { ret g_ndraw }
+fn tu_atlas_glyphs() -> i64 { ret g_natlas }
+fn tu_images() -> i64 { ret g_nimg }
+fn tu_viewport_w() -> i64 { ret g_vw }
+fn tu_viewport_h() -> i64 { ret g_vh }
+fn tu_tdl_version() -> i64 { ret g_tdl_version }
+fn tu_out() -> []u8 { ret out_slice() }
+fn tu_reset() {
+  g_nnodes = 0
+  g_root = -1
+  g_pooln = 0
+  g_nops = 0
+  g_clipx = 0
+  g_clipy = 0
+  g_clipw = 0
+  g_cliph = 0
+  g_cur_doff = 0
+  g_cur_dlen = 0
+  g_op_r = 0
+  g_src = ""
+  g_pos = 0
+  g_line = 1
+  g_failed = false
+  g_err = ""
+  g_err_line = 1
+  g_nlines = 0
+  g_ell_off = 0
+  g_ell_len = 0
+  g_str_off = 0
+  g_str_len = 0
+  g_nimg = 0
+  g_imgpooln = 0
+  g_idata = ""
+  g_ipos = 0
+  g_ndraw = 0
+  g_d_r = 0
+  g_d_alpha = 255
+  g_d_aux = 0
+  g_d_auxcol = 0
+  g_d_auxalpha = 255
+  g_d_ax = 0
+  g_d_ay = 0
+  g_d_img = -1
+  g_d_sx = 0
+  g_d_sy = 0
+  g_d_sw = 0
+  g_d_sh = 0
+  g_atlas_w = 256
+  atlas_reset()
+  g_tdl_err = ""
+  g_tdl_version = 0
+  g_tu_err = ""
+  g_tu_err_line = 0
+  out_reset()
+}
+// Compile one .tui source at viewport w x h. label is the
+// name image paths resolve relative to (a file path, or ""
+// for cwd-only). Returns 0 ok, 1 parse/image error (line in
+// tu_error_line), 2 layout/lower error, 3 bad viewport.
+// On 0 the scene + draw list are current: tu_scene_json /
+// tu_draw_json / tu_draw_bin / tu_html / tu_canvas /
+// tu_paint + tu_ppm read them out.
+fn tu_compile(src:[]u8, label:[]u8, w:i64, h:i64) -> i64 !io {
+  tu_init()
+  tu_reset()
+  if w < 16 || w > 1920 || h < 16 || h > 1200 {
+    g_tu_err = "viewport must be 16..1920 x 16..1200"
+    ret 3
   }
-  if neg { ret 0 - n }
-  ret n
+  g_vw = w
+  g_vh = h
+  g_file = label
+  g_src = src
+  parsed := parse_file()
+  if parsed { load_images(g_root) }
+  if !parsed || g_failed {
+    g_tu_err = g_err
+    g_tu_err_line = g_err_line
+    ret 1
+  }
+  measure(g_root)
+  arrange(g_root, 0, 0, g_vw, g_vh)
+  build_scene()
+  lower_scene()
+  if g_failed {
+    g_tu_err = g_err
+    g_tu_err_line = g_err_line
+    ret 2
+  }
+  g_tdl_version = 2
+  ret 0
 }
-fn usage() !io {
-  eprint("usage: tokui FILE.tui [--html OUT] [--scene OUT] [--draw OUT.json] [--drawbin OUT.tdl] [--canvas OUT.html] [--ppm OUT] [--w N] [--h N] [--check] [--bench-paint N]\n")
-  eprint("       tokui --paint FILE.tdl [--ppm OUT] [--check] [--bench-paint N]\n")
-  eprint("       tokui --composite OUT.tdl --w W --h H --layer PATH@X,Y,W,H [--layer ...] [--ppm OUT] [--draw OUT.json] [--check]\n")
-  exit(2)
-}
-fn write_out(path:[]u8) -> bool !io {
-  if !writefile(path, out_slice()) {
-    eprint("tokui: cannot write ")
-    eprint(path)
-    eprint("\n")
+fn tu_scene_json() -> []u8 { scene_json(); ret out_slice() }
+fn tu_draw_json() -> []u8 { draw_json(); ret out_slice() }
+fn tu_draw_bin() -> []u8 { draw_bin(); ret out_slice() }
+fn tu_html() -> []u8 { html_page(); ret out_slice() }
+fn tu_canvas() -> []u8 { canvas_page(); ret out_slice() }
+// Load a binary draw list as the current draw list.
+fn tu_parse_tdl(data:[]u8) -> bool {
+  tu_init()
+  g_tu_err = ""
+  g_tu_err_line = 0
+  if !parse_tdl(data) {
+    g_tu_err = g_tdl_err
     ret false
   }
   ret true
 }
+// Paint the current draw list into the framebuffer, then
+// tu_ppm() encodes it. Painting does not disturb the draw
+// list; tu_ppm overwrites the out buffer like every output.
+fn tu_paint() { paint_draw() }
+fn tu_ppm() -> []u8 { ppm_bytes(); ret out_slice() }
 
-// ---- draw list compositing (--composite) ----
-// Merge layer .tdl files (v1 or v2) in order into one v2 draw
-// list at a new viewport: paint order is layer order (z-order).
-// Each layer is wrapped in clip_push(X,Y,W,H) / clip_pop, so a
-// component can never paint outside its region, and its ops are
-// offset by (X,Y). Glyph atlases stack vertically (merged width
-// is the widest layer atlas, height the sum), glyph_blit ay
-// shifts by the layer's atlas y-offset, images concatenate and
-// image_blit indices shift by the image count so far. Works on
-// raw layer bytes, re-read per merged section (atlas, images,
-// ops) with arena mark/reset around each read, so compositing
-// adds no big buffer of its own to the 64MiB arena -- a layer
-// near the caps still fits beside the globals. The merged list
-// is built in g_out and nothing is written until every layer
-// has validated and the merged bytes parse back cleanly, so an
-// error never leaves a partial output file.
-g_comp_layers := 0
-g_comp_check := false
-g_comp_bench := 0
-c_arg := alloc(i64, 16)
-c_at := alloc(i64, 16)
-c_x := alloc(i64, 16)
-c_y := alloc(i64, 16)
-c_w := alloc(i64, 16)
-c_h := alloc(i64, 16)
-c_exact := alloc(i64, 16)
-c_hdr := alloc(i64, 16)
-c_imgpos := alloc(i64, 16)
-c_opspos := alloc(i64, 16)
-c_aw := alloc(i64, 16)
-c_ah := alloc(i64, 16)
-c_nops := alloc(i64, 16)
-c_nimg := alloc(i64, 16)
-c_atlas_y := alloc(i64, 16)
-c_img_base := alloc(i64, 16)
+// ---- draw list compositing ----
+// Merge layer draw lists (v1 or v2) in order into one v2
+// draw list at a new viewport: paint order is item order
+// (z-order). Each layer is wrapped in clip_push(X,Y,W,H) /
+// clip_pop, so a component can never paint outside its
+// region, and its ops are offset by (X,Y). Glyph atlases
+// stack vertically (merged width is the widest layer atlas,
+// height the sum), glyph_blit ay shifts by the layer's
+// atlas y-offset, images concatenate and image_blit indices
+// shift by the image count so far. Synthetic rect/ring ops
+// interleave with layers (window shadow, focus ring, dim,
+// snap ghost from the shell host).
+//
+// Layer bytes are copied at tu_comp_layer time into staging
+// that overlays the framebuffer (dead while compositing;
+// the next tu_paint overwrites it), so the caller's buffer
+// is reusable immediately and compositing allocates no
+// arena. Staging cap is the framebuffer size in bytes
+// (9216000); merged output cap is the 8 MiB out buffer.
+// Nothing is emitted until every layer has validated and
+// the merged bytes parse back cleanly, so an error never
+// leaves a partial output. After tu_comp_finish succeeds,
+// tu_out() is the merged .tdl and the merged list is also
+// the current draw list (tu_draw_json / tu_paint work once
+// the caller has copied the .tdl out).
+//
+//   tu_comp_begin(w, h)
+//   tu_comp_region(x, y, w, h); tu_comp_layer(label, tdl)
+//   tu_comp_region(x, y, w, h)
+//   tu_comp_rect(kind, col, alpha, radius, width)
+//        kind 1 = fill_rect, 2 = border ring (transparent
+//        fill); width only used by kind 2
+//   tu_comp_finish() -> bool   (error: tu_comp_error(),
+//        offending layer: tu_comp_error_label())
+g_cp_layers := 0
+g_cp_items := 0
+g_cp_rects := 0
+g_cp_vw := 0
+g_cp_vh := 0
+g_cp_rx := 0
+g_cp_ry := 0
+g_cp_rw := 0
+g_cp_rh := 0
+g_cp_stage_n := 0
+g_cp_err := ""
+g_cp_err_label := ""
+g_cp_total_ops := 0
+g_cp_total_img := 0
+g_cp_atlas_w := 0
+g_cp_atlas_h := 0
+cp_it_kind := alloc(i64, 64)
+cp_it_idx := alloc(i64, 64)
+cp_r_kind := alloc(i64, 48)
+cp_r_x := alloc(i64, 48)
+cp_r_y := alloc(i64, 48)
+cp_r_w := alloc(i64, 48)
+cp_r_h := alloc(i64, 48)
+cp_r_col := alloc(i64, 48)
+cp_r_alpha := alloc(i64, 48)
+cp_r_rad := alloc(i64, 48)
+cp_r_width := alloc(i64, 48)
+cp_x := alloc(i64, 16)
+cp_y := alloc(i64, 16)
+cp_w := alloc(i64, 16)
+cp_h := alloc(i64, 16)
+cp_off := alloc(i64, 16)
+cp_len := alloc(i64, 16)
+cp_lab_off := alloc(i64, 16)
+cp_lab_len := alloc(i64, 16)
+cp_exact := alloc(i64, 16)
+cp_hdr := alloc(i64, 16)
+cp_imgpos := alloc(i64, 16)
+cp_opspos := alloc(i64, 16)
+cp_aw := alloc(i64, 16)
+cp_ah := alloc(i64, 16)
+cp_nops := alloc(i64, 16)
+cp_nimg := alloc(i64, 16)
+cp_atlas_y := alloc(i64, 16)
+cp_img_base := alloc(i64, 16)
+cp_labels := alloc(u8, 4096)
+g_cp_labels_n := 0
 
-fn comp_err(path:[]u8, msg:[]u8) -> i64 !io {
-  eprint("tokui: ")
-  eprint(path)
-  eprint(": ")
-  eprint(msg)
-  eprint("\n")
-  ret 1
+fn tu_comp_error() -> []u8 { ret g_cp_err }
+fn tu_comp_error_label() -> []u8 { ret g_cp_err_label }
+fn tu_comp_layers() -> i64 { ret g_cp_layers }
+fn tu_comp_ops() -> i64 { ret g_cp_total_ops }
+fn tu_comp_images() -> i64 { ret g_cp_total_img }
+fn tu_comp_atlas_w() -> i64 { ret g_cp_atlas_w }
+fn tu_comp_atlas_h() -> i64 { ret g_cp_atlas_h }
+fn cp_fail(label:[]u8, msg:[]u8) -> bool {
+  g_cp_err_label = label
+  g_cp_err = msg
+  ret false
 }
-// strict int for layer specs: optional '-', digits only,
-// magnitude capped; 999999999 is the junk sentinel (parse_i64
-// accepts "" and "-" as 0, which a spec must not)
-fn comp_int(s:[]u8) -> i64 {
-  if len(s) == 0 { ret 999999999 }
-  i := 0
-  neg := false
-  if s[0] == '-' { neg = true; i = 1 }
-  if i >= len(s) { ret 999999999 }
-  n := 0
-  for i < len(s) {
-    if s[i] < '0' || s[i] > '9' { ret 999999999 }
-    n = n * 10 + i64(s[i] - '0')
-    if n > 1000000 { ret 999999999 }
-    i += 1
-  }
-  if neg { ret 0 - n }
-  ret n
+fn cp_label(li:i64) -> []u8 {
+  ret sub(cp_labels, cp_lab_off[li],
+    cp_lab_off[li] + cp_lab_len[li])
 }
-// PATH@X,Y,W,H, split at the LAST '@' so paths may contain '@'.
-// X/Y may be negative (the clip handles it); W/H must be > 0;
-// all four must fit the i16 fields of the clip_push op.
-fn comp_spec(li:i64) -> bool !io {
-  spec := arg(c_arg[li])
-  at := -1
-  for i in 0..len(spec) {
-    if spec[i] == '@' { at = i }
-  }
-  if at <= 0 { ret false }
-  rest := sub(spec, at + 1, len(spec))
-  commas := 0
-  p1 := -1
-  p2 := -1
-  p3 := -1
-  for i in 0..len(rest) {
-    if rest[i] == ',' {
-      commas += 1
-      if commas == 1 { p1 = i }
-      else if commas == 2 { p2 = i }
-      else if commas == 3 { p3 = i }
-    }
-  }
-  if commas != 3 { ret false }
-  x := comp_int(sub(rest, 0, p1))
-  y := comp_int(sub(rest, p1 + 1, p2))
-  w := comp_int(sub(rest, p2 + 1, p3))
-  h := comp_int(sub(rest, p3 + 1, len(rest)))
-  if x == 999999999 || y == 999999999 || w == 999999999 ||
-     h == 999999999 {
+// staging byte access: 8 bytes packed per framebuffer i64
+fn cp_b(li:i64, pos:i64) -> u8 {
+  p := cp_off[li] + pos
+  ret u8((g_fb[p / 8] >> ((p % 8) * 8)) & 255)
+}
+fn cp_set_b(p:i64, b:u8) {
+  sh := (p % 8) * 8
+  g_fb[p / 8] = (g_fb[p / 8] & ~(255 << sh)) |
+    (i64(b) << sh)
+}
+fn cp_u16(li:i64, pos:i64) -> i64 {
+  ret i64(cp_b(li, pos)) + i64(cp_b(li, pos + 1)) * 256
+}
+fn cp_i16(li:i64, pos:i64) -> i64 {
+  v := cp_u16(li, pos)
+  if v >= 32768 { v -= 65536 }
+  ret v
+}
+fn tu_comp_begin(w:i64, h:i64) -> bool {
+  tu_init()
+  g_cp_layers = 0
+  g_cp_items = 0
+  g_cp_rects = 0
+  g_cp_stage_n = 0
+  g_cp_labels_n = 0
+  g_cp_err = ""
+  g_cp_err_label = ""
+  g_cp_total_ops = 0
+  g_cp_total_img = 0
+  g_cp_atlas_w = 0
+  g_cp_atlas_h = 0
+  if w < 1 || w > 1920 || h < 1 || h > 1200 {
+    g_cp_err = "composite viewport must be 1..1920 x 1..1200"
     ret false
   }
-  if w <= 0 || h <= 0 { ret false }
-  if x < -32768 || x > 32767 || y < -32768 || y > 32767 ||
-     w > 32767 || h > 32767 {
-    ret false
-  }
-  c_at[li] = at
-  c_x[li] = x
-  c_y[li] = y
-  c_w[li] = w
-  c_h[li] = h
+  g_cp_vw = w
+  g_cp_vh = h
   ret true
 }
-fn comp_put_u16_at(pos:i64, v:i64) {
+fn tu_comp_region(x:i64, y:i64, w:i64, h:i64) {
+  g_cp_rx = x
+  g_cp_ry = y
+  g_cp_rw = w
+  g_cp_rh = h
+}
+fn cp_region_ok() -> bool {
+  ret g_cp_rw > 0 && g_cp_rh > 0 &&
+    g_cp_rx >= -32768 && g_cp_rx <= 32767 &&
+    g_cp_ry >= -32768 && g_cp_ry <= 32767 &&
+    g_cp_rw <= 32767 && g_cp_rh <= 32767
+}
+fn tu_comp_layer(label:[]u8, data:[]u8) -> bool {
+  if g_cp_layers >= 16 {
+    ret cp_fail(label, "too many layers (cap 16)")
+  }
+  if g_cp_items >= 64 {
+    ret cp_fail(label, "too many composite items (cap 64)")
+  }
+  if !cp_region_ok() {
+    ret cp_fail(label, "bad layer region (want W,H > 0, i16 coords)")
+  }
+  if g_cp_stage_n + len(data) > 9216000 {
+    ret cp_fail(label,
+      "composite layers too large in total (cap 9216000 bytes)")
+  }
+  li := g_cp_layers
+  cp_x[li] = g_cp_rx
+  cp_y[li] = g_cp_ry
+  cp_w[li] = g_cp_rw
+  cp_h[li] = g_cp_rh
+  cp_off[li] = g_cp_stage_n
+  cp_len[li] = len(data)
+  for j in 0..len(data) {
+    cp_set_b(g_cp_stage_n + j, data[j])
+  }
+  // validate now, not at finish: a bad layer is an error
+  // value here and stages nothing
+  if !cp_validate(li) {
+    ret cp_fail(label, g_tdl_err)
+  }
+  g_cp_stage_n += len(data)
+  ln := len(label)
+  if g_cp_labels_n + ln > 4096 { ln = 4096 - g_cp_labels_n }
+  cp_lab_off[li] = g_cp_labels_n
+  cp_lab_len[li] = ln
+  for j in 0..ln { cp_labels[g_cp_labels_n + j] = label[j] }
+  g_cp_labels_n += ln
+  cp_it_kind[g_cp_items] = 0
+  cp_it_idx[g_cp_items] = li
+  g_cp_layers += 1
+  g_cp_items += 1
+  ret true
+}
+fn tu_comp_rect(kind:i64, col:i64, alpha:i64, rad:i64,
+                width:i64) -> bool {
+  if g_cp_rects >= 48 {
+    ret cp_fail("", "too many composite rects (cap 48)")
+  }
+  if g_cp_items >= 64 {
+    ret cp_fail("", "too many composite items (cap 64)")
+  }
+  if !cp_region_ok() || alpha < 0 || alpha > 255 ||
+     rad < 0 || rad > 512 || width < 1 || width > 16 ||
+     (kind != 1 && kind != 2) {
+    ret cp_fail("", "bad rect/ring (region, alpha, radius, width)")
+  }
+  ri := g_cp_rects
+  cp_r_kind[ri] = kind
+  cp_r_x[ri] = g_cp_rx
+  cp_r_y[ri] = g_cp_ry
+  cp_r_w[ri] = g_cp_rw
+  cp_r_h[ri] = g_cp_rh
+  cp_r_col[ri] = col
+  cp_r_alpha[ri] = alpha
+  cp_r_rad[ri] = rad
+  cp_r_width[ri] = width
+  cp_it_kind[g_cp_items] = kind
+  cp_it_idx[g_cp_items] = ri
+  g_cp_rects += 1
+  g_cp_items += 1
+  ret true
+}
+fn cp_put_u16_at(pos:i64, v:i64) {
   g_out[pos] = u8(v % 256)
   g_out[pos + 1] = u8(v / 256 % 256)
 }
-fn comp_put_i16_at(pos:i64, v:i64) {
+fn cp_put_i16_at(pos:i64, v:i64) {
   if v < 0 { v += 65536 }
-  comp_put_u16_at(pos, v)
+  cp_put_u16_at(pos, v)
 }
-// one 32-byte clip op, encoded like lower_scene's add_draw
-// defaults (alpha/auxalpha 255, everything else zero)
-fn comp_clip(kind:i64, x:i64, y:i64, w:i64, h:i64) {
+// one 32-byte clip op, encoded like add_draw defaults
+// (alpha/auxalpha 255, everything else zero)
+fn cp_clip(kind:i64, x:i64, y:i64, w:i64, h:i64) {
   out_c(u8(kind))
   out_c(u8(255))
   put_u16(0)
@@ -4095,92 +4389,169 @@ fn comp_clip(kind:i64, x:i64, y:i64, w:i64, h:i64) {
   put_u16(0)
   for j in 0..3 { out_c(u8(0)) }
 }
-// check/bench ride in globals: three slices already fill
-// the 6-register argument budget
-fn composite_mode(out_path:[]u8, ppm_path:[]u8,
-                  draw_path:[]u8) -> i64 !io {
-  vw := g_vw
-  vh := g_vh
+fn cp_rect_op(ri:i64) {
+  if cp_r_kind[ri] == 1 {
+    out_c(u8(2))
+    out_c(u8(cp_r_alpha[ri]))
+    put_u16(cp_r_rad[ri])
+    put_i16(cp_r_x[ri]); put_i16(cp_r_y[ri])
+    put_i16(cp_r_w[ri]); put_i16(cp_r_h[ri])
+    put_rgb(cp_r_col[ri])
+    put_rgb(0)
+    put_i16(0); put_u16(0); put_u16(0)
+    out_c(u8(255))
+    put_u16(0); put_u16(0)
+    for j in 0..3 { out_c(u8(0)) }
+  } else {
+    out_c(u8(3))
+    out_c(u8(0))
+    put_u16(cp_r_rad[ri])
+    put_i16(cp_r_x[ri]); put_i16(cp_r_y[ri])
+    put_i16(cp_r_w[ri]); put_i16(cp_r_h[ri])
+    put_rgb(0)
+    put_rgb(cp_r_col[ri])
+    put_i16(cp_r_width[ri]); put_u16(0); put_u16(0)
+    out_c(u8(cp_r_alpha[ri]))
+    put_u16(0); put_u16(0)
+    for j in 0..3 { out_c(u8(0)) }
+  }
+}
+// Validate one staged layer exactly like parse_tdl does
+// (same messages in g_tdl_err), without loading it as the
+// current draw list. Fills cp_* metadata on success.
+fn cp_validate(li:i64) -> bool {
+  n := cp_len[li]
+  if n < 16 || cp_b(li, 0) != 'T' || cp_b(li, 1) != 'D' ||
+     cp_b(li, 2) != 'L' {
+    g_tdl_err = "not a tok-ui draw list (bad magic)"
+    ret false
+  }
+  ver := i64(cp_b(li, 3))
+  if ver != 1 && ver != 2 {
+    g_tdl_err = "unsupported draw list version"
+    ret false
+  }
+  vw := cp_u16(li, 4)
+  vh := cp_u16(li, 6)
+  aw := cp_u16(li, 8)
+  ah := cp_u16(li, 10)
+  nops := i64(cp_b(li, 12)) + i64(cp_b(li, 13)) * 256 +
+    i64(cp_b(li, 14)) * 65536 + i64(cp_b(li, 15)) * 16777216
   if vw < 1 || vw > 1920 || vh < 1 || vh > 1200 {
-    eprint("tokui: composite viewport must be 1..1920 x 1..1200\n")
-    ret 2
+    g_tdl_err = "draw list viewport out of range"
+    ret false
   }
-  if g_comp_layers == 0 {
-    eprint("tokui: --composite needs at least one --layer PATH@X,Y,W,H\n")
-    ret 2
+  if aw > 512 || ah > 512 || nops > DCAP {
+    g_tdl_err = "draw list too large"
+    ret false
   }
-  if g_comp_layers > 16 {
-    eprint("tokui: too many layers (cap 16)\n")
-    ret 2
-  }
-  nlayers := g_comp_layers
-  for li in 0..nlayers {
-    if !comp_spec(li) {
-      eprint("tokui: bad layer spec '")
-      eprint(arg(c_arg[li]))
-      eprint("' (want PATH@X,Y,W,H with W,H > 0)\n")
-      ret 2
+  hdr := 16
+  nimg := 0
+  if ver == 2 {
+    if n < 20 {
+      g_tdl_err = "truncated draw list"
+      ret false
+    }
+    hdr = 20
+    nimg = cp_u16(li, 16)
+    if nimg > MAXIMG {
+      g_tdl_err = "draw list too large"
+      ret false
     }
   }
-  // pass 1: read + validate each layer exactly like --paint
-  // (parse_tdl), check the cumulative caps and that the ops
-  // can be offset safely; only metadata is kept.
-  // The layer's own viewport is validated but not required to
-  // equal its region: offset + clip define where it paints.
+  if n < hdr + aw * ah {
+    g_tdl_err = "truncated draw list"
+    ret false
+  }
+  pos := hdr + aw * ah
+  imgpos := pos
+  imgbytes := 0
+  pooln := 0
+  for im in 0..nimg {
+    if n < pos + 4 {
+      g_tdl_err = "truncated draw list"
+      ret false
+    }
+    iw := cp_u16(li, pos)
+    ih := cp_u16(li, pos + 2)
+    pos += 4
+    if iw < 1 || iw > 1024 || ih < 1 || ih > 1024 ||
+       pooln + iw * ih * 4 > 2097152 {
+      g_tdl_err = "draw list image too large"
+      ret false
+    }
+    if n < pos + iw * ih * 4 {
+      g_tdl_err = "truncated draw list"
+      ret false
+    }
+    pos += iw * ih * 4
+    pooln += iw * ih * 4
+    imgbytes += iw * ih * 4
+  }
+  if n < pos + nops * 32 {
+    g_tdl_err = "truncated draw list"
+    ret false
+  }
+  cp_exact[li] = pos + nops * 32
+  cp_hdr[li] = hdr
+  cp_imgpos[li] = imgpos
+  cp_opspos[li] = pos
+  cp_aw[li] = aw
+  cp_ah[li] = ah
+  cp_nops[li] = nops
+  cp_nimg[li] = nimg
+  // imgbytes rides in cp_img_base until finish assigns bases
+  cp_img_base[li] = imgbytes
+  ret true
+}
+fn tu_comp_finish() -> bool {
+  vw := g_cp_vw
+  vh := g_cp_vh
+  if g_cp_items == 0 {
+    ret cp_fail("", "composite needs at least one layer")
+  }
+  nlayers := g_cp_layers
+  // pass 1: validate each layer, check cumulative caps and
+  // that ops can be offset safely; only metadata is kept.
+  // The layer's own viewport is validated but not required
+  // to equal its region: offset + clip define where it paints.
   merged_w := 0
   merged_h := 0
-  total_ops := 0
+  total_ops := g_cp_rects
   total_img := 0
   total_imgbytes := 0
   img_section := 0
   for li in 0..nlayers {
-    spec := arg(c_arg[li])
-    path := sub(spec, 0, c_at[li])
-    mark := arena_mark()
-    data := readfile(path)
-    if len(data) == 0 {
-      ret comp_err(path, "cannot read file (missing or empty)")
+    label := cp_label(li)
+    if cp_len[li] == 0 {
+      ret cp_fail(label, "cannot read file (missing or empty)")
     }
-    if !parse_tdl(data) {
-      ret comp_err(path, g_tdl_err)
+    if !cp_validate(li) {
+      ret cp_fail(label, g_tdl_err)
     }
-    ver := i64(data[3])
-    aw := rd_u16(data, 8)
-    ah := rd_u16(data, 10)
-    nops := i64(data[12]) + i64(data[13]) * 256 +
-      i64(data[14]) * 65536 + i64(data[15]) * 16777216
-    hdr := 16
-    nimg := 0
-    if ver == 2 {
-      hdr = 20
-      nimg = rd_u16(data, 16)
-    }
-    imgpos := hdr + aw * ah
-    pos := imgpos
-    imgbytes := 0
-    for im in 0..nimg {
-      iw := rd_u16(data, pos)
-      ih := rd_u16(data, pos + 2)
-      pos += 4 + iw * ih * 4
-      imgbytes += iw * ih * 4
-    }
-    opspos := pos
-    exact := opspos + nops * 32
+    aw := cp_aw[li]
+    ah := cp_ah[li]
+    nops := cp_nops[li]
+    nimg := cp_nimg[li]
+    imgbytes := cp_img_base[li]
     if total_ops + nops + 2 > DCAP {
-      ret comp_err(path, "composite draw list overflow (131072 ops)")
+      ret cp_fail(label,
+        "composite draw list overflow (131072 ops)")
     }
     if total_img + nimg > MAXIMG {
-      ret comp_err(path, "too many images in composite (cap 64)")
+      ret cp_fail(label, "too many images in composite (cap 64)")
     }
     if total_imgbytes + imgbytes > 2097152 {
-      ret comp_err(path,
+      ret cp_fail(label,
         "images too large in total (cap 524288 pixels)")
     }
     if imax(merged_w, aw) > 512 {
-      ret comp_err(path, "composite glyph atlas too wide (cap 512px)")
+      ret cp_fail(label,
+        "composite glyph atlas too wide (cap 512px)")
     }
     if merged_h + ah > 512 {
-      ret comp_err(path, "composite glyph atlas too tall (cap 512px)")
+      ret cp_fail(label,
+        "composite glyph atlas too tall (cap 512px)")
     }
     // op checks parse_tdl does not do, but compositing needs:
     // known kinds only, offset coords still fit i16, glyphs
@@ -4190,80 +4561,73 @@ fn composite_mode(out_path:[]u8, ppm_path:[]u8,
     // clip_pop would pop the wrapper clip and leak).
     depth := 0
     for oi in 0..nops {
-      o := opspos + oi * 32
-      kind := i64(data[o])
+      o := cp_opspos[li] + oi * 32
+      kind := i64(cp_b(li, o))
       if kind > 8 {
-        ret comp_err(path, "unknown draw op kind in layer")
+        ret cp_fail(label, "unknown draw op kind in layer")
       }
       if kind == 0 {
         depth += 1
         if depth > 63 {
-          ret comp_err(path, "clip nesting too deep in layer")
+          ret cp_fail(label, "clip nesting too deep in layer")
         }
       }
       if kind == 1 {
         depth -= 1
         if depth < 0 {
-          ret comp_err(path, "unbalanced clip_pop in layer")
+          ret cp_fail(label, "unbalanced clip_pop in layer")
         }
       }
       if kind != 1 {
-        nx := rd_i16(data, o + 4) + c_x[li]
-        ny := rd_i16(data, o + 6) + c_y[li]
-        if nx < -32768 || nx > 32767 || ny < -32768 || ny > 32767 {
-          ret comp_err(path, "layer op offset out of range")
+        nx := cp_i16(li, o + 4) + cp_x[li]
+        ny := cp_i16(li, o + 6) + cp_y[li]
+        if nx < -32768 || nx > 32767 || ny < -32768 ||
+           ny > 32767 {
+          ret cp_fail(label, "layer op offset out of range")
         }
       }
       if kind == 5 {
-        nx := rd_i16(data, o + 8) + c_x[li]
-        ny := rd_i16(data, o + 10) + c_y[li]
-        if nx < -32768 || nx > 32767 || ny < -32768 || ny > 32767 {
-          ret comp_err(path, "layer op offset out of range")
+        nx := cp_i16(li, o + 8) + cp_x[li]
+        ny := cp_i16(li, o + 10) + cp_y[li]
+        if nx < -32768 || nx > 32767 || ny < -32768 ||
+           ny > 32767 {
+          ret cp_fail(label, "layer op offset out of range")
         }
       }
       if kind == 4 {
-        gw := rd_i16(data, o + 8)
-        gh := rd_i16(data, o + 10)
-        if gw < 0 || gh < 0 || rd_u16(data, o + 20) + gw > aw ||
-           rd_u16(data, o + 22) + gh > ah {
-          ret comp_err(path, "glyph_blit outside layer atlas")
+        gw := cp_i16(li, o + 8)
+        gh := cp_i16(li, o + 10)
+        if gw < 0 || gh < 0 || cp_u16(li, o + 20) + gw > aw ||
+           cp_u16(li, o + 22) + gh > ah {
+          ret cp_fail(label, "glyph_blit outside layer atlas")
         }
       }
       if kind == 8 {
-        aux := rd_i16(data, o + 18)
+        aux := cp_i16(li, o + 18)
         if aux < 0 || aux >= nimg {
-          ret comp_err(path, "image_blit index out of range in layer")
+          ret cp_fail(label,
+            "image_blit index out of range in layer")
         }
       }
     }
     if depth != 0 {
-      ret comp_err(path, "unbalanced clip_push in layer")
+      ret cp_fail(label, "unbalanced clip_push in layer")
     }
-    c_exact[li] = exact
-    c_hdr[li] = hdr
-    c_imgpos[li] = imgpos
-    c_opspos[li] = opspos
-    c_aw[li] = aw
-    c_ah[li] = ah
-    c_nops[li] = nops
-    c_nimg[li] = nimg
-    c_atlas_y[li] = merged_h
-    c_img_base[li] = total_img
+    cp_atlas_y[li] = merged_h
+    cp_img_base[li] = total_img
     merged_w = imax(merged_w, aw)
     merged_h += ah
     total_ops += nops + 2
     total_img += nimg
     total_imgbytes += imgbytes
-    img_section += opspos - imgpos
-    arena_reset(mark)
+    img_section += cp_opspos[li] - cp_imgpos[li]
   }
   merged_size := 20 + merged_w * merged_h + img_section +
     total_ops * 32
   if merged_size > 8388608 {
-    eprint("tokui: composite draw list too large\n")
-    ret 1
+    ret cp_fail("", "composite draw list too large")
   }
-  // pass 2: build the merged v2 bytes in g_out
+  // pass 2: build the merged v2 bytes in the out buffer
   out_reset()
   out_s("TDL")
   out_c(u8(2))
@@ -4280,327 +4644,128 @@ fn composite_mode(out_path:[]u8, ppm_path:[]u8,
   // atlas: layer atlases stacked vertically, rows padded with
   // transparent alpha out to the merged width
   for li in 0..nlayers {
-    spec := arg(c_arg[li])
-    path := sub(spec, 0, c_at[li])
-    mark := arena_mark()
-    data := readfile(path)
-    if len(data) < c_exact[li] {
-      ret comp_err(path, "truncated draw list")
+    for row in 0..cp_ah[li] {
+      src := cp_hdr[li] + row * cp_aw[li]
+      for col in 0..cp_aw[li] { out_c(cp_b(li, src + col)) }
+      for col in cp_aw[li]..merged_w { out_c(u8(0)) }
     }
-    for row in 0..c_ah[li] {
-      src := c_hdr[li] + row * c_aw[li]
-      for col in 0..c_aw[li] { out_c(data[src + col]) }
-      for col in c_aw[li]..merged_w { out_c(u8(0)) }
-    }
-    arena_reset(mark)
   }
   // images: raw per-image records concatenated in layer order
   for li in 0..nlayers {
-    spec := arg(c_arg[li])
-    path := sub(spec, 0, c_at[li])
-    mark := arena_mark()
-    data := readfile(path)
-    if len(data) < c_exact[li] {
-      ret comp_err(path, "truncated draw list")
+    for j in 0..cp_opspos[li] - cp_imgpos[li] {
+      out_c(cp_b(li, cp_imgpos[li] + j))
     }
-    for j in 0..c_opspos[li] - c_imgpos[li] {
-      out_c(data[c_imgpos[li] + j])
-    }
-    arena_reset(mark)
   }
-  // ops: clip wrapper per layer, op bytes copied verbatim with
-  // x/y (and line x2/y2) offset, glyph ay and image index
-  // shifted; sw/sh kept only for image_blit, reserved zeroed
-  for li in 0..nlayers {
-    spec := arg(c_arg[li])
-    path := sub(spec, 0, c_at[li])
-    mark := arena_mark()
-    data := readfile(path)
-    if len(data) < c_exact[li] {
-      ret comp_err(path, "truncated draw list")
+  // ops: items in add order (paint order); clip wrapper per
+  // layer, op bytes copied verbatim with x/y (and line x2/y2)
+  // offset, glyph ay and image index shifted; sw/sh kept
+  // only for image_blit, reserved zeroed. Rect/ring items
+  // emit one synthetic op each, unclipped (host chrome).
+  for item in 0..g_cp_items {
+    if cp_it_kind[item] != 0 {
+      cp_rect_op(cp_it_idx[item])
+      continue
     }
-    comp_clip(0, c_x[li], c_y[li], c_w[li], c_h[li])
-    for oi in 0..c_nops[li] {
-      o := c_opspos[li] + oi * 32
-      kind := i64(data[o])
+    li := cp_it_idx[item]
+    cp_clip(0, cp_x[li], cp_y[li], cp_w[li], cp_h[li])
+    for oi in 0..cp_nops[li] {
+      o := cp_opspos[li] + oi * 32
+      kind := i64(cp_b(li, o))
       start := g_outn
-      for j in 0..32 { out_c(data[o + j]) }
+      for j in 0..32 { out_c(cp_b(li, o + j)) }
       if kind != 1 {
-        comp_put_i16_at(start + 4,
-          rd_i16(data, o + 4) + c_x[li])
-        comp_put_i16_at(start + 6,
-          rd_i16(data, o + 6) + c_y[li])
+        cp_put_i16_at(start + 4, cp_i16(li, o + 4) + cp_x[li])
+        cp_put_i16_at(start + 6, cp_i16(li, o + 6) + cp_y[li])
       }
       if kind == 5 {
-        comp_put_i16_at(start + 8,
-          rd_i16(data, o + 8) + c_x[li])
-        comp_put_i16_at(start + 10,
-          rd_i16(data, o + 10) + c_y[li])
+        cp_put_i16_at(start + 8, cp_i16(li, o + 8) + cp_x[li])
+        cp_put_i16_at(start + 10,
+          cp_i16(li, o + 10) + cp_y[li])
       }
       if kind == 4 {
-        comp_put_u16_at(start + 22,
-          rd_u16(data, o + 22) + c_atlas_y[li])
+        cp_put_u16_at(start + 22,
+          cp_u16(li, o + 22) + cp_atlas_y[li])
       }
       if kind == 8 {
-        comp_put_i16_at(start + 18,
-          rd_i16(data, o + 18) + c_img_base[li])
+        cp_put_i16_at(start + 18,
+          cp_i16(li, o + 18) + cp_img_base[li])
       }
       if kind != 8 {
         for j in 25..29 { g_out[start + j] = u8(0) }
       }
       for j in 29..32 { g_out[start + j] = u8(0) }
     }
-    comp_clip(1, 0, 0, 0, 0)
-    arena_reset(mark)
+    cp_clip(1, 0, 0, 0, 0)
   }
   if g_outn != merged_size {
-    eprint("tokui: internal composite size mismatch\n")
-    ret 1
+    ret cp_fail("", "internal composite size mismatch")
   }
+  g_cp_total_ops = total_ops
+  g_cp_total_img = total_img
+  g_cp_atlas_w = merged_w
+  g_cp_atlas_h = merged_h
   // parse the merged bytes back (also loads the globals
-  // draw_json/paint_draw use, so g_out can be rewritten by
-  // them once the .tdl itself is written)
+  // draw_json/paint use, so the out buffer can be rewritten
+  // by them once the caller has copied the .tdl out). The
+  // merged bytes live in g_out; parse_tdl copies what it
+  // keeps into the draw/atlas/image tables.
   if !parse_tdl(sub(g_out, 0, merged_size)) {
-    eprint("tokui: internal composite error: ")
-    eprint(g_tdl_err)
-    eprint("\n")
-    ret 1
+    ret cp_fail("", g_tdl_err)
   }
-  if !write_out(out_path) { ret 1 }
-  if len(draw_path) > 0 {
-    draw_json()
-    if !write_out(draw_path) { ret 1 }
-  }
-  if len(ppm_path) > 0 {
-    paint_draw()
-    ppm_bytes()
-    if !write_out(ppm_path) { ret 1 }
-  }
-  if g_comp_check {
-    print("ok: composite, ")
-    print(nlayers)
-    print(" layers, ")
-    print(total_ops)
-    print(" ops, viewport ")
-    print(vw)
-    print("x")
-    print(vh)
-    print(", ")
-    print(total_img)
-    print(" images, atlas ")
-    print(merged_w)
-    print("x")
-    print(merged_h)
-    print("\n")
-  }
-  if g_comp_bench > 0 {
-    for f in 0..g_comp_bench { paint_draw() }
-    print("painted ")
-    print(g_comp_bench)
-    print(" frames, ")
-    print(total_ops)
-    print(" ops, ")
-    print(vw)
-    print("x")
-    print(vh)
-    print("\n")
-  }
-  ret 0
+  g_vw = vw
+  g_vh = vh
+  ret true
 }
 
-fn main() -> i64 !io {
-  font_init()
-  in_path := ""
-  paint_path := ""
-  composite_path := ""
-  html_path := ""
-  scene_path := ""
-  draw_path := ""
-  drawbin_path := ""
-  canvas_path := ""
-  ppm_path := ""
-  check := false
-  bench_paint := 0
-  i := 1
-  for i < nargs() {
-    a := arg(i)
-    if eq(a, "--html") && i + 1 < nargs() { html_path = arg(i + 1); i += 2 }
-    else if eq(a, "--scene") && i + 1 < nargs() { scene_path = arg(i + 1); i += 2 }
-    else if eq(a, "--draw") && i + 1 < nargs() { draw_path = arg(i + 1); i += 2 }
-    else if eq(a, "--drawbin") && i + 1 < nargs() { drawbin_path = arg(i + 1); i += 2 }
-    else if eq(a, "--canvas") && i + 1 < nargs() { canvas_path = arg(i + 1); i += 2 }
-    else if eq(a, "--paint") && i + 1 < nargs() { paint_path = arg(i + 1); i += 2 }
-    else if eq(a, "--composite") && i + 1 < nargs() { composite_path = arg(i + 1); i += 2 }
-    else if eq(a, "--layer") && i + 1 < nargs() {
-      if g_comp_layers < 16 { c_arg[g_comp_layers] = i + 1 }
-      g_comp_layers += 1
-      i += 2
-    }
-    else if eq(a, "--ppm") && i + 1 < nargs() { ppm_path = arg(i + 1); i += 2 }
-    else if eq(a, "--w") && i + 1 < nargs() { g_vw = parse_i64(arg(i + 1)); i += 2 }
-    else if eq(a, "--h") && i + 1 < nargs() { g_vh = parse_i64(arg(i + 1)); i += 2 }
-    else if eq(a, "--bench-paint") && i + 1 < nargs() {
-      bench_paint = parse_i64(arg(i + 1))
-      i += 2
-    }
-    else if eq(a, "--check") { check = true; i += 1 }
-    else if len(a) > 0 && a[0] == '-' { usage(); i += 1 }
-    else if len(in_path) == 0 { in_path = a; i += 1 }
-    else { usage(); i += 1 }
+// ---- component store: per-slot scene + draw list kept in
+// the library arena for hosts whose own arena is full (the
+// runtime next to tok-js). 8 slots, scene cap 65536 bytes,
+// draw list cap 524288 bytes. Staging is atomic: stage the
+// scene from the out buffer, generate the draw list, then
+// commit both; a cap failure leaves the last good pair.
+tu_store_scene := alloc(u8, 524288)
+tu_store_tdl := alloc(u8, 4194304)
+tu_stage_scene := alloc(u8, 65536)
+tu_store_scenelen := alloc(i64, 8)
+tu_store_tdllen := alloc(i64, 8)
+fn tu_stage_scene_from_out(n:i64) -> bool {
+  if n < 0 || n > 65536 || n > g_outn { ret false }
+  for i in 0..n { tu_stage_scene[i] = g_out[i] }
+  ret true
+}
+fn tu_commit_staged(slot:i64, scenelen:i64,
+                    tdllen:i64) -> bool {
+  if slot < 0 || slot > 7 { ret false }
+  if scenelen < 0 || scenelen > 65536 { ret false }
+  if tdllen < 0 || tdllen > 524288 || tdllen > g_outn {
+    ret false
   }
-  // composite mode: merge layer draw lists into one
-  if len(composite_path) > 0 {
-    if len(paint_path) > 0 || len(in_path) > 0 ||
-       len(html_path) > 0 || len(scene_path) > 0 ||
-       len(drawbin_path) > 0 || len(canvas_path) > 0 {
-      usage()
-    }
-    g_comp_check = check
-    g_comp_bench = bench_paint
-    ret composite_mode(composite_path, ppm_path, draw_path)
+  for i in 0..tdllen {
+    tu_store_tdl[slot * 524288 + i] = g_out[i]
   }
-  if g_comp_layers > 0 { usage() }
-  // host mode: paint a binary draw list file
-  if len(paint_path) > 0 {
-    data := readfile(paint_path)
-    if len(data) == 0 {
-      eprint("tokui: ")
-      eprint(paint_path)
-      eprint(": cannot read file (missing or empty)\n")
-      ret 1
-    }
-    if !parse_tdl(data) {
-      eprint("tokui: ")
-      eprint(paint_path)
-      eprint(": ")
-      eprint(g_tdl_err)
-      eprint("\n")
-      ret 1
-    }
-    if check {
-      print("ok: draw list v")
-      print(g_tdl_version)
-      print(", ")
-      print(g_ndraw)
-      print(" ops, viewport ")
-      print(g_vw)
-      print("x")
-      print(g_vh)
-      print("\n")
-    }
-    if bench_paint > 0 {
-      for f in 0..bench_paint { paint_draw() }
-      print("painted ")
-      print(bench_paint)
-      print(" frames, ")
-      print(g_ndraw)
-      print(" ops, ")
-      print(g_vw)
-      print("x")
-      print(g_vh)
-      print("\n")
-    }
-    if len(ppm_path) > 0 {
-      paint_draw()
-      ppm_bytes()
-      if !write_out(ppm_path) { ret 1 }
-    }
-    ret 0
+  for i in 0..scenelen {
+    tu_store_scene[slot * 65536 + i] = tu_stage_scene[i]
   }
-  if len(in_path) == 0 { usage() }
-  // component regions are legitimately small (a 960x56
-  // taskbar), so the compile minimum is 16x16, not 64x64
-  if g_vw < 16 || g_vw > 1920 || g_vh < 16 || g_vh > 1200 {
-    eprint("tokui: viewport must be 16..1920 x 16..1200\n")
-    ret 2
+  tu_store_scenelen[slot] = scenelen
+  tu_store_tdllen[slot] = tdllen
+  ret true
+}
+fn tu_stored_scene(slot:i64) -> []u8 {
+  if slot < 0 || slot > 7 { ret "" }
+  ret sub(tu_store_scene, slot * 65536,
+          slot * 65536 + tu_store_scenelen[slot])
+}
+fn tu_stored_tdl(slot:i64) -> []u8 {
+  if slot < 0 || slot > 7 { ret "" }
+  ret sub(tu_store_tdl, slot * 524288,
+          slot * 524288 + tu_store_tdllen[slot])
+}
+// Composite layer from a stored draw list (pending region).
+fn tu_comp_layer_stored(slot:i64, label:[]u8) -> bool {
+  if slot < 0 || slot > 7 {
+    g_cp_err = "bad component slot"
+    g_cp_err_label = label
+    ret false
   }
-  if !check && bench_paint <= 0 && len(html_path) == 0 &&
-     len(scene_path) == 0 && len(draw_path) == 0 &&
-     len(drawbin_path) == 0 && len(canvas_path) == 0 &&
-     len(ppm_path) == 0 {
-    usage()
-  }
-  g_file = in_path
-  g_src = readfile(in_path)
-  if len(g_src) == 0 {
-    eprint("tokui: ")
-    eprint(in_path)
-    eprint(": cannot read file (missing or empty)\n")
-    ret 1
-  }
-  parsed := parse_file()
-  if parsed { load_images(g_root) }
-  if !parsed || g_failed {
-    eprint("tokui: ")
-    eprint(g_file)
-    eprint(": line ")
-    eprint(g_err_line)
-    eprint(": ")
-    eprint(g_err)
-    eprint("\n")
-    ret 1
-  }
-  measure(g_root)
-  arrange(g_root, 0, 0, g_vw, g_vh)
-  build_scene()
-  lower_scene()
-  if g_failed {
-    eprint("tokui: ")
-    eprint(g_file)
-    eprint(": ")
-    eprint(g_err)
-    eprint("\n")
-    ret 1
-  }
-  if check {
-    print("ok: ")
-    print(g_nnodes)
-    print(" components, ")
-    print(g_nops)
-    print(" scene ops, ")
-    print(g_ndraw)
-    print(" draw ops, ")
-    print(g_natlas)
-    print(" atlas glyphs, ")
-    print(g_nimg)
-    print(" images\n")
-  }
-  if len(html_path) > 0 {
-    html_page()
-    if !write_out(html_path) { ret 1 }
-  }
-  if len(scene_path) > 0 {
-    scene_json()
-    if !write_out(scene_path) { ret 1 }
-  }
-  if len(draw_path) > 0 {
-    draw_json()
-    if !write_out(draw_path) { ret 1 }
-  }
-  if len(drawbin_path) > 0 {
-    draw_bin()
-    if !write_out(drawbin_path) { ret 1 }
-  }
-  if len(canvas_path) > 0 {
-    canvas_page()
-    if !write_out(canvas_path) { ret 1 }
-  }
-  if bench_paint > 0 {
-    for f in 0..bench_paint { paint_draw() }
-    print("painted ")
-    print(bench_paint)
-    print(" frames, ")
-    print(g_ndraw)
-    print(" ops, ")
-    print(g_vw)
-    print("x")
-    print(g_vh)
-    print("\n")
-  }
-  if len(ppm_path) > 0 {
-    paint_draw()
-    ppm_bytes()
-    if !write_out(ppm_path) { ret 1 }
-  }
-  ret 0
+  ret tu_comp_layer(label, tu_stored_tdl(slot))
 }

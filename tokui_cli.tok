@@ -1,0 +1,514 @@
+use "tokui.tok"
+
+// tokui CLI: thin wrapper over the tokui.tok library (tu_*
+// API). All compile/layout/paint/composite work lives in
+// the library; this file only parses argv, reads/writes
+// files, and prints the historical messages/exit codes.
+
+fn parse_i64(s:[]u8) -> i64 {
+  n := 0
+  neg := false
+  i := 0
+  if len(s) > 0 && s[0] == '-' { neg = true; i = 1 }
+  for i < len(s) {
+    if s[i] < '0' || s[i] > '9' { ret -999999 }
+    n = n * 10 + i64(s[i] - '0')
+    i += 1
+  }
+  if neg { ret 0 - n }
+  ret n
+}
+fn usage() !io {
+  eprint("usage: tokui FILE.tui [--html OUT] [--scene OUT] [--draw OUT.json] [--drawbin OUT.tdl] [--canvas OUT.html] [--ppm OUT] [--w N] [--h N] [--check] [--bench-paint N]\n")
+  eprint("       tokui --paint FILE.tdl [--ppm OUT] [--check] [--bench-paint N]\n")
+  eprint("       tokui --composite OUT.tdl --w W --h H --layer PATH@X,Y,W,H [--layer ...] [--rect X,Y,W,H,RRGGBB,ALPHA,RADIUS] [--ring X,Y,W,H,RRGGBB,ALPHA,RADIUS,WIDTH] [--ppm OUT] [--draw OUT.json] [--check]\n")
+  exit(2)
+}
+fn write_bytes(path:[]u8, data:[]u8) -> bool !io {
+  if !writefile(path, data) {
+    eprint("tokui: cannot write ")
+    eprint(path)
+    eprint("\n")
+    ret false
+  }
+  ret true
+}
+
+// ---- composite argv adapter ----
+// Specs are parsed and validated in argv order first (the
+// historical error order), then fed to tu_comp_* in item
+// order; layer files are read one at a time with arena
+// mark/reset (tu_comp_layer copies the bytes into staging).
+cli_layers := 0
+cli_items := 0
+cli_rects := 0
+cli_it_kind := alloc(i64, 64)
+cli_it_idx := alloc(i64, 64)
+cli_r_arg := alloc(i64, 48)
+cli_r_kind := alloc(i64, 48)
+cli_r_x := alloc(i64, 48)
+cli_r_y := alloc(i64, 48)
+cli_r_w := alloc(i64, 48)
+cli_r_h := alloc(i64, 48)
+cli_r_col := alloc(i64, 48)
+cli_r_alpha := alloc(i64, 48)
+cli_r_rad := alloc(i64, 48)
+cli_r_width := alloc(i64, 48)
+cli_c_arg := alloc(i64, 16)
+cli_c_at := alloc(i64, 16)
+cli_c_x := alloc(i64, 16)
+cli_c_y := alloc(i64, 16)
+cli_c_w := alloc(i64, 16)
+cli_c_h := alloc(i64, 16)
+
+// strict int for layer specs: optional '-', digits only,
+// magnitude capped; 999999999 is the junk sentinel (parse_i64
+// accepts "" and "-" as 0, which a spec must not)
+fn comp_int(s:[]u8) -> i64 {
+  if len(s) == 0 { ret 999999999 }
+  i := 0
+  neg := false
+  if s[0] == '-' { neg = true; i = 1 }
+  if i >= len(s) { ret 999999999 }
+  n := 0
+  for i < len(s) {
+    if s[i] < '0' || s[i] > '9' { ret 999999999 }
+    n = n * 10 + i64(s[i] - '0')
+    if n > 1000000 { ret 999999999 }
+    i += 1
+  }
+  if neg { ret 0 - n }
+  ret n
+}
+// PATH@X,Y,W,H, split at the LAST '@' so paths may contain '@'.
+// X/Y may be negative (the clip handles it); W/H must be > 0;
+// all four must fit the i16 fields of the clip_push op.
+fn comp_spec(li:i64) -> bool !io {
+  spec := arg(cli_c_arg[li])
+  at := -1
+  for i in 0..len(spec) {
+    if spec[i] == '@' { at = i }
+  }
+  if at <= 0 { ret false }
+  rest := sub(spec, at + 1, len(spec))
+  commas := 0
+  p1 := -1
+  p2 := -1
+  p3 := -1
+  for i in 0..len(rest) {
+    if rest[i] == ',' {
+      commas += 1
+      if commas == 1 { p1 = i }
+      else if commas == 2 { p2 = i }
+      else if commas == 3 { p3 = i }
+    }
+  }
+  if commas != 3 { ret false }
+  x := comp_int(sub(rest, 0, p1))
+  y := comp_int(sub(rest, p1 + 1, p2))
+  w := comp_int(sub(rest, p2 + 1, p3))
+  h := comp_int(sub(rest, p3 + 1, len(rest)))
+  if x == 999999999 || y == 999999999 || w == 999999999 ||
+     h == 999999999 {
+    ret false
+  }
+  if w <= 0 || h <= 0 { ret false }
+  if x < -32768 || x > 32767 || y < -32768 || y > 32767 ||
+     w > 32767 || h > 32767 {
+    ret false
+  }
+  cli_c_at[li] = at
+  cli_c_x[li] = x
+  cli_c_y[li] = y
+  cli_c_w[li] = w
+  cli_c_h[li] = h
+  ret true
+}
+// --rect X,Y,W,H,RRGGBB,ALPHA,RADIUS (fill_rect) and
+// --ring X,Y,W,H,RRGGBB,ALPHA,RADIUS,WIDTH (border_rect with
+// transparent fill): synthetic ops a shell host interleaves
+// with layers for shadow/focus-ring/dim/snap-ghost chrome.
+fn comp_hex(s:[]u8) -> i64 {
+  if len(s) != 6 { ret 0 - 1 }
+  n := 0
+  for i in 0..6 {
+    c := s[i]
+    v := 0 - 1
+    if c >= '0' && c <= '9' { v = i64(c - '0') }
+    if c >= 'a' && c <= 'f' { v = i64(c - 'a') + 10 }
+    if c >= 'A' && c <= 'F' { v = i64(c - 'A') + 10 }
+    if v < 0 { ret 0 - 1 }
+    n = n * 16 + v
+  }
+  ret n
+}
+cli_fields := alloc(i64, 16)
+cli_vals := alloc(i64, 8)
+fn comp_rect_spec(ri:i64) -> bool !io {
+  spec := arg(cli_r_arg[ri])
+  want := 6
+  if cli_r_kind[ri] == 2 { want = 7 }
+  fields := cli_fields
+  nf := 0
+  fields[0] = 0
+  for j in 0..len(spec) {
+    if spec[j] == ',' && nf < 7 {
+      nf += 1
+      fields[nf] = j + 1
+    }
+  }
+  if nf != want { ret false }
+  vals := cli_vals
+  for f in 0..nf + 1 {
+    end := len(spec)
+    if f < nf { end = fields[f + 1] - 1 }
+    part := sub(spec, fields[f], end)
+    if f == 4 {
+      vals[f] = comp_hex(part)
+      if vals[f] < 0 { ret false }
+    } else {
+      vals[f] = comp_int(part)
+      if vals[f] == 999999999 { ret false }
+    }
+  }
+  cli_r_x[ri] = vals[0]; cli_r_y[ri] = vals[1]
+  cli_r_w[ri] = vals[2]; cli_r_h[ri] = vals[3]
+  cli_r_col[ri] = vals[4]; cli_r_alpha[ri] = vals[5]
+  cli_r_rad[ri] = vals[6]
+  cli_r_width[ri] = 1
+  if cli_r_kind[ri] == 2 { cli_r_width[ri] = vals[7] }
+  if cli_r_w[ri] <= 0 || cli_r_h[ri] <= 0 { ret false }
+  if cli_r_x[ri] < -32768 || cli_r_x[ri] > 32767 ||
+     cli_r_y[ri] < -32768 || cli_r_y[ri] > 32767 ||
+     cli_r_w[ri] > 32767 || cli_r_h[ri] > 32767 { ret false }
+  if cli_r_alpha[ri] < 0 || cli_r_alpha[ri] > 255 { ret false }
+  if cli_r_rad[ri] < 0 || cli_r_rad[ri] > 512 { ret false }
+  if cli_r_width[ri] < 1 || cli_r_width[ri] > 16 { ret false }
+  ret true
+}
+fn comp_fail_print() -> i64 !io {
+  label := tu_comp_error_label()
+  if len(label) > 0 {
+    eprint("tokui: ")
+    eprint(label)
+    eprint(": ")
+    eprint(tu_comp_error())
+    eprint("\n")
+  } else {
+    eprint("tokui: ")
+    eprint(tu_comp_error())
+    eprint("\n")
+  }
+  ret 1
+}
+// check/bench ride in globals: three slices already fill
+// the 6-register argument budget
+g_cli_check := false
+g_cli_bench := 0
+g_cli_vw := 960
+g_cli_vh := 640
+fn composite_mode(out_path:[]u8, ppm_path:[]u8,
+                  draw_path:[]u8) -> i64 !io {
+  vw := g_cli_vw
+  vh := g_cli_vh
+  if vw < 1 || vw > 1920 || vh < 1 || vh > 1200 {
+    eprint("tokui: composite viewport must be 1..1920 x 1..1200\n")
+    ret 2
+  }
+  if cli_items == 0 {
+    eprint("tokui: --composite needs at least one --layer PATH@X,Y,W,H\n")
+    ret 2
+  }
+  if cli_layers > 16 {
+    eprint("tokui: too many layers (cap 16)\n")
+    ret 2
+  }
+  if cli_items > 64 || cli_rects > 48 {
+    eprint("tokui: too many composite items (cap 64, rects 48)\n")
+    ret 2
+  }
+  for li in 0..cli_layers {
+    if !comp_spec(li) {
+      eprint("tokui: bad layer spec '")
+      eprint(arg(cli_c_arg[li]))
+      eprint("' (want PATH@X,Y,W,H with W,H > 0)\n")
+      ret 2
+    }
+  }
+  for ri in 0..cli_rects {
+    if !comp_rect_spec(ri) {
+      eprint("tokui: bad rect/ring spec '")
+      eprint(arg(cli_r_arg[ri]))
+      eprint("' (want X,Y,W,H,RRGGBB,ALPHA,RADIUS[,WIDTH])\n")
+      ret 2
+    }
+  }
+  if !tu_comp_begin(vw, vh) { ret comp_fail_print() }
+  for item in 0..cli_items {
+    if cli_it_kind[item] != 0 {
+      ri := cli_it_idx[item]
+      tu_comp_region(cli_r_x[ri], cli_r_y[ri], cli_r_w[ri],
+        cli_r_h[ri])
+      if !tu_comp_rect(cli_r_kind[ri], cli_r_col[ri],
+          cli_r_alpha[ri], cli_r_rad[ri], cli_r_width[ri]) {
+        ret comp_fail_print()
+      }
+      continue
+    }
+    li := cli_it_idx[item]
+    spec := arg(cli_c_arg[li])
+    path := sub(spec, 0, cli_c_at[li])
+    mark := arena_mark()
+    data := readfile(path)
+    tu_comp_region(cli_c_x[li], cli_c_y[li], cli_c_w[li],
+      cli_c_h[li])
+    ok := tu_comp_layer(path, data)
+    arena_reset(mark)
+    if !ok { ret comp_fail_print() }
+  }
+  if !tu_comp_finish() { ret comp_fail_print() }
+  if !write_bytes(out_path, tu_out()) { ret 1 }
+  if len(draw_path) > 0 {
+    if !write_bytes(draw_path, tu_draw_json()) { ret 1 }
+  }
+  if len(ppm_path) > 0 {
+    tu_paint()
+    if !write_bytes(ppm_path, tu_ppm()) { ret 1 }
+  }
+  if g_cli_check {
+    print("ok: composite, ")
+    print(tu_comp_layers())
+    print(" layers, ")
+    print(tu_comp_ops())
+    print(" ops, viewport ")
+    print(vw)
+    print("x")
+    print(vh)
+    print(", ")
+    print(tu_comp_images())
+    print(" images, atlas ")
+    print(tu_comp_atlas_w())
+    print("x")
+    print(tu_comp_atlas_h())
+    print("\n")
+  }
+  if g_cli_bench > 0 {
+    for f in 0..g_cli_bench { tu_paint() }
+    print("painted ")
+    print(g_cli_bench)
+    print(" frames, ")
+    print(tu_comp_ops())
+    print(" ops, ")
+    print(vw)
+    print("x")
+    print(vh)
+    print("\n")
+  }
+  ret 0
+}
+
+fn main() -> i64 !io {
+  tu_init()
+  in_path := ""
+  paint_path := ""
+  composite_path := ""
+  html_path := ""
+  scene_path := ""
+  draw_path := ""
+  drawbin_path := ""
+  canvas_path := ""
+  ppm_path := ""
+  check := false
+  bench_paint := 0
+  i := 1
+  for i < nargs() {
+    a := arg(i)
+    if eq(a, "--html") && i + 1 < nargs() { html_path = arg(i + 1); i += 2 }
+    else if eq(a, "--scene") && i + 1 < nargs() { scene_path = arg(i + 1); i += 2 }
+    else if eq(a, "--draw") && i + 1 < nargs() { draw_path = arg(i + 1); i += 2 }
+    else if eq(a, "--drawbin") && i + 1 < nargs() { drawbin_path = arg(i + 1); i += 2 }
+    else if eq(a, "--canvas") && i + 1 < nargs() { canvas_path = arg(i + 1); i += 2 }
+    else if eq(a, "--paint") && i + 1 < nargs() { paint_path = arg(i + 1); i += 2 }
+    else if eq(a, "--composite") && i + 1 < nargs() { composite_path = arg(i + 1); i += 2 }
+    else if eq(a, "--layer") && i + 1 < nargs() {
+      if cli_layers < 16 { cli_c_arg[cli_layers] = i + 1 }
+      if cli_items < 64 {
+        cli_it_kind[cli_items] = 0
+        cli_it_idx[cli_items] = cli_layers
+      }
+      cli_layers += 1
+      cli_items += 1
+      i += 2
+    }
+    else if (eq(a, "--rect") || eq(a, "--ring")) &&
+            i + 1 < nargs() {
+      if cli_rects < 48 {
+        cli_r_arg[cli_rects] = i + 1
+        cli_r_kind[cli_rects] = 1
+        if eq(a, "--ring") { cli_r_kind[cli_rects] = 2 }
+      }
+      if cli_items < 64 {
+        cli_it_kind[cli_items] = cli_r_kind[cli_rects]
+        if cli_rects >= 48 { cli_it_kind[cli_items] = 1 }
+        cli_it_idx[cli_items] = cli_rects
+      }
+      cli_rects += 1
+      cli_items += 1
+      i += 2
+    }
+    else if eq(a, "--ppm") && i + 1 < nargs() { ppm_path = arg(i + 1); i += 2 }
+    else if eq(a, "--w") && i + 1 < nargs() { g_cli_vw = parse_i64(arg(i + 1)); i += 2 }
+    else if eq(a, "--h") && i + 1 < nargs() { g_cli_vh = parse_i64(arg(i + 1)); i += 2 }
+    else if eq(a, "--bench-paint") && i + 1 < nargs() {
+      bench_paint = parse_i64(arg(i + 1))
+      i += 2
+    }
+    else if eq(a, "--check") { check = true; i += 1 }
+    else if len(a) > 0 && a[0] == '-' { usage(); i += 1 }
+    else if len(in_path) == 0 { in_path = a; i += 1 }
+    else { usage(); i += 1 }
+  }
+  // composite mode: merge layer draw lists into one
+  if len(composite_path) > 0 {
+    if len(paint_path) > 0 || len(in_path) > 0 ||
+       len(html_path) > 0 || len(scene_path) > 0 ||
+       len(drawbin_path) > 0 || len(canvas_path) > 0 {
+      usage()
+    }
+    g_cli_check = check
+    g_cli_bench = bench_paint
+    ret composite_mode(composite_path, ppm_path, draw_path)
+  }
+  if cli_items > 0 { usage() }
+  // host mode: paint a binary draw list file
+  if len(paint_path) > 0 {
+    data := readfile(paint_path)
+    if len(data) == 0 {
+      eprint("tokui: ")
+      eprint(paint_path)
+      eprint(": cannot read file (missing or empty)\n")
+      ret 1
+    }
+    if !tu_parse_tdl(data) {
+      eprint("tokui: ")
+      eprint(paint_path)
+      eprint(": ")
+      eprint(tu_error())
+      eprint("\n")
+      ret 1
+    }
+    if check {
+      print("ok: draw list v")
+      print(tu_tdl_version())
+      print(", ")
+      print(tu_draw_ops())
+      print(" ops, viewport ")
+      print(tu_viewport_w())
+      print("x")
+      print(tu_viewport_h())
+      print("\n")
+    }
+    if bench_paint > 0 {
+      for f in 0..bench_paint { tu_paint() }
+      print("painted ")
+      print(bench_paint)
+      print(" frames, ")
+      print(tu_draw_ops())
+      print(" ops, ")
+      print(tu_viewport_w())
+      print("x")
+      print(tu_viewport_h())
+      print("\n")
+    }
+    if len(ppm_path) > 0 {
+      tu_paint()
+      if !write_bytes(ppm_path, tu_ppm()) { ret 1 }
+    }
+    ret 0
+  }
+  if len(in_path) == 0 { usage() }
+  // component regions are legitimately small (a 960x56
+  // taskbar), so the compile minimum is 16x16, not 64x64
+  if g_cli_vw < 16 || g_cli_vw > 1920 || g_cli_vh < 16 ||
+     g_cli_vh > 1200 {
+    eprint("tokui: viewport must be 16..1920 x 16..1200\n")
+    ret 2
+  }
+  if !check && bench_paint <= 0 && len(html_path) == 0 &&
+     len(scene_path) == 0 && len(draw_path) == 0 &&
+     len(drawbin_path) == 0 && len(canvas_path) == 0 &&
+     len(ppm_path) == 0 {
+    usage()
+  }
+  src := readfile(in_path)
+  if len(src) == 0 {
+    eprint("tokui: ")
+    eprint(in_path)
+    eprint(": cannot read file (missing or empty)\n")
+    ret 1
+  }
+  status := tu_compile(src, in_path, g_cli_vw, g_cli_vh)
+  if status == 1 {
+    eprint("tokui: ")
+    eprint(in_path)
+    eprint(": line ")
+    eprint(tu_error_line())
+    eprint(": ")
+    eprint(tu_error())
+    eprint("\n")
+    ret 1
+  }
+  if status != 0 {
+    eprint("tokui: ")
+    eprint(in_path)
+    eprint(": ")
+    eprint(tu_error())
+    eprint("\n")
+    ret 1
+  }
+  if check {
+    print("ok: ")
+    print(tu_nodes())
+    print(" components, ")
+    print(tu_scene_ops())
+    print(" scene ops, ")
+    print(tu_draw_ops())
+    print(" draw ops, ")
+    print(tu_atlas_glyphs())
+    print(" atlas glyphs, ")
+    print(tu_images())
+    print(" images\n")
+  }
+  if len(html_path) > 0 {
+    if !write_bytes(html_path, tu_html()) { ret 1 }
+  }
+  if len(scene_path) > 0 {
+    if !write_bytes(scene_path, tu_scene_json()) { ret 1 }
+  }
+  if len(draw_path) > 0 {
+    if !write_bytes(draw_path, tu_draw_json()) { ret 1 }
+  }
+  if len(drawbin_path) > 0 {
+    if !write_bytes(drawbin_path, tu_draw_bin()) { ret 1 }
+  }
+  if len(canvas_path) > 0 {
+    if !write_bytes(canvas_path, tu_canvas()) { ret 1 }
+  }
+  if bench_paint > 0 {
+    for f in 0..bench_paint { tu_paint() }
+    print("painted ")
+    print(bench_paint)
+    print(" frames, ")
+    print(tu_draw_ops())
+    print(" ops, ")
+    print(tu_viewport_w())
+    print("x")
+    print(tu_viewport_h())
+    print("\n")
+  }
+  if len(ppm_path) > 0 {
+    tu_paint()
+    if !write_bytes(ppm_path, tu_ppm()) { ret 1 }
+  }
+  ret 0
+}

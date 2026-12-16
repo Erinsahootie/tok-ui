@@ -7,7 +7,8 @@ daemon; runs the demo files-panel component and the full shell
 with a full token and a limited token; checks rendered scene text,
 scripted click/type/key/advance events, focus/z-order, the
 capability-denial paths, bad-component isolation, token via
-env/fd, composite draw list, and bench output.
+env/fd, composite draw list, bench output, and in-process vs
+--shellout byte parity (same events, identical frames).
 Run: python3 tests/run_tests.py
 """
 import glob, json, os, re, shutil, subprocess, sys, tempfile, time
@@ -84,7 +85,7 @@ def comp_of(scene, name):
     return None
 
 def shell_run(sock, root, prefix, events, token="full-token",
-              clock="21:59:00", env_token=False):
+              clock="21:59:00", env_token=False, extra=()):
     args = [os.path.join(RT, "runtime"),
             "--socket", sock, "--root", root,
             "--shell", os.path.join(RT, "shell"),
@@ -98,6 +99,7 @@ def shell_run(sock, root, prefix, events, token="full-token",
         env["TOKUI_TEST_TOKEN"] = token
     else:
         args += ["--token", token]
+    args += list(extra)
     for e in events:
         args += ["--event", e]
     return run(args, cwd=RT, timeout=180, env=env)
@@ -332,6 +334,150 @@ throw new Error("component boom");
                   and "alpha.txt" in comp_texts(scene, "files"),
                   scene["focused"])
 
+        # ---- window management: pointer drag/resize/min/max/
+        # snap/close via the pointer seam ----
+        prefix = os.path.join(TMP, "wm")
+        wm_events = [
+            "click:launcher:launch-terminal",
+            "pointer:down:400,84",      # terminal title, grab 124,20
+            "pointer:move:500,200",     # -> 376,180
+            "pointer:move:900,700",     # capture+clamp -> 776,544
+            "pointer:move:500,200",
+            "pointer:up:500,200",
+            "pointer:down:378,300",     # left edge
+            "pointer:move:478,300",     # -> 476,180,568,380
+            "pointer:move:900,300",     # min width 200 -> x 844
+            "pointer:move:478,300",
+            "pointer:up:478,300",
+            "pointer:down:600,200",     # drag left: controls
+            "pointer:move:400,200",     # on-screen -> 276,180
+            "pointer:up:400,200",
+            "pointer:down:784,200",     # minimize (green line)
+            "pointer:up:784,200",
+            "pointer:down:600,300",     # minimized: hits files
+            "pointer:up:600,300",
+            "click:taskbar:app-terminal",  # restore
+            "click:taskbar:app-terminal",  # minimize (focused)
+            "click:taskbar:app-terminal",  # restore
+            "pointer:down:804,200",     # maximize (square)
+            "pointer:up:804,200",
+            "pointer:down:958,300",     # no resize while maximized
+            "pointer:up:958,300",
+            "pointer:dblclick:400,20",  # restore exact geometry
+            "pointer:down:600,200",     # drag to left edge
+            "pointer:move:2,300",       # snap ghost
+            "pointer:up:2,300",         # snap left half
+            "pointer:down:240,20",      # drag snapped title
+            "pointer:move:500,100",     # unsnap, size restored
+            "pointer:up:500,100",
+            "pointer:down:764,100",     # close (red circle+X)
+            "pointer:up:764,100",
+            "click:launcher:launch-terminal",  # reopen
+            "pointer:move:942,100",     # files right edge hover
+            "pointer:move:400,36",      # files title hover
+            "pointer:move:100,610",     # taskbar hover
+            "pointer:down:170,612",     # taskbar Files by coords
+            "pointer:up:170,612",
+        ]
+        r = shell_run(sock, root, prefix, wm_events)
+        check("wm run exits 0", r.returncode == 0, r.stderr[-500:])
+        check("wm stderr clean", "js error" not in r.stderr
+              and "compile failed" not in r.stderr, r.stderr[-500:])
+        _, wm_files = shell_scene(prefix)
+        wm_scenes = [json.load(open(f)) for f in wm_files]
+        def wm_comp(sc, name):
+            return comp_of(sc, name)
+        def wm_any(pred):
+            return any(pred(sc) for sc in wm_scenes)
+        def geo(c):
+            return (c["x"], c["y"], c["w"], c["h"])
+        check("wm drag moved terminal",
+              wm_any(lambda sc: geo(wm_comp(sc, "terminal"))
+                     == (376, 180, 668, 380)))
+        check("wm drag capture+clamp title reachable",
+              wm_any(lambda sc: geo(wm_comp(sc, "terminal"))
+                     == (776, 544, 668, 380)))
+        check("wm resize left edge relayouts",
+              wm_any(lambda sc: geo(wm_comp(sc, "terminal"))
+                     == (476, 180, 568, 380)))
+        check("wm resize min width",
+              wm_any(lambda sc: wm_comp(sc, "terminal")["w"] == 200
+                     and wm_comp(sc, "terminal")["x"] == 844))
+        check("wm minimize control + focus fallback",
+              wm_any(lambda sc: wm_comp(sc, "terminal")["minimized"]
+                     and sc["focused"] == "files"))
+        check("wm taskbar minimized indicator",
+              wm_any(lambda sc: "Terminal -"
+                     in comp_texts(sc, "taskbar")))
+        check("wm minimized window not hit",
+              "pointer down 600,300 -> files body" in r.stdout,
+              r.stdout[-1000:])
+        check("wm taskbar toggle restore exact geometry",
+              wm_any(lambda sc: not wm_comp(sc, "terminal")
+                     ["minimized"] and sc["focused"] == "terminal"
+                     and geo(wm_comp(sc, "terminal"))
+                     == (276, 180, 568, 380)))
+        check("wm maximize fills work area, taskbar uncovered",
+              wm_any(lambda sc: wm_comp(sc, "terminal")["maximized"]
+                     and geo(wm_comp(sc, "terminal"))
+                     == (0, 0, 960, 584)
+                     and wm_comp(sc, "taskbar")["y"] == 584
+                     and wm_comp(sc, "taskbar")["z"] == 4))
+        check("wm snap ghost preview",
+              wm_any(lambda sc: sc.get("ghost") == "left"))
+        check("wm snap left half",
+              wm_any(lambda sc: wm_comp(sc, "terminal")["snapped"]
+                     == "left" and geo(wm_comp(sc, "terminal"))
+                     == (0, 0, 480, 584)))
+        check("wm unsnap drag restores size",
+              wm_any(lambda sc: wm_comp(sc, "terminal")["snapped"]
+                     == "" and geo(wm_comp(sc, "terminal"))
+                     == (216, 80, 568, 380)))
+        check("wm close clears open + taskbar indicator",
+              wm_any(lambda sc: not wm_comp(sc, "terminal")["open"]
+                     and "Terminal" in comp_texts(sc, "taskbar")))
+        scene, _ = shell_scene(prefix)
+        if scene:
+            check("wm reopen from launcher at last geometry",
+                  wm_comp(scene, "terminal")["open"]
+                  and geo(wm_comp(scene, "terminal"))
+                  == (216, 80, 568, 380),
+                  str(wm_comp(scene, "terminal")))
+            check("wm pointer taskbar click focuses files",
+                  scene["focused"] == "files", scene["focused"])
+        wm_draws = [open(f).read() for f in
+                    glob.glob(prefix + ".frame*.draw.json")]
+        check("wm purple focus ring (RustyIDE accent)",
+              any("#CF7DFF" in d for d in wm_draws),
+              f"{len(wm_draws)} draw files")
+        check("wm hover cursors named",
+              "cursor=ew-resize" in r.stdout
+              and "cursor=move" in r.stdout
+              and "-> taskbar taskbar cursor=pointer" in r.stdout,
+              r.stdout[-1000:])
+        check("wm pointer click dispatch by coords",
+              "pointer click taskbar:app-files" in r.stdout,
+              r.stdout[-1000:])
+        # pure drag moves recompile nothing; resize moves do
+        parts = re.split(r"bench event .*?\n", r.stdout)
+        check("wm drag move no recompile",
+              len(parts) > 5 and all(
+                  "compile terminal" not in parts[i]
+                  for i in (2, 3, 4)),
+              str([p[-200:] for p in parts[2:5]]))
+        check("wm resize move recompiles at new size",
+              len(parts) > 8 and "compile terminal" in parts[7],
+              parts[7][-300:] if len(parts) > 7 else r.stdout[-500:])
+        move_benches = [int(m) for m in re.findall(
+            r"bench event pointer:move:[\d,]+ -> repaint (\d+) ms",
+            r.stdout)]
+        if move_benches:
+            med = sorted(move_benches)[len(move_benches) // 2]
+            print(f"bench pointer move->repaint ms: "
+                  f"{move_benches} median {med}")
+        check("wm pointer bench reported", len(move_benches) >= 6,
+              r.stdout[-800:])
+
         # ---- multi-component isolation + timers ----
         good = os.path.join(TMP, "good.js")
         open(good, "w").write("""
@@ -388,6 +534,64 @@ throw new Error("badcomp boom");
         os.close(rd)
         check("token via fd exits 0", r.returncode == 0,
               r.stderr[-500:])
+
+        # ---- in-process vs --shellout parity ----
+        # Same shell events both ways; every frame file must
+        # be byte-identical (scene/draw/tdl/ppm + comp files).
+        # deterministic components only (sysinfo values drift
+        # between runs; settle frame counts vary with load,
+        # so compare comp files + first/final frames)
+        parity_events = [
+            "click:launcher:launch-terminal",
+            "type:terminal:echo parity-ok", "key:terminal:Enter",
+            "advance:61000",
+            "pointer:down:400,84", "pointer:move:500,200",
+            "pointer:up:500,200"]
+        pa = os.path.join(TMP, "parity-inproc")
+        pb = os.path.join(TMP, "parity-shellout")
+        ra = shell_run(sock, root, pa, parity_events)
+        rb = shell_run(sock, root, pb, parity_events,
+                       extra=["--shellout"])
+        check("parity runs exit 0",
+              ra.returncode == 0 and rb.returncode == 0,
+              ra.stderr[-300:] + rb.stderr[-300:])
+        def frame_files(prefix):
+            return sorted(glob.glob(prefix + ".frame*.ppm"),
+                          key=lambda p: int(re.search(
+                              r"frame(\d+)", p).group(1)))
+        fa, fb = frame_files(pa), frame_files(pb)
+        check("parity frames rendered", len(fa) >= 4 and len(fb) >= 4,
+              f"{len(fa)} vs {len(fb)}")
+        same = True
+        compared = 0
+        # component outputs + first and final frame, all kinds
+        sufs = [f[len(pa):] for f in glob.glob(pa + ".comp-*")]
+        if fa and fb:
+            for tag in (fa[0][len(pa):-4], fa[-1][len(pa):-4]):
+                for ext in (".scene.json", ".draw.json",
+                            ".tdl", ".ppm"):
+                    sufs.append(tag + ext)
+            # final frame number may differ; map by position
+            sufs = [x for x in sufs]
+        for suf in sufs:
+            other = suf
+            if fa and fb and suf.startswith(
+                    fa[-1][len(pa):-4] + "."):
+                other = fb[-1][len(pb):-4] + suf[len(fa[-1][len(pa):-4]):]
+            if not os.path.exists(pb + other) or \
+               open(pa + suf, "rb").read() != \
+               open(pb + other, "rb").read():
+                same = False
+                print("parity diff:", suf, "vs", other)
+            compared += 1
+        check("parity frames byte-identical",
+              same and compared >= 16, f"{compared} files")
+        for tag, rr in (("inproc", ra), ("shellout", rb)):
+            bb = [int(m) for m in re.findall(
+                r"bench event .* -> repaint (\d+) ms", rr.stdout)]
+            if bb:
+                print(f"bench parity {tag} ms: {bb} median "
+                      f"{sorted(bb)[len(bb) // 2]}")
 
         # ---- bad token: hello refused, host exits 1 ----
         r = runtime(sock, "wrong-token", root,

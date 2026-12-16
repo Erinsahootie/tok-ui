@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""tok-ui tests: parser, layout, goldens, draw list, raster, bench.
+"""tok-ui tests: parser, layout, goldens, draw list, raster, bench,
+library API (Tok + C ABI) and long-session arena stability.
 Run: python3 tests/run_tests.py  (builds ./tokui first)"""
 import base64, json, math, os, re, shutil, struct, subprocess, sys, tempfile, time
 
@@ -19,7 +20,7 @@ def check(name, cond, detail=""):
         failures.append(f"{name}: {detail}")
 
 def build():
-    r = subprocess.run([sys.executable, TOKC, os.path.join(ROOT, "tokui.tok"),
+    r = subprocess.run([sys.executable, TOKC, os.path.join(ROOT, "tokui_cli.tok"),
                         "--target", "x86_64", "--elf", "-o", "/tmp/tokui-test.elf"],
                        capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
@@ -52,6 +53,7 @@ def ops(scene, kind=None, text=None, color=None):
     return out
 
 def main():
+    global passed
     build()
 
     # ---- parser errors: clean message + line number, exit 1 ----
@@ -159,6 +161,53 @@ def main():
     white = sum(1 for i in range(0, len(pix), 3)
                 if pix[i] > 230 and pix[i+1] > 230 and pix[i+2] > 230)
     check("raster/text-pixels", white > 50, str(white))
+    # window title controls RIGHT, Windows order (Erin):
+    # green line minimize, yellow square outline maximize,
+    # red circle+X close. Window is 320 wide: centres
+    # 260/280/300, y=20.
+    check("controls/minimize-green-line",
+          px(260, 20) == (0x46, 0xA7, 0x58)
+          and px(260, 14) == (0x43, 0x43, 0x43)
+          and px(260, 26) == (0x43, 0x43, 0x43),
+          f"{px(260,20)} {px(260,14)} {px(260,26)}")
+    check("controls/maximize-yellow-outline",
+          px(274, 14) == (0xE5, 0xC0, 0x7B)
+          and px(285, 25) == (0xE5, 0xC0, 0x7B)
+          and px(280, 20) == (0x43, 0x43, 0x43),
+          f"{px(274,14)} {px(285,25)} {px(280,20)}")
+    check("controls/close-red-circle-x",
+          px(300, 15) == (0xE5, 0x48, 0x4D)
+          and px(295, 20) == (0xE5, 0x48, 0x4D)
+          and px(300, 20)[0] > 200 and px(300, 20)[1] > 200,
+          f"{px(300,15)} {px(295,20)} {px(300,20)}")
+    check("controls/none-on-left",
+          px(20, 20) == (0x43, 0x43, 0x43)
+          or px(20, 20)[0] > 200, str(px(20, 20)))
+    check("controls/html-right-order",
+          't-ctl min" title="minimize"' in html
+          and 't-ctl max" title="maximize"' in html
+          and 't-ctl close" title="close"' in html
+          and html.index('title="minimize"')
+          < html.index('title="maximize"')
+          < html.index('title="close"')
+          and html.index('class="t-title"')
+          < html.index('title="minimize"'),
+          html[:600])
+    # house palette exact hexes (Pluto + RustyIDE purple)
+    for var, hexv in (("--bg", "#2E2E2E"), ("--hover", "#434343"),
+                      ("--divider", "#C0C0C0"),
+                      ("--text", "#FFFFFF"),
+                      ("--accent", "#3E88FF"),
+                      ("--secondary", "#A1C0EB"),
+                      ("--purple", "#CF7DFF")):
+        check(f"palette/{var}", f"{var}:{hexv}" in html, html[:300])
+    r, scene, html, ppm = run(
+        'col { label "hi" label "muted" dim divider '
+        'avatar "E" button "Go" primary }', w=320, h=300)
+    cols = {o.get("color") for o in scene["ops"]}
+    check("palette/scene-hexes",
+          {"#FFFFFF", "#C0C0C0", "#CF7DFF", "#3E88FF"} <= cols,
+          str(sorted(c for c in cols if c)))
 
     # ---- demo compiles ----
     r = subprocess.run([BIN, os.path.join(ROOT, "demo.tui"),
@@ -636,6 +685,41 @@ console.log(JSON.stringify(calls));
               and f"line {line}:" in r.stderr and frag in r.stderr,
               f"rc={r.returncode} err={r.stderr.strip()}")
 
+    # ---- composite rect/ring chrome items ----
+    comp_tdl = os.path.join(TMP, "chrome.tdl")
+    comp_json = os.path.join(TMP, "chrome.json")
+    comp_ppm = os.path.join(TMP, "chrome.ppm")
+    r = subprocess.run([BIN, "--composite", comp_tdl, "--w", "200",
+                        "--h", "120",
+                        "--rect", "0,0,200,120,2E2E2E,255,0",
+                        "--rect", "20,20,100,60,000000,100,14",
+                        "--ring", "14,14,100,60,3E88FF,255,14,2",
+                        "--draw", comp_json, "--ppm", comp_ppm,
+                        "--check"], capture_output=True, text=True)
+    check("composite/rect-ring", r.returncode == 0
+          and "3 ops" in r.stdout, r.stdout + r.stderr)
+    if r.returncode == 0:
+        cops = json.load(open(comp_json))["ops"]
+        check("composite/rect-ring-ops",
+              [o["op"] for o in cops] ==
+              ["fill_rect", "fill_rect", "border_rect"]
+              and cops[1]["color"] == "#00000064"
+              and cops[2]["color"] == "#3E88FFFF"
+              and cops[2]["fill"] == "#00000000"
+              and cops[2]["width"] == 2, str(cops))
+        with open(comp_ppm, "rb") as fh:
+            check("composite/rect-ring-ppm",
+                  fh.read(13).startswith(b"P6\n200 120"))
+    for name, spec in [("bad-hex", "0,0,10,10,ZZZZZZ,255,0"),
+                       ("bad-alpha", "0,0,10,10,000000,999,0"),
+                       ("bad-size", "0,0,0,10,000000,255,0")]:
+        r = subprocess.run([BIN, "--composite", comp_tdl, "--w",
+                            "200", "--h", "120", "--rect", spec],
+                           capture_output=True, text=True)
+        check(f"composite/error-{name}", r.returncode == 2
+              and "bad rect/ring spec" in r.stderr,
+              f"rc={r.returncode} err={r.stderr.strip()}")
+
     # ---- Stage 2: paint bench (demo + heavy 1920x1080) ----
     def bench_paint(path, frames):
         t0 = time.perf_counter()
@@ -686,6 +770,53 @@ console.log(JSON.stringify(calls));
     check("bench/1100-components", avg < 1000, f"avg {avg:.1f}ms")
     print(f"bench: 1102 components, scene compile avg {avg:.1f} ms "
           f"(min {min(times):.1f}, max {max(times):.1f}, 20 runs)")
+
+    # ---- library API (Tok use + C ABI) + long session ----
+    r = subprocess.run([sys.executable, TOKC,
+                        os.path.join(ROOT, "tests", "lib_test.tok"),
+                        "--target", "x86_64", "--elf",
+                        "-o", "/tmp/tokui-lib-test.elf"],
+                       capture_output=True, text=True)
+    check("lib/builds", r.returncode == 0, r.stderr[-500:])
+    if r.returncode == 0:
+        r = subprocess.run(["/tmp/tokui-lib-test.elf"], cwd=ROOT,
+                           capture_output=True, text=True,
+                           timeout=300)
+        print(r.stdout.strip())
+        m = re.search(r"libtest: (\d+) passed, (\d+) failed",
+                      r.stdout)
+        check("lib/api+long-session",
+              r.returncode == 0 and m and int(m.group(2)) == 0,
+              r.stdout[-500:] + r.stderr[-500:])
+        if m:
+            passed += int(m.group(1))
+    r = subprocess.run([sys.executable, TOKC,
+                        os.path.join(ROOT, "tokui_lib.tok"),
+                        "--target", "x86_64", "--lib",
+                        "-o", "/tmp/tokui-lib-test-lib"],
+                       capture_output=True, text=True)
+    check("lib/c-abi-builds", r.returncode == 0, r.stderr[-500:])
+    if r.returncode == 0:
+        r = subprocess.run(["clang",
+                            os.path.join(ROOT, "tests",
+                                         "lib_c_test.c"),
+                            "/tmp/tokui-lib-test-lib.s",
+                            "-o", "/tmp/tokui-lib-c-test"],
+                           capture_output=True, text=True)
+        check("lib/c-host-links", r.returncode == 0,
+              r.stderr[-500:])
+        if r.returncode == 0:
+            r = subprocess.run(["/tmp/tokui-lib-c-test"], cwd=ROOT,
+                               capture_output=True, text=True,
+                               timeout=300)
+            print(r.stdout.strip())
+            m = re.search(r"libctest: (\d+) passed, (\d+) failed",
+                          r.stdout)
+            check("lib/c-abi+long-session",
+                  r.returncode == 0 and m and int(m.group(2)) == 0,
+                  r.stdout[-500:] + r.stderr[-500:])
+            if m:
+                passed += int(m.group(1))
 
     print(f"{passed} passed, {failed} failed")
     for f in failures:

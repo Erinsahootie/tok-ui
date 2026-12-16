@@ -3,7 +3,7 @@
 set -eu
 cd "$(dirname "$0")"
 ROOT=${TOK_LANG:-../tok-lang}
-python3 "$ROOT/tokc.py" tokui.tok --target x86_64 --elf -o /tmp/tokui.elf
+python3 "$ROOT/tokc.py" tokui_cli.tok --target x86_64 --elf -o /tmp/tokui.elf
 cp /tmp/tokui.elf tokui
 python3 make_demo_image.py
 ./tokui demo.tui --html demo.html --scene demo.json --draw demo.draw.json --drawbin demo.tdl --canvas demo-canvas.html --ppm demo.ppm --w 960 --h 640 --check

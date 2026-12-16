@@ -5,9 +5,11 @@
 // (hostname + cpus from system.info) and the clock (HH:MM).
 //
 // Honest seams:
-// - Window management is only what the shell API offers
-//   (open/focus/close + state); no minimise, no stacking order,
-//   no per-window titles beyond the fixed app list below.
+// - Window management is host-owned (drag/resize/minimize/
+//   maximize/snap by pointer); this bar only reflects state
+//   and toggles: click focused app = minimize, minimized app
+//   = restore, open app = focus, closed app = open. Labels:
+//   primary = focused, " *" = open, " -" = minimized.
 // - The app list is fixed in this file; there is no app
 //   discovery service yet.
 // - system.info is best-effort decoration: a denial/failure
@@ -39,7 +41,7 @@ function shellState() {
 // components[] list and the flat open[]/focused fields, so a
 // host that only fills one shape still works.
 function appFlags(st, name) {
-  var flags = { open: false, focused: false };
+  var flags = { open: false, focused: false, minimized: false };
   var i, c;
   if (st.components) {
     for (i = 0; i < st.components.length; i++) {
@@ -47,6 +49,7 @@ function appFlags(st, name) {
       if (c && c.name === name) {
         flags.open = !!c.open;
         flags.focused = !!c.focused;
+        flags.minimized = !!c.minimized;
       }
     }
   }
@@ -69,7 +72,8 @@ function render() {
     var app = APPS[i];
     var flags = appFlags(st, app.name);
     var label = app.title;
-    if (flags.open && !flags.focused) label += " *";
+    if (flags.minimized) label += " -";
+    else if (flags.open && !flags.focused) label += " *";
     out += '    button "' + ui.esc(label) + '" icon=' + app.icon +
            (flags.focused ? " primary" : " ghost") +
            " shrink=0 id=app-" + app.name + "\n";
@@ -85,13 +89,17 @@ function render() {
 
 ui.template(render);
 
-// Click: open if closed, focus if already open. State is read
-// at click time, not render time, so a stale frame cannot
-// reopen (or fail to focus) the wrong thing.
+// Click toggles like a real taskbar: closed -> open,
+// minimized -> restore, focused -> minimize, open -> focus.
+// State is read at click time, not render time, so a stale
+// frame cannot toggle the wrong way.
 function appClick(name) {
   return function () {
-    if (appFlags(shellState(), name).open) shell.focus(name);
-    else shell.open(name);
+    var flags = appFlags(shellState(), name);
+    if (!flags.open) shell.open(name);
+    else if (flags.minimized) shell.restore(name);
+    else if (flags.focused) shell.minimize(name);
+    else shell.focus(name);
   };
 }
 for (var i = 0; i < APPS.length; i++) {

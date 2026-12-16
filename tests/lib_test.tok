@@ -1,0 +1,181 @@
+use "../tokui.tok"
+
+// Library API tests: tu_* in-process compile/composite/
+// paint, error values (host survives), no cross-talk
+// between renders, and a 600-render long session proving
+// the arena does not grow. Run from the tok-ui root (the
+// image case resolves demo-image.ppm beside the label).
+
+lt_pass := 0
+lt_fail := 0
+fn lt_check(name:[]u8, ok:bool) !io {
+  if ok { lt_pass += 1 } else {
+    lt_fail += 1
+    eprint("libtest FAIL ")
+    eprint(name)
+    eprint("\n")
+  }
+}
+fn lt_has(hay:[]u8, needle:[]u8) -> bool {
+  if len(needle) == 0 { ret true }
+  for i in 0..len(hay) - len(needle) + 1 {
+    ok := true
+    for j in 0..len(needle) {
+      if hay[i + j] != needle[j] { ok = false }
+    }
+    if ok { ret true }
+  }
+  ret false
+}
+lt_buf := alloc(u8, 262144)
+fn lt_copy(s:[]u8) -> []u8 {
+  for i in 0..len(s) { lt_buf[i] = s[i] }
+  ret sub(lt_buf, 0, len(s))
+}
+
+fn main() -> i64 !io {
+  tu_init()
+
+  // compile A, then B at another size: no cross-talk
+  src_a := "window \"Alpha\" { col pad=4 { label \"first\" } }"
+  st := tu_compile(src_a, "a.tui", 320, 200)
+  lt_check("compile-a", st == 0)
+  lt_check("viewport-a", tu_viewport_w() == 320 &&
+           tu_viewport_h() == 200)
+  scene_a := lt_copy(tu_scene_json())
+  lt_check("scene-a", lt_has(scene_a, "Alpha") &&
+           lt_has(scene_a, "first"))
+  ops_a := tu_draw_ops()
+  lt_check("ops-a", ops_a > 0)
+  tu_paint()
+  ppm := tu_ppm()
+  lt_check("ppm-a", len(ppm) > 100 && ppm[0] == 'P' &&
+           ppm[1] == '6')
+
+  src_b := "window \"Beta\" { row { button \"Go\" primary button \"Stop\" danger } }"
+  st = tu_compile(src_b, "b.tui", 640, 480)
+  lt_check("compile-b", st == 0)
+  lt_check("viewport-b", tu_viewport_w() == 640 &&
+           tu_viewport_h() == 480)
+  scene_b := tu_scene_json()
+  lt_check("scene-b-no-crosstalk", lt_has(scene_b, "Beta") &&
+           !lt_has(scene_b, "Alpha") &&
+           !lt_has(scene_b, "first"))
+  // and A again, byte-identical scene to the first render
+  st = tu_compile(src_a, "a.tui", 320, 200)
+  lt_check("recompile-a", st == 0 &&
+           tu_draw_ops() == ops_a &&
+           eq(tu_scene_json(), scene_a))
+
+  // errors are values with line numbers; host survives
+  st = tu_compile("window \"x\" {\n  wobble \"y\"\n}",
+                  "bad.tui", 320, 200)
+  lt_check("error-status", st == 1)
+  lt_check("error-line", tu_error_line() == 2)
+  lt_check("error-message", lt_has(tu_error(), "wobble"))
+  st = tu_compile(src_a, "a.tui", 320, 200)
+  lt_check("host-survives-error", st == 0)
+  st = tu_compile(src_a, "a.tui", 8, 200)
+  lt_check("error-viewport", st == 3)
+  st = tu_compile("window \"x\" { image \"nope.ppm\" }",
+                  "img.tui", 320, 200)
+  lt_check("error-image", st == 1 &&
+           lt_has(tu_error(), "nope.ppm"))
+
+  // draw list round-trip through the library
+  st = tu_compile(src_b, "b.tui", 640, 480)
+  tdl := lt_copy(tu_draw_bin())
+  lt_check("tdl-version", tu_tdl_version() == 2)
+  lt_check("parse-tdl", tu_parse_tdl(tdl))
+  lt_check("parse-tdl-viewport", tu_viewport_w() == 640)
+  tu_paint()
+  lt_check("paint-tdl", len(tu_ppm()) > 100)
+  lt_check("parse-tdl-bad", !tu_parse_tdl("not a tdl") &&
+           len(tu_error()) > 0)
+  st = tu_compile(src_a, "a.tui", 320, 200)
+  lt_check("host-survives-bad-tdl", st == 0)
+
+  // in-memory composite: layer + rect, then paint merged
+  st = tu_compile(src_a, "a.tui", 320, 200)
+  layer := lt_copy(tu_draw_bin())
+  lt_check("comp-begin", tu_comp_begin(640, 480))
+  tu_comp_region(0, 0, 640, 480)
+  lt_check("comp-bg", tu_comp_rect(1, 0x2E2E2E, 255, 0, 1))
+  tu_comp_region(10, 10, 320, 200)
+  lt_check("comp-layer", tu_comp_layer("alpha", layer))
+  tu_comp_region(10, 10, 320, 200)
+  lt_check("comp-ring", tu_comp_rect(2, 0x3E88FF, 255, 14, 2))
+  lt_check("comp-finish", tu_comp_finish())
+  lt_check("comp-stats", tu_comp_layers() == 1 &&
+           tu_comp_ops() > ops_a)
+  lt_check("comp-out", len(tu_out()) > 100)
+  tu_paint()
+  lt_check("comp-paint", len(tu_ppm()) > 1000)
+  // bad layer: error value + label, nothing emitted
+  lt_check("comp-begin2", tu_comp_begin(640, 480))
+  tu_comp_region(0, 0, 100, 100)
+  lt_check("comp-bad-layer",
+           !tu_comp_layer("broken", "junk") &&
+           eq(tu_comp_error_label(), "broken"))
+  st = tu_compile(src_a, "a.tui", 320, 200)
+  lt_check("host-survives-comp-error", st == 0)
+
+  // component store: stage + commit, composite stored
+  st = tu_compile(src_b, "b.tui", 320, 200)
+  scenelen := len(tu_scene_json())
+  lt_check("store-stage", tu_stage_scene_from_out(scenelen))
+  tdllen := len(tu_draw_bin())
+  lt_check("store-commit", tu_commit_staged(3, scenelen, tdllen))
+  lt_check("store-scene", lt_has(tu_stored_scene(3), "Beta"))
+  lt_check("store-tdl-len", len(tu_stored_tdl(3)) == tdllen)
+  lt_check("comp-begin3", tu_comp_begin(640, 480))
+  tu_comp_region(0, 0, 320, 200)
+  lt_check("comp-layer-stored", tu_comp_layer_stored(3, "beta"))
+  lt_check("comp-finish3", tu_comp_finish())
+
+  // long session: 600 renders, alternating sources/sizes,
+  // image compile every 10th, composite + paint each time.
+  // Arena must not grow after warm-up.
+  img_src := "window \"Img\" { col { image \"demo-image.ppm\" fit=cover label \"pic\" } }"
+  arena0 := 0
+  renders := 0
+  for i in 0..600 {
+    if i % 10 == 9 {
+      st = tu_compile(img_src, "demo.tui", 480, 320)
+    } else if i % 2 == 0 {
+      st = tu_compile(src_a, "a.tui", 320 + i % 5 * 16, 200)
+    } else {
+      st = tu_compile(src_b, "b.tui", 640, 480 - i % 3 * 16)
+    }
+    if st != 0 { break }
+    layer = lt_copy(tu_draw_bin())
+    if !tu_comp_begin(960, 640) { break }
+    tu_comp_region(0, 0, 960, 640)
+    tu_comp_rect(1, 0x2E2E2E, 255, 0, 1)
+    tu_comp_region(20, 20, tu_viewport_w(), tu_viewport_h())
+    if !tu_comp_layer("win", layer) { break }
+    if !tu_comp_finish() { break }
+    tu_paint()
+    if len(tu_ppm()) < 1000 { break }
+    renders += 1
+    if i == 9 { arena0 = arena_mark() }
+  }
+  arena1 := arena_mark()
+  lt_check("long-session-600", renders == 600)
+  lt_check("long-session-arena-stable", arena1 == arena0)
+  print("libtest long session: ")
+  print(renders)
+  print(" renders, arena ")
+  print(arena0)
+  print(" -> ")
+  print(arena1)
+  print(" bytes\n")
+
+  print("libtest: ")
+  print(lt_pass)
+  print(" passed, ")
+  print(lt_fail)
+  print(" failed\n")
+  if lt_fail > 0 { ret 1 }
+  ret 0
+}

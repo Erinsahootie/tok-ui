@@ -37,6 +37,8 @@
 //   full length is returned and nothing is consumed -- retry with
 //   a buffer that big. Return > cap always means "too small".
 //   rt_env(name,namelen,buf,cap) env var value (Tok slice ABI)
+//   rt_memcpy(dst,src,n)     copy tokui library out-buffer
+//                             bytes into a host slice
 //   rt_elapsed_ms()           ms since first call (static start)
 //   rt_now_ms(), rt_sleep_ms(ms)
 #include <sys/mman.h>
@@ -358,4 +360,13 @@ long rt_now_ms(void) {
 long rt_sleep_ms(long ms) {
     if (ms > 0) usleep((useconds_t)ms * 1000);
     return 0;
+}
+
+// Copy n bytes from a raw address (the tokui library out
+// buffer, tokui_out_addr) into a Tok slice. Tok slice ABI:
+// (ptr, len, src, n). Returns n, -1 if it would overflow.
+long rt_memcpy(char *dst, long cap, long src, long n) {
+    if (n < 0 || n > cap) return -1;
+    if (n > 0) memcpy(dst, (const void *)src, (size_t)n);
+    return n;
 }

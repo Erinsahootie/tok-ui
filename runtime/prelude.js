@@ -262,10 +262,24 @@
       open: function (target) { return shellAction("open", target); },
       focus: function (target) { return shellAction("focus", target); },
       close: function (target) { return shellAction("close", target); },
+      // Window management (host-owned geometry): minimize hides
+      // the window (taskbar indicator stays), restore un-minimizes
+      // and focuses, maximize fills the work area above the
+      // taskbar. shell.open/focus also restore a minimized window.
+      minimize: function (target) {
+        return shellAction("minimize", target);
+      },
+      restore: function (target) {
+        return shellAction("restore", target);
+      },
+      maximize: function (target) {
+        return shellAction("maximize", target);
+      },
       // shell.onState(function (state) {...}) -- called on every
       // __rtShellState push. State shape:
-      // {open:[names], focused:name,
-      //  components:[{name, title, open, focused}]}
+      // {open:[names], focused:name, cursor, ghost,
+      //  components:[{name, title, open, focused, z, minimized,
+      //  maximized, snapped:""|"left"|"right", x, y, w, h}]}
       onState: function (fn) { ctx.stateHandlers.push(fn); },
       state: shellStateOrDefault,
       now: shellNow,     // ms since midnight (wrapped 24h)

@@ -1,0 +1,112 @@
+use "tokui.tok"
+
+// tokui C ABI: export wrappers over the tu_* library API,
+// compiled with tokc --lib into a standalone object with
+// its own globals and 64 MiB arena. This is how a host
+// whose own arena is already full links tokui in-process:
+// the component runtime (tok-js pools alone are ~63 MiB)
+// and, next, the rustos compositor host. See tokui.h for
+// the C declarations and the full contract. Slices cross
+// as (ptr, len); outputs are (tokui_out_addr(), length)
+// into the shared out buffer, valid until the next output
+// call. Errors are values: status + tokui_error_*.
+
+export fn tokui_init() -> i64 { tu_init(); ret 0 }
+export fn tokui_compile(src:[]u8, label:[]u8, w:i64,
+                        h:i64) -> i64 !io {
+  ret tu_compile(src, label, w, h)
+}
+export fn tokui_scene_json() -> i64 {
+  tu_scene_json()
+  ret g_outn
+}
+export fn tokui_draw_json() -> i64 {
+  tu_draw_json()
+  ret g_outn
+}
+export fn tokui_draw_bin() -> i64 {
+  tu_draw_bin()
+  ret g_outn
+}
+export fn tokui_html() -> i64 { tu_html(); ret g_outn }
+export fn tokui_canvas() -> i64 { tu_canvas(); ret g_outn }
+export fn tokui_parse_tdl(data:[]u8) -> i64 {
+  if tu_parse_tdl(data) { ret 1 }
+  ret 0
+}
+export fn tokui_paint() -> i64 { tu_paint(); ret 0 }
+export fn tokui_ppm() -> i64 { tu_ppm(); ret g_outn }
+export fn tokui_out_addr() -> i64 { ret addr(g_out) }
+export fn tokui_error_addr() -> i64 { ret addr(g_tu_err) }
+export fn tokui_error_len() -> i64 { ret len(g_tu_err) }
+export fn tokui_error_line() -> i64 { ret tu_error_line() }
+export fn tokui_nodes() -> i64 { ret tu_nodes() }
+export fn tokui_scene_ops() -> i64 { ret tu_scene_ops() }
+export fn tokui_draw_ops() -> i64 { ret tu_draw_ops() }
+export fn tokui_atlas_glyphs() -> i64 { ret tu_atlas_glyphs() }
+export fn tokui_images() -> i64 { ret tu_images() }
+export fn tokui_viewport_w() -> i64 { ret tu_viewport_w() }
+export fn tokui_viewport_h() -> i64 { ret tu_viewport_h() }
+export fn tokui_tdl_version() -> i64 { ret tu_tdl_version() }
+// arena bytes in use inside the library object: hosts and
+// tests can prove long sessions do not grow it
+export fn tokui_arena_used() -> i64 { ret arena_mark() }
+
+export fn tokui_comp_begin(w:i64, h:i64) -> i64 {
+  if tu_comp_begin(w, h) { ret 1 }
+  ret 0
+}
+export fn tokui_comp_region(x:i64, y:i64, w:i64, h:i64) -> i64 {
+  tu_comp_region(x, y, w, h)
+  ret 0
+}
+export fn tokui_comp_layer(label:[]u8, data:[]u8) -> i64 {
+  if tu_comp_layer(label, data) { ret 1 }
+  ret 0
+}
+export fn tokui_comp_rect(kind:i64, col:i64, alpha:i64,
+                          rad:i64, width:i64) -> i64 {
+  if tu_comp_rect(kind, col, alpha, rad, width) { ret 1 }
+  ret 0
+}
+export fn tokui_comp_finish() -> i64 {
+  if tu_comp_finish() { ret 1 }
+  ret 0
+}
+export fn tokui_comp_out_len() -> i64 { ret g_outn }
+export fn tokui_comp_error_addr() -> i64 { ret addr(g_cp_err) }
+export fn tokui_comp_error_len() -> i64 { ret len(g_cp_err) }
+export fn tokui_comp_error_label_addr() -> i64 {
+  ret addr(g_cp_err_label)
+}
+export fn tokui_comp_error_label_len() -> i64 {
+  ret len(g_cp_err_label)
+}
+export fn tokui_comp_layers() -> i64 { ret tu_comp_layers() }
+export fn tokui_comp_ops() -> i64 { ret tu_comp_ops() }
+export fn tokui_comp_images() -> i64 { ret tu_comp_images() }
+export fn tokui_comp_atlas_w() -> i64 { ret tu_comp_atlas_w() }
+export fn tokui_comp_atlas_h() -> i64 { ret tu_comp_atlas_h() }
+export fn tokui_stage_scene(n:i64) -> i64 {
+  if tu_stage_scene_from_out(n) { ret 1 }
+  ret 0
+}
+export fn tokui_commit_staged(slot:i64, scenelen:i64,
+                              tdllen:i64) -> i64 {
+  if tu_commit_staged(slot, scenelen, tdllen) { ret 1 }
+  ret 0
+}
+export fn tokui_stored_scene_addr(slot:i64) -> i64 {
+  ret addr(tu_stored_scene(slot))
+}
+export fn tokui_stored_scene_len(slot:i64) -> i64 {
+  ret len(tu_stored_scene(slot))
+}
+export fn tokui_stored_tdl_len(slot:i64) -> i64 {
+  ret len(tu_stored_tdl(slot))
+}
+export fn tokui_comp_layer_stored(slot:i64,
+                                  label:[]u8) -> i64 {
+  if tu_comp_layer_stored(slot, label) { ret 1 }
+  ret 0
+}

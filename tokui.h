@@ -1,0 +1,138 @@
+/* tokui C ABI -- in-process layout/paint/composite for hosts.
+ *
+ * Build:  tokc tokui_lib.tok --lib        (emits tokui_lib.s)
+ * Link:   host objects + tokui_lib.s. The library object owns
+ *         its globals and a private 64 MiB arena, so it links
+ *         into a host whose own arena is already full (the
+ *         tok-ui component runtime next to tok-js; the rustos
+ *         compositor host next). One tokui library object per
+ *         host binary. Export wrappers run the library's
+ *         global initialisers on first call (tok_init is the
+ *         explicit, idempotent entry); call tokui_init() once
+ *         at startup to build the font atlas up front.
+ *
+ * Model:  one current component / draw list at a time,
+ *         single-threaded. Compile or composite, read the
+ *         outputs, then move on. State never leaks between
+ *         calls: every compile/composite resets first, errors
+ *         are values (never exit/abort), and steady-state
+ *         rendering allocates nothing from the arena, so long
+ *         sessions do not grow it (tokui_arena_used proves it).
+ *
+ * Outputs: tokui_scene_json/draw_json/draw_bin/html/canvas/ppm
+ *         fill a shared 8 MiB out buffer and return its byte
+ *         length; bytes live at tokui_out_addr() and stay
+ *         valid only until the next output call -- copy or
+ *         write them before calling again. After a successful
+ *         tokui_comp_finish, the out buffer holds the merged
+ *         .tdl (tokui_comp_out_len) and the merged list is the
+ *         current draw list (paint/draw_json work on it).
+ *
+ * Caps:   viewport 16..1920 x 16..1200 to compile (composite/
+ *         paint 1..1920 x 1..1200); 8192 components, 32768
+ *         scene ops, 131072 draw ops, 64 images / 524288 px;
+ *         composite 16 layers / 64 items / 9216000 total layer
+ *         bytes staged. Coordinates are i16 on the wire, so
+ *         source paint and .tdl paint agree exactly.
+ */
+#ifndef TOKUI_H
+#define TOKUI_H
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef long tokui_i64;
+
+/* Tok library entry: run global initialisers, once. */
+void tok_init(void);
+tokui_i64 tokui_init(void);
+
+/* Compile .tui source at viewport w x h. label names the
+ * source; image paths resolve relative to it. Returns 0 ok,
+ * 1 parse/image error (tokui_error_line valid), 2 layout/
+ * lower error, 3 bad viewport. On error the message is at
+ * tokui_error_addr()/tokui_error_len() (not NUL-terminated). */
+tokui_i64 tokui_compile(const char *src, tokui_i64 src_len,
+                        const char *label, tokui_i64 label_len,
+                        tokui_i64 w, tokui_i64 h);
+
+/* Outputs into the shared out buffer; return byte length. */
+tokui_i64 tokui_scene_json(void);
+tokui_i64 tokui_draw_json(void);
+tokui_i64 tokui_draw_bin(void);
+tokui_i64 tokui_html(void);
+tokui_i64 tokui_canvas(void);
+tokui_i64 tokui_ppm(void); /* after tokui_paint */
+tokui_i64 tokui_out_addr(void);
+
+/* Load a .tdl (v1 or v2) as the current draw list: 1 ok,
+ * 0 error (tokui_error_*). tokui_paint rasterises the current
+ * list into the framebuffer; tokui_ppm then emits it. */
+tokui_i64 tokui_parse_tdl(const char *data, tokui_i64 len);
+tokui_i64 tokui_paint(void);
+
+tokui_i64 tokui_error_addr(void);
+tokui_i64 tokui_error_len(void);
+tokui_i64 tokui_error_line(void);
+tokui_i64 tokui_nodes(void);
+tokui_i64 tokui_scene_ops(void);
+tokui_i64 tokui_draw_ops(void);
+tokui_i64 tokui_atlas_glyphs(void);
+tokui_i64 tokui_images(void);
+tokui_i64 tokui_viewport_w(void);
+tokui_i64 tokui_viewport_h(void);
+tokui_i64 tokui_tdl_version(void);
+tokui_i64 tokui_arena_used(void);
+
+/* In-memory composite: begin(w,h), then items in paint
+ * order. tokui_comp_region sets the pending x,y,w,h used by
+ * the next layer/rect. Layer bytes are copied into staging
+ * (the caller's buffer is reusable immediately); staging
+ * overlays the framebuffer, so the next tokui_paint
+ * overwrites it. Rect kind 1 = fill, 2 = ring; col is
+ * 0xRRGGBB. finish validates everything before emitting:
+ * on 0, tokui_comp_error_* (+ label) says why and nothing
+ * was emitted; on 1 the merged .tdl is in the out buffer. */
+tokui_i64 tokui_comp_begin(tokui_i64 w, tokui_i64 h);
+tokui_i64 tokui_comp_region(tokui_i64 x, tokui_i64 y,
+                            tokui_i64 w, tokui_i64 h);
+tokui_i64 tokui_comp_layer(const char *label, tokui_i64 label_len,
+                           const char *data, tokui_i64 len);
+tokui_i64 tokui_comp_rect(tokui_i64 kind, tokui_i64 col,
+                          tokui_i64 alpha, tokui_i64 radius,
+                          tokui_i64 width);
+tokui_i64 tokui_comp_finish(void);
+tokui_i64 tokui_comp_out_len(void);
+tokui_i64 tokui_comp_error_addr(void);
+tokui_i64 tokui_comp_error_len(void);
+tokui_i64 tokui_comp_error_label_addr(void);
+tokui_i64 tokui_comp_error_label_len(void);
+tokui_i64 tokui_comp_layers(void);
+tokui_i64 tokui_comp_ops(void);
+tokui_i64 tokui_comp_images(void);
+tokui_i64 tokui_comp_atlas_w(void);
+tokui_i64 tokui_comp_atlas_h(void);
+
+/* Component store in the library arena (8 slots; scene cap
+ * 65536, draw list cap 524288) for hosts with no room of
+ * their own. After tokui_compile: n = tokui_scene_json();
+ * tokui_stage_scene(n); m = tokui_draw_bin();
+ * tokui_commit_staged(slot, n, m) stores both atomically --
+ * a cap failure (0) leaves the last good pair. Stored scene
+ * bytes are at tokui_stored_scene_addr/len; composite a
+ * stored draw list with tokui_comp_layer_stored. */
+tokui_i64 tokui_stage_scene(tokui_i64 n);
+tokui_i64 tokui_commit_staged(tokui_i64 slot, tokui_i64 scenelen,
+                              tokui_i64 tdllen);
+tokui_i64 tokui_stored_scene_addr(tokui_i64 slot);
+tokui_i64 tokui_stored_scene_len(tokui_i64 slot);
+tokui_i64 tokui_stored_tdl_len(tokui_i64 slot);
+tokui_i64 tokui_comp_layer_stored(tokui_i64 slot,
+                                  const char *label,
+                                  tokui_i64 label_len);
+
+#ifdef __cplusplus
+}
+#endif
+#endif

@@ -5,9 +5,12 @@ Builds runtime + tokui + rust-services daemon, boots the shell
 (taskbar/launcher/files open, terminal/sysinfo closed) against a
 temp root, then drives the input seam: launcher search -> Enter
 opens terminal -> type `echo hello-shell` -> Enter -> taskbar
-focus files -> taskbar opens sysinfo -> advance clock 61s.
-Final frame renders to ../shell-demo.png (binary, regenerates;
-not in the repo). Run: python3 shell/run_demo.py
+focus files -> taskbar opens sysinfo -> advance clock 61s ->
+pointer window management: drag sysinfo, resize it, minimize +
+taskbar-restore it, drag terminal to the left edge (snap ghost
+frame saved) and snap it. Final frame renders to
+../shell-demo.png, ghost frame to ../shell-snap.png (binaries,
+regenerate; not in the repo). Run: python3 shell/run_demo.py
 """
 import glob, os, re, shutil, subprocess, sys, tempfile, time
 
@@ -70,7 +73,28 @@ def main():
                   "key:terminal:Enter",
                   "click:taskbar:app-files",
                   "click:taskbar:app-sysinfo",
-                  "advance:61000"]:
+                  "advance:61000",
+                  # window management by pointer (viewport px):
+                  # drag sysinfo title, resize its left edge,
+                  # drag it on-screen, minimize control
+                  # (right side), taskbar restore, then drag
+                  # terminal to the left edge and snap it
+                  "pointer:down:400,84",
+                  "pointer:move:500,160",
+                  "pointer:up:500,160",
+                  "pointer:down:378,300",
+                  "pointer:move:478,300",
+                  "pointer:up:478,300",
+                  "pointer:down:600,160",
+                  "pointer:move:400,160",
+                  "pointer:up:400,160",
+                  "pointer:down:784,160",
+                  "pointer:up:784,160",
+                  "click:taskbar:app-sysinfo",
+                  "click:taskbar:app-terminal",
+                  "pointer:down:400,84",
+                  "pointer:move:2,300",
+                  "pointer:up:2,300"]:
             args += ["--event", e]
         r = run(args, cwd=RT, timeout=180, env=env)
         print(r.stdout)
@@ -82,14 +106,29 @@ def main():
                                                   p).group(1)))
         final = ppms[-1]
         print(f"frames: {len(ppms)}, final {final}")
-        png = os.path.join(RT, "shell-demo.png")
+        # snap-ghost frame: scene JSON carries ghost state
+        ghost = None
+        for ppm in ppms:
+            scene_path = ppm.replace(".ppm", ".scene.json")
+            try:
+                import json
+                if json.load(open(scene_path)).get("ghost"):
+                    ghost = ppm
+            except Exception:
+                pass
+        print(f"snap ghost frame: {ghost}")
         if shutil.which("ffmpeg"):
-            rr = run(["ffmpeg", "-y", "-loglevel", "error",
-                      "-i", final, png])
-            if rr.returncode != 0:
-                print(rr.stderr[-500:])
-                return 1
-            print(f"demo frame: {png}")
+            for src_ppm, name in ((final, "shell-demo.png"),
+                                  (ghost, "shell-snap.png")):
+                if not src_ppm:
+                    continue
+                png = os.path.join(RT, name)
+                rr = run(["ffmpeg", "-y", "-loglevel", "error",
+                          "-i", src_ppm, png])
+                if rr.returncode != 0:
+                    print(rr.stderr[-500:])
+                    return 1
+                print(f"demo frame: {png}")
         else:
             shutil.copy(final, os.path.join(RT, "shell-demo.ppm"))
             print("no ffmpeg; wrote shell-demo.ppm")
