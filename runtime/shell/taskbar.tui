@@ -1,0 +1,13 @@
+// Taskbar initial structure (960x56), shown before the JS
+// logic first renders. Mirrors taskbar.js render(); ids match.
+panel grow=1 pad=2 {
+  row gap=2 align=center {
+    button "Apps" icon=home ghost shrink=0 id=app-launcher
+    button "Files" icon=folder ghost shrink=0 id=app-files
+    button "Terminal" icon=term ghost shrink=0 id=app-terminal
+    button "System" icon=gear ghost shrink=0 id=app-sysinfo
+    spacer
+    label "loading" dim nowrap shrink=1 id=sys-summary
+    label "--:--" icon=clock nowrap shrink=0 id=clock
+  }
+}

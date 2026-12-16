@@ -6,15 +6,24 @@
 > native JSON display-list scene for rustos/Pluto, same layout
 > rules and Pluto palette tokens both sides. 30 primitives,
 > flex/grid layout engine in Tok, software rasterizer to PPM
-> with a 5x7 bitmap font. Stage 1: structure+style+layout only,
-> no reactivity/events yet (HTML carries id/data-kind for later
-> tok-js binding).
+> with a 5x7 bitmap font. Stages: 1 structure+style+layout,
+> 2 draw list + CPU rasterizer, 3 text wrap/shrink + real
+> images (PPM/PAM decoded in Tok, image_blit draw op, draw
+> list v2, v1 still paints). label/heading wrap by default,
+> controls ellipsize with ..., shrink=0 rigid. Compiler alone
+> has no reactivity; runtime/ binds tok-js.
 
 ## Use
 
-- Build: ./build.sh (needs ../tok-lang; regenerates demo)
+- Build: ./build.sh (needs ../tok-lang; generates demo image
+  via make_demo_image.py, regenerates demo)
 - Compile: ./tokui demo.tui --html demo.html --scene demo.json --draw demo.draw.json --drawbin demo.tdl --canvas demo-canvas.html --ppm demo.ppm --w 960 --h 640
 - Paint a draw list (host mode): ./tokui --paint demo.tdl --ppm demo.ppm
+- Composite draw lists (shell host mode): ./tokui --composite
+  out.tdl --w 960 --h 640 --layer a.tdl@0,0,260,584
+  --layer b.tdl@0,584,960,56 --ppm out.ppm --draw out.json
+  (layers in paint/z order, offset + clip per region, atlases
+  stacked, images concatenated; v1 layers ok)
 - Check only: ./tokui FILE.tui --check
 - Tests: python3 tests/run_tests.py (parser, layout, goldens,
   draw list + binary round-trip, pixel tests, canvas replay,
@@ -26,37 +35,52 @@
   output formats, honest NOT-here list
 - README.md: build/run, limits, Stage 2 sketch
 - demo.tui -> demo.html / demo.json / demo.draw.json / demo.tdl /
-  demo-canvas.html / demo.png: worked example (43 components,
-  75 scene ops, 312 draw ops, 52 atlas glyphs, 960x640)
+  demo-canvas.html / demo.png: worked example (48 components,
+  83 scene ops, 495 draw ops, 58 atlas glyphs, 1 image, 960x640)
 
 ## Facts
 
 - Caps: 8192 components, 32768 scene ops, 131072 draw ops,
-  512 atlas glyphs, 256KiB text pool, viewport 64..1920 x
-  64..1200. Compile errors carry line numbers, exit 1; bad
-  CLI exits 2; bad draw list (magic/version/truncated) exit 1.
+  512 atlas glyphs, 256KiB text pool, viewport 16..1920 x
+  16..1200 (small component regions compile), 64 images / 524288 image pixels total (PPM P6/P3,
+  PAM P7; no PNG/JPEG). Compile errors carry line numbers,
+  exit 1; bad CLI exits 2; bad draw list
+  (magic/version/truncated) exit 1.
 - Blend is true SWAR: R/B in 32-bit lanes of one i64, G same
   lane math, exact SPEC formula (opaque dst: division-free
   divide-by-255 lane trick). Needs bitwise-capable Tok
   (landed local in tok-lang 2026-12-16, unpushed then;
   RISC-V asm compiles, RISC-V run proof of bitwise still
   owed on the Tok side).
-- Bench (sandbox, noisy): Stage 2 baselines demo paint
-  ~10.7ms/frame (312 ops), heavy 1920x1080 ~50ms/frame
-  (2986 ops). SWAR swap interleaved old/new same machine
+- Bench (sandbox, noisy): demo paint ~7.5ms/frame (495 ops,
+  incl. image), heavy 1920x1080 ~25ms/frame (2412 ops;
+  shrink/ellipsis cut glyph blits vs Stage 2), 1102-component
+  scene compile ~6.3ms avg. SWAR swap interleaved old/new
+  same machine
   2026-12-16: demo median 7.8 -> 7.5ms, heavy 89.6 ->
   87.0ms — within noise; blend is not the paint bottleneck
   (opaque interiors bypass it; SDF/spans dominate). A
   blend-dominated synthetic (4 translucent full-screen
   rects, 2.46M blends/frame) went 353.8 -> 180.0ms median.
-- Runtime v1 (runtime/): Tok host embedding
-  tok-js; one component (.tui + .js) vs rust-services NDJSON
-  socket; services.call Promise (denial rejects visibly),
-  ui.template/update/on/setText; token host-side only,
-  __tokHost deleted before component code; frames via tokui
-  subprocess (scene/draw/PPM); --click scripted input seam.
-  Demo files panel; 28 e2e checks; click->repaint ~37ms
-  median sandbox. NOT here: real input, compositor host,
-  component reuse, shell v1.
+- Runtime + shell v1 (runtime/): Tok host embedding tok-js;
+  one component (.tui + .js) or a shell of components
+  (taskbar/launcher/terminal/files/sysinfo, own state each,
+  host-owned open/focus/z-order, taskbar pinned top) vs
+  rust-services NDJSON socket; services.call Promise (denial
+  rejects visibly), ui.template/update/on/onInput/onKey,
+  shell.open/focus/close/onState/time, setTimeout/setInterval
+  (host-ticked, --event advance:MS test seam, --clock HH:MM:SS
+  deterministic base); token host-side only (--token-env /
+  --token-fd preferred over argv), __tokHost deleted before
+  component code; per-component tokui subprocess compile +
+  draw-list composite per frame (scene/draw/tdl/PPM);
+  --click/--event click:COMP:ID|type:COMP:TEXT|key:COMP:KEY
+  scripted input seam (real seat input feeds same dispatch).
+  Terminal is command-at-a-time (no PTY in rust-services).
+  Demo: python3 runtime/shell/run_demo.py -> shell-demo.png.
+  56 e2e checks; shell event->repaint ~59ms median sandbox,
+  single click ~34ms. NOT here: real input devices,
+  compositor/scanout host (rustos chat), component
+  imports/reuse, wgpu painter.
 - Erinsahootie/tok-ui: Stages 1+2 at f8f75d7, runtime v1
   in the follow-up commit.

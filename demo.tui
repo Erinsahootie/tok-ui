@@ -31,6 +31,13 @@ window "rustos" {
         heading "Welcome back"
         label "The same source renders in a browser and on rustos."
         row gap=2 {
+          image "Pluto sunset" src="demo-image.ppm" w=150 h=100 fit=cover
+          col grow=1 {
+            label "Real images now: this picture is decoded in Tok at compile time and travels inside the draw list, so canvas, Pluto and rustos paint the same pixels. Long labels wrap instead of overflowing."
+            label "fit=cover, decoded from PPM" dim
+          }
+        }
+        row gap=2 {
           button "Open" icon=folder primary id=open-btn
           button "Terminal" icon=term
           button "Delete" icon=trash danger

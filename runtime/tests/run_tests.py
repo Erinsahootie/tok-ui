@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""tok-ui component runtime v1 end-to-end tests.
+"""tok-ui component runtime + shell v1 end-to-end tests.
 
 Builds the runtime (Tok host + shim), tokui, and the rust-services
-daemon; runs the demo files-panel component against a temp root
-with a full token and a limited token; checks rendered scene text
-before/after a scripted click, the capability-denial path, bad-JS
-survival, and bench output. Run: python3 tests/run_tests.py
+daemon; runs the demo files-panel component and the full shell
+(taskbar/launcher/terminal/files/sysinfo) against a temp root
+with a full token and a limited token; checks rendered scene text,
+scripted click/type/key/advance events, focus/z-order, the
+capability-denial paths, bad-component isolation, token via
+env/fd, composite draw list, and bench output.
+Run: python3 tests/run_tests.py
 """
 import glob, json, os, re, shutil, subprocess, sys, tempfile, time
 
@@ -59,6 +62,45 @@ def runtime(sock, token, root, prefix, clicks=(), js=None, tui=None):
     for c in clicks:
         args += ["--click", c]
     return run(args, cwd=RT, timeout=120)
+
+def shell_scene(prefix):
+    files = sorted(glob.glob(prefix + ".frame*.scene.json"),
+                   key=lambda p: int(re.search(r"frame(\d+)", p).group(1)))
+    if not files:
+        return None, []
+    return json.load(open(files[-1])), files
+
+def comp_texts(scene, name):
+    for c in scene["components"]:
+        if c["name"] == name and c["scene"]:
+            return [o["text"] for o in c["scene"]["ops"]
+                    if o["op"] == "text"]
+    return []
+
+def comp_of(scene, name):
+    for c in scene["components"]:
+        if c["name"] == name:
+            return c
+    return None
+
+def shell_run(sock, root, prefix, events, token="full-token",
+              clock="21:59:00", env_token=False):
+    args = [os.path.join(RT, "runtime"),
+            "--socket", sock, "--root", root,
+            "--shell", os.path.join(RT, "shell"),
+            "--out", prefix,
+            "--tokui", os.path.join(TOKUI_DIR, "tokui"),
+            "--prelude", os.path.join(RT, "prelude.js"),
+            "--clock", clock]
+    env = dict(os.environ)
+    if env_token:
+        args += ["--token-env", "TOKUI_TEST_TOKEN"]
+        env["TOKUI_TEST_TOKEN"] = token
+    else:
+        args += ["--token", token]
+    for e in events:
+        args += ["--event", e]
+    return run(args, cwd=RT, timeout=180, env=env)
 
 def main():
     daemon_bin = build()
@@ -180,6 +222,173 @@ throw new Error("component boom");
         check("syntax error reported", "js error" in r.stderr,
               r.stderr[-300:])
 
+        # ---- shell v1: launcher/terminal/taskbar/sysinfo ----
+        prefix = os.path.join(TMP, "shell")
+        r = shell_run(sock, root, prefix, [
+            "type:launcher:xyz", "key:launcher:Escape",
+            "type:launcher:term", "key:launcher:Enter",
+            "type:terminal:echo hello-shell", "key:terminal:Enter",
+            "key:terminal:ArrowUp", "key:terminal:Escape",
+            "click:taskbar:app-files", "click:taskbar:app-sysinfo",
+            "advance:61000"], env_token=True)
+        check("shell run exits 0 (token via env)",
+              r.returncode == 0, r.stderr[-500:])
+        check("shell stderr clean", "js error" not in r.stderr
+              and "compile failed" not in r.stderr, r.stderr[-500:])
+        scene, frame_files = shell_scene(prefix)
+        check("shell frames rendered", scene is not None
+              and len(frame_files) >= 10, str(frame_files))
+        if scene:
+            check("shell viewport 960x640",
+                  scene["viewport"] == [960, 640], str(scene["viewport"]))
+            check("shell focused sysinfo at end",
+                  scene["focused"] == "sysinfo", scene["focused"])
+            tb = comp_of(scene, "taskbar")
+            check("taskbar topmost z", tb["z"] == 4, str(tb["z"]))
+            check("focus raises above terminal",
+                  comp_of(scene, "files")["z"]
+                  > comp_of(scene, "terminal")["z"],
+                  str([(c["name"], c["z"]) for c in scene["components"]]))
+            check("all shell components open",
+                  all(c["open"] for c in scene["components"]),
+                  str([(c["name"], c["open"])
+                       for c in scene["components"]]))
+            term = comp_texts(scene, "terminal")
+            check("terminal echo command+output+exit",
+                  "$ echo hello-shell" in term
+                  and "hello-shell" in term and "[exit 0]" in term,
+                  " | ".join(term))
+            check("files panel alive in shell",
+                  "alpha.txt" in comp_texts(scene, "files"),
+                  " | ".join(comp_texts(scene, "files")))
+            check("taskbar clock ticked to 22:00",
+                  "22:00" in comp_texts(scene, "taskbar"),
+                  " | ".join(comp_texts(scene, "taskbar")))
+            check("taskbar system summary",
+                  any("cpus" in t
+                      for t in comp_texts(scene, "taskbar")),
+                  " | ".join(comp_texts(scene, "taskbar")))
+            check("sysinfo fields + seat denial visible",
+                  any("kernel" in t
+                      for t in comp_texts(scene, "sysinfo"))
+                  and any("denied" in t
+                          for t in comp_texts(scene, "sysinfo")),
+                  " | ".join(comp_texts(scene, "sysinfo")))
+            # launcher no-match was visible in some frame
+            saw_nomatch = False
+            for f in frame_files:
+                sc = json.load(open(f))
+                if any("No apps match" in t
+                       for t in comp_texts(sc, "launcher")):
+                    saw_nomatch = True
+            check("launcher filter no-match visible", saw_nomatch)
+            last = frame_files[-1]
+            ppm = last.replace(".scene.json", ".ppm")
+            with open(ppm, "rb") as fh:
+                head = fh.read(20)
+            check("shell ppm 960x640",
+                  head.startswith(b"P6\n960 640"), repr(head))
+            tdl = last.replace(".scene.json", ".tdl")
+            rr = run([os.path.join(TOKUI_DIR, "tokui"),
+                      "--paint", tdl, "--check"])
+            check("composite tdl paints/checks",
+                  rr.returncode == 0 and "ok:" in rr.stdout,
+                  rr.stdout + rr.stderr)
+            draw = json.load(open(last.replace(".scene.json",
+                                               ".draw.json")))
+            kinds = [o["op"] for o in draw["ops"]]
+            check("composite draw has per-layer clips",
+                  kinds.count("clip_push") >= 5
+                  and kinds.count("clip_pop") >= 5, str(kinds[:20]))
+        benches = [int(m) for m in re.findall(
+            r"bench event .* -> repaint (\d+) ms", r.stdout)]
+        check("shell bench per event", len(benches) == 11,
+              r.stdout[-800:])
+        if benches:
+            med = sorted(benches)[len(benches) // 2]
+            print(f"bench shell event->repaint ms: {benches} "
+                  f"median {med}")
+        check("shell focus log lines",
+              "focused=terminal" in r.stdout
+              and "focused=sysinfo" in r.stdout, r.stdout[-800:])
+
+        # ---- shell under limited token: terminal denial ----
+        prefix = os.path.join(TMP, "shell-limited")
+        r = shell_run(sock, root, prefix, [
+            "click:launcher:launch-terminal",
+            "type:terminal:echo nope", "key:terminal:Enter",
+            "click:taskbar:app-files"], token="limited-token")
+        check("limited shell exits 0", r.returncode == 0,
+              r.stderr[-500:])
+        scene, _ = shell_scene(prefix)
+        if scene:
+            term = comp_texts(scene, "terminal")
+            check("terminal denial visible in shell",
+                  any("denied" in t for t in term), " | ".join(term))
+            check("no command output under shell denial",
+                  "nope" not in term, " | ".join(term))
+            check("shell survives denial, files focused",
+                  scene["focused"] == "files"
+                  and "alpha.txt" in comp_texts(scene, "files"),
+                  scene["focused"])
+
+        # ---- multi-component isolation + timers ----
+        good = os.path.join(TMP, "good.js")
+        open(good, "w").write("""
+var msg = "good alive";
+ui.template(function () {
+  return 'window "Good" { col pad=4 { label "' + msg + '" } }';
+});
+setTimeout(function () { msg = "timer fired"; ui.update(); }, 10);
+""")
+        badc = os.path.join(TMP, "badcomp.js")
+        open(badc, "w").write("""
+ui.template(function () { return 'window "Bad" { nosuchprim }'; });
+throw new Error("badcomp boom");
+""")
+        prefix = os.path.join(TMP, "multi")
+        args = [os.path.join(RT, "runtime"), "--socket", sock,
+                "--token", "full-token", "--root", root,
+                "--out", prefix, "--w", "640", "--h", "320",
+                "--tokui", os.path.join(TOKUI_DIR, "tokui"),
+                "--prelude", os.path.join(RT, "prelude.js"),
+                "--component", f"good:{good}::0:0:320:320:1",
+                "--component", f"badcomp:{badc}::320:0:320:320:1",
+                "--event", "advance:1000"]
+        r = run(args, cwd=RT, timeout=120)
+        check("multi-component run exits 0", r.returncode == 0,
+              r.stderr[-500:])
+        check("bad component error reported",
+              "badcomp boom" in r.stderr, r.stderr[-500:])
+        scene, _ = shell_scene(prefix)
+        if scene:
+            check("good component timer fired",
+                  "timer fired" in comp_texts(scene, "good"),
+                  " | ".join(comp_texts(scene, "good")))
+            check("bad component shows error panel",
+                  any("component error" in t
+                      for t in comp_texts(scene, "badcomp")),
+                  " | ".join(comp_texts(scene, "badcomp")))
+
+        # ---- token via fd ----
+        rd, wr = os.pipe()
+        os.write(wr, b"full-token\n")
+        os.close(wr)
+        prefix = os.path.join(TMP, "tokenfd")
+        args = [os.path.join(RT, "runtime"), "--socket", sock,
+                "--token-fd", str(rd), "--root", root,
+                "--tui", os.path.join(RT, "demo", "files.tui"),
+                "--js", os.path.join(RT, "demo", "files.js"),
+                "--out", prefix,
+                "--tokui", os.path.join(TOKUI_DIR, "tokui"),
+                "--prelude", os.path.join(RT, "prelude.js")]
+        r = subprocess.run(args, cwd=RT, timeout=120,
+                           capture_output=True, text=True,
+                           pass_fds=(rd,))
+        os.close(rd)
+        check("token via fd exits 0", r.returncode == 0,
+              r.stderr[-500:])
+
         # ---- bad token: hello refused, host exits 1 ----
         r = runtime(sock, "wrong-token", root,
                     os.path.join(TMP, "wrong"))
@@ -193,6 +402,7 @@ throw new Error("component boom");
         except subprocess.TimeoutExpired:
             daemon.kill()
 
+    shutil.rmtree(TMP, ignore_errors=True)
     print(f"{passed} passed, {failed} failed")
     for f in failures:
         print("FAIL", f)

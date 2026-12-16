@@ -1,2 +1,4 @@
 tokui
 *.ppm
+runtime/runtime
+runtime/shell-demo.png

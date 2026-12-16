@@ -24,6 +24,8 @@ def build():
                        capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
     subprocess.run(["cp", "/tmp/tokui-test.elf", BIN], check=True)
+    subprocess.run([sys.executable, os.path.join(ROOT, "make_demo_image.py")],
+                   check=True, capture_output=True)
 
 def run(src, w=400, h=300, extra=("--scene", "--html", "--ppm")):
     inp = os.path.join(TMP, "in.tui")
@@ -115,7 +117,7 @@ def main():
           and 'data-kind="label"' in html, html[:200])
 
     r, scene, html, _ = run('button "Go" primary id=go-btn')
-    check("golden/html-button", '<button class="t-button primary" data-kind="button" id="go-btn"' in html, html[-300:])
+    check("golden/html-button", '<button class="t-button primary nowrap" data-kind="button" id="go-btn"' in html, html[-300:])
     check("golden/scene-id", any(o.get("id") == "go-btn" for o in scene["ops"]), str(scene)[:200])
 
     r, scene, html, _ = run('label "<b>&"')
@@ -159,16 +161,21 @@ def main():
     check("raster/text-pixels", white > 50, str(white))
 
     # ---- demo compiles ----
-    demo = open(os.path.join(ROOT, "demo.tui")).read()
-    r, scene, html, ppm = run(demo, w=960, h=640)
+    r = subprocess.run([BIN, os.path.join(ROOT, "demo.tui"),
+                        "--scene", os.path.join(TMP, "demo.scene"),
+                        "--w", "960", "--h", "640"],
+                       capture_output=True, text=True)
+    scene = json.load(open(os.path.join(TMP, "demo.scene"))) \
+        if r.returncode == 0 else {"ops": []}
     check("demo/compiles", r.returncode == 0 and len(scene["ops"]) >= 70,
           f"rc={r.returncode} err={r.stderr.strip()}")
 
 
     # ---- Stage 2: draw list ----
-    def run_draw(src, w=960, h=640, tag="draw"):
-        inp = os.path.join(TMP, tag + ".tui")
-        open(inp, "w").write(src)
+    def run_draw(src, w=960, h=640, tag="draw", src_path=None):
+        inp = src_path or os.path.join(TMP, tag + ".tui")
+        if not src_path:
+            open(inp, "w").write(src)
         paths = {f: os.path.join(TMP, tag + f.replace("--", "."))
                  for f in ("--draw", "--drawbin", "--canvas", "--ppm", "--scene")}
         args = [BIN, inp, "--w", str(w), "--h", str(h)]
@@ -185,16 +192,18 @@ def main():
             out["tdl_path"] = paths["--drawbin"]
         return r, out
 
-    demo_src = open(os.path.join(ROOT, "demo.tui")).read()
-    r, out = run_draw(demo_src)
+    r, out = run_draw("", src_path=os.path.join(ROOT, "demo.tui"))
     draw = out.get("draw", {})
     check("draw/header", r.returncode == 0 and draw.get("format") == "tok-ui-draw"
-          and draw.get("version") == 1 and draw.get("viewport") == [960, 640],
+          and draw.get("version") == 2 and draw.get("viewport") == [960, 640]
+          and len(draw.get("images", [])) == 1,
           f"rc={r.returncode} err={r.stderr.strip()}")
     kinds = [o["op"] for o in draw.get("ops", [])]
     check("draw/op-kinds", set(kinds) <= {"clip_push", "clip_pop", "fill_rect",
-          "border_rect", "glyph_blit", "line", "fill_circle", "ring"}
-          and "border_rect" in kinds and "glyph_blit" in kinds, str(set(kinds)))
+          "border_rect", "glyph_blit", "line", "fill_circle", "ring",
+          "image_blit"}
+          and "border_rect" in kinds and "glyph_blit" in kinds
+          and "image_blit" in kinds, str(set(kinds)))
     atlas = draw.get("atlas", {})
     raw_atlas = base64.b64decode(atlas.get("alpha_b64", ""))
     check("draw/atlas", atlas.get("w") == 256 and atlas.get("h", 0) > 0
@@ -225,28 +234,32 @@ def main():
 
     # ---- Stage 2: binary encoding round-trip ----
     tdl = out["tdl"]
-    check("tdl/header", tdl[:3] == b"TDL" and tdl[3] == 1
+    check("tdl/header", tdl[:3] == b"TDL" and tdl[3] == 2
           and struct.unpack("<HH", tdl[4:8]) == (960, 640), str(tdl[:16]))
     aw, ah = struct.unpack("<HH", tdl[8:12])
     nops = struct.unpack("<I", tdl[12:16])[0]
+    nimg = struct.unpack("<H", tdl[16:18])[0]
+    img_bytes = sum(4 + im["w"] * im["h"] * 4 for im in draw["images"])
+    ops_base = 20 + aw * ah + img_bytes
     check("tdl/size", (aw, ah) == (atlas["w"], atlas["h"])
-          and nops == len(draw["ops"])
-          and len(tdl) == 16 + aw * ah + nops * 32
-          and tdl[16:16 + aw * ah] == raw_atlas,
-          f"aw={aw} ah={ah} nops={nops} len={len(tdl)}")
+          and nops == len(draw["ops"]) and nimg == len(draw["images"])
+          and len(tdl) == ops_base + nops * 32
+          and tdl[20:20 + aw * ah] == raw_atlas,
+          f"aw={aw} ah={ah} nops={nops} nimg={nimg} len={len(tdl)}")
     kind_ids = {"clip_push": 0, "clip_pop": 1, "fill_rect": 2, "border_rect": 3,
-                "glyph_blit": 4, "line": 5, "fill_circle": 6, "ring": 7}
+                "glyph_blit": 4, "line": 5, "fill_circle": 6, "ring": 7,
+                "image_blit": 8}
     def hex8(h):
         n = int(h[1:], 16)
         return (n >> 8) & 0xFFFFFF, n & 255
     rt_ok = True
     for i, o in enumerate(draw["ops"]):
-        b = tdl[16 + aw * ah + i * 32: 16 + aw * ah + (i + 1) * 32]
+        b = tdl[ops_base + i * 32: ops_base + (i + 1) * 32]
         kind, alpha, rr, x, y, w, h = struct.unpack("<BBHhhhh", b[:12])
         col = (b[12] << 16) | (b[13] << 8) | b[14]
         auxcol = (b[15] << 16) | (b[16] << 8) | b[17]
         aux, ax, ay, auxa = struct.unpack("<hHHB", b[18:25])
-        if kind != kind_ids[o["op"]] or b[25:] != b"\0" * 7:
+        if kind != kind_ids[o["op"]] or b[29:] != b"\0" * 3:
             rt_ok = False
         if o["op"] == "fill_rect":
             c, a = hex8(o["color"])
@@ -261,6 +274,11 @@ def main():
                      (o["x"], o["y"], o["w"], o["h"], o["ax"], o["ay"], c, a)
         elif o["op"] == "line":
             rt_ok &= (x, y, w, h, aux) == (o["x1"], o["y1"], o["x2"], o["y2"], o["width"])
+        elif o["op"] == "image_blit":
+            sw, sh = struct.unpack("<HH", b[25:29])
+            rt_ok &= (x, y, w, h, rr, aux, ax, ay, sw, sh) == \
+                     (o["x"], o["y"], o["w"], o["h"], o["r"], o["img"],
+                      o["sx"], o["sy"], o["sw"], o["sh"])
     check("tdl/roundtrip", rt_ok, "binary fields differ from JSON")
 
     # host mode: painting the .tdl gives byte-identical PPM
@@ -272,7 +290,7 @@ def main():
 
     # version / magic / truncation rejection
     for name, blob, frag in [
-            ("version", tdl[:3] + bytes([2]) + tdl[4:], "unsupported draw list version"),
+            ("version", tdl[:3] + bytes([3]) + tdl[4:], "unsupported draw list version"),
             ("magic", b"XXX" + tdl[3:], "bad magic"),
             ("truncated", tdl[:100], "truncated")]:
         p = os.path.join(TMP, f"bad-{name}.tdl")
@@ -316,9 +334,10 @@ console.log(JSON.stringify(calls));
         calls = json.loads(r.stdout) if r.returncode == 0 else {}
         n_fill = kinds.count("fill_rect"); n_bord = kinds.count("border_rect")
         check("canvas/replay-runs", r.returncode == 0
-              and calls.get("roundRect") == n_fill + 2 * n_bord
+              and calls.get("roundRect") == n_fill + 2 * n_bord + kinds.count("image_blit")
               and calls.get("moveTo") == kinds.count("line")
-              and calls.get("drawImage", 0) >= kinds.count("glyph_blit"),
+              and calls.get("drawImage", 0) >= kinds.count("glyph_blit")
+              + kinds.count("image_blit"),
               f"rc={r.returncode} calls={calls} err={r.stderr.strip()[:200]}")
 
     # ---- Stage 2: pixel tests on a crafted draw list ----
@@ -434,6 +453,188 @@ console.log(JSON.stringify(calls));
                if spx(a, y) != blend(fg, a, 256, dst, da=da)]
         check(f"pixel/swar-sweep-{name}", r.returncode == 0 and not bad,
               f"first mismatches {bad[:3]}")
+
+    # ---- Stage 3: text wrap ----
+    def texts(scene):
+        return [o["text"] for o in scene["ops"] if o["op"] == "text"]
+
+    r, scene, html, _ = run('col align=start { label "aaaa bbbb" w=108 }')
+    check("wrap/exact-fit", texts(scene) == ["aaaa bbbb"], str(texts(scene)))
+    r, scene, html, _ = run('col align=start { label "aaaa bbbb" w=96 }')
+    check("wrap/one-over", texts(scene) == ["aaaa", "bbbb"]
+          and '<span class="t-line">aaaa</span>' in html
+          and '<span class="t-line">bbbb</span>' in html,
+          f"{texts(scene)} html-lines={'t-line' in (html or '')}")
+    r, scene, _, _ = run('col align=start { label "abcdefghij" w=48 }')
+    check("wrap/long-word", texts(scene) == ["abcd", "efgh", "ij"],
+          str(texts(scene)))
+    r, scene, _, _ = run(r'col align=start { label "one\ntwo three" w=120 }')
+    check("wrap/newline", texts(scene) == ["one", "two three"],
+          str(texts(scene)))
+    r, scene, _, _ = run(r'col align=start gap=0 { label "one\n" label "next" }')
+    nxt = ops(scene, "text", text="next")
+    check("wrap/trailing-newline-height", nxt and nxt[0]["y"] == 38,
+          str(nxt))  # 2 lines * 18 + centred glyph offset 2
+    r, scene, _, _ = run('col align=start { label "hi" w=120 align=center }')
+    t = ops(scene, "text", text="hi")
+    check("wrap/align-center", t and t[0]["x"] == 48, str(t))
+    r, scene, _, _ = run('col align=start { label "hi" w=120 align=end }')
+    t = ops(scene, "text", text="hi")
+    check("wrap/align-end", t and t[0]["x"] == 96, str(t))
+    r, scene, _, _ = run('col { panel w=200 { label "one two three four '
+                          'five six seven" label "next" } }')
+    bord = ops(scene, "border")[0]
+    nxt = ops(scene, "text", text="next")[0]
+    check("wrap/parent-grows", bord["h"] == 112 and nxt["y"] == 80,
+          f"h={bord['h']} next_y={nxt['y']}")
+    r, scene, _, _ = run('col align=start { heading "Big heading here" w=198 }')
+    check("wrap/heading", texts(scene) == ["Big heading", "here"],
+          str(texts(scene)))
+    r, scene, html, _ = run('col align=start { label "hello world" nowrap w=72 }')
+    check("wrap/nowrap-ellipsis", texts(scene) == ["hel..."]
+          and "hel..." in html, str(texts(scene)))
+    # fixed height cuts lines off with a visible ellipsis
+    r, scene, _, _ = run('col align=start { label "one two three four" '
+                         'w=60 h=18 }')
+    check("wrap/height-cut-ellipsis", texts(scene) == ["on..."],
+          str(texts(scene)))
+
+    # ---- Stage 3: shrink + ellipsis ----
+    r, scene, _, _ = run('row pad=0 gap=0 { button "A very long button '
+                         'label here" button "B" }', w=300, h=200)
+    btns = ops(scene, "rect", color="#434343")
+    check("shrink/row-fits", sum(o["w"] for o in btns) == 300
+          and any(t.endswith("...") for t in texts(scene))
+          and "B" in texts(scene),
+          f"widths={[o['w'] for o in btns]} texts={texts(scene)}")
+    r, scene, _, _ = run('row pad=0 gap=0 { label "alpha beta gamma delta '
+                         'epsilon zeta eta theta" button "OK" }',
+                         w=300, h=200)
+    btn = ops(scene, "rect", color="#434343")
+    check("shrink/wrap-first", btn and btn[0]["w"] == 52
+          and "OK" in texts(scene) and len(texts(scene)) > 2,
+          f"btn={btn} texts={texts(scene)}")
+    r, scene, _, _ = run('row pad=0 gap=0 { button "Fixed" shrink=0 '
+                         'button "A very long other button" }',
+                         w=240, h=200)
+    btns = ops(scene, "rect", color="#434343")
+    check("shrink/rigid-respected", btns[0]["w"] == 88
+          and sum(o["w"] for o in btns) == 240
+          and "Fixed" in texts(scene),
+          f"widths={[o['w'] for o in btns]} texts={texts(scene)}")
+    r, scene, _, _ = run('col pad=0 gap=0 { panel h=80 panel h=80 }',
+                         w=200, h=100)
+    bords = ops(scene, "border")
+    check("shrink/column-height", len(bords) == 2
+          and bords[1]["y"] + bords[1]["h"] <= 100,
+          str([(o["y"], o["h"]) for o in bords]))
+    # overflow never paints outside the box: text op clipped to it
+    r, scene, _, ppm = run('col align=start { label "hello world again" '
+                           'nowrap w=60 }', w=200, h=100)
+    t = ops(scene, "text")[0]
+    check("shrink/no-overflow", t["x"] + t["w"] <= 60
+          and t["text"].endswith("..."), str(t))
+
+    # ---- Stage 3: real images ----
+    quad = b"P6\n2 2\n255\n" + bytes([255,0,0, 0,255,0, 0,0,255, 255,255,255])
+    open(os.path.join(TMP, "quad.ppm"), "wb").write(quad)
+    open(os.path.join(TMP, "quad3.ppm"), "w").write(
+        "P3\n# comment\n2 2\n255\n255 0 0 0 255 0 0 0 255 255 255 255\n")
+    open(os.path.join(TMP, "alpha.pam"), "wb").write(
+        b"P7\nWIDTH 2\nHEIGHT 1\nDEPTH 4\nMAXVAL 255\n"
+        b"TUPLTYPE RGB_ALPHA\nENDHDR\n" + bytes([255,0,0,128, 0,255,0,255]))
+
+    def ppm_px(ppm, W, x, y):
+        pix = ppm.split(b"\n", 3)[3]
+        i = (y * W + x) * 3
+        return tuple(pix[i:i + 3])
+
+    r, iout = run_draw('col { image "quad" src="quad.ppm" w=100 h=50 '
+                      'fit=contain }', w=200, h=150, tag="img-contain")
+    im = [o for o in iout["scene"]["ops"] if o["op"] == "image"]
+    blit = [o for o in iout["draw"]["ops"] if o["op"] == "image_blit"]
+    rgba = base64.b64decode(iout["draw"]["images"][0]["rgba_b64"])
+    check("image/scene+draw", r.returncode == 0 and len(im) == 1
+          and im[0]["fit"] == "contain" and im[0]["iw"] == 2
+          and len(blit) == 1 and blit[0]["w"] == 50 and blit[0]["h"] == 50
+          and blit[0]["x"] == 25
+          and rgba == bytes([255,0,0,255, 0,255,0,255,
+                             0,0,255,255, 255,255,255,255]),
+          f"im={im} blit={blit} err={r.stderr.strip()}")
+    check("image/contain-pixels",
+          ppm_px(iout["ppm"], 200, 30, 10) == (255, 0, 0)
+          and ppm_px(iout["ppm"], 200, 70, 10) == (0, 255, 0)
+          and ppm_px(iout["ppm"], 200, 30, 40) == (0, 0, 255)
+          and ppm_px(iout["ppm"], 200, 5, 25) == (0x38, 0x38, 0x38),
+          f"{ppm_px(iout['ppm'],200,30,10)} {ppm_px(iout['ppm'],200,5,25)}")
+    # rounded corner: image corner pixel is not image red
+    check("image/rounded-corner",
+          ppm_px(iout["ppm"], 200, 25, 0) != (255, 0, 0),
+          str(ppm_px(iout["ppm"], 200, 25, 0)))
+    # tdl v2 paint identical for an image list
+    ppm2 = os.path.join(TMP, "img-from-tdl.ppm")
+    r = subprocess.run([BIN, "--paint", iout["tdl_path"], "--ppm", ppm2,
+                        "--check"], capture_output=True, text=True)
+    check("image/tdl-paint-identical", r.returncode == 0
+          and "draw list v2" in r.stdout
+          and open(ppm2, "rb").read() == iout["ppm"], r.stderr.strip())
+    check("image/canvas", "image_blit" in iout["canvas"]
+          and "rgba_b64" in iout["canvas"], iout["canvas"][:80])
+
+    r, iout = run_draw('col { image "quad.ppm" w=100 h=50 fit=cover }',
+                      w=200, h=150, tag="img-cover")
+    blit = [o for o in iout["draw"]["ops"] if o["op"] == "image_blit"][0]
+    check("image/cover-crop", (blit["x"], blit["y"], blit["w"], blit["h"])
+          == (0, 0, 100, 50) and (blit["sx"], blit["sy"], blit["sw"],
+          blit["sh"]) == (0, 0, 2, 1), str(blit))
+    check("image/cover-pixels",
+          ppm_px(iout["ppm"], 200, 10, 25) == (255, 0, 0)
+          and ppm_px(iout["ppm"], 200, 90, 25) == (0, 255, 0),
+          f"{ppm_px(iout['ppm'],200,10,25)} {ppm_px(iout['ppm'],200,90,25)}")
+    r, iout = run_draw('col { image "quad3.ppm" w=100 h=50 fit=fill }',
+                      w=200, h=150, tag="img-fill")
+    blit = [o for o in iout["draw"]["ops"] if o["op"] == "image_blit"][0]
+    check("image/fill-p3", (blit["w"], blit["h"], blit["sw"], blit["sh"])
+          == (100, 50, 2, 2)
+          and ppm_px(iout["ppm"], 200, 10, 40) == (0, 0, 255)
+          and ppm_px(iout["ppm"], 200, 90, 40) == (255, 255, 255),
+          str(blit))
+    # PAM alpha blends over the background
+    r, iout = run_draw('col { image "alpha.pam" w=100 h=50 fit=fill }',
+                      w=200, h=150, tag="img-alpha")
+    exp = blend((255, 0, 0), 128, 256, (0x2E, 0x2E, 0x2E))
+    check("image/pam-alpha", ppm_px(iout["ppm"], 200, 10, 25) == exp
+          and ppm_px(iout["ppm"], 200, 90, 25) == (0, 255, 0),
+          f"got {ppm_px(iout['ppm'],200,10,25)} want {exp}")
+    # HTML: img with BMP data URI + alt + object-fit
+    r, scene, html, _ = run('col { image "a quad" src="quad.ppm" '
+                            'w=100 h=50 fit=cover }', w=200, h=150)
+    m = re.search(r'data:image/bmp;base64,([^"]+)', html or "")
+    bmp = base64.b64decode(m.group(1)) if m else b""
+    check("image/html-img", '<img class="t-image"' in html
+          and 'alt="a quad"' in html and "object-fit:cover" in html
+          and bmp[:2] == b"BM"
+          and struct.unpack("<ii", bmp[18:26]) == (2, -2)
+          and list(bmp[54:58]) == [0, 0, 255, 255],
+          (html or "")[-200:])
+    # bare image stays a placeholder; missing/corrupt are errors
+    r, scene, html, _ = run('col { image w=80 h=40 }', w=200, h=150)
+    check("image/placeholder-bare", r.returncode == 0
+          and not [o for o in scene["ops"] if o["op"] == "image"],
+          r.stderr.strip())
+    open(os.path.join(TMP, "bad.ppm"), "wb").write(b"P9\n1 1\n255\nabc")
+    open(os.path.join(TMP, "trunc.ppm"), "wb").write(b"P6\n4 4\n255\n\x01\x02")
+    for name, src, frag in [
+            ("missing", 'col {\n image "nope.ppm"\n}', "cannot load image"),
+            ("bad-magic", 'image "bad.ppm"', "unsupported image format"),
+            ("truncated", 'image "trunc.ppm"', "truncated image"),
+            ("bad-fit", 'image "quad.ppm" fit=squish', "fit must be"),
+            ("src-unquoted", 'image src=quad', "quoted string")]:
+        r, *_ = run(src)
+        line = 2 if name == "missing" else 1
+        check(f"image/error-{name}", r.returncode == 1
+              and f"line {line}:" in r.stderr and frag in r.stderr,
+              f"rc={r.returncode} err={r.stderr.strip()}")
 
     # ---- Stage 2: paint bench (demo + heavy 1920x1080) ----
     def bench_paint(path, frames):

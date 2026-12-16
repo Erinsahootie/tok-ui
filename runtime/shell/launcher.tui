@@ -1,0 +1,29 @@
+// Launcher initial structure (260x584), shown before the JS
+// logic first renders. Mirrors launcher.js render() with an
+// empty query; ids match. No image here: the initial .tui is
+// copied to the frame prefix, so a relative image path would
+// break; the JS template adds the thumb from ui.config().image.
+window "Apps" {
+  col gap=2 pad=1 grow=1 {
+    input "Search apps" icon=search id=search-input
+    grid cols=2 gap=1 {
+      card gap=1 pad=1 {
+        icon folder
+        label "Files" bold wrap
+        button "Open" ghost id=launch-files
+      }
+      card gap=1 pad=1 {
+        icon term
+        label "Terminal" bold wrap
+        button "Open" ghost id=launch-terminal
+      }
+      card gap=1 pad=1 {
+        icon gear
+        label "System information and seat" bold wrap
+        button "Open" ghost id=launch-sysinfo
+      }
+    }
+    spacer
+    label "Type, Enter opens" dim wrap
+  }
+}

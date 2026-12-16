@@ -1,4 +1,4 @@
-# tok-ui — SPEC (Stages 1+2)
+# tok-ui — SPEC (Stages 1–3)
 
 A small, opinionated UI framework written in Tok, for the web AND
 for rustos. Grid/flex/Tailwind/Bootstrap-style, but ours: fast,
@@ -30,11 +30,10 @@ Same source, same layout rules, same tokens, all outputs. The
 built-in rasterizer paints the draw list to a PPM image so the
 native path is visible and pixel-testable without hardware.
 
-Stages 1+2 are **structure + style + layout + painting only**. No reactivity,
-state, or events yet. HTML output carries `id` (from the `id=`
-prop) and `data-kind` attributes so a later stage can bind tok-js
-behaviour to the same tree; the native scene carries the same ids
-in its ops. That binding does not exist yet — say so plainly.
+The compiler is **structure + style + layout + painting**.
+Reactivity lives in the runtime (below), not in .tui source.
+HTML output carries `id` (from the `id=` prop) and `data-kind`
+attributes; the native scene carries the same ids in its ops.
 
 Working name `tok-ui` (Erin's to rename).
 
@@ -101,11 +100,16 @@ flag  ::= IDENT                      (from the flag set below)
 | `justify` | `start center end between` | main-axis distribution |
 | `icon` | icon name | leading icon (button/item/tab/label) |
 | `id` | ident/string | carried to HTML `id` / scene op `id` |
+| `shrink` | 0–16 | flex-shrink weight (default 1; 0 = rigid) |
+| `src` | string | image file (PPM/PAM), relative to the .tui file |
+| `alt` | string | image alt text (or positional string with `src=`) |
+| `fit` | `contain cover fill` | image fit in its box (default contain) |
 
 ### Flags
 
 `primary` `ghost` `danger` (button variants), `sel` (selected
-item/tab), `on` (toggle), `dim` (muted text), `bold`.
+item/tab), `on` (toggle), `dim` (muted text), `bold`, `wrap` /
+`nowrap` (text wrapping override, see Layout).
 
 ## Primitives (30)
 
@@ -133,6 +137,9 @@ Defaults that carry the opinion:
   (web) / flat (native), `danger` is red.
 - `spacer` grows by default — `button … spacer label` pins the
   label to the far end with no other props.
+- `image "photo.ppm"` (or `image "alt" src="photo.ppm"
+  fit=cover`) loads a real image at compile time (below).
+  Bare `image` with no source is a placeholder box.
 - Icons are a fixed set, unknown name is a compile error:
   `folder file term clock wifi gear search home star plus x
   check trash music image user bell power arrow`.
@@ -190,9 +197,34 @@ the native scene (the browser runs the same rules as CSS):
   for dock/tabs).
 - **Grid**: `cols` equal tracks, rows sized to their tallest
   child, `gap` between tracks and rows.
-- **Overflow**: children keep their size and may overflow the
-  box (clipped by `scroll`, else painted over). No shrinking,
-  no wrapping in Stage 1 — say so, don't fake it.
+- **Text wrap**: `label`/`heading` wrap by default; controls
+  (button/tab/item/badge/toggle/input, window title) are
+  single-line. `wrap`/`nowrap` flags override either way.
+  Wrapping is word wrap at the laid-out width with monospace
+  measure, explicit `\n` honoured, words longer than the line
+  break mid-word, multi-line height feeds layout (parents
+  grow). `align=start|center|end` on the text node aligns each
+  line. Intrinsic wrap width is capped at 42 chars (label) /
+  28 (heading) so a long paragraph does not claim the whole
+  row; `grow`/stretch expands past the cap. HTML emits the
+  same pre-broken lines (one block span per line), so line
+  breaks match the native scene exactly at the compiled
+  viewport; at other viewport sizes CSS reflows best-effort.
+- **Shrink + ellipsis**: when children do not fit, they shrink
+  proportional to `shrink` weight × shrinkable amount above
+  their minimum (wrap text reflows first, weight 16; images
+  without fixed `w`, input/slider/progress weight 4; containers
+  inherit their most flexible child's weight; `shrink=0` is
+  rigid). Minimums: wrap text one char/line, nowrap text a
+  visible `...`, controls their chrome + `...`. Single-line
+  text that still does not fit ellipsizes with `...` (three
+  dots — the bitmap font has no … glyph); wrapped text cut
+  off by a fixed/shrunk height ellipsizes its last visible
+  line. If even minimums do not fit, everything shrinks
+  toward zero and clips: overflow never paints outside its
+  box (leaves clip to their box, shrunk containers clip their
+  children, `scroll` clips as before). The slider knob is the
+  one deliberate exception (it rides the track edge).
 - Root fills the viewport (`--w`/`--h`, default 960×640).
 
 ## Output formats
@@ -216,15 +248,37 @@ attributes are emitted for later tok-js binding.
 ]}
 ```
 
-Ops: `rect` (fill + corner radius `r`), `text` (bitmap scale),
-`icon`, `line`, `circle`, `ring` (spinner), `border` (fill +
-border colour + `width` + `r`; Stage 2 merged the old two-rect
-border into one op). Paint order is op order. Ops inside a
-`scroll` carry a `clip` box. Ops from a node with `id=` carry
-that `id`. The scene is the layout-level view; hosts paint the
-draw list below, not the scene.
+Ops: `rect` (fill + corner radius `r`), `text` (one op per
+wrapped/ellipsized line, bitmap scale), `icon`, `line`,
+`circle`, `ring` (spinner), `border` (fill + border colour +
+`width` + `r`; `fill:"transparent"` for an outline over an
+image), `image` (`fit`, `src`, natural `iw`/`ih`). Paint order
+is op order. Ops that paint outside their clip carry a `clip`
+box. Ops from a node with `id=` carry that `id`. The scene is
+the layout-level view; hosts paint the draw list below, not
+the scene.
 
-### Draw list (Stage 2, version 1)
+### Images
+
+Decoded in Tok at compile time: PPM `P6`/`P3` (opaque) and
+PAM `P7` with `DEPTH 3`/`4` (alpha kept), `MAXVAL` 1–255
+(samples scaled to 255), `#` comments in PPM headers. Source
+paths resolve relative to the .tui file, then the cwd.
+Missing or corrupt files are line-numbered compile errors,
+never a silent placeholder. Intrinsic size is the natural
+size (capped at 480px wide); `w=` alone or `h=` alone keeps
+aspect, stretch/grow width re-derives height from aspect.
+`fit=contain` letterboxes over the surface colour,
+`fit=cover` centre-crops, `fit=fill` stretches (`stretch` is
+an accepted alias). Corners are rounded (r=8) with a border
+ring over the image. Web output embeds the decoded pixels as
+a 32-bit BMP data URI (browsers cannot show PPM) with
+`object-fit` matching `fit`, so the page stays self-contained.
+Caps: 64 images, 1024px per side, 524,288 pixels total across
+all images (the compiler output-buffer bound). No PNG/JPEG
+decoding — convert to PPM/PAM first.
+
+### Draw list (Stage 2, version 2)
 
 The scene lowered to paint-only ops. Text is resolved to glyph
 blits and icons to line/circle/ring ops at compile time, so a
@@ -242,11 +296,16 @@ skipped by the reference painter, never a crash.
 | `line` | `x1 y1 x2 y2 width color` | capsule line, round caps |
 | `fill_circle` | `cx cy r color` | filled circle |
 | `ring` | `cx cy r width partial color` | ring stroke; `partial=1` omits the bottom-left quadrant (spinner/wifi) |
+| `image_blit` | `img x y w h r sx sy sw sh` | RGBA image `img` src rect scaled into dst rect, rounded corners `r`, nearest-neighbour |
 
-JSON encoding: `{"format":"tok-ui-draw","version":1,
-"viewport":[w,h],"atlas":{...},"ops":[...]}` — portable and
-debuggable; the demo page `demo-canvas.html` embeds it and
-replays the same ops on a browser `<canvas>`.
+Fit is resolved at lowering time: `image_blit` already
+carries the letterboxed/cropped dst+src rects, so hosts only
+blit. JSON encoding: `{"format":"tok-ui-draw","version":2,
+"viewport":[w,h],"atlas":{...},"images":[{"w":..,"h":..,
+"rgba_b64":"..."}],"ops":[...]}` — portable and debuggable;
+the demo page `demo-canvas.html` embeds it and replays the
+same ops on a browser `<canvas>` (image smoothing off, to
+match the reference rasterizer's nearest-neighbour).
 
 **Glyph atlas.** Glyphs (char × scale) are shelf-packed into a
 256px-wide alpha atlas: left-to-right into shelves (rows), a
@@ -257,24 +316,29 @@ sizes are 10×14 (scale 2) and 15×21 (scale 3) from the 5×7
 bitmap font; the packing mechanism is size-general.
 
 **Binary encoding (`.tdl`)** — the RustV/bare-metal artifact.
-Header, 16 bytes: magic `TDL`, version `u8` (=1), viewport
-w/h `u16le`, atlas w/h `u16le`, op count `u32le`. Then atlas
-alpha bytes (`w*h`). Then ops, fixed 32 bytes each,
-little-endian:
+Version 2 header, 20 bytes: magic `TDL`, version `u8` (=2),
+viewport w/h `u16le`, atlas w/h `u16le`, op count `u32le`,
+image count `u16le`, reserved `u16`. Then atlas alpha bytes
+(`w*h`). Then per image: w/h `u16le` + RGBA bytes (`w*h*4`).
+Then ops, fixed 32 bytes each, little-endian:
 
 ```
  0 kind u8    1 alpha u8    2 r u16     4 x i16    6 y i16
  8 w i16     10 h i16      12 col RGB   15 auxcol RGB
-18 aux i16   20 ax u16     22 ay u16    24 auxalpha u8  25..31 zero
+18 aux i16   20 ax u16     22 ay u16    24 auxalpha u8
+25 sw u16    27 sh u16     29..31 zero
 ```
 
-Kind ids in table order (`clip_push`=0 … `ring`=7). Field
-meanings match the JSON names (`line`: w/h are x2/y2;
+Kind ids in table order (`clip_push`=0 … `image_blit`=8).
+Field meanings match the JSON names (`line`: w/h are x2/y2;
 `fill_circle`/`ring`: x/y are cx/cy; `border_rect`: col/alpha
 are the fill, auxcol/auxalpha the border, aux the width;
-`ring`: ax is `partial`). A parser must reject bad magic,
-unsupported version, out-of-range viewport, and truncation
-with a clean error — `tokui --paint FILE.tdl` is the reference
+`ring`: ax is `partial`; `image_blit`: aux is the image
+index, ax/ay are sx/sy, sw/sh at bytes 25/27). Version 1
+files (16-byte header, no images) still parse and paint. A
+parser must reject bad magic, unsupported version,
+out-of-range viewport, oversized images, and truncation with
+a clean error — `tokui --paint FILE.tdl` is the reference
 host and does exactly that.
 
 ### CPU rasterizer (reference painter)
@@ -314,6 +378,10 @@ viewport. Every op honours the clip stack.
   tok-lang 2026-12-16, unpushed as of that date). RISC-V
   assembly compiles; a RISC-V run proof of the bitwise ops
   is still owed on the Tok side, so that is not a run proof.
+- **Image blits** sample nearest-neighbour at pixel centres
+  (`src = s + (2*dst+1)*s_size/(2*dst_size)`), alpha from the
+  pixel × op alpha, rounded-corner coverage from the same SDF
+  in the corner bands, clip honoured like every op.
 - **Canvas replay** uses the browser's own anti-aliasing
   (`roundRect` paths, tinted atlas `drawImage`), so edge pixels
   differ slightly from the SDF reference. Geometry, colours and
@@ -321,16 +389,34 @@ viewport. Every op honours the clip stack.
   hosts running this rasterizer (or a future wgpu painter
   implementing the same coverage formula).
 
-## NOT here (Stages 1+2, honestly)
+### Compositing (shell host mode)
 
-- No reactivity, state, events, or data binding. Buttons don't
-  do anything yet in either output.
-- No text wrapping, truncation, or shrink-to-fit. Long text
-  overflows its box.
+`tokui --composite OUT.tdl --w W --h H --layer PATH@X,Y,W,H
+[--layer ...] [--ppm OUT] [--draw OUT.json] [--check]` merges
+layer draw lists (v1 or v2, max 16) in argument order —
+paint order is z-order — into one v2 list at viewport W×H.
+Each layer is offset by (X,Y) (line endpoints too) and wrapped
+in `clip_push(X,Y,W,H)`/`clip_pop`, so a component can never
+paint outside its region, even with unbalanced internal clips
+(rejected). Glyph atlases stack vertically (merged width =
+max, height = sum, cap 512×512; glyph `ay` shifted), images
+concatenate (image index shifted). Caps are cumulative and
+clean errors naming the layer: 131,072 ops incl. clip ops,
+64 images, 524,288 image pixels. Every layer is validated
+like `--paint`; merged bytes are built and re-parsed in
+memory before writing, so errors never leave partial output.
+Compile-mode viewport minimum is 16×16 so small component
+regions (a 960×56 taskbar) compile.
+
+## NOT here (honestly)
+
+- The compiler outputs alone have no reactivity; reactivity
+  lives in the runtime (below), not in .tui source.
 - No animation except the CSS spinner; native spinner is a
   static ring segment.
-- No images from files: `image` is a placeholder box (native:
-  outlined box with diagonals; web: same via CSS).
+- Images are PPM/PAM only (no PNG/JPEG decode), nearest-
+  neighbour scaling only, and HTML embeds BMP data URIs
+  (uncompressed — a large image makes a large page).
 - No themes beyond the Pluto tokens; no per-node colour props.
 - No responsive breakpoints: the native scene is resolved for
   one viewport; the web page uses the same flex/grid rules and
@@ -340,13 +426,40 @@ viewport. Every op honours the clip stack.
 - No wgpu/GPU painter yet; the CPU rasterizer is the only
   reference painter. No sub-pixel positioning: ops are integer
   pixels, coverage is the only anti-aliasing.
-- Caps: 131,072 draw ops, 512 atlas glyphs, atlas 256×512 max.
+- Caps: 131,072 draw ops, 512 atlas glyphs, atlas 256×512 max,
+  64 images / 524,288 image pixels total, 1,024 wrapped lines
+  per text node.
 
-## Stage 3 sketch (not built)
+## Stage 3/4 / runtime + shell v1 (built, local)
 
-tok-js binding over the same tree (`id` + events → component
-state → re-layout → new draw list), component definitions/reuse
-in source, text wrapping, real image loading (an `image_blit`
-op), a Pluto/rustos host painting draw lists through the
-compositor, and a wgpu painter implementing the same coverage
-formula.
+`runtime/` is the component runtime: a Tok host embedding
+tok-js, components (.tui structure + .js logic, own state
+each) talking to the rust-services hardware layer over its
+NDJSON Unix socket, rendering state changes through this
+draw list. JS API: `services.call(method, params)` (Promise;
+capability denial rejects, never crashes), `services.on`,
+`ui.template`/`ui.update`/`ui.render`, `ui.on(id,"click")`,
+`ui.onInput`/`ui.onKey`, `ui.setText`/`ui.text`,
+`shell.open/focus/close/state/onState/time`,
+`setTimeout`/`setInterval` (host-ticked; `--event
+advance:MS` + `--clock` are the deterministic test seam).
+The host holds the capability token (never exposed to JS;
+`--token-env`/`--token-fd` preferred over argv), owns
+open/focus/z-order, and the prelude captures the `__tokHost`
+bridge and deletes the global. Frames render by invoking
+the tokui compiler per changed component and compositing
+draw lists (above) until tokui is a library. Scripted
+`--click`/`--event click:COMP:ID|type:COMP:TEXT|key:COMP:KEY`
+injection is the input seam; real seat input feeds the same
+`__rtDispatch`. Shell v1 (`--shell DIR`, 960×640): taskbar
+(clock, app indicators, system summary), launcher
+(search/filter, icons, image thumb), terminal (scrollback,
+history, streamed process.run; command-at-a-time, no PTY in
+rust-services yet), files panel, sysinfo. Demo:
+`python3 runtime/shell/run_demo.py` → `runtime/shell-demo.png`.
+56 end-to-end checks; shell event->repaint median ~59 ms,
+single click ~34 ms in the sandbox. See runtime/README.md.
+
+Still NOT here: real input devices, Pluto/compositor/
+scanout host (rustos side), component imports/reuse, window
+drag/resize, wgpu painter.

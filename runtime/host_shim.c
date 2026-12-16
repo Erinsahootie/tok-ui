@@ -14,9 +14,31 @@
 //        request, returns its id (>0). The Tok host frames it as
 //        NDJSON to rust-services with the same id and routes the
 //        reply line back into JS (__rtReply).
-//   2001 ui.render: b=.tui source. Stores it as the pending
-//        render (latest wins, renders coalesce). Returns length.
+//   2001 ui.render: b = name + "\n" + .tui source. Stores it as
+//        that component's pending render (latest per name wins,
+//        renders coalesce; up to 16 named renders held). A b with
+//        no newline (old prelude) is stored under name "main".
+//        Returns bn (bytes accepted), -1 on allocation failure.
+//   2002 shell action: b = ctxName + "\t" + action
+//        (open/focus/close), c = target component name. Queues
+//        "ctxName\taction\ttarget" for rt_poll_shell. Returns the
+//        queued line length, -1 when the queue is full.
+//   2003 elapsed: returns rt_elapsed_ms().
 // Anything else returns -1 (absent), never a crash.
+//
+// Tok host externs (all copy-out, no NUL terminator is added;
+// callers use the returned length):
+//   rt_poll_request(buf,cap)  oldest services request or 0
+//   rt_poll_shell(buf,cap)    oldest shell action or 0
+//   rt_poll_render2(buf,cap)  one pending render "name\nsource" or 0
+//   rt_poll_render(buf,cap)   one pending render's source only or 0
+//        (compat; consumes that component's pending render)
+//   For every poll: if the pending item is longer than cap, its
+//   full length is returned and nothing is consumed -- retry with
+//   a buffer that big. Return > cap always means "too small".
+//   rt_env(name,namelen,buf,cap) env var value (Tok slice ABI)
+//   rt_elapsed_ms()           ms since first call (static start)
+//   rt_now_ms(), rt_sleep_ms(ms)
 #include <sys/mman.h>
 #include <stddef.h>
 #include <stdlib.h>
@@ -104,21 +126,81 @@ long pluto_host_ready_state(char *buf, long cap) { return host_copy("complete", 
 long pluto_host_window_name(char *buf, long cap) { return host_copy("", buf, cap); }
 long pluto_host_set_window_name(const char *v, long n) { (void)v; (void)n; return 0; }
 
-// ---- JS -> host request queue (drained by runtime.tok) ----
+// ---- JS -> host queues (drained by runtime.tok) ----
 #define RT_QUEUE 64
+#define RT_MAX_RENDERS 16
 static char *rt_queue[RT_QUEUE];
 static long rt_queue_len[RT_QUEUE];
 static int rt_q_head = 0, rt_q_tail = 0;
+static char *rt_shell_queue[RT_QUEUE];
+static long rt_shell_queue_len[RT_QUEUE];
+static int rt_s_head = 0, rt_s_tail = 0;
 static long rt_next_id = 1;
-static char *rt_render_src = NULL;
-static long rt_render_len = 0;
 
-static char *dup_bytes(const char *s, long n) {
-    char *p = (char *)malloc((size_t)n + 1);
-    if (!p) return NULL;
-    if (n > 0) memcpy(p, s, (size_t)n);
-    p[n] = 0;
-    return p;
+// Pending renders, one per component name (latest per name wins).
+// combined is "name\nsource"; name_len splits it. seq orders by
+// last update: polls take the stalest first, and a 17th distinct
+// name evicts the stalest pending render.
+struct rt_render {
+    char *combined;
+    long len;      // strlen of combined (name + 1 + source)
+    long name_len;
+    unsigned long seq;
+};
+static struct rt_render rt_renders[RT_MAX_RENDERS];
+static int rt_render_count = 0;
+static unsigned long rt_render_seq = 0;
+
+// Milliseconds since the first call (static start, set lazily).
+// Monotonic; the zero point is the first rt_elapsed_ms/op-2003
+// call, so the host should call it once at startup to pin zero
+// near process start.
+long rt_elapsed_ms(void) {
+    static struct timespec start;
+    static int started = 0;
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    if (!started) { start = ts; started = 1; return 0; }
+    return (ts.tv_sec - start.tv_sec) * 1000L +
+           (ts.tv_nsec - start.tv_nsec) / 1000000L;
+}
+
+// Push an owned line onto a ring; -1 when full (caller frees).
+static int ring_push(char **q, long *lens, int *head, int *tail,
+                     char *line, long total) {
+    int next = (*tail + 1) % RT_QUEUE;
+    if (next == *head) return -1;
+    q[*tail] = line;
+    lens[*tail] = total;
+    *tail = next;
+    return 0;
+}
+// Copy the oldest queued line into buf and consume it; return its
+// full length (0 = queue empty). If it does not fit (length > cap,
+// or buf is NULL), return the needed length and consume nothing.
+static long ring_poll(char **q, long *lens, int *head, int *tail,
+                      char *buf, long cap) {
+    if (*head == *tail) return 0;
+    long n = lens[*head];
+    if (n > cap || !buf) return n;
+    memcpy(buf, q[*head], (size_t)n);
+    free(q[*head]);
+    q[*head] = NULL;
+    *head = (*head + 1) % RT_QUEUE;
+    return n;
+}
+// Join x + sep + y into a fresh allocation; *total gets its length.
+static char *join3(const char *x, long xn, char sep,
+                   const char *y, long yn, long *total) {
+    if ((xn > 0 && !x) || (yn > 0 && !y)) return NULL;
+    *total = xn + 1 + yn;
+    char *line = (char *)malloc((size_t)*total + 1);
+    if (!line) return NULL;
+    if (xn > 0) memcpy(line, x, (size_t)xn);
+    line[xn] = sep;
+    if (yn > 0) memcpy(line + xn + 1, y, (size_t)yn);
+    line[*total] = 0;
+    return line;
 }
 
 long pluto_host_call(long op, long a, const char *b, long bn,
@@ -130,6 +212,7 @@ long pluto_host_call(long op, long a, const char *b, long bn,
         char head[32];
         int hn = snprintf(head, sizeof head, "%ld\t", id);
         long total = hn + bn + 1 + cn;
+        if ((bn > 0 && !b) || (cn > 0 && !c)) return -1;
         char *line = (char *)malloc((size_t)total + 1);
         if (!line) return -1;
         memcpy(line, head, (size_t)hn);
@@ -137,44 +220,134 @@ long pluto_host_call(long op, long a, const char *b, long bn,
         line[hn + bn] = '\t';
         if (cn > 0) memcpy(line + hn + bn + 1, c, (size_t)cn);
         line[total] = 0;
-        int next = (rt_q_tail + 1) % RT_QUEUE;
-        if (next == rt_q_head) { free(line); return -1; }
-        rt_queue[rt_q_tail] = line;
-        rt_queue_len[rt_q_tail] = total;
-        rt_q_tail = next;
+        if (ring_push(rt_queue, rt_queue_len,
+                      &rt_q_head, &rt_q_tail, line, total) < 0) {
+            free(line);
+            return -1;
+        }
         return id;
     }
     if (op == 2001) {
-        free(rt_render_src);
-        rt_render_src = dup_bytes(b, bn);
-        rt_render_len = rt_render_src ? bn : 0;
-        return rt_render_len;
+        // b = name + "\n" + source; no newline (or empty name)
+        // means the whole of b is main's source (old prelude).
+        if (bn > 0 && !b) return -1;
+        long nl = -1;
+        for (long i = 0; i < bn; i++)
+            if (b[i] == '\n') { nl = i; break; }
+        const char *name = "main";
+        long name_len = 4;
+        const char *src = b;
+        long src_len = bn;
+        if (nl > 0) {
+            name = b; name_len = nl;
+            src = b + nl + 1; src_len = bn - nl - 1;
+        } else if (nl == 0) {
+            src = b + 1; src_len = bn - 1;
+        }
+        int slot = -1;
+        for (int i = 0; i < rt_render_count; i++) {
+            if (rt_renders[i].name_len == name_len &&
+                memcmp(rt_renders[i].combined, name,
+                       (size_t)name_len) == 0) {
+                slot = i;
+                break;
+            }
+        }
+        if (slot < 0 && rt_render_count < RT_MAX_RENDERS)
+            slot = rt_render_count;
+        if (slot < 0) {
+            // Full of other names: evict the stalest pending render.
+            slot = 0;
+            for (int i = 1; i < rt_render_count; i++)
+                if (rt_renders[i].seq < rt_renders[slot].seq) slot = i;
+        }
+        long total;
+        char *combined = join3(name, name_len, '\n', src, src_len,
+                               &total);
+        if (!combined) return -1; // old pending render stays intact
+        if (slot == rt_render_count) rt_render_count++;
+        else free(rt_renders[slot].combined);
+        rt_renders[slot].combined = combined;
+        rt_renders[slot].len = total;
+        rt_renders[slot].name_len = name_len;
+        rt_renders[slot].seq = ++rt_render_seq;
+        return bn;
     }
+    if (op == 2002) {
+        // queue "ctxName\taction\ttarget" (b already ctxName\taction)
+        long total;
+        char *line = join3(b, bn, '\t', c, cn, &total);
+        if (!line) return -1;
+        if (ring_push(rt_shell_queue, rt_shell_queue_len,
+                      &rt_s_head, &rt_s_tail, line, total) < 0) {
+            free(line);
+            return -1;
+        }
+        return total;
+    }
+    if (op == 2003) return rt_elapsed_ms();
     return -1;
 }
 
 // ---- Tok host externs (declared in runtime.tok) ----
-// Copy the oldest queued request into buf; return its full length
-// (0 = queue empty). Caller retries with a bigger buffer.
+// Copy the oldest queued services request ("id\tmethod\tparams")
+// into buf; return its full length (0 = queue empty). Too small a
+// buffer returns the needed length and consumes nothing.
 long rt_poll_request(char *buf, long cap) {
-    if (rt_q_head == rt_q_tail) return 0;
-    long n = rt_queue_len[rt_q_head];
-    if (n > cap) return n;
-    memcpy(buf, rt_queue[rt_q_head], (size_t)n);
-    free(rt_queue[rt_q_head]);
-    rt_queue[rt_q_head] = NULL;
-    rt_q_head = (rt_q_head + 1) % RT_QUEUE;
+    return ring_poll(rt_queue, rt_queue_len,
+                     &rt_q_head, &rt_q_tail, buf, cap);
+}
+// Copy the oldest queued shell action ("ctxName\taction\ttarget")
+// into buf; same contract as rt_poll_request.
+long rt_poll_shell(char *buf, long cap) {
+    return ring_poll(rt_shell_queue, rt_shell_queue_len,
+                     &rt_s_head, &rt_s_tail, buf, cap);
+}
+// Take one pending render (stalest first). with_name: copy
+// "name\nsource", else the source only. 0 = none pending. Too
+// small a buffer returns the needed length and consumes nothing.
+// An empty source polls as length 0 but is still consumed.
+static long take_render(char *buf, long cap, int with_name) {
+    if (rt_render_count == 0) return 0;
+    int slot = 0;
+    for (int i = 1; i < rt_render_count; i++)
+        if (rt_renders[i].seq < rt_renders[slot].seq) slot = i;
+    long skip = with_name ? 0 : rt_renders[slot].name_len + 1;
+    long n = rt_renders[slot].len - skip;
+    if (n > cap || (n > 0 && !buf)) return n;
+    if (n > 0) memcpy(buf, rt_renders[slot].combined + skip, (size_t)n);
+    free(rt_renders[slot].combined);
+    for (int i = slot; i + 1 < rt_render_count; i++)
+        rt_renders[i] = rt_renders[i + 1];
+    rt_render_count--;
     return n;
 }
-// Take the pending render source (latest wins); 0 = none.
+// One pending render as "name\nsource"; 0 = none.
+long rt_poll_render2(char *buf, long cap) {
+    return take_render(buf, cap, 1);
+}
+// Compat: one pending render's source only; 0 = none.
 long rt_poll_render(char *buf, long cap) {
-    if (!rt_render_src) return 0;
-    long n = rt_render_len;
-    if (n > cap) return n;
-    memcpy(buf, rt_render_src, (size_t)n);
-    free(rt_render_src);
-    rt_render_src = NULL;
-    rt_render_len = 0;
+    return take_render(buf, cap, 0);
+}
+// Copy env var `name`'s value into buf (no NUL added).
+//   -1        absent (or name is NULL)
+//   0..cap    value length; that many bytes were copied
+//             (0 = present but empty)
+//   > cap     value length needed; nothing was copied -- retry
+//             with a buffer that big. Return > cap is therefore
+//             never a truncated value, so there is no ambiguity.
+// Tok slice ABI: name arrives as (ptr,len), not NUL-terminated.
+long rt_env(const char *name, long namelen, char *buf, long cap) {
+    if (!name || namelen < 0 || namelen > 255) return -1;
+    char nbuf[256];
+    memcpy(nbuf, name, (size_t)namelen);
+    nbuf[namelen] = 0;
+    const char *v = getenv(nbuf);
+    if (!v) return -1;
+    long n = (long)strlen(v);
+    if (n > cap || (n > 0 && !buf)) return n;
+    if (n > 0) memcpy(buf, v, (size_t)n);
     return n;
 }
 long rt_now_ms(void) {

@@ -1,0 +1,20 @@
+// System info initial structure (~668x380), shown before the
+// JS logic first renders. Mirrors sysinfo.js render(); ids match.
+window "System" {
+  col gap=2 pad=2 grow=1 {
+    panel grow=1 {
+      label "System" bold
+      label "loading..." dim wrap
+    }
+    panel {
+      label "Seat" bold
+      label "loading..." dim wrap
+    }
+    row gap=2 align=center {
+      button "Refresh" icon=gear primary shrink=0 id=refresh-btn
+      label "loading" dim nowrap shrink=1 id=sys-status
+      spacer
+      label "--:--:--" icon=clock nowrap shrink=0 id=sys-clock
+    }
+  }
+}

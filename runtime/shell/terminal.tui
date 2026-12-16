@@ -1,0 +1,19 @@
+// Terminal initial structure (~668x380), shown before the JS
+// logic first renders. Mirrors terminal.js render(); ids match.
+window "Terminal" {
+  col gap=2 pad=2 grow=1 {
+    panel grow=1 {
+      label "Type a command and press Enter." wrap
+      label "One command at a time; no PTY, no stdin." wrap
+    }
+    label "> _" wrap id=prompt-line
+    row gap=2 align=center {
+      button "Run" icon=term primary shrink=0 id=run-btn
+      button "Clear" ghost shrink=0 id=clear-btn
+      button "Hist up" ghost shrink=0 id=hist-up
+      button "Hist down" ghost shrink=0 id=hist-down
+      spacer
+      label "ready" dim nowrap shrink=1 id=term-status
+    }
+  }
+}
