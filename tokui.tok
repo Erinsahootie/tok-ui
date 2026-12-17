@@ -4140,6 +4140,32 @@ fn tu_parse_tdl(data:[]u8) -> bool {
 // list; tu_ppm overwrites the out buffer like every output.
 fn tu_paint() { paint_draw() }
 fn tu_ppm() -> []u8 { ppm_bytes(); ret out_slice() }
+// RGBA8 rows of the painted framebuffer into the out buffer:
+// rows y0..y0+rows (clamped to the viewport and to what fits
+// the 8 MiB out buffer), 4 bytes per pixel R,G,B,A, no
+// padding. Chunked because a full 1920x1200 RGBA frame is
+// 9.2 MiB -- more than the out buffer. Live hosts (the
+// rust-shell-host frame protocol) stream a frame as a few
+// row chunks; alpha is the painted alpha (255 where opaque
+// paint landed, 0 where nothing painted).
+fn tu_rgba_rows(y0:i64, rows:i64) -> []u8 {
+  out_reset()
+  if y0 < 0 { y0 = 0 }
+  if y0 > g_vh { y0 = g_vh }
+  if rows > g_vh - y0 { rows = g_vh - y0 }
+  maxrows := 8388608 / (g_vw * 4)
+  if rows > maxrows { rows = maxrows }
+  for y in y0..y0 + rows {
+    for x in 0..g_vw {
+      px := fb_get(y * g_vw + x)
+      out_c(u8((px >> 24) & 255))
+      out_c(u8((px >> 16) & 255))
+      out_c(u8((px >> 8) & 255))
+      out_c(u8(px & 255))
+    }
+  }
+  ret out_slice()
+}
 
 // ---- draw list compositing ----
 // Merge layer draw lists (v1 or v2) in order into one v2

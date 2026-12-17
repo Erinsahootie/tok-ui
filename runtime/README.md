@@ -1,4 +1,4 @@
-# tok-ui component runtime + shell v1 + window management + in-process library rendering
+# tok-ui component runtime + shell + WM + library rendering + live host mode + PTY terminal + agent door (A1)
 
 Stage 3+4 slice of the rustos web-component shell: real
 components — tok-ui structure + tok-js logic — talking to the
@@ -54,7 +54,11 @@ of them: taskbar, launcher, terminal, files, sysinfo.
   multi-component isolation + timers, token via env/fd,
   composite draw-list checks, pointer window management
   (drag/resize/minimize/maximize/snap/close), bench,
-  in-process vs --shellout byte parity, purple focus ring.
+  in-process vs --shellout byte parity, purple focus ring,
+  PTY terminal (Ctrl-C/ANSI/resize/exit-restart), multi-root,
+  live mode vs a simulated host (inspect/dispatch/pointer/
+  tick/long session/disconnect) and vs the real
+  rust-shell-host (mock scanout, seat input).
 
 ## Shell v1
 
@@ -80,12 +84,20 @@ and the shell keeps serving.
   apps with icons (long labels wrap), image thumb from
   `ui.config().image` when the host supplies one. Typing
   filters, Enter opens first match, no-match is visible.
-- **Terminal** (`shell/terminal.*`): scrollback (last 14 of
-  200 lines, wrap), prompt line, Run/Clear/Hist buttons,
-  history with draft preservation, streamed output +
-  `[exit N]`, denial as a visible line. Command-at-a-time:
-  rust-services has no PTY/stdin yet, argv split is plain
-  whitespace (no quoting). Never fakes output.
+- **Terminal** (`shell/terminal.*`): one long-lived
+  `/bin/sh` on a real PTY (`process.run {pty:true}`):
+  the shell owns prompt/editing/history/job control,
+  keystrokes go via `process.input` (Ctrl-C = byte 0x03),
+  merged `stream:"pty"` output renders with ANSI-strip +
+  CR-overwrite + scrollback (500 lines), window resize
+  sends `process.resize` (cols/rows from geometry at the
+  12px monospace advance; resize lands on release/
+  maximize/snap, when shell state broadcasts). Exit shows
+  `[shell exited N]` + Restart relaunches. Capability
+  denial is a visible line, no fallback (same gate); if
+  PTY mode itself is refused (old daemon), it visibly
+  drops to labelled command-at-a-time fallback. Never
+  fakes output.
 - **Sysinfo** (`shell/sysinfo.*`): system.info fields,
   seat.info attempt (denial visible), Refresh, clock.
 
@@ -157,12 +169,15 @@ function returning `.tui` source built from state. See
 - `services.on(event, fn)` — daemon events (broadcast to
   every component; filter by handle), e.g. `process.output`
   `{handle, stream, data_base64}`, `process.exit`.
-- `services.decodeText(b64)` — base64 decode (no `atob` yet).
+- `services.decodeText(b64)` / `services.encodeText(s)` —
+  base64 decode/encode (no `atob`/`btoa` yet; encode is
+  UTF-8, for `process.input` keystrokes).
 - `ui.template(fn)` / `ui.update()` / `ui.render(tui)`;
   `ui.on(id, "click", fn)`; `ui.onInput(fn)` (typed text);
   `ui.onKey(fn)` (named keys: Enter, Backspace, ArrowUp…);
   `ui.setText/ui.text`, `ui.esc(s)`, `ui.escLines(s)`,
-  `ui.root()`, `ui.config()`, `ui.name`.
+  `ui.root()` (first granted root), `ui.roots()` (all
+  roots from repeated `--root`), `ui.config()`, `ui.name`.
 - `shell.open(name)` / `shell.focus(name)` /
   `shell.close(name)` / `shell.minimize(name)` /
   `shell.restore(name)` / `shell.maximize(name)`;
@@ -220,6 +235,128 @@ through the `tokui` binary (`--tokui PATH`, default
 files, no per-component caps. `--tokui` alone does not
 force shell-out.
 
+## Live mode (rust-shell-host protocol v1)
+
+`--live-socket PATH` connects to the rustos shell host
+instead of exiting after scripted events: framed messages
+(4-byte BE header length + JSON header + `payload_len`
+bytes; runtime header cap 16 KiB, payload cap 16 MiB).
+Runtime → host: `hello {width,height,focused}`, `frame
+{seq,width,height,cursor_name,cursor_x,cursor_y,focused,
+format:"rgba8",components:[...summary],payload_len}` +
+RGBA8 payload (streamed from the library framebuffer in
+row chunks, `tokui_rgba_rows`), and `state` replies to
+`inspect` (component geometry/open/focused + `actions`:
+control ids scanned from each scene — the dispatchable
+surface; today's rust-shell-host logs+ignores non-frame
+messages, an agent host can consume state). Host →
+runtime: `input` pointer (`rt_pointer` shape) and
+dispatch (`__rtDispatch` fields; `event:"action"` is an
+alias — an AI agent drives the desktop through exactly
+the click door, same capability gate, no privileged
+path), `tick {advance_ms}` (drives the virtual clock/
+timers; real elapsed is not double-counted), `inspect`,
+`shutdown` (clean exit 0). Hover pointer moves only send
+a frame when the cursor name changes (host composites
+the sprite; position rides the next frame header, and
+scene JSON now carries `cursor_x/cursor_y` too). Live
+mode writes no per-frame files (long sessions must not
+fill a disk) and requires in-process rendering
+(`--shellout` is refused). Disconnect: reconnect with
+hello + fresh frame, up to `--live-reconnect N` attempts
+(default 5, 500 ms apart), then visible failure exit 3.
+`--live-max-frames N` bounds a session (tests/demos).
+Repeated `--root PATH` passes all granted roots
+(`config.roots` / `ui.roots()`; first is legacy
+`ui.root()`).
+
+## Agent door (AGENTIC A1: see it / stop it)
+
+`--agent-socket PATH` (live mode only) listens for one agent
+principal at a time, NDJSON, `{"v":1,"id":N,"type":...}`.
+Identity is verified against rust-services: the agent token
+is presented to the daemon `hello` on a dedicated connection
+held host-side (never in component JS, never stored); the
+reply's principal/kind/capabilities/`expires_at` are the
+badge — generated from the real grant set, never
+self-described. Only `agent`/`task` kinds are admitted.
+That services connection stays open, so `identity.revoke`
+(or expiry drop) stops the agent visibly mid-session.
+
+- `hello {token}` → principal, kind, capabilities, expiry,
+  budget, and the confused-deputy warning (below).
+- `state.snapshot {max_bytes?}` (`shell:read`) → seq-numbered
+  snapshot: focused, human cursor, agent driving/paused/
+  acts, windows (geometry/open/focus/z/pinned) with actions
+  (`{id,label,kind,derived}`; declared via `ui.action(id,
+  {label,kind})` in the prelude, `kind:"secret"` marks a
+  value that is never published — A1 publishes no values at
+  all), tasks placeholder `[]`, principals (self only).
+  Receipt: `{bytes, approx_tokens, truncated, resync}`;
+  over `max_bytes` actions are dropped with
+  `truncated:true`, never silently.
+- `state.subscribe {since_seq}` (`shell:read`) → snapshot
+  reply (resync flagged when `since_seq` is behind), then
+  coalesced `state.diff` events (changed component names,
+  seq, focused, agent driving/paused). Seq gap = re-snapshot.
+- `act {component,action_id,event,payload}` /
+  `act {event:"pointer",kind,x,y}` (`shell:act[:<comp>]`) —
+  the same `__rtDispatch`/`rt_pointer` door a click uses,
+  attributed: per-agent cursor ring + control flash +
+  badge overlay in the frame, receipt
+  `{changed,acts_used,budget_left}`.
+- `window {component,action,x,y,w,h}` (`shell:window`, or
+  `shell:act:<comp>`) — open/focus/close/minimize/maximize/
+  move/resize through the host WM.
+- `audit.list {limit}` (`audit:read` own entries,
+  `audit:read:all` everyone's) — local shell audit.
+- `ping`. Malformed/unknown → structured `invalid`, the
+  connection survives; bad/expired/revoked hello → the
+  daemon's code, connection closes, overlay shows it.
+
+Visible by default: whenever an agent is connected the
+frame carries a host-drawn overlay (top-right, above every
+component; no component or agent can hide/move/dispatch to
+it) — `AGENT <name>` badge, driving/paused state, plain-words
+grant summary, denial/preemption/stop banner, and a red
+**STOP** button. Human pointer-down on STOP kills the agent
+session immediately (stopped event + disconnect + audit).
+Any other human pointer-down preempts: agent dispatch
+pauses (`--agent-preempt-ms`, default 5000), the agent gets
+a `preempted` event, acts during the pause are denied
+`preempted`. Rate (`--agent-rate`, default 20 acts/s) and
+budget (`--agent-max-acts`, default 500) return
+`rate_limited` / `budget_exceeded`, never silent drops.
+Expiry is checked per act (`expired`, connection stays for
+the re-request path). `shell.driver()` in components reads
+who is driving (display only; policy never lives in
+components).
+
+Audit: rust-services has no `audit.append` yet, so shell
+acts append to a local NDJSON audit (`--agent-audit PATH`)
+in the AGENTIC §10 shape — seq, ts (Unix seconds; the
+daemon's ISO ts is the seam), principal, act, component,
+id, result, code, hash-chained (FNV-1a here; the daemon's
+SHA-256 chain covers services calls including this hello).
+Denials are first-class entries. In-memory ring: last 32.
+
+**Confused deputy, honestly:** until A3 component
+manifests, `shell:act:terminal` ≈ `process:run` — the
+terminal holds the session grant, so an agent that can type
+in it can run commands. The hello reply and the overlay
+both say so. Grant it like `process:run`.
+
+Demo agent: `AGENT_TOKEN=... python3 agent/agent_demo.py
+--socket PATH` (snapshot → subscribe → open Terminal →
+PTY echo → deliberate out-of-scope denial → audit receipts).
+
+Seams: one agent at a time (A6 many agents); agent door
+lives in the runtime until rust-shell-host grows its own
+(spec puts the socket host-side; protocol is the same);
+overlay uses library store slot 7, so it needs <8
+components; input values unpublished in A1; tasks are a
+placeholder in state until A4; approval cards are A2.
+
 ## Running it
 
 ```sh
@@ -244,6 +381,15 @@ cargo run --manifest-path ../../infektedpc/rustos/rust-services/Cargo.toml -- \
 python3 shell/run_demo.py
 ```
 
+Live example (host first, then runtime connects):
+```sh
+# rust-shell-host serve (mock scanout) with runtime_socket
+# /tmp/host-runtime.sock + input_socket for seat NDJSON, then:
+./runtime --socket /tmp/svc.sock --token-env TOK \
+  --root /granted/root --root /tmp --shell $PWD/shell \
+  --prelude $PWD/prelude.js --live-socket /tmp/host-runtime.sock
+```
+
 Events: `--event click:COMP:ID`, `type:COMP:TEXT`,
 `key:COMP:KEY`, `advance:MS` (deterministic timer/clock
 seam; `--clock HH:MM:SS` sets the base),
@@ -266,21 +412,31 @@ quiet box / Joel's box for absolute numbers.
 
 ## What is NOT here (yet)
 
-- No real input devices: events are scripted. No
-  Pluto/compositor/scanout host: frames are PPM + draw
-  lists, the same lists a compositor host would paint.
-  Wiring seat input + scanout is the rustos side's job.
+- No real input devices in this repo: seat translation
+  (evdev → host NDJSON) and scanout are the rustos host's
+  job; live mode above is proven against the real
+  rust-shell-host mock scanout in the sandbox, not on
+  hardware. No Pluto host yet.
 - Per-component caps in-process (scene 65,536 / draw list
   524,288 bytes in the library store); --shellout has no
   such cap. One current draw list in the library,
   single-threaded.
 - No component imports/reuse beyond files-as-app; no
-  PTY/stdin for the terminal; no file-watch events. Window
+  file-watch events. Terminal rendering is line-based
+  (ANSI stripped, CR overwrite; no alternate-screen/cursor
+  addressing, so full-screen TUIs will look wrong). Window
   management is host-side only: no cursor sprite, no
   drag-from-maximized animation, resize handles are
   invisible 6px zones, and a long scripted session can
   still exhaust the tok-js arena (timers tick at 250ms and
   static buffers are sized down to stretch it).
-- The host loop is settle-driven, not a frame clock: timers
-  tick while settling and on scripted advance. A real host
-  would tick continuously.
+- Agent door seams are listed at the end of its section
+  above (one agent, runtime-hosted socket, local FNV audit
+  chain, no values/tasks/approvals yet).
+- Scripted mode is settle-driven; live mode loops
+  continuously on host input/ticks + services events.
+  Runtime live header cap is 16 KiB (host allows 64 KiB;
+  host headers are small — a seam mismatch to close if
+  headers grow). Host arena is tight next to tok-js pools:
+  static buffers are sized down (scripted event list
+  16 KiB, roots 1 KiB) to fit live mode.

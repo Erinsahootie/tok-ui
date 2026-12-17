@@ -124,13 +124,24 @@ taskbar toggle, edge snap with ghost preview; chrome
 composite rect/ring items around each component layer.
 Demo:
 `python3 runtime/shell/run_demo.py` -> runtime/shell-demo.png.
-Honest seams: input is scripted until real seat
-input lands, terminal is command-at-a-time (no PTY in
-rust-services yet), and there is no compositor/scanout host
-yet -- that wiring is the rustos side. Build/run in
-runtime/README.md (`bash build.sh` if the exec bit is
-missing). Still ahead: real input, compositor host,
-component imports/reuse, wgpu painter.
+Terminal is a real PTY shell; live mode
+(`--live-socket`) speaks the rust-shell-host protocol
+(framed RGBA frames out, seat dispatch + ticks in,
+inspect/state introspection) and is proven against the
+real host's mock scanout in the sandbox. Agent door
+(AGENTIC A1, `--agent-socket`): an agent principal
+verified against rust-services drives the same desktop
+through the same dispatch door — structured state
+snapshot/diffs (`shell:read`), scoped attributed acts
+(`shell:act:<comp>`), badge/cursor/STOP overlay, human
+preemption, hash-chained audit with visible denials.
+Demo: `runtime/agent/agent_demo.py`. Until A3 manifests,
+`shell:act:terminal` ≈ `process:run`; the UI says so. Honest seams:
+evdev seat translation + DRM scanout are rustos-side and
+not proven on hardware; no alternate-screen TUI. Build/run
+in runtime/README.md (`bash build.sh` if the exec bit is
+missing). Still ahead: on-box proof, component
+imports/reuse, wgpu painter.
 
 Library API for hosts (rustos next): `tokui.h` is the C
 ABI contract; SPEC.md "Library" section has the model,

@@ -469,9 +469,10 @@ Scripted
 injection is the input seam; real seat input feeds the same
 `__rtDispatch`. Shell v1 (`--shell DIR`, 960×640): taskbar
 (clock, app indicators, system summary), launcher
-(search/filter, icons, image thumb), terminal (scrollback,
-history, streamed process.run; command-at-a-time, no PTY in
-rust-services yet), files panel, sysinfo. Demo:
+(search/filter, icons, image thumb), terminal (real PTY /bin/sh: process.input keystrokes,
+ANSI/CR rendering, process.resize on geometry change,
+labelled command-at-a-time fallback only if PTY refused),
+files panel, sysinfo. Demo:
 `python3 runtime/shell/run_demo.py` → `runtime/shell-demo.png`.
 See runtime/README.md for checks and measured repaint
 medians (sandbox load varies).
@@ -488,8 +489,33 @@ restore/maximize via the right-side title controls
 edge snap with ghost preview and
 drag-unsnap restoring pre-snap geometry, close/reopen.
 Body clicks dispatch to the scene control id under the
-point. Cursor shape is named in state/scene, not painted.
-Real seat input feeds the same `rt_pointer` calls.
+point. Cursor shape is named in state/scene (with
+cursor_x/cursor_y), not painted. Real seat input feeds
+the same `rt_pointer` calls.
+
+Live mode (`--live-socket PATH`, runtime/README.md):
+rust-shell-host protocol v1 — hello, framed RGBA8 frames
+out (cursor name+x/y, focused, component summary), input/
+tick/inspect/shutdown in. `inspect` replies `state` with
+per-component geometry and dispatchable action ids.
+Disconnect reconnects bounded, then exits 3 visibly.
+Repeated `--root` = multi-root grants (`ui.roots()`).
+
+Agent door (AGENTIC A1, `--agent-socket PATH`, live only;
+runtime/README.md has the protocol): one agent principal,
+identity verified against rust-services hello (badge from
+real grants, token host-side only, revoke drops the
+session). `shell:read` = seq-numbered state snapshot +
+diff subscription (windows/actions — declared via
+`ui.action`, derived scene ids marked — receipts with
+bytes/approx-tokens, visible truncation);
+`shell:act[:<comp>]` = attributed dispatch through the
+same `__rtDispatch`/`rt_pointer` door (agent cursor,
+control flash, badge overlay, host-drawn STOP, human
+preemption, rate/budget caps); `shell:window` = WM ops;
+`audit:read[:all]` = local hash-chained shell audit
+(denials first-class). Until A3 manifests,
+`shell:act:terminal` ≈ `process:run` and the UI says so.
 
 ## Library: tokui in-process (for the rustos host)
 
@@ -528,7 +554,9 @@ ptr+len, outputs as length + `tokui_out_addr()`):
   the next output call — copy/write before calling again:
   `tu_scene_json()`, `tu_draw_json()`, `tu_draw_bin()`,
   `tu_html()`, `tu_canvas()`, `tu_ppm()` (after
-  `tu_paint()`). Counts: `tu_nodes/scene_ops/draw_ops/
+  `tu_paint()`), `tu_rgba_rows(y0, rows)` — RGBA8 row
+  chunk of the painted frame (full 1920x1200 RGBA exceeds
+  the out buffer; live hosts stream chunks). Counts: `tu_nodes/scene_ops/draw_ops/
   atlas_glyphs/images/viewport_w/h/tdl_version()`.
 - `tu_parse_tdl(data) -> bool` loads a v1/v2 draw list as
   current; `tu_paint()` rasterises the current list.
@@ -560,6 +588,7 @@ Draw ops are stored as 32-byte wire records and the
 framebuffer packs 2 px/i64, keeping library globals
 ~35 MiB of its arena.
 
-Still NOT here: real input devices, Pluto/compositor/
-scanout host (rustos side), component imports/reuse, wgpu
-painter, cursor sprite.
+Still NOT here: real input devices / scanout (rustos
+host side; live mode proven vs its mock scanout), Pluto
+host, component imports/reuse, wgpu painter, cursor
+sprite (host composites it), alternate-screen terminal.

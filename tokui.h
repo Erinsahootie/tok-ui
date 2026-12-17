@@ -71,6 +71,11 @@ tokui_i64 tokui_out_addr(void);
  * list into the framebuffer; tokui_ppm then emits it. */
 tokui_i64 tokui_parse_tdl(const char *data, tokui_i64 len);
 tokui_i64 tokui_paint(void);
+/* RGBA8 rows y0..y0+rows of the painted frame into the out
+ * buffer (4 bytes/px, no padding, clamped to viewport and
+ * out-buffer fit); returns byte length. Stream a full frame
+ * as row chunks -- 1920x1200 RGBA exceeds the out buffer. */
+tokui_i64 tokui_rgba_rows(tokui_i64 y0, tokui_i64 rows);
 
 tokui_i64 tokui_error_addr(void);
 tokui_i64 tokui_error_len(void);

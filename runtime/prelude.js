@@ -129,6 +129,33 @@
     return out;
   }
 
+  // Inverse of decodeText: string -> base64 of its UTF-8
+  // bytes (process.input payloads: keystrokes, Ctrl-C...).
+  function encodeText(str) {
+    var tab = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    var bytes = [];
+    str = String(str);
+    for (var i = 0; i < str.length; i++) {
+      var c = str.charCodeAt(i);
+      if (c < 128) bytes.push(c);
+      else if (c < 2048) {
+        bytes.push(192 | (c >> 6), 128 | (c & 63));
+      } else {
+        bytes.push(224 | (c >> 12), 128 | ((c >> 6) & 63),
+                   128 | (c & 63));
+      }
+    }
+    var out = "";
+    for (var j = 0; j < bytes.length; j += 3) {
+      var b0 = bytes[j], b1 = bytes[j + 1], b2 = bytes[j + 2];
+      out += tab[b0 >> 2] + tab[((b0 & 3) << 4) | (b1 >> 4)] +
+        (b1 === undefined ? "=" :
+          tab[((b1 & 15) << 2) | (b2 >> 6)]) +
+        (b2 === undefined ? "=" : tab[b2 & 63]);
+    }
+    return out;
+  }
+
   // Escape a string for a .tui "..." literal (newlines -> space).
   function esc(s) {
     return String(s).replace(/\\/g, "\\\\").replace(/"/g, '\\"')
@@ -213,7 +240,8 @@
       on: function (event, fn) {
         (ctx.eventHandlers[event] = ctx.eventHandlers[event] || []).push(fn);
       },
-      decodeText: decodeText
+      decodeText: decodeText,
+      encodeText: encodeText
     };
 
     var ui = {
@@ -243,12 +271,34 @@
         return Object.prototype.hasOwnProperty.call(ctx.texts, id)
           ? ctx.texts[id] : (fallback || "");
       },
+      // ui.action("run-btn", {label:"Run", kind:"button"}) --
+      // declare a dispatchable action for the agent state
+      // protocol (AGENTIC A1). kind: button|input|toggle|
+      // list-item|link|menu|secret. A secret action's value is
+      // never published. Undeclared scene ids still appear as
+      // derived actions; declared beats derived.
+      action: function (id, opts) {
+        opts = opts || {};
+        var clean = function (v) {
+          return String(v == null ? "" : v)
+            .replace(/[\t\n\r]/g, " ");
+        };
+        return host(2004, 0, name + "\t" + clean(id) + "\t" +
+          clean(opts.label || id) + "\t" +
+          clean(opts.kind || "button") + "\t" +
+          (opts.kind === "secret" || opts.secret ? "1" : "0"), "");
+      },
       esc: esc,
       escLines: escLines,
       // Host-supplied config (never the token). ui.root() is the
       // granted files root the host was started with, if any.
       config: function () { return config; },
-      root: function () { return config.root || "/"; }
+      root: function () { return config.root || "/"; },
+      // All granted roots (repeated --root); root() is first.
+      roots: function () {
+        return (config.roots && config.roots.length)
+          ? config.roots.slice(0) : [config.root || "/"];
+      }
     };
 
     function shellAction(action, target) {
@@ -282,6 +332,13 @@
       //  maximized, snapped:""|"left"|"right", x, y, w, h}]}
       onState: function (fn) { ctx.stateHandlers.push(fn); },
       state: shellStateOrDefault,
+      // Who is driving the desktop right now: "" (human) or an
+      // agent principal name. Display only -- policy never
+      // lives in components (AGENTIC 5.1).
+      driver: function () {
+        var st = shellStateOrDefault();
+        return (st.agent && st.agent.driving) ? st.agent.principal : "";
+      },
       now: shellNow,     // ms since midnight (wrapped 24h)
       time: shellTime,   // "HH:MM"
       clock: shellClock  // "HH:MM:SS"

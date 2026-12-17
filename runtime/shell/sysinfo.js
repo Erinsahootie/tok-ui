@@ -109,6 +109,8 @@ function render() {
     '    }\n  }\n}\n';
 }
 
+ui.action("refresh-btn", { label: "Refresh system info",
+                           kind: "button" });
 ui.template(render);
 
 function settled() {

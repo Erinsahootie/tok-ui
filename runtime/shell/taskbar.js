@@ -87,6 +87,10 @@ function render() {
   return out;
 }
 
+for (var ai = 0; ai < APPS.length; ai++)
+  ui.action("app-" + APPS[ai].name,
+            { label: APPS[ai].title + " taskbar button",
+              kind: "button" });
 ui.template(render);
 
 // Click toggles like a real taskbar: closed -> open,

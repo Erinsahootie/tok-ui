@@ -70,6 +70,7 @@ services.on("process.exit", function (data) {
   ui.update();
 });
 
+ui.action("run-btn", { label: "Run echo", kind: "button" });
 ui.on("run-btn", "click", function () {
   state.output = "";
   state.status = "running";

@@ -41,6 +41,7 @@ extern fn tokui_draw_json() -> i64 !io
 extern fn tokui_draw_bin() -> i64 !io
 extern fn tokui_paint() -> i64 !io
 extern fn tokui_ppm() -> i64 !io
+extern fn tokui_rgba_rows(y0:i64, rows:i64) -> i64 !io
 extern fn tokui_out_addr() -> i64 !io
 extern fn tokui_error_addr() -> i64 !io
 extern fn tokui_error_len() -> i64 !io
@@ -78,15 +79,21 @@ extern fn rt_poll_shell(buf:[]u8) -> i64 !io
 extern fn rt_env(name:[]u8, buf:[]u8) -> i64 !io
 extern fn rt_now_ms() -> i64 !io
 extern fn rt_sleep_ms(ms:i64) -> i64 !io
+extern fn rt_listen(path:[]u8) -> i64 !io
+extern fn rt_accept(fd:i64) -> i64 !io
+extern fn rt_unix_now() -> i64 !io
+extern fn rt_poll_action(buf:[]u8) -> i64 !io
 
-g_rtbuf := alloc(u8, 65536)
+g_rtbuf := alloc(u8, 49152)  // trimmed for A1 arena
 g_rtbufn := 0
-g_rtin := alloc(u8, 65536)
+g_rtin := alloc(u8, 49152)
 g_rtin0 := 0
 g_rtin1 := 0
 g_rtfd := 0 - 1
 g_rtpending := 0
 g_rtprocs := 0
+g_rtpty := 0
+g_pty_handles := alloc(i64, 8)
 g_rtframe := 0
 g_rtprefix := "frame"
 g_rttokui := "../tokui"
@@ -101,13 +108,13 @@ g_rtneed_frame := 0
 g_rtsingle := 1
 // Static buffers: Tok's arena never frees, so nothing in the
 // settle loop may alloc per iteration.
-g_rtreqbuf := alloc(u8, 32768)
+g_rtreqbuf := alloc(u8, 24576)
 g_rtrenderbuf := alloc(u8, 33024)
-g_rtshellbuf := alloc(u8, 8192)
+g_rtshellbuf := alloc(u8, 4096)
 g_rtpfd := alloc(u8, 8)
 g_rttmp := alloc(u8, 24)
 g_rtbasebuf := alloc(u8, 1024)
-g_rtcmdbuf := alloc(u8, 8192)
+g_rtcmdbuf := alloc(u8, 4096)
 g_rtscratch := alloc(u8, 1024)
 g_rtscratch2 := alloc(u8, 1024)
 
@@ -174,10 +181,32 @@ g_last_down_y := 0
 g_last_down_comp := 0 - 1
 g_scenebuf := alloc(u8, 65536)
 g_idbuf := alloc(u8, 128)
+g_cursor_x := 0
+g_cursor_y := 0
+// live mode (rust-shell-host protocol v1): framed messages,
+// RGBA frames out, input/tick in. g_live_fd < 0 = scripted.
+g_live_fd := 0 - 1
+g_live_path := ""
+g_live_seq := 0
+g_live_sent := 0
+g_live_max := 0
+g_live_reconnect := 5
+g_live_dead := 0
+g_live_shutdown := 0
+g_hostin := alloc(u8, 16384)
+g_hostin0 := 0
+g_hostin1 := 0
+g_jsonbuf := alloc(u8, 512)
+g_jsonbuf2 := alloc(u8, 2048)
+// granted roots (repeated --root): newline-joined, first is
+// the legacy single root components already read
+g_roots := alloc(u8, 1024)
+g_rootsn := 0
+g_nroots := 0
 
 fn rt_reset() { g_rtbufn = 0 }
 fn rt_c(c:u8) {
-  if g_rtbufn < 65536 { g_rtbuf[g_rtbufn] = c; g_rtbufn += 1 }
+  if g_rtbufn < 49152 { g_rtbuf[g_rtbufn] = c; g_rtbufn += 1 }
 }
 fn rt_s(s:[]u8) { for i in 0..len(s) { rt_c(s[i]) } }
 fn rt_i(n:i64) {
@@ -342,9 +371,9 @@ fn rt_eval(src:[]u8, what:[]u8) -> bool !io {
 }
 
 // ---- services socket (NDJSON, token held host-side) ----
-fn rt_connect(path:[]u8) -> bool !io {
+fn rt_connect_to(path:[]u8) -> i64 !io {
   fd := socket(1, 1, 0)
-  if fd < 0 { ret false }
+  if fd < 0 { ret 0 - 1 }
   addrbuf := alloc(u8, 128)
   for i in 0..128 { addrbuf[i] = 0 }
   addrbuf[0] = 1
@@ -354,9 +383,14 @@ fn rt_connect(path:[]u8) -> bool !io {
   }
   if connect(fd, addr(addrbuf), i32(2 + len(path) + 1)) != 0 {
     close(fd)
-    ret false
+    ret 0 - 1
   }
-  g_rtfd = i64(fd)
+  ret i64(fd)
+}
+fn rt_connect(path:[]u8) -> bool !io {
+  fd := rt_connect_to(path)
+  if fd < 0 { ret false }
+  g_rtfd = fd
   ret true
 }
 fn rt_send(line:[]u8) -> bool !io {
@@ -379,13 +413,13 @@ fn rt_pump(timeout_ms:i64) -> bool !io {
   pfd[5] = 0
   r := poll(addr(pfd), 1, i32(timeout_ms))
   if r <= 0 { ret false }
-  if g_rtin1 >= 65536 {
+  if g_rtin1 >= 49152 {
     keep := g_rtin1 - g_rtin0
     for i in 0..keep { g_rtin[i] = g_rtin[g_rtin0 + i] }
     g_rtin0 = 0
     g_rtin1 = keep
   }
-  n := read(i32(g_rtfd), addr(g_rtin) + g_rtin1, 65536 - g_rtin1)
+  n := read(i32(g_rtfd), addr(g_rtin) + g_rtin1, 49152 - g_rtin1)
   if n <= 0 { ret false }
   g_rtin1 += n
   ret true
@@ -428,16 +462,61 @@ fn rt_hello(token:[]u8) -> bool !io {
   ret false
 }
 
+fn rt_line_handle(line:[]u8) -> i64 {
+  needle := "\"handle\":"
+  for i in 0..len(line) - len(needle) {
+    hit := true
+    for j in 0..len(needle) {
+      if line[i + j] != needle[j] { hit = false }
+    }
+    if hit {
+      v := 0
+      at := i + len(needle)
+      for at < len(line) && line[at] >= '0' &&
+          line[at] <= '9' {
+        v = v * 10 + i64(line[at] - '0')
+        at += 1
+      }
+      ret v
+    }
+  }
+  ret 0 - 1
+}
 fn rt_dispatch_line(line:[]u8) !io {
   if rt_contains(line, "\"type\":\"reply\"") && g_rtpending > 0 {
     g_rtpending -= 1
+    // record PTY handles so their (never-ending) process does
+    // not block settle; command processes still do
+    if rt_contains(line, "\"pty\":true") {
+      h := rt_line_handle(line)
+      if h >= 0 {
+        placed := false
+        for i in 0..8 {
+          if !placed && g_pty_handles[i] == 0 {
+            g_pty_handles[i] = h + 1
+            placed = true
+          }
+        }
+      }
+    }
     // a denied process.run gets no exit event; don't wedge settle
-    if rt_contains(line, "\"ok\":false") && g_rtprocs > 0 {
-      g_rtprocs -= 1
+    if rt_contains(line, "\"ok\":false") {
+      if g_rtprocs > 0 { g_rtprocs -= 1 }
+      else if g_rtpty > 0 { g_rtpty -= 1 }
     }
   }
-  if rt_contains(line, "process.exit") && g_rtprocs > 0 {
-    g_rtprocs -= 1
+  if rt_contains(line, "process.exit") {
+    h := rt_line_handle(line)
+    is_pty := false
+    for i in 0..8 {
+      if h >= 0 && g_pty_handles[i] == h + 1 {
+        g_pty_handles[i] = 0
+        is_pty = true
+      }
+    }
+    if is_pty {
+      if g_rtpty > 0 { g_rtpty -= 1 }
+    } else if g_rtprocs > 0 { g_rtprocs -= 1 }
   }
   rt_reset()
   rt_s("__rtReply('")
@@ -452,7 +531,7 @@ fn rt_drain_requests() -> i64 !io {
   for true {
     n := rt_poll_request(buf)
     if n == 0 { ret sent }
-    if n > 32768 {
+    if n > 24576 {
       eprint("runtime: services request too large, dropped\n")
       ret sent
     }
@@ -476,7 +555,12 @@ fn rt_drain_requests() -> i64 !io {
     if rt_send(rt_slice()) {
       g_rtpending += 1
       if rt_eq(sub(req, t1 + 1, t2), "process.run") {
-        g_rtprocs += 1
+        if rt_contains(sub(req, t2 + 1, len(req)),
+                       "\"pty\":true") {
+          g_rtpty += 1
+        } else {
+          g_rtprocs += 1
+        }
       }
       sent += 1
     } else {
@@ -577,7 +661,17 @@ fn rt_broadcast_state() !io {
     rt_s(",\"h\":"); rt_i(c_h[i])
     rt_c('}')
   }
-  rt_s("]}')")
+  rt_s("],\"agent\":{\"principal\":\"")
+  rt_json_esc(ag_principal())
+  rt_s("\",\"driving\":")
+  if g_ag_driving == 1 && g_ag_fd >= 0 {
+    rt_s("true")
+  } else { rt_s("false") }
+  rt_s(",\"paused\":")
+  if rt_now_ms() < g_ag_paused_until {
+    rt_s("true")
+  } else { rt_s("false") }
+  rt_s("}}')")
   rt_eval(rt_slice(), "shell state")
   rt_shell_log()
 }
@@ -689,7 +783,7 @@ fn rt_drain_shell() -> i64 !io {
   for true {
     n := rt_poll_shell(buf)
     if n == 0 { ret n_actions }
-    if n > 8192 { ret n_actions }
+    if n > 4096 { ret n_actions }
     req := sub(buf, 0, n)
     t1 := 0 - 1
     t2 := 0 - 1
@@ -714,7 +808,7 @@ fn rt_drain_shell() -> i64 !io {
 // Copy current rtbuf into cmd buffer with NUL, return slice.
 fn rt_cmd() -> []u8 {
   n := g_rtbufn
-  if n > 8191 { n = 8191 }
+  if n > 4095 { n = 4095 }
   for i in 0..n { g_rtcmdbuf[i] = g_rtbuf[i] }
   g_rtcmdbuf[n] = 0
   ret sub(g_rtcmdbuf, 0, n)
@@ -777,7 +871,7 @@ fn rt_comp_label() -> []u8 !io {
 fn rt_render_single(tui_src:[]u8) -> bool !io {
   n := g_rtframe
   base := rt_frame_base(n)
-  if !rt_write_suf(base, ".tui", tui_src) {
+  if g_live_fd < 0 && !rt_write_suf(base, ".tui", tui_src) {
     eprint("runtime: cannot write frame .tui\n")
     ret false
   }
@@ -802,14 +896,18 @@ fn rt_render_single(tui_src:[]u8) -> bool !io {
       eprint("\n")
       ret false
     }
-    if !rt_write_out_suf(base, ".scene.json",
-          tokui_scene_json()) ||
-       !rt_write_out_suf(base, ".draw.json",
-          tokui_draw_json()) {
-      ret false
+    if g_live_fd < 0 {
+      if !rt_write_out_suf(base, ".scene.json",
+            tokui_scene_json()) ||
+         !rt_write_out_suf(base, ".draw.json",
+            tokui_draw_json()) {
+        ret false
+      }
     }
     tokui_paint()
-    if !rt_write_out_suf(base, ".ppm", tokui_ppm()) {
+    if g_live_fd >= 0 {
+      if !rt_live_send_frame() { ret false }
+    } else if !rt_write_out_suf(base, ".ppm", tokui_ppm()) {
       ret false
     }
   } else {
@@ -831,13 +929,15 @@ fn rt_render_single(tui_src:[]u8) -> bool !io {
   }
   g_rtframe += 1
   g_rtlastframe_ms = rt_now_ms()
-  print("frame ")
-  print(n)
-  print(" scene=")
-  print(base)
-  print(".scene.json ppm=")
-  print(base)
-  print(".ppm\n")
+  if g_live_fd < 0 {
+    print("frame ")
+    print(n)
+    print(" scene=")
+    print(base)
+    print(".scene.json ppm=")
+    print(base)
+    print(".ppm\n")
+  }
   ret true
 }
 // Compile src for component idx at its region size into
@@ -896,12 +996,15 @@ fn rt_try_compile(idx:i64, base:[]u8, src:[]u8) -> bool !io {
   }
   c_tdllen[idx] = tdllen
   c_scenelen[idx] = scenelen
-  // files for inspection, written from the library buffers
-  if !rt_write_addr_suf(base, ".scene.json",
-        tokui_stored_scene_addr(idx), scenelen) {
-    ret false
+  // files for inspection (scripted mode only; live sessions
+  // must not fill a disk frame by frame)
+  if g_live_fd < 0 {
+    if !rt_write_addr_suf(base, ".scene.json",
+          tokui_stored_scene_addr(idx), scenelen) {
+      ret false
+    }
+    if !rt_write_out_suf(base, ".tdl", tdllen) { ret false }
   }
-  if !rt_write_out_suf(base, ".tdl", tdllen) { ret false }
   ret true
 }
 // Compile one component to PREFIX.comp-NAME.{tui,scene.json,tdl}.
@@ -913,7 +1016,8 @@ fn rt_compile_comp(idx:i64) -> bool !io {
   base := rt_slice()
   for i in 0..len(base) { g_rtbasebuf[i] = base[i] }
   base = sub(g_rtbasebuf, 0, len(base))
-  if !rt_write_suf(base, ".tui", c_src_of(idx)) {
+  if g_live_fd < 0 && !rt_write_suf(base, ".tui",
+        c_src_of(idx)) {
     eprint("runtime: cannot write component .tui\n")
     ret c_has_tdl[idx] == 1
   }
@@ -950,7 +1054,7 @@ fn rt_compile_comp(idx:i64) -> bool !io {
   errbuf := g_rtscratch2
   for i in 0..len(err_src) { errbuf[i] = err_src[i] }
   err_src = sub(errbuf, 0, len(err_src))
-  rt_write_suf(base, ".tui", err_src)
+  if g_live_fd < 0 { rt_write_suf(base, ".tui", err_src) }
   if rt_try_compile(idx, base, err_src) {
     c_has_tdl[idx] = 1
     c_dirty[idx] = 0
@@ -990,7 +1094,9 @@ fn rt_write_shell_scene(base:[]u8) !io {
   rt_s("{\"viewport\":["); rt_i(g_rtw); rt_c(','); rt_i(g_rth)
   rt_s("],\"cursor\":\"")
   rt_s(rt_cursor_name())
-  rt_s("\",\"ghost\":\"")
+  rt_s("\",\"cursor_x\":"); rt_i(g_cursor_x)
+  rt_s(",\"cursor_y\":"); rt_i(g_cursor_y)
+  rt_s(",\"ghost\":\"")
   if g_ghost == 1 { rt_s("left") }
   else if g_ghost == 2 { rt_s("right") }
   else if g_ghost == 3 { rt_s("maximize") }
@@ -1129,6 +1235,7 @@ fn rt_render_shell() -> bool !io {
   basecopy := g_rtscratch2
   for i in 0..len(base) { basecopy[i] = base[i] }
   base = sub(basecopy, 0, len(base))
+  ag_compile_overlay()
   if g_rtshellout == 0 {
     if tokui_comp_begin(g_rtw, g_rth) == 0 {
       eprint("runtime: composite failed for frame ")
@@ -1198,6 +1305,25 @@ fn rt_render_shell() -> bool !io {
     }
   }
   if !ghost_done { rt_ghost_chrome() }
+  // agent overlay + cursor + flash: host chrome above all
+  if ag_visible() && g_rtshellout == 0 {
+    if g_ag_flash_comp >= 0 &&
+       rt_now_ms() < g_ag_flash_until &&
+       rt_visible(g_ag_flash_comp) {
+      i := g_ag_flash_comp
+      rt_chrome(c_x[i] - 2, c_y[i] - 2, c_w[i] + 4,
+                c_h[i] + 4, 23255)
+    }
+    if g_ag_overlay_ok == 1 && g_ncomp < 8 {
+      tokui_comp_region(ag_overlay_x(), 8, ag_overlay_w(),
+                        ag_overlay_h())
+      tokui_comp_layer_stored(7, "agent-overlay")
+    }
+    if g_ag_driving == 1 && g_ag_fd >= 0 {
+      rt_chrome(g_ag_x - 9, g_ag_y - 9, 18, 18, 23255)
+      rt_chrome(g_ag_x - 2, g_ag_y - 2, 4, 4, 12255)
+    }
+  }
   if layers == 0 {
     eprint("runtime: no open component has a frame yet\n")
     ret false
@@ -1215,15 +1341,20 @@ fn rt_render_shell() -> bool !io {
       eprint("\n")
       ret false
     }
-    if !rt_write_out_suf(base, ".tdl", tokui_comp_out_len()) {
-      ret false
-    }
-    if !rt_write_out_suf(base, ".draw.json",
-          tokui_draw_json()) {
-      ret false
+    if g_live_fd < 0 {
+      if !rt_write_out_suf(base, ".tdl",
+            tokui_comp_out_len()) {
+        ret false
+      }
+      if !rt_write_out_suf(base, ".draw.json",
+            tokui_draw_json()) {
+        ret false
+      }
     }
     tokui_paint()
-    if !rt_write_out_suf(base, ".ppm", tokui_ppm()) {
+    if g_live_fd >= 0 {
+      if !rt_live_send_frame() { ret false }
+    } else if !rt_write_out_suf(base, ".ppm", tokui_ppm()) {
       ret false
     }
   } else {
@@ -1237,18 +1368,20 @@ fn rt_render_shell() -> bool !io {
       ret false
     }
   }
-  rt_write_shell_scene(base)
+  if g_live_fd < 0 { rt_write_shell_scene(base) }
   g_rtframe += 1
   g_rtlastframe_ms = rt_now_ms()
-  print("frame ")
-  print(n)
-  print(" scene=")
-  print(base)
-  print(".scene.json ppm=")
-  print(base)
-  print(".ppm layers=")
-  print(layers)
-  print("\n")
+  if g_live_fd < 0 {
+    print("frame ")
+    print(n)
+    print(" scene=")
+    print(base)
+    print(".scene.json ppm=")
+    print(base)
+    print(".ppm layers=")
+    print(layers)
+    print("\n")
+  }
   ret true
 }
 fn rt_maybe_frame() -> bool !io {
@@ -1558,6 +1691,8 @@ fn rt_ghost_for(x:i64, y:i64) -> i64 {
 }
 // kind: 0 down, 1 move, 2 up, 3 dblclick
 fn rt_pointer(kind:i64, x:i64, y:i64) !io {
+  g_cursor_x = x
+  g_cursor_y = y
   if g_rtsingle == 1 {
     eprint("runtime: pointer events need shell/multi mode\n")
     ret
@@ -1646,9 +1781,16 @@ fn rt_pointer(kind:i64, x:i64, y:i64) !io {
     ret
   }
   rt_hit(x, y)
+  old_cursor := g_cursor
   g_cursor = rt_cursor_for(g_hit_zone, g_hit_handle)
   if kind == 1 {
     rt_pointer_log("move", x, y)
+    // live: host composites the cursor sprite itself, so a
+    // hover move only needs a frame when the cursor *name*
+    // changed (position rides the next frame header)
+    if g_live_fd >= 0 && g_cursor != old_cursor {
+      g_rtneed_frame = 1
+    }
     ret
   }
   if kind == 3 {
@@ -1690,6 +1832,17 @@ fn rt_pointer(kind:i64, x:i64, y:i64) !io {
   }
   // down
   rt_pointer_log("down", x, y)
+  if g_ag_acting == 0 && ag_stop_hit(x, y) {
+    ag_stop("human stop button", true)
+    ret
+  }
+  if g_ag_acting == 0 {
+    if g_hit_comp >= 0 {
+      ag_preempt(c_name_of(g_hit_comp))
+    } else {
+      ag_preempt("")
+    }
+  }
   if g_hit_comp < 0 {
     if g_focus >= 0 {
       g_focus = 0 - 1
@@ -1751,6 +1904,1703 @@ fn rt_pointer(kind:i64, x:i64, y:i64) !io {
   if changed { rt_broadcast_state() }
 }
 
+// ---- agent door (AGENTIC A1: see it / stop it) ----
+// NDJSON over a Unix socket (--agent-socket PATH), one agent
+// principal at a time. Identity is verified against
+// rust-services: the agent's token is presented to the daemon
+// hello on a dedicated connection held host-side (never in
+// component JS, never stored here); the reply's principal /
+// kind / capabilities / expires_at are the badge -- generated
+// from the real grant set, never self-described. That services
+// connection stays open: revoke closes it, and the runtime
+// stops the agent visibly when it drops.
+//   shell:read          state.snapshot + state.subscribe diffs
+//   shell:act[:<comp>]  act dispatch (same __rtDispatch door)
+//   shell:window        window ops
+//   audit:read[:all]    audit.list (local shell audit, below)
+// Denial is structured + painted in the overlay + audited.
+// Audit: rust-services has no audit.append yet, so shell acts
+// append to a local NDJSON audit (--agent-audit PATH) in the
+// AGENTIC section-10 shape, hash-chained (FNV-1a; the daemon's
+// SHA-256 chain covers services calls incl. this hello).
+// Confused deputy, honestly: until A3 manifests,
+// shell:act:terminal approx= process:run -- the overlay and
+// docs say so; granting it is granting command execution.
+g_ag_listen := 0 - 1
+g_ag_path := ""
+g_ag_fd := 0 - 1
+g_ag_svc_fd := 0 - 1
+g_ag_hello := 0
+g_ag_principal := alloc(u8, 128)
+g_ag_prinn := 0
+g_ag_kind := alloc(u8, 32)
+g_ag_kindn := 0
+g_ag_grants := alloc(u8, 1024)
+g_ag_grantsn := 0
+g_ag_expires := 0
+g_ag_seq := 0
+g_ag_req_id := 0
+g_ag_acts := 0
+g_ag_max_acts := 500
+g_ag_rate := 20
+g_ag_rate_sec := 0
+g_ag_rate_n := 0
+g_ag_paused_until := 0
+g_ag_preempt_ms := 5000
+g_ag_driving := 0
+g_ag_acting := 0
+g_ag_x := 0
+g_ag_y := 0
+g_ag_flash_comp := 0 - 1
+g_ag_flash_until := 0
+g_ag_msg := alloc(u8, 192)
+g_ag_msgn := 0
+g_ag_msg_until := 0
+g_ag_last := alloc(u8, 128)
+g_ag_lastn := 0
+g_ag_sub := 0
+g_ag_last_diff := 0
+g_ag_in := alloc(u8, 8192)
+g_ag_in0 := 0
+g_ag_in1 := 0
+g_ag_audit_path := ""
+g_ag_audit_seq := 0
+g_ag_audit_hash := 0
+g_ag_audit_ring := alloc(u8, 12288)
+g_ag_audit_lens := alloc(i64, 32)
+g_ag_audit_n := 0
+g_svc_path := ""
+g_ag_overlay_hash := 0
+g_ag_overlay_ok := 0
+g_ag_sig := alloc(i64, 8)
+g_ag_b1 := alloc(u8, 128)
+g_ag_b2 := alloc(u8, 128)
+g_ag_b3 := alloc(u8, 128)
+g_ag_b4 := alloc(u8, 128)
+g_ag_badge := alloc(u8, 192)
+g_ag_badgen := 0
+// declared actions (ui.action): 12 per component, fixed slots
+g_act_n := alloc(i64, 8)
+g_act_id := alloc(u8, 2048)
+g_act_idlen := alloc(i64, 64)
+g_act_label := alloc(u8, 2048)
+g_act_labellen := alloc(i64, 64)
+g_act_kind := alloc(u8, 768)
+g_act_kindlen := alloc(i64, 64)
+g_act_secret := alloc(i64, 64)
+g_act_tabs := alloc(i64, 8)
+
+fn ag_copy(dst:[]u8, src:[]u8) -> i64 {
+  n := len(src)
+  if n > len(dst) { n = len(dst) }
+  for i in 0..n {
+    c := src[i]
+    if c == '"' || c == 92 || c < 32 { c = ' ' }
+    dst[i] = c
+  }
+  ret n
+}
+fn ag_principal() -> []u8 { ret sub(g_ag_principal, 0, g_ag_prinn) }
+fn ag_grant(g:[]u8) -> bool {
+  // grants stored as the hello capabilities array text;
+  // needle built in b4 (rtbuf may hold caller state)
+  buf := g_ag_b4
+  n := 0
+  buf[n] = '"'; n += 1
+  for i in 0..len(g) { buf[n] = g[i]; n += 1 }
+  buf[n] = '"'; n += 1
+  ret rt_contains(sub(g_ag_grants, 0, g_ag_grantsn),
+                  sub(buf, 0, n))
+}
+fn ag_can_act(comp:[]u8) -> bool {
+  if ag_grant("shell:act") { ret true }
+  buf := g_ag_b3
+  pre := "shell:act:"
+  n := 0
+  for i in 0..len(pre) { buf[n] = pre[i]; n += 1 }
+  for i in 0..len(comp) { buf[n] = comp[i]; n += 1 }
+  ret ag_grant(sub(buf, 0, n))
+}
+fn ag_hash(s:[]u8, seed:i64) -> i64 {
+  h := seed
+  if h == 0 { h = 1469598103934665603 }
+  for i in 0..len(s) {
+    h = (h ^ i64(s[i])) * 1099511628211
+  }
+  ret h
+}
+fn ag_hex(h:i64) {
+  digits := "0123456789abcdef"
+  shift := 60
+  for shift >= 0 {
+    rt_c(digits[(h >> shift) & 15])
+    shift -= 4
+  }
+}
+// Append one audit entry (ring + optional file). Fields are
+// host-generated; component/id are sanitized on copy-in paths.
+g_ag_a_comp := alloc(u8, 128)
+g_ag_a_compn := 0
+g_ag_a_id := alloc(u8, 128)
+g_ag_a_idn := 0
+fn ag_audit_ctx(comp:[]u8, id:[]u8) {
+  g_ag_a_compn = ag_copy(g_ag_a_comp, comp)
+  g_ag_a_idn = ag_copy(g_ag_a_id, id)
+}
+// 6-register budget: comp/id ride ag_audit_ctx globals
+fn ag_audit(act:[]u8, result:[]u8, code:[]u8) !io {
+  comp := sub(g_ag_a_comp, 0, g_ag_a_compn)
+  id := sub(g_ag_a_id, 0, g_ag_a_idn)
+  g_ag_audit_seq += 1
+  prev := g_ag_audit_hash
+  rt_reset()
+  rt_s("{\"seq\":"); rt_i(g_ag_audit_seq)
+  rt_s(",\"ts\":"); rt_i(rt_unix_now())
+  rt_s(",\"principal\":\""); rt_json_esc(ag_principal())
+  rt_s("\",\"act\":\""); rt_json_esc(act)
+  rt_s("\",\"component\":\""); rt_json_esc(comp)
+  rt_s("\",\"id\":\""); rt_json_esc(id)
+  rt_s("\",\"result\":\""); rt_json_esc(result)
+  rt_s("\",\"code\":\""); rt_json_esc(code)
+  rt_s("\",\"prev_hash\":\""); ag_hex(prev)
+  rt_s("\"}")
+  line := rt_slice()
+  g_ag_audit_hash = ag_hash(line, prev)
+  // splice hash in before the closing brace
+  body := sub(line, 0, len(line) - 1)
+  buf := g_rtreqbuf
+  n := 0
+  for i in 0..len(body) { buf[n] = body[i]; n += 1 }
+  rt_reset()
+  rt_s(",\"hash\":\""); ag_hex(g_ag_audit_hash); rt_s("\"}")
+  tail := rt_slice()
+  for i in 0..len(tail) { buf[n] = tail[i]; n += 1 }
+  entry := sub(buf, 0, n)
+  slot := g_ag_audit_n % 32
+  m := n
+  if m > 383 { m = 383 }
+  for i in 0..m { g_ag_audit_ring[slot * 384 + i] = entry[i] }
+  g_ag_audit_lens[slot] = m
+  g_ag_audit_n += 1
+  if len(g_ag_audit_path) > 0 {
+    pathbuf := g_rtcmdbuf
+    for i in 0..len(g_ag_audit_path) {
+      pathbuf[i] = g_ag_audit_path[i]
+    }
+    pathbuf[len(g_ag_audit_path)] = 0
+    fd := open(addr(pathbuf), 1089, 384)
+    if fd >= 0 {
+      rt_fd_write(fd, entry)
+      rt_fd_write(fd, "\n")
+      close(fd)
+    } else {
+      eprint("runtime: agent audit append failed\n")
+    }
+  }
+  print("agent audit ")
+  print(entry)
+  print("\n")
+}
+fn ag_send(line:[]u8) -> bool !io {
+  if g_ag_fd < 0 { ret false }
+  off := 0
+  for off < len(line) {
+    n := write(i32(g_ag_fd), addr(line) + off, len(line) - off)
+    if n <= 0 { ret false }
+    off += n
+  }
+  ret true
+}
+fn ag_reply_err(code:[]u8, msg:[]u8) !io {
+  rt_reset()
+  rt_s("{\"v\":1,\"id\":"); rt_i(g_ag_req_id)
+  rt_s(",\"ok\":false,\"seq\":"); rt_i(g_ag_seq)
+  rt_s(",\"error\":{\"code\":\""); rt_json_esc(code)
+  rt_s("\",\"message\":\""); rt_json_esc(msg)
+  rt_s("\"}}\n")
+  ag_send(rt_slice())
+}
+// Visible denial: overlay banner + audit + structured reply.
+// comp/aid ride ag_audit_ctx globals (6-register budget)
+fn ag_deny(act:[]u8, code:[]u8, msg:[]u8) !io {
+  g_ag_seq += 1
+  g_ag_msgn = ag_copy(g_ag_msg, msg)
+  g_ag_msg_until = rt_now_ms() + 6000
+  g_rtneed_frame = 1
+  ag_audit(act, "denied", code)
+  ag_reply_err(code, msg)
+  rt_broadcast_state()
+}
+fn ag_stop(reason:[]u8, notify:bool) !io {
+  if g_ag_fd < 0 && g_ag_hello == 0 { ret }
+  ag_audit_ctx("", "")
+  ag_audit("stop", "ok", reason)
+  if notify && g_ag_fd >= 0 {
+    rt_reset()
+    rt_s("{\"v\":1,\"type\":\"event\",\"event\":\"stopped\"")
+    rt_s(",\"reason\":\""); rt_json_esc(reason)
+    rt_s("\",\"seq\":"); rt_i(g_ag_seq)
+    rt_s("}\n")
+    ag_send(rt_slice())
+  }
+  if g_ag_fd >= 0 { close(i32(g_ag_fd)) }
+  if g_ag_svc_fd >= 0 { close(i32(g_ag_svc_fd)) }
+  g_ag_fd = 0 - 1
+  g_ag_svc_fd = 0 - 1
+  g_ag_hello = 0
+  g_ag_driving = 0
+  g_ag_sub = 0
+  g_ag_seq += 1
+  rt_reset()
+  rt_s("stopped: "); rt_s(reason)
+  msg := rt_slice()
+  buf := g_rtscratch
+  for i in 0..len(msg) { buf[i] = msg[i] }
+  g_ag_msgn = ag_copy(g_ag_msg, sub(buf, 0, len(msg)))
+  g_ag_msg_until = rt_now_ms() + 6000
+  g_rtneed_frame = 1
+  rt_broadcast_state()
+}
+// Human wins: physical input pauses agent dispatch visibly.
+fn ag_preempt(comp:[]u8) !io {
+  if g_ag_fd < 0 || g_ag_hello == 0 || g_ag_acting == 1 { ret }
+  now := rt_now_ms()
+  if now < g_ag_paused_until { ret }
+  g_ag_paused_until = now + g_ag_preempt_ms
+  g_ag_driving = 0
+  g_ag_seq += 1
+  ag_audit_ctx(comp, "")
+  ag_audit("preempted", "ok", "")
+  rt_reset()
+  rt_s("{\"v\":1,\"type\":\"event\",\"event\":\"preempted\"")
+  rt_s(",\"component\":\""); rt_json_esc(comp)
+  rt_s("\",\"retry_after_ms\":"); rt_i(g_ag_preempt_ms)
+  rt_s(",\"seq\":"); rt_i(g_ag_seq)
+  rt_s("}\n")
+  ag_send(rt_slice())
+  g_ag_msgn = ag_copy(g_ag_msg,
+    "human input: agent paused")
+  g_ag_msg_until = now + g_ag_preempt_ms
+  g_rtneed_frame = 1
+  rt_broadcast_state()
+}
+fn ag_expired() -> bool !io {
+  ret g_ag_expires > 0 && rt_unix_now() >= g_ag_expires
+}
+// Gate shared by act/window/state. Returns "" or a code; the
+// caller turns it into a visible denial. Rate/budget only
+// count acts (count_act=1).
+fn ag_gate(count_act:i64) -> []u8 !io {
+  if g_ag_hello == 0 { ret "invalid" }
+  if ag_expired() { ret "expired" }
+  if rt_now_ms() < g_ag_paused_until { ret "preempted" }
+  if count_act == 1 {
+    if g_ag_acts >= g_ag_max_acts { ret "budget_exceeded" }
+    sec := rt_now_ms() / 1000
+    if sec != g_ag_rate_sec {
+      g_ag_rate_sec = sec
+      g_ag_rate_n = 0
+    }
+    if g_ag_rate_n >= g_ag_rate { ret "rate_limited" }
+  }
+  ret ""
+}
+fn ag_count_act() !io {
+  g_ag_acts += 1
+  sec := rt_now_ms() / 1000
+  if sec != g_ag_rate_sec {
+    g_ag_rate_sec = sec
+    g_ag_rate_n = 0
+  }
+  g_ag_rate_n += 1
+}
+// Declared actions drain (ui.action via shim op 2004).
+fn rt_drain_actions() !io {
+  buf := g_rtshellbuf
+  for true {
+    n := rt_poll_action(buf)
+    if n == 0 || n > 4096 { ret }
+    line := sub(buf, 0, n)
+    // name \t id \t label \t kind \t secret
+    tabs := g_act_tabs
+    nt := 0
+    for i in 0..len(line) {
+      if line[i] == 9 && nt < 4 { tabs[nt] = i; nt += 1 }
+    }
+    if nt < 4 { continue }
+    idx := rt_find_comp(sub(line, 0, tabs[0]))
+    if idx < 0 { continue }
+    id := sub(line, tabs[0] + 1, tabs[1])
+    slot := 0 - 1
+    for k in 0..g_act_n[idx] {
+      at := idx * 8 + k
+      if rt_eq(sub(g_act_id, at * 32,
+                   at * 32 + g_act_idlen[at]), id) {
+        slot = k
+      }
+    }
+    if slot < 0 {
+      if g_act_n[idx] >= 8 { continue }
+      slot = g_act_n[idx]
+      g_act_n[idx] += 1
+    }
+    at := idx * 8 + slot
+    g_act_idlen[at] = rt_set_fixed(g_act_id, at, 32, id)
+    g_act_labellen[at] = rt_set_fixed(g_act_label, at, 32,
+      sub(line, tabs[1] + 1, tabs[2]))
+    g_act_kindlen[at] = rt_set_fixed(g_act_kind, at, 12,
+      sub(line, tabs[2] + 1, tabs[3]))
+    g_act_secret[at] = 0
+    if tabs[3] + 1 < len(line) && line[tabs[3] + 1] == '1' {
+      g_act_secret[at] = 1
+    }
+  }
+}
+fn ag_declared(idx:i64, id:[]u8) -> bool {
+  for k in 0..g_act_n[idx] {
+    at := idx * 8 + k
+    if rt_eq(sub(g_act_id, at * 32,
+                 at * 32 + g_act_idlen[at]), id) {
+      ret true
+    }
+  }
+  ret false
+}
+// Actions JSON for one component: declared first, then derived
+// scene ids (marked derived). Values are never published in
+// A1 (secret mechanism ships; value publication is opt-in
+// later), so there is no hidden state channel.
+fn ag_actions_json(idx:i64) !io {
+  rt_s("\"actions\":[")
+  first := true
+  for k in 0..g_act_n[idx] {
+    at := idx * 8 + k
+    if !first { rt_c(',') }
+    first = false
+    rt_s("{\"id\":\"")
+    rt_json_esc(sub(g_act_id, at * 32,
+                    at * 32 + g_act_idlen[at]))
+    rt_s("\",\"label\":\"")
+    rt_json_esc(sub(g_act_label, at * 32,
+                    at * 32 + g_act_labellen[at]))
+    rt_s("\",\"kind\":\"")
+    rt_json_esc(sub(g_act_kind, at * 12,
+                    at * 12 + g_act_kindlen[at]))
+    rt_s("\",\"derived\":false")
+    if g_act_secret[at] == 1 { rt_s(",\"secret\":true") }
+    rt_c('}')
+  }
+  if c_has_tdl[idx] == 1 && c_scenelen[idx] > 0 &&
+     g_rtshellout == 0 {
+    rt_memcpy(g_scenebuf, tokui_stored_scene_addr(idx),
+              c_scenelen[idx])
+    scene := sub(g_scenebuf, 0, c_scenelen[idx])
+    needle := "\"id\":\""
+    pos := 0
+    nact := 0
+    for pos + len(needle) <= len(scene) && nact < 48 {
+      hit := true
+      for j in 0..len(needle) {
+        if scene[pos + j] != needle[j] { hit = false }
+      }
+      if hit {
+        start := pos + len(needle)
+        end := start
+        for end < len(scene) && scene[end] != '"' { end += 1 }
+        id := sub(scene, start, end)
+        if end > start && !ag_declared(idx, id) {
+          // dedupe: skip if this id already emitted derived;
+          // scene repeats ids adjacently (text + hitbox), and
+          // a linear rescan of the emitted tail is overkill --
+          // check previous occurrence in scene instead
+          dup := false
+          back := start - len(needle) - 1
+          if back >= 0 {
+            // cheap adjacent-repeat check via last id buffer
+            if len(id) == g_ag_lastn {
+              same := true
+              for j in 0..len(id) {
+                if g_ag_last[j] != id[j] { same = false }
+              }
+              dup = same
+            }
+          }
+          if !dup {
+            if !first { rt_c(',') }
+            first = false
+            rt_s("{\"id\":\""); rt_json_esc(id)
+            rt_s("\",\"label\":\""); rt_json_esc(id)
+            rt_s("\",\"kind\":\"")
+            if rt_contains(id, "-btn") { rt_s("button") }
+            else if rt_contains(id, "-input") {
+              rt_s("input")
+            } else { rt_s("label") }
+            rt_s("\",\"derived\":true}")
+            nact += 1
+            g_ag_lastn = ag_copy(g_ag_last, id)
+          }
+        }
+        pos = end
+      } else { pos += 1 }
+    }
+  }
+  rt_c(']')
+}
+// Snapshot into rtbuf. with_actions=0 is the budget fallback.
+fn ag_snapshot(with_actions:i64) !io {
+  rt_reset()
+  rt_s("{\"v\":1,\"seq\":"); rt_i(g_ag_seq)
+  rt_s(",\"focused\":\"")
+  if g_focus >= 0 { rt_json_esc(c_name_of(g_focus)) }
+  rt_s("\",\"cursor\":{\"name\":\""); rt_s(rt_cursor_name())
+  rt_s("\",\"x\":"); rt_i(g_cursor_x)
+  rt_s(",\"y\":"); rt_i(g_cursor_y)
+  rt_s("},\"agent\":{\"principal\":\"")
+  rt_json_esc(ag_principal())
+  rt_s("\",\"driving\":")
+  if g_ag_driving == 1 { rt_s("true") } else { rt_s("false") }
+  rt_s(",\"paused\":")
+  if rt_now_ms() < g_ag_paused_until {
+    rt_s("true")
+  } else { rt_s("false") }
+  rt_s(",\"x\":"); rt_i(g_ag_x)
+  rt_s(",\"y\":"); rt_i(g_ag_y)
+  rt_s(",\"acts_used\":"); rt_i(g_ag_acts)
+  rt_s(",\"budget\":"); rt_i(g_ag_max_acts)
+  rt_s("},\"windows\":[")
+  for zi in 0..g_ncomp {
+    i := c_z[zi]
+    if zi > 0 { rt_c(',') }
+    rt_s("{\"name\":\""); rt_json_esc(c_name_of(i))
+    rt_s("\",\"title\":\""); rt_json_esc(c_title_of(i))
+    rt_s("\",\"x\":"); rt_i(c_x[i])
+    rt_s(",\"y\":"); rt_i(c_y[i])
+    rt_s(",\"w\":"); rt_i(c_w[i])
+    rt_s(",\"h\":"); rt_i(c_h[i])
+    rt_s(",\"z\":"); rt_i(zi)
+    rt_s(",\"open\":")
+    if c_open[i] == 1 { rt_s("true") } else { rt_s("false") }
+    rt_s(",\"focused\":")
+    if i == g_focus { rt_s("true") } else { rt_s("false") }
+    rt_s(",\"minimized\":")
+    if c_min[i] == 1 { rt_s("true") } else { rt_s("false") }
+    rt_s(",\"maximized\":")
+    if c_max[i] == 1 { rt_s("true") } else { rt_s("false") }
+    rt_s(",\"pinned\":")
+    if rt_eq(c_name_of(i), "taskbar") {
+      rt_s("true")
+    } else { rt_s("false") }
+    if with_actions == 1 {
+      rt_c(',')
+      ag_actions_json(i)
+    }
+    rt_c('}')
+  }
+  rt_s("],\"tasks\":[],\"principals\":[{\"name\":\"")
+  rt_json_esc(ag_principal())
+  rt_s("\",\"kind\":\"")
+  rt_json_esc(sub(g_ag_kind, 0, g_ag_kindn))
+  rt_s("\",\"driving\":")
+  if g_ag_driving == 1 { rt_s("true") } else { rt_s("false") }
+  rt_s("}]}")
+}
+fn ag_comp_sig(i:i64) -> i64 {
+  h := c_x[i] * 1000003 + c_y[i] * 100003 + c_w[i] * 101 +
+       c_h[i] * 7 + c_open[i] * 13 + c_min[i] * 17 +
+       c_max[i] * 19 + c_scenelen[i]
+  if i == g_focus { h += 23 }
+  for zi in 0..g_ncomp {
+    if c_z[zi] == i { h += zi * 29 }
+  }
+  ret h
+}
+// Diff publisher: coalesced, changed component names only.
+fn ag_publish_diff(force:bool) !io {
+  if g_ag_sub == 0 || g_ag_fd < 0 { ret }
+  now := rt_now_ms()
+  if !force && now - g_ag_last_diff < 50 { ret }
+  changed := false
+  rt_reset()
+  rt_s("{\"v\":1,\"type\":\"event\",\"event\":\"state.diff\"")
+  rt_s(",\"changed\":[")
+  first := true
+  for i in 0..g_ncomp {
+    sig := ag_comp_sig(i)
+    if sig != g_ag_sig[i] {
+      g_ag_sig[i] = sig
+      changed = true
+      if !first { rt_c(',') }
+      first = false
+      rt_c('"'); rt_json_esc(c_name_of(i)); rt_c('"')
+    }
+  }
+  if !changed && !force { ret }
+  g_ag_seq += 1
+  g_ag_last_diff = now
+  rt_s("],\"seq\":"); rt_i(g_ag_seq)
+  rt_s(",\"focused\":\"")
+  if g_focus >= 0 { rt_json_esc(c_name_of(g_focus)) }
+  rt_s("\",\"agent\":{\"driving\":")
+  if g_ag_driving == 1 { rt_s("true") } else { rt_s("false") }
+  rt_s(",\"paused\":")
+  if now < g_ag_paused_until {
+    rt_s("true")
+  } else { rt_s("false") }
+  rt_s("}}\n")
+  ag_send(rt_slice())
+}
+// Verify agent token against rust-services hello. On success
+// the services connection stays open in g_ag_svc_fd.
+fn ag_verify(token:[]u8) -> []u8 !io {
+  fd := rt_connect_to(g_svc_path)
+  if fd < 0 { ret "internal" }
+  rt_reset()
+  rt_s("{\"v\":1,\"type\":\"hello\",\"token\":\"")
+  rt_json_esc(token)
+  rt_s("\"}\n")
+  line := rt_slice()
+  off := 0
+  for off < len(line) {
+    n := write(i32(fd), addr(line) + off, len(line) - off)
+    if n <= 0 { close(i32(fd)); ret "internal" }
+    off += n
+  }
+  buf := g_ag_in
+  total := 0
+  deadline := rt_now_ms() + 5000
+  reply := sub(buf, 0, 0)
+  for rt_now_ms() < deadline {
+    for i in 0..total {
+      if buf[i] == 10 {
+        reply = sub(buf, 0, i)
+        i = total
+      }
+    }
+    if len(reply) > 0 { break }
+    pfd := g_rtpfd
+    for i in 0..8 { pfd[i] = 0 }
+    pfd[0] = u8(fd & 255)
+    pfd[1] = u8((fd >> 8) & 255)
+    pfd[4] = 1
+    if poll(addr(pfd), 1, 100) > 0 {
+      n := read(i32(fd), addr(buf) + total, 8192 - total)
+      if n <= 0 { break }
+      total += n
+    }
+  }
+  if len(reply) == 0 { close(i32(fd)); ret "internal" }
+  if !rt_contains(reply, "\"ok\":true") {
+    // surface the daemon's code (denied/expired/revoked)
+    cn := rt_json_str(reply, "code", g_jsonbuf)
+    code := "denied"
+    if cn > 0 {
+      cbuf := g_rtscratch
+      for i in 0..cn { cbuf[i] = g_jsonbuf[i] }
+      code = sub(cbuf, 0, cn)
+    }
+    close(i32(fd))
+    ret code
+  }
+  pn := rt_json_str(reply, "principal", g_jsonbuf)
+  if pn <= 0 { close(i32(fd)); ret "internal" }
+  g_ag_prinn = ag_copy(g_ag_principal,
+                       sub(g_jsonbuf, 0, pn))
+  kn := rt_json_str(reply, "kind", g_jsonbuf)
+  g_ag_kindn = 0
+  if kn > 0 {
+    g_ag_kindn = ag_copy(g_ag_kind, sub(g_jsonbuf, 0, kn))
+  }
+  if !rt_eq(sub(g_ag_kind, 0, g_ag_kindn), "agent") &&
+     !rt_eq(sub(g_ag_kind, 0, g_ag_kindn), "task") {
+    close(i32(fd))
+    ret "denied"
+  }
+  g_ag_expires = rt_json_int(reply, "expires_at", 0)
+  // capabilities array text, verbatim from the daemon reply
+  g_ag_grantsn = 0
+  at := rt_json_find(reply, "capabilities")
+  if at >= 0 {
+    depth := 0
+    for i in at..len(reply) {
+      ch := reply[i]
+      if g_ag_grantsn < 1023 {
+        g_ag_grants[g_ag_grantsn] = ch
+        g_ag_grantsn += 1
+      }
+      if ch == '[' { depth += 1 }
+      if ch == ']' {
+        depth -= 1
+        if depth == 0 { i = len(reply) }
+      }
+    }
+  }
+  g_ag_svc_fd = fd
+  ret ""
+}
+fn ag_hello(id:i64, line:[]u8) !io {
+  tn := rt_json_str(line, "token", g_jsonbuf2)
+  if tn <= 0 {
+    ag_reply_err("invalid", "hello needs a token")
+    ag_stop("bad hello", false)
+    ret
+  }
+  token := sub(g_jsonbuf2, 0, tn)
+  tbuf := g_rtreqbuf
+  for i in 0..len(token) { tbuf[i] = token[i] }
+  token = sub(tbuf, 0, len(token))
+  code := ag_verify(token)
+  if len(code) > 0 {
+    g_ag_msgn = ag_copy(g_ag_msg,
+      "agent hello refused")
+    g_ag_msg_until = rt_now_ms() + 6000
+    g_rtneed_frame = 1
+    ag_audit_ctx("", "")
+  ag_audit("hello", "denied", code)
+    ag_reply_err(code,
+      "rust-services refused this principal")
+    if g_ag_fd >= 0 { close(i32(g_ag_fd)) }
+    g_ag_fd = 0 - 1
+    g_ag_hello = 0
+    rt_broadcast_state()
+    ret
+  }
+  // plain-words badge summary from the real grant set
+  rt_reset()
+  if ag_grant("shell:read") { rt_s("read ") }
+  if ag_grant("shell:act") { rt_s("act:all ") }
+  nact := 0
+  for ci in 0..g_ncomp {
+    if ag_can_act(c_name_of(ci)) &&
+       !ag_grant("shell:act") {
+      nm := c_name_of(ci)
+      if len(nm) > 4 { nm = sub(nm, 0, 4) }
+      if nact == 0 { rt_s("act:") } else { rt_c('+') }
+      rt_s(nm)
+      nact += 1
+    }
+  }
+  if nact > 0 { rt_c(' ') }
+  if ag_grant("shell:window") { rt_s("win ") }
+  if ag_grant("process:run") { rt_s("proc:run ") }
+  badge := rt_slice()
+  g_ag_badgen = ag_copy(g_ag_badge, badge)
+  g_ag_hello = 1
+  g_ag_acts = 0
+  g_ag_driving = 0
+  g_ag_paused_until = 0
+  g_ag_seq += 1
+  for i in 0..g_ncomp { g_ag_sig[i] = ag_comp_sig(i) }
+  ag_audit_ctx("", "")
+  ag_audit("hello", "ok", "")
+  rt_reset()
+  rt_s("{\"v\":1,\"id\":"); rt_i(id)
+  rt_s(",\"ok\":true,\"seq\":"); rt_i(g_ag_seq)
+  rt_s(",\"result\":{\"principal\":\"")
+  rt_json_esc(ag_principal())
+  rt_s("\",\"kind\":\"")
+  rt_json_esc(sub(g_ag_kind, 0, g_ag_kindn))
+  rt_s("\",\"capabilities\":")
+  rt_s(sub(g_ag_grants, 0, g_ag_grantsn))
+  rt_s(",\"expires_at\":"); rt_i(g_ag_expires)
+  rt_s(",\"budget\":{\"acts\":"); rt_i(g_ag_max_acts)
+  rt_s(",\"rate_per_sec\":"); rt_i(g_ag_rate)
+  rt_s("},\"warning\":\"shell:act:terminal approx= ")
+  rt_s("process:run until A3 manifests\"}}\n")
+  ag_send(rt_slice())
+  g_ag_msgn = ag_copy(g_ag_msg, "agent connected")
+  g_ag_msg_until = rt_now_ms() + 4000
+  g_rtneed_frame = 1
+  rt_broadcast_state()
+}
+fn ag_receipt(id:i64, comp:[]u8) !io {
+  rt_reset()
+  rt_s("{\"v\":1,\"id\":"); rt_i(g_ag_req_id)
+  rt_s(",\"ok\":true,\"seq\":"); rt_i(g_ag_seq)
+  rt_s(",\"result\":{\"changed\":[\"")
+  rt_json_esc(comp)
+  rt_s("\"],\"acts_used\":"); rt_i(g_ag_acts)
+  rt_s(",\"budget_left\":"); rt_i(g_ag_max_acts - g_ag_acts)
+  rt_s("}}\n")
+  ag_send(rt_slice())
+}
+// Centre of a control in the component scene, for the agent
+// cursor + flash. Returns false when not found (closed etc).
+fn ag_control_center(idx:i64, id:[]u8) -> bool !io {
+  if c_has_tdl[idx] == 0 || c_scenelen[idx] == 0 ||
+     g_rtshellout == 1 {
+    ret false
+  }
+  rt_memcpy(g_scenebuf, tokui_stored_scene_addr(idx),
+            c_scenelen[idx])
+  total := c_scenelen[idx]
+  i := 0
+  for i + 6 < total {
+    if g_scenebuf[i] == '"' && g_scenebuf[i + 1] == 'i' &&
+       g_scenebuf[i + 2] == 'd' && g_scenebuf[i + 3] == '"' &&
+       g_scenebuf[i + 4] == ':' && g_scenebuf[i + 5] == '"' {
+      start := i + 6
+      end := start
+      for end < total && g_scenebuf[end] != '"' { end += 1 }
+      if rt_eq(sub(g_scenebuf, start, end), id) {
+        opstart := i
+        for opstart > 0 && g_scenebuf[opstart] != '{' {
+          opstart -= 1
+        }
+        ox := rt_scene_num(opstart, i, "\"x\":")
+        oy := rt_scene_num(opstart, i, "\"y\":")
+        ow := rt_scene_num(opstart, i, "\"w\":")
+        oh := rt_scene_num(opstart, i, "\"h\":")
+        if ox != 999999 && oy != 999999 {
+          g_ag_x = c_x[idx] + ox + ow / 2
+          g_ag_y = c_y[idx] + oy + oh / 2
+          ret true
+        }
+      }
+      i = end
+    }
+    i += 1
+  }
+  ret false
+}
+fn ag_mark_driving(idx:i64, comp:[]u8, id:[]u8) !io {
+  g_ag_driving = 1
+  if idx >= 0 {
+    g_ag_flash_comp = idx
+    g_ag_flash_until = rt_now_ms() + 900
+    if !ag_control_center(idx, id) {
+      g_ag_x = c_x[idx] + c_w[idx] / 2
+      g_ag_y = c_y[idx] + 20
+    }
+  }
+  rt_reset()
+  rt_s(comp); rt_c(':'); rt_s(id)
+  last := rt_slice()
+  buf := g_rtscratch
+  for i in 0..len(last) { buf[i] = last[i] }
+  g_ag_lastn = ag_copy(g_ag_last, sub(buf, 0, len(last)))
+  g_rtneed_frame = 1
+  rt_broadcast_state()
+}
+fn ag_act(id:i64, line:[]u8) !io {
+  en := rt_json_str(line, "event", g_jsonbuf)
+  ev := "click"
+  if en > 0 {
+    ebuf := g_idbuf
+    for i in 0..en { ebuf[i] = g_jsonbuf[i] }
+    ev = sub(ebuf, 0, en)
+  }
+  if rt_eq(ev, "pointer") {
+    x := rt_json_int(line, "x", 0)
+    y := rt_json_int(line, "y", 0)
+    kn := rt_json_str(line, "kind", g_jsonbuf)
+    kind := "down"
+    if kn > 0 {
+      kbuf := g_ag_b2
+      for i in 0..kn { kbuf[i] = g_jsonbuf[i] }
+      kind = sub(kbuf, 0, kn)
+    }
+    rt_hit(x, y)
+    comp := ""
+    idx := g_hit_comp
+    if idx >= 0 { comp = c_name_of(idx) }
+    code := ag_gate(1)
+    if len(code) == 0 && !ag_can_act(comp) {
+      code = "denied"
+    }
+    if len(code) > 0 {
+      ag_audit_ctx(comp, "pointer")
+      ag_deny("act", code, "agent pointer refused (grant/pause/budget)")
+      ret
+    }
+    ag_count_act()
+    g_ag_x = x
+    g_ag_y = y
+    ag_mark_driving(idx, comp, "pointer")
+    g_ag_acting = 1
+    if rt_eq(kind, "down") { rt_pointer(0, x, y) }
+    else if rt_eq(kind, "move") { rt_pointer(1, x, y) }
+    else if rt_eq(kind, "up") { rt_pointer(2, x, y) }
+    else if rt_eq(kind, "dblclick") { rt_pointer(3, x, y) }
+    g_ag_acting = 0
+    g_ag_seq += 1
+    ag_audit_ctx(comp, "pointer")
+  ag_audit("act", "ok", "")
+    ag_receipt(id, comp)
+    ret
+  }
+  cn := rt_json_str(line, "component", g_jsonbuf)
+  comp := ""
+  if cn > 0 {
+    cbuf := g_ag_b1
+    for i in 0..cn { cbuf[i] = g_jsonbuf[i] }
+    comp = sub(cbuf, 0, cn)
+  }
+  // action_id, not id: id is the request id (they collided)
+  idn := rt_json_str(line, "action_id", g_jsonbuf)
+  if idn <= 0 { idn = rt_json_str(line, "id", g_jsonbuf) }
+  aid := ""
+  if idn > 0 {
+    ibuf := g_ag_b2
+    for i in 0..idn { ibuf[i] = g_jsonbuf[i] }
+    aid = sub(ibuf, 0, idn)
+  }
+  idx := rt_find_comp(comp)
+  code := ag_gate(1)
+  if len(code) == 0 && idx < 0 { code = "not_found" }
+  if len(code) == 0 && !ag_can_act(comp) { code = "denied" }
+  if len(code) > 0 {
+    ag_audit_ctx(comp, aid)
+      ag_deny("act", code, "agent dispatch refused (grant/pause/budget)")
+    ret
+  }
+  pn := rt_json_payload(line, g_jsonbuf2)
+  payload := sub(g_jsonbuf2, 0, pn)
+  pbuf := g_rtreqbuf
+  for i in 0..len(payload) { pbuf[i] = payload[i] }
+  payload = sub(pbuf, 0, len(payload))
+  ag_count_act()
+  ag_mark_driving(idx, comp, aid)
+  g_ag_acting = 1
+  rt_reset()
+  rt_s("__rtDispatch('")
+  rt_js_esc(comp)
+  rt_s("','")
+  rt_js_esc(aid)
+  rt_s("','")
+  rt_js_esc(ev)
+  rt_s("','")
+  rt_js_esc(payload)
+  rt_s("')")
+  rt_eval(rt_slice(), "agent dispatch")
+  g_ag_acting = 0
+  if rt_eq(ev, "click") { g_rtneed_frame = 1 }
+  g_ag_seq += 1
+  ag_audit_ctx(comp, aid)
+  ag_audit("act", "ok", "")
+  ag_receipt(id, comp)
+}
+fn ag_window(id:i64, line:[]u8) !io {
+  cn := rt_json_str(line, "component", g_jsonbuf)
+  comp := ""
+  if cn > 0 {
+    cbuf := g_ag_b1
+    for i in 0..cn { cbuf[i] = g_jsonbuf[i] }
+    comp = sub(cbuf, 0, cn)
+  }
+  an := rt_json_str(line, "action", g_jsonbuf)
+  action := ""
+  if an > 0 {
+    abuf := g_ag_b2
+    for i in 0..an { abuf[i] = g_jsonbuf[i] }
+    action = sub(abuf, 0, an)
+  }
+  idx := rt_find_comp(comp)
+  code := ag_gate(1)
+  if len(code) == 0 && idx < 0 { code = "not_found" }
+  if len(code) == 0 && !ag_grant("shell:window") &&
+     !ag_can_act(comp) {
+    code = "denied"
+  }
+  if len(code) > 0 {
+    ag_audit_ctx(comp, action)
+      ag_deny("window", code, "agent window op refused (grant/pause/budget)")
+    ret
+  }
+  ag_count_act()
+  ag_mark_driving(idx, comp, action)
+  changed := false
+  if rt_eq(action, "move") || rt_eq(action, "resize") {
+    nx := rt_json_int(line, "x", c_x[idx])
+    ny := rt_json_int(line, "y", c_y[idx])
+    nw := rt_json_int(line, "w", c_w[idx])
+    nh := rt_json_int(line, "h", c_h[idx])
+    if nw < c_minw[idx] { nw = c_minw[idx] }
+    if nh < c_minh[idx] { nh = c_minh[idx] }
+    nx = rt_clamp(nx, 0 - (nw - 80), g_rtw - 80)
+    ny = rt_clamp(ny, 0, rt_work_h() - 40)
+    rt_save_geo(idx)
+    rt_set_geo(idx, nx, ny, nw, nh)
+    c_open[idx] = 1
+    c_min[idx] = 0
+    rt_raise(idx)
+    g_focus = idx
+    changed = true
+  } else {
+    changed = rt_shell_action(action, comp)
+  }
+  if changed {
+    g_rtneed_frame = 1
+    rt_broadcast_state()
+  }
+  g_ag_seq += 1
+  ag_audit_ctx(comp, action)
+  ag_audit("window", "ok", "")
+  ag_receipt(id, comp)
+}
+fn ag_state_req(id:i64, line:[]u8, subscribe:bool) !io {
+  code := ag_gate(0)
+  if len(code) == 0 && !ag_grant("shell:read") {
+    code = "denied"
+  }
+  if len(code) > 0 {
+    ag_audit_ctx("", "")
+      ag_deny("state", code, "agent state refused (needs shell:read)")
+    ret
+  }
+  maxb := rt_json_int(line, "max_bytes", 0)
+  since := rt_json_int(line, "since_seq", 0)
+  ag_snapshot(1)
+  snap := rt_slice()
+  truncated := false
+  if maxb > 0 && len(snap) > maxb {
+    ag_snapshot(0)
+    snap = rt_slice()
+    truncated = true
+  }
+  if maxb > 0 && len(snap) > maxb {
+    ag_audit_ctx("", "")
+      ag_deny("state", "too_large", "snapshot exceeds max_bytes even without actions")
+    ret
+  }
+  // copy snapshot aside: reply framing reuses rtbuf
+  sbuf := g_rtreqbuf
+  sn := len(snap)
+  if sn > 24576 { sn = 24576 }
+  for i in 0..sn { sbuf[i] = snap[i] }
+  snap = sub(sbuf, 0, sn)
+  resync := subscribe && since > 0 && since < g_ag_seq
+  if subscribe {
+    g_ag_sub = 1
+    for i in 0..g_ncomp { g_ag_sig[i] = ag_comp_sig(i) }
+  }
+  rt_reset()
+  rt_s("{\"v\":1,\"id\":"); rt_i(id)
+  rt_s(",\"ok\":true,\"seq\":"); rt_i(g_ag_seq)
+  rt_s(",\"result\":"); rt_s(snap)
+  rt_s(",\"receipt\":{\"bytes\":"); rt_i(sn)
+  rt_s(",\"approx_tokens\":"); rt_i(sn / 4)
+  rt_s(",\"truncated\":")
+  if truncated { rt_s("true") } else { rt_s("false") }
+  rt_s(",\"resync\":")
+  if resync { rt_s("true") } else { rt_s("false") }
+  rt_s("}}\n")
+  ag_send(rt_slice())
+  ag_audit_ctx("", "")
+  ag_audit("state", "ok", "")
+}
+fn ag_audit_list(id:i64, line:[]u8) !io {
+  code := ag_gate(0)
+  all := ag_grant("audit:read:all")
+  if len(code) == 0 && !all && !ag_grant("audit:read") {
+    code = "denied"
+  }
+  if len(code) > 0 {
+    ag_audit_ctx("", "")
+      ag_deny("audit", code, "agent audit refused (needs audit:read)")
+    ret
+  }
+  limit := rt_json_int(line, "limit", 50)
+  if limit < 1 { limit = 1 }
+  if limit > 32 { limit = 32 }
+  rt_reset()
+  rt_s("{\"v\":1,\"id\":"); rt_i(id)
+  rt_s(",\"ok\":true,\"seq\":"); rt_i(g_ag_seq)
+  rt_s(",\"result\":{\"entries\":[")
+  first := true
+  start := g_ag_audit_n - limit
+  if start < 0 { start = 0 }
+  for k in start..g_ag_audit_n {
+    slot := k % 32
+    entry := sub(g_ag_audit_ring, slot * 384,
+                 slot * 384 + g_ag_audit_lens[slot])
+    if !all && !rt_contains(entry, ag_principal()) {
+      continue
+    }
+    if !first { rt_c(',') }
+    first = false
+    rt_s(entry)
+  }
+  rt_s("]}}\n")
+  ag_send(rt_slice())
+}
+fn ag_handle(line:[]u8) !io {
+  id := rt_json_int(line, "id", 0)
+  g_ag_req_id = id
+  tn := rt_json_str(line, "type", g_jsonbuf)
+  if tn <= 0 {
+    ag_reply_err("invalid", "message needs a type")
+    ret
+  }
+  tbuf := g_ag_b1
+  for i in 0..tn { tbuf[i] = g_jsonbuf[i] }
+  mtype := sub(tbuf, 0, tn)
+  if rt_eq(mtype, "hello") {
+    if g_ag_hello == 1 {
+      ag_reply_err("invalid", "already hello")
+      ret
+    }
+    ag_hello(id, line)
+    ret
+  }
+  if g_ag_hello == 0 {
+    ag_reply_err("invalid", "hello first")
+    ret
+  }
+  if rt_eq(mtype, "state.snapshot") {
+    ag_state_req(id, line, false)
+  } else if rt_eq(mtype, "state.subscribe") {
+    ag_state_req(id, line, true)
+  } else if rt_eq(mtype, "act") {
+    ag_act(id, line)
+  } else if rt_eq(mtype, "window") {
+    ag_window(id, line)
+  } else if rt_eq(mtype, "audit.list") {
+    ag_audit_list(id, line)
+  } else if rt_eq(mtype, "ping") {
+    rt_reset()
+    rt_s("{\"v\":1,\"id\":"); rt_i(id)
+    rt_s(",\"ok\":true,\"seq\":"); rt_i(g_ag_seq)
+    rt_s(",\"result\":{\"pong\":true}}\n")
+    ag_send(rt_slice())
+  } else {
+    ag_reply_err("invalid", "unknown agent message type")
+  }
+}
+// Pump agent door once: accept, read lines, watch the agent's
+// services connection for revoke/expiry drop.
+fn ag_pump() !io {
+  if g_ag_listen < 0 { ret }
+  if g_ag_fd < 0 {
+    pfd := g_rtpfd
+    for i in 0..8 { pfd[i] = 0 }
+    pfd[0] = u8(g_ag_listen & 255)
+    pfd[1] = u8((g_ag_listen >> 8) & 255)
+    pfd[4] = 1
+    if poll(addr(pfd), 1, 0) > 0 {
+      fd := rt_accept(g_ag_listen)
+      if fd >= 0 {
+        g_ag_fd = fd
+        g_ag_in0 = 0
+        g_ag_in1 = 0
+        print("agent door: connection\n")
+      }
+    }
+    ret
+  }
+  // revoked/expired services connection drops -> stop agent
+  if g_ag_svc_fd >= 0 {
+    pfd := g_rtpfd
+    for i in 0..8 { pfd[i] = 0 }
+    pfd[0] = u8(g_ag_svc_fd & 255)
+    pfd[1] = u8((g_ag_svc_fd >> 8) & 255)
+    pfd[4] = 1
+    if poll(addr(pfd), 1, 0) > 0 {
+      n := read(i32(g_ag_svc_fd), addr(g_jsonbuf2), 2048)
+      if n <= 0 {
+        ag_stop("revoked or services connection lost", true)
+        ret
+      }
+      if rt_contains(sub(g_jsonbuf2, 0, n), "revoked") {
+        ag_stop("revoked", true)
+        ret
+      }
+    }
+  }
+  pfd := g_rtpfd
+  for i in 0..8 { pfd[i] = 0 }
+  pfd[0] = u8(g_ag_fd & 255)
+  pfd[1] = u8((g_ag_fd >> 8) & 255)
+  pfd[4] = 1
+  if poll(addr(pfd), 1, 0) <= 0 { ret }
+  if g_ag_in1 >= 8192 {
+    keep := g_ag_in1 - g_ag_in0
+    for i in 0..keep { g_ag_in[i] = g_ag_in[g_ag_in0 + i] }
+    g_ag_in0 = 0
+    g_ag_in1 = keep
+  }
+  if g_ag_in1 >= 8192 {
+    ag_reply_err("too_large", "agent line too large")
+    ag_stop("oversize line", false)
+    ret
+  }
+  n := read(i32(g_ag_fd), addr(g_ag_in) + g_ag_in1,
+            8192 - g_ag_in1)
+  if n <= 0 {
+    ag_stop("agent disconnected", false)
+    ret
+  }
+  g_ag_in1 += n
+  for true {
+    line := sub(g_ag_in, 0, 0)
+    for i in g_ag_in0..g_ag_in1 {
+      if g_ag_in[i] == 10 {
+        line = sub(g_ag_in, g_ag_in0, i)
+        g_ag_in0 = i + 1
+        i = g_ag_in1
+      }
+    }
+    if len(line) == 0 {
+      if g_ag_in0 >= g_ag_in1 { g_ag_in0 = 0; g_ag_in1 = 0 }
+      ret
+    }
+    // copy line aside: handlers reuse buffers, not ag_in,
+    // but hello verify reads into ag_in -- copy first
+    lbuf := g_rtreqbuf
+    ln := len(line)
+    if ln > 8192 { ln = 8192 }
+    for i in 0..ln { lbuf[i] = line[i] }
+    ag_handle(sub(lbuf, 0, ln))
+    if g_ag_fd < 0 { ret }
+  }
+}
+// Overlay geometry: top-right badge panel + STOP. Host-drawn
+// chrome (compiled here, composited above every component);
+// no component or agent can hide, move, or dispatch to it.
+fn ag_overlay_w() -> i64 { ret 440 }
+fn ag_overlay_h() -> i64 !io {
+  if g_ag_msgn > 0 && rt_now_ms() < g_ag_msg_until {
+    ret 116
+  }
+  ret 92
+}
+fn ag_overlay_x() -> i64 !io { ret g_rtw - ag_overlay_w() - 8 }
+fn ag_visible() -> bool !io {
+  ret g_ag_fd >= 0 ||
+    (g_ag_msgn > 0 && rt_now_ms() < g_ag_msg_until)
+}
+fn ag_stop_hit(x:i64, y:i64) -> bool !io {
+  if g_ag_fd < 0 { ret false }
+  ox := ag_overlay_x()
+  ret x >= ox + ag_overlay_w() - 92 &&
+    x < ox + ag_overlay_w() - 8 && y >= 8 &&
+    y < 8 + ag_overlay_h() - 8
+}
+// Compile overlay into library slot 7 when its text changes.
+fn ag_compile_overlay() !io {
+  if !ag_visible() || g_ncomp >= 8 || g_rtshellout == 1 {
+    ret
+  }
+  rt_reset()
+  rt_s("panel pad=2 { row gap=2 { col grow=1 gap=1 {")
+  rt_s(" row gap=2 { label \"AGENT\" dim nowrap label \"")
+  prin := ag_principal()
+  if len(prin) > 6 { prin = sub(prin, 6, len(prin)) }
+  rt_s(prin)
+  rt_s("\" bold nowrap label \"")
+  if g_ag_hello == 0 && g_ag_msgn > 0 { rt_s("gone") }
+  else if g_ag_hello == 0 { rt_s("wait") }
+  else if rt_now_ms() < g_ag_paused_until { rt_s("PAUSED") }
+  else if g_ag_driving == 1 { rt_s("driving") }
+  else { rt_s("conn") }
+  rt_s("\" bold nowrap }")
+  rt_s(" label \"")
+  rt_s(sub(g_ag_badge, 0, g_ag_badgen))
+  rt_s("\" dim nowrap")
+  rt_s(" label \"act:term = run commands\" dim nowrap")
+  if g_ag_msgn > 0 && rt_now_ms() < g_ag_msg_until {
+    rt_s(" label \"")
+    rt_s(sub(g_ag_msg, 0, g_ag_msgn))
+    rt_s("\" nowrap")
+  }
+  rt_s(" } button \"STOP\" danger shrink=0 } }")
+  src := rt_slice()
+  h := ag_hash(src, ag_overlay_h())
+  if h == g_ag_overlay_hash && g_ag_overlay_ok == 1 { ret }
+  sbuf := g_rtreqbuf
+  for i in 0..len(src) { sbuf[i] = src[i] }
+  src = sub(sbuf, 0, len(src))
+  if tokui_compile(src, "agent-overlay.tui",
+                   ag_overlay_w(), ag_overlay_h()) != 0 {
+    eprint("runtime: agent overlay compile failed: ")
+    eprint(rt_tu_err())
+    eprint("\n")
+    g_ag_overlay_ok = 0
+    ret
+  }
+  scenelen := tokui_scene_json()
+  if tokui_stage_scene(scenelen) == 0 { ret }
+  tdllen := tokui_draw_bin()
+  if tokui_commit_staged(7, scenelen, tdllen) == 0 { ret }
+  g_ag_overlay_hash = h
+  g_ag_overlay_ok = 1
+}
+
+// ---- live mode: rust-shell-host protocol v1 ----
+// Framed messages both ways: 4-byte BE header length + JSON
+// header + payload_len raw bytes (header cap 64 KiB, payload
+// cap 16 MiB, same as host). Runtime -> host: hello, frame
+// (RGBA8 payload, cursor name + x/y, focused, component
+// summary), state (inspect reply; today's host logs+ignores
+// non-frame messages, an agent host can consume it).
+// Host -> runtime: input pointer/dispatch (same rt_pointer /
+// __rtDispatch seam as scripted --event -- an agent driving
+// the desktop uses exactly this door, capability gate and
+// all), tick advance_ms, inspect, shutdown. Live mode writes
+// no per-frame files (long sessions must not fill a disk);
+// scripted mode is unchanged byte-for-byte.
+fn rt_live_write(ptr:i64, n:i64) -> bool !io {
+  off := 0
+  for off < n {
+    w := write(i32(g_live_fd), ptr + off, n - off)
+    if w <= 0 { g_live_dead = 1; ret false }
+    off += w
+  }
+  ret true
+}
+fn rt_live_send_header(hdr:[]u8) -> bool !io {
+  lenbuf := g_rttmp
+  n := len(hdr)
+  lenbuf[0] = u8((n >> 24) & 255)
+  lenbuf[1] = u8((n >> 16) & 255)
+  lenbuf[2] = u8((n >> 8) & 255)
+  lenbuf[3] = u8(n & 255)
+  if !rt_live_write(addr(lenbuf), 4) { ret false }
+  ret rt_live_write(addr(hdr), n)
+}
+// Component summary JSON into rtbuf (no reset; caller frames
+// it). with_ids scans stored scenes for control ids -- the
+// action surface an agent can dispatch clicks to.
+fn rt_live_components(with_ids:i64) !io {
+  rt_s("\"components\":[")
+  for zi in 0..g_ncomp {
+    i := c_z[zi]
+    if zi > 0 { rt_c(',') }
+    rt_s("{\"name\":\""); rt_json_esc(c_name_of(i))
+    rt_s("\",\"title\":\""); rt_json_esc(c_title_of(i))
+    rt_s("\",\"x\":"); rt_i(c_x[i])
+    rt_s(",\"y\":"); rt_i(c_y[i])
+    rt_s(",\"w\":"); rt_i(c_w[i])
+    rt_s(",\"h\":"); rt_i(c_h[i])
+    rt_s(",\"z\":"); rt_i(zi)
+    rt_s(",\"open\":")
+    if c_open[i] == 1 { rt_s("true") } else { rt_s("false") }
+    rt_s(",\"focused\":")
+    if i == g_focus { rt_s("true") } else { rt_s("false") }
+    rt_s(",\"minimized\":")
+    if c_min[i] == 1 { rt_s("true") } else { rt_s("false") }
+    rt_s(",\"maximized\":")
+    if c_max[i] == 1 { rt_s("true") } else { rt_s("false") }
+    if with_ids == 1 {
+      rt_s(",\"actions\":[")
+      if c_has_tdl[i] == 1 && c_scenelen[i] > 0 {
+        rt_memcpy(g_scenebuf, tokui_stored_scene_addr(i),
+                  c_scenelen[i])
+        scene := sub(g_scenebuf, 0, c_scenelen[i])
+        needle := "\"id\":\""
+        nact := 0
+        lastlen := 0
+        pos := 0
+        for pos + len(needle) <= len(scene) && nact < 64 {
+          hit := true
+          for j in 0..len(needle) {
+            if scene[pos + j] != needle[j] { hit = false }
+          }
+          if hit {
+            start := pos + len(needle)
+            end := start
+            for end < len(scene) && scene[end] != '"' {
+              end += 1
+            }
+            if end > start {
+              // scene ops repeat ids (text + hitbox); dedupe
+              // adjacent repeats for a clean action list
+              dup := end - start == lastlen
+              if dup {
+                for j in 0..lastlen {
+                  if g_idbuf[j] != scene[start + j] {
+                    dup = false
+                  }
+                }
+              }
+              if !dup {
+                if nact > 0 { rt_c(',') }
+                rt_c('"')
+                rt_json_esc(sub(scene, start, end))
+                rt_c('"')
+                nact += 1
+                lastlen = end - start
+                if lastlen > 127 { lastlen = 127 }
+                for j in 0..lastlen {
+                  g_idbuf[j] = scene[start + j]
+                }
+              }
+            }
+            pos = end
+          } else { pos += 1 }
+        }
+      }
+      rt_c(']')
+    }
+    rt_c('}')
+  }
+  rt_c(']')
+}
+fn rt_live_hello() -> bool !io {
+  rt_reset()
+  rt_s("{\"v\":1,\"type\":\"hello\",\"width\":")
+  rt_i(g_rtw)
+  rt_s(",\"height\":"); rt_i(g_rth)
+  rt_s(",\"focused\":\"")
+  if g_focus >= 0 { rt_json_esc(c_name_of(g_focus)) }
+  rt_s("\",\"payload_len\":0}")
+  ret rt_live_send_header(rt_slice())
+}
+// Send the just-painted framebuffer as one frame message.
+// Called from the render paths after tokui_paint().
+fn rt_live_send_frame() -> bool !io {
+  if g_live_fd < 0 { ret true }
+  rt_reset()
+  rt_s("{\"v\":1,\"type\":\"frame\",\"seq\":")
+  rt_i(g_live_seq)
+  rt_s(",\"width\":"); rt_i(g_rtw)
+  rt_s(",\"height\":"); rt_i(g_rth)
+  rt_s(",\"cursor_name\":\""); rt_s(rt_cursor_name())
+  rt_s("\",\"cursor_x\":"); rt_i(g_cursor_x)
+  rt_s(",\"cursor_y\":"); rt_i(g_cursor_y)
+  rt_s(",\"focused\":\"")
+  if g_focus >= 0 { rt_json_esc(c_name_of(g_focus)) }
+  rt_s("\",\"format\":\"rgba8\",")
+  rt_live_components(0)
+  rt_s(",\"payload_len\":"); rt_i(g_rtw * g_rth * 4)
+  rt_c('}')
+  if !rt_live_send_header(rt_slice()) {
+    ret false
+  }
+  y := 0
+  for y < g_rth {
+    n := tokui_rgba_rows(y, 128)
+    if n <= 0 { g_live_dead = 1; ret false }
+    if !rt_live_write(tokui_out_addr(), n) { ret false }
+    y += n / (g_rtw * 4)
+  }
+  g_live_seq += 1
+  g_live_sent += 1
+  print("live frame ")
+  print(g_live_seq - 1)
+  print(" sent\n")
+  ret true
+}
+fn rt_live_send_state() !io {
+  rt_reset()
+  rt_s("{\"v\":1,\"type\":\"state\",\"width\":")
+  rt_i(g_rtw)
+  rt_s(",\"height\":"); rt_i(g_rth)
+  rt_s(",\"cursor_name\":\""); rt_s(rt_cursor_name())
+  rt_s("\",\"cursor_x\":"); rt_i(g_cursor_x)
+  rt_s(",\"cursor_y\":"); rt_i(g_cursor_y)
+  rt_s(",\"focused\":\"")
+  if g_focus >= 0 { rt_json_esc(c_name_of(g_focus)) }
+  rt_s("\",")
+  rt_live_components(1)
+  rt_s(",\"payload_len\":0}")
+  rt_live_send_header(rt_slice())
+}
+// Minimal JSON field extraction for host headers (flat,
+// host-generated; strings unescaped for \" and \\ only).
+fn rt_json_find(s:[]u8, key:[]u8) -> i64 {
+  // find "key": -> index just past ':' or -1
+  for i in 0..len(s) - len(key) - 2 {
+    if s[i] == '"' {
+      hit := true
+      for j in 0..len(key) {
+        if s[i + 1 + j] != key[j] { hit = false }
+      }
+      if hit && s[i + 1 + len(key)] == '"' &&
+         s[i + 2 + len(key)] == ':' {
+        ret i + 3 + len(key)
+      }
+    }
+  }
+  ret 0 - 1
+}
+fn rt_json_str(s:[]u8, key:[]u8, buf:[]u8) -> i64 {
+  at := rt_json_find(s, key)
+  if at < 0 { ret 0 - 1 }
+  for at < len(s) && s[at] == ' ' { at += 1 }
+  if at >= len(s) || s[at] != '"' { ret 0 - 1 }
+  at += 1
+  n := 0
+  for at < len(s) && s[at] != '"' {
+    ch := s[at]
+    if ch == 92 && at + 1 < len(s) {
+      at += 1
+      ch = s[at]
+      if ch == 'n' { ch = 10 }
+      else if ch == 't' { ch = 9 }
+      else if ch == 'r' { ch = 13 }
+    }
+    if n < len(buf) { buf[n] = ch; n += 1 }
+    at += 1
+  }
+  ret n
+}
+fn rt_json_int(s:[]u8, key:[]u8, dflt:i64) -> i64 {
+  at := rt_json_find(s, key)
+  if at < 0 { ret dflt }
+  for at < len(s) && s[at] == ' ' { at += 1 }
+  neg := false
+  if at < len(s) && s[at] == '-' { neg = true; at += 1 }
+  if at >= len(s) || s[at] < '0' || s[at] > '9' { ret dflt }
+  v := 0
+  for at < len(s) && s[at] >= '0' && s[at] <= '9' {
+    v = v * 10 + i64(s[at] - '0')
+    at += 1
+  }
+  if neg { ret 0 - v }
+  ret v
+}
+// Raw balanced {...} value of "payload": into buf, or "{}".
+fn rt_json_payload(s:[]u8, buf:[]u8) -> i64 {
+  at := rt_json_find(s, "payload")
+  if at < 0 { buf[0] = '{'; buf[1] = '}'; ret 2 }
+  for at < len(s) && s[at] == ' ' { at += 1 }
+  if at >= len(s) || s[at] != '{' {
+    buf[0] = '{'; buf[1] = '}'; ret 2
+  }
+  depth := 0
+  in_str := false
+  n := 0
+  for at < len(s) {
+    ch := s[at]
+    if n < len(buf) { buf[n] = ch; n += 1 }
+    if in_str {
+      if ch == 92 && at + 1 < len(s) {
+        at += 1
+        if n < len(buf) { buf[n] = s[at]; n += 1 }
+      } else if ch == '"' { in_str = false }
+    } else if ch == '"' { in_str = true }
+    else if ch == '{' { depth += 1 }
+    else if ch == '}' {
+      depth -= 1
+      if depth == 0 { ret n }
+    }
+    at += 1
+  }
+  ret n
+}
+fn rt_live_handle(hdr:[]u8) !io {
+  tn := rt_json_str(hdr, "type", g_jsonbuf)
+  if tn < 0 {
+    eprint("runtime: live message without type, ignored\n")
+    ret
+  }
+  mtype := sub(g_jsonbuf, 0, tn)
+  if rt_eq(mtype, "tick") {
+    ms := rt_json_int(hdr, "advance_ms", 0)
+    if ms > 0 {
+      rt_reset()
+      rt_s("__rtAdvance(")
+      rt_i(ms)
+      rt_c(')')
+      rt_eval(rt_slice(), "live tick")
+    }
+    ret
+  }
+  if rt_eq(mtype, "inspect") {
+    rt_live_send_state()
+    ret
+  }
+  if rt_eq(mtype, "shutdown") {
+    g_live_shutdown = 1
+    ret
+  }
+  if !rt_eq(mtype, "input") {
+    eprint("runtime: live unknown message type ")
+    eprint(mtype)
+    eprint(", ignored\n")
+    ret
+  }
+  en := rt_json_str(hdr, "event", g_jsonbuf)
+  if en < 0 { ret }
+  ev := sub(g_jsonbuf, 0, en)
+  if rt_eq(ev, "pointer") {
+    kn := rt_json_str(hdr, "kind", g_jsonbuf2)
+    if kn < 0 { ret }
+    kind := sub(g_jsonbuf2, 0, kn)
+    x := rt_json_int(hdr, "x", 0)
+    y := rt_json_int(hdr, "y", 0)
+    if rt_eq(kind, "down") { rt_pointer(0, x, y) }
+    else if rt_eq(kind, "move") { rt_pointer(1, x, y) }
+    else if rt_eq(kind, "up") { rt_pointer(2, x, y) }
+    else if rt_eq(kind, "dblclick") { rt_pointer(3, x, y) }
+    else {
+      eprint("runtime: live unknown pointer kind ")
+      eprint(kind)
+      eprint("\n")
+    }
+    ret
+  }
+  if rt_eq(ev, "dispatch") || rt_eq(ev, "action") {
+    // component/id/dispatch_event/payload: the agent door is
+    // the click door (__rtDispatch), nothing privileged.
+    cn := rt_json_str(hdr, "component", g_jsonbuf)
+    comp := ""
+    if cn > 0 { comp = sub(g_jsonbuf, 0, cn) }
+    // copy comp aside: jsonbuf reused below
+    compbuf := g_rtscratch
+    for i in 0..len(comp) { compbuf[i] = comp[i] }
+    comp = sub(compbuf, 0, len(comp))
+    idn := rt_json_str(hdr, "id", g_jsonbuf)
+    id := ""
+    if idn > 0 { id = sub(g_jsonbuf, 0, idn) }
+    idbuf := g_rtscratch2
+    for i in 0..len(id) { idbuf[i] = id[i] }
+    id = sub(idbuf, 0, len(id))
+    dn := rt_json_str(hdr, "dispatch_event", g_jsonbuf)
+    dev := "click"
+    if dn > 0 { dev = sub(g_jsonbuf, 0, dn) }
+    devbuf := g_idbuf
+    for i in 0..len(dev) { devbuf[i] = dev[i] }
+    dev = sub(devbuf, 0, len(dev))
+    pn := rt_json_payload(hdr, g_jsonbuf2)
+    payload := sub(g_jsonbuf2, 0, pn)
+    if len(comp) == 0 {
+      if g_focus >= 0 { comp = c_name_of(g_focus) }
+      else { comp = "main" }
+    }
+    rt_reset()
+    rt_s("__rtDispatch('")
+    rt_js_esc(comp)
+    rt_s("','")
+    rt_js_esc(id)
+    rt_s("','")
+    rt_js_esc(dev)
+    rt_s("','")
+    rt_js_esc(payload)
+    rt_s("')")
+    rt_eval(rt_slice(), "live dispatch")
+    if rt_eq(dev, "click") { g_rtneed_frame = 1 }
+    ret
+  }
+  eprint("runtime: live unknown input event ")
+  eprint(ev)
+  eprint(", ignored\n")
+}
+// Pump host socket once; parse every complete framed
+// message. Returns false on EOF/error (g_live_dead set).
+fn rt_live_pump(timeout_ms:i64) -> bool !io {
+  pfd := g_rtpfd
+  for i in 0..8 { pfd[i] = 0 }
+  pfd[0] = u8(g_live_fd & 255)
+  pfd[1] = u8((g_live_fd >> 8) & 255)
+  pfd[2] = u8((g_live_fd >> 16) & 255)
+  pfd[3] = u8((g_live_fd >> 24) & 255)
+  pfd[4] = 1
+  r := poll(addr(pfd), 1, i32(timeout_ms))
+  if r < 0 { g_live_dead = 1; ret false }
+  if r > 0 {
+    if g_hostin1 >= 16384 {
+      keep := g_hostin1 - g_hostin0
+      for i in 0..keep { g_hostin[i] = g_hostin[g_hostin0 + i] }
+      g_hostin0 = 0
+      g_hostin1 = keep
+    }
+    n := read(i32(g_live_fd), addr(g_hostin) + g_hostin1,
+              16384 - g_hostin1)
+    if n <= 0 { g_live_dead = 1; ret false }
+    g_hostin1 += n
+  }
+  for true {
+    avail := g_hostin1 - g_hostin0
+    if avail < 4 { ret true }
+    b := g_hostin0
+    hlen := i64(g_hostin[b]) * 16777216 +
+            i64(g_hostin[b + 1]) * 65536 +
+            i64(g_hostin[b + 2]) * 256 + i64(g_hostin[b + 3])
+    if hlen <= 0 || hlen > 16376 {
+      eprint("runtime: live header length out of bounds\n")
+      g_live_dead = 1
+      ret false
+    }
+    if avail < 4 + hlen { ret true }
+    hdr := sub(g_hostin, b + 4, b + 4 + hlen)
+    plen := rt_json_int(hdr, "payload_len", 0)
+    if plen < 0 || plen > 16777216 {
+      eprint("runtime: live payload length out of bounds\n")
+      g_live_dead = 1
+      ret false
+    }
+    if avail < 4 + hlen + plen { ret true }
+    g_hostin0 = b + 4 + hlen + plen
+    if g_hostin0 >= g_hostin1 { g_hostin0 = 0; g_hostin1 = 0 }
+    // hdr slice lives in hostin; handling never writes there
+    rt_live_handle(hdr)
+    if g_live_dead == 1 { ret false }
+  }
+  ret true
+}
+fn rt_live_reconnect() -> bool !io {
+  if g_live_fd >= 0 { close(i32(g_live_fd)) }
+  g_live_fd = 0 - 1
+  g_hostin0 = 0
+  g_hostin1 = 0
+  attempt := 0
+  for attempt < g_live_reconnect {
+    attempt += 1
+    rt_sleep_ms(500)
+    fd := rt_connect_to(g_live_path)
+    if fd >= 0 {
+      g_live_fd = fd
+      g_live_dead = 0
+      if rt_live_hello() {
+        print("runtime: live reconnected (attempt ")
+        print(attempt)
+        print(")\n")
+        g_rtneed_frame = 1
+        ret true
+      }
+      close(i32(g_live_fd))
+      g_live_fd = 0 - 1
+    }
+  }
+  eprint("runtime: live host disconnected, reconnect failed\n")
+  ret false
+}
+// Continuous live loop: services + host input + timers (host
+// ticks drive the virtual clock; no double-count with real
+// elapsed). Exits on shutdown message, --live-max-frames, or
+// unrecoverable disconnect (return code for main).
+fn rt_live_loop() -> i64 !io {
+  print("runtime: live loop (max frames ")
+  print(g_live_max)
+  print(")\n")
+  for true {
+    if g_live_shutdown == 1 {
+      print("runtime: live shutdown, frames sent ")
+      print(g_live_sent)
+      print("\n")
+      ret 0
+    }
+    if g_live_max > 0 && g_live_sent >= g_live_max {
+      print("runtime: live max frames reached, sent ")
+      print(g_live_sent)
+      print("\n")
+      ret 0
+    }
+    if g_live_dead == 1 {
+      if !rt_live_reconnect() { ret 3 }
+    }
+    rt_drain_requests()
+    if rt_pump(10) {
+      for true {
+        line := rt_next_line()
+        if len(line) == 0 { break }
+        rt_dispatch_line(line)
+      }
+    }
+    rt_live_pump(10)
+    ag_pump()
+    rt_drain_actions()
+    jsDrainJobs()
+    rt_drain_requests()
+    rt_drain_shell()
+    rt_drain_render()
+    if g_rtneed_frame == 1 { rt_maybe_frame() }
+    ag_publish_diff(false)
+  }
+  ret 0
+}
+
 // Run until quiet: no pending replies, socket data, renders,
 // shell actions or JS jobs for a sustained window. Timers are
 // ticked each pass; a future timer does not block quiet (the
@@ -1781,6 +3631,7 @@ fn rt_settle() !io {
     }
     if jsDrainJobs() > 0 { activity = true }
     if rt_drain_requests() > 0 { activity = true }
+    rt_drain_actions()
     if rt_drain_shell() > 0 { activity = true }
     if rt_drain_render() { activity = true }
     if g_rtneed_frame == 1 {
@@ -1803,6 +3654,8 @@ fn rt_usage() !io {
   eprint("usage: runtime --socket PATH (--token T | --token-env VAR | --token-fd N) --js FILE.js [--tui FILE.tui] [--root PATH] [--out PREFIX] [--tokui PATH] [--shellout] [--prelude PATH] [--w N] [--h N] [--click ID]... [--event SPEC]...\n")
   eprint("   or: runtime --socket PATH --token-env VAR --shell DIR [--clock HH:MM:SS] [--event click:COMP:ID|type:COMP:TEXT|key:COMP:KEY|advance:MS|pointer:down:X,Y|pointer:move:X,Y|pointer:up:X,Y|pointer:dblclick:X,Y]...\n")
   eprint("   or: runtime ... --component name:js:tui:x:y:w:h:open ...\n")
+  eprint("   live: --live-socket PATH [--live-max-frames N] [--live-reconnect N] (rust-shell-host protocol; --root may repeat)\n")
+  eprint("   agent: --agent-socket PATH [--agent-audit PATH] [--agent-max-acts N] [--agent-rate N] [--agent-preempt-ms N] (AGENTIC A1 door, live mode)\n")
   exit(2)
 }
 // split s at first ':' -> index or -1
@@ -1848,9 +3701,9 @@ fn main() -> i64 !io {
   prelude_path := "prelude.js"
   clock_base_ms := 0
   w_set := false
-  events := alloc(u8, 32768)
+  events := alloc(u8, 16384)
   events_n := 0
-  comp_specs := alloc(u8, 8192)
+  comp_specs := alloc(u8, 4096)
   comp_specs_n := 0
   i := 1
   for i < nargs() {
@@ -1862,7 +3715,28 @@ fn main() -> i64 !io {
     else if rt_eq(a, "--js") && i + 1 < nargs() { js_path = arg(i + 1); i += 2 }
     else if rt_eq(a, "--tui") && i + 1 < nargs() { tui_path = arg(i + 1); i += 2 }
     else if rt_eq(a, "--shell") && i + 1 < nargs() { shell_dir = arg(i + 1); i += 2 }
-    else if rt_eq(a, "--root") && i + 1 < nargs() { root = arg(i + 1); i += 2 }
+    else if rt_eq(a, "--root") && i + 1 < nargs() {
+      // repeated --root: multi-root grants; first stays the
+      // legacy single root, all ride config.roots
+      r := arg(i + 1)
+      if g_nroots == 0 { root = r }
+      if g_rootsn > 0 && g_rootsn < 1023 {
+        g_roots[g_rootsn] = 10; g_rootsn += 1
+      }
+      for j in 0..len(r) {
+        if g_rootsn < 1023 { g_roots[g_rootsn] = r[j]; g_rootsn += 1 }
+      }
+      g_nroots += 1
+      i += 2
+    }
+    else if rt_eq(a, "--live-socket") && i + 1 < nargs() { g_live_path = arg(i + 1); i += 2 }
+    else if rt_eq(a, "--live-max-frames") && i + 1 < nargs() { g_live_max = rt_parse_i64(arg(i + 1)); i += 2 }
+    else if rt_eq(a, "--live-reconnect") && i + 1 < nargs() { g_live_reconnect = rt_parse_i64(arg(i + 1)); i += 2 }
+    else if rt_eq(a, "--agent-socket") && i + 1 < nargs() { g_ag_path = arg(i + 1); i += 2 }
+    else if rt_eq(a, "--agent-audit") && i + 1 < nargs() { g_ag_audit_path = arg(i + 1); i += 2 }
+    else if rt_eq(a, "--agent-max-acts") && i + 1 < nargs() { g_ag_max_acts = rt_parse_i64(arg(i + 1)); i += 2 }
+    else if rt_eq(a, "--agent-rate") && i + 1 < nargs() { g_ag_rate = rt_parse_i64(arg(i + 1)); i += 2 }
+    else if rt_eq(a, "--agent-preempt-ms") && i + 1 < nargs() { g_ag_preempt_ms = rt_parse_i64(arg(i + 1)); i += 2 }
     else if rt_eq(a, "--out") && i + 1 < nargs() { g_rtprefix = arg(i + 1); i += 2 }
     else if rt_eq(a, "--tokui") && i + 1 < nargs() { g_rttokui = arg(i + 1); i += 2 }
     else if rt_eq(a, "--shellout") { g_rtshellout = 1; i += 1 }
@@ -1889,32 +3763,32 @@ fn main() -> i64 !io {
       // legacy: click:<id> on main/focused component
       spec := "click::"
       for j in 0..len(spec) {
-        if events_n < 32767 { events[events_n] = spec[j]; events_n += 1 }
+        if events_n < 16383 { events[events_n] = spec[j]; events_n += 1 }
       }
       id := arg(i + 1)
       for j in 0..len(id) {
-        if events_n < 32767 { events[events_n] = id[j]; events_n += 1 }
+        if events_n < 16383 { events[events_n] = id[j]; events_n += 1 }
       }
-      if events_n < 32767 { events[events_n] = 10; events_n += 1 }
+      if events_n < 16383 { events[events_n] = 10; events_n += 1 }
       i += 2
     }
     else if rt_eq(a, "--event") && i + 1 < nargs() {
       spec := arg(i + 1)
       for j in 0..len(spec) {
-        if events_n < 32767 { events[events_n] = spec[j]; events_n += 1 }
+        if events_n < 16383 { events[events_n] = spec[j]; events_n += 1 }
       }
-      if events_n < 32767 { events[events_n] = 10; events_n += 1 }
+      if events_n < 16383 { events[events_n] = 10; events_n += 1 }
       i += 2
     }
     else if rt_eq(a, "--component") && i + 1 < nargs() {
       spec := arg(i + 1)
       for j in 0..len(spec) {
-        if comp_specs_n < 8191 {
+        if comp_specs_n < 4095 {
           comp_specs[comp_specs_n] = spec[j]
           comp_specs_n += 1
         }
       }
-      if comp_specs_n < 8191 {
+      if comp_specs_n < 4095 {
         comp_specs[comp_specs_n] = 10
         comp_specs_n += 1
       }
@@ -2011,6 +3885,27 @@ fn main() -> i64 !io {
     g_focus = idx
   }
 
+  if len(g_live_path) > 0 {
+    if g_rtshellout == 1 {
+      eprint("runtime: live mode needs in-process rendering (no --shellout)\n")
+      ret 2
+    }
+    g_live_fd = rt_connect_to(g_live_path)
+    if g_live_fd < 0 {
+      eprint("runtime: cannot connect to live host ")
+      eprint(g_live_path)
+      eprint("\n")
+      ret 1
+    }
+    if !rt_live_hello() {
+      eprint("runtime: live hello failed\n")
+      ret 1
+    }
+    print("runtime: live connected to ")
+    print(g_live_path)
+    print("\n")
+  }
+  g_svc_path = sock_path
   if !rt_connect(sock_path) {
     eprint("runtime: cannot connect to ")
     eprint(sock_path)
@@ -2018,6 +3913,22 @@ fn main() -> i64 !io {
     ret 1
   }
   if !rt_hello(token) { ret 1 }
+  if len(g_ag_path) > 0 {
+    if len(g_live_path) == 0 {
+      eprint("runtime: --agent-socket needs live mode\n")
+      ret 2
+    }
+    g_ag_listen = rt_listen(g_ag_path)
+    if g_ag_listen < 0 {
+      eprint("runtime: cannot listen on agent socket ")
+      eprint(g_ag_path)
+      eprint("\n")
+      ret 1
+    }
+    print("runtime: agent door listening on ")
+    print(g_ag_path)
+    print("\n")
+  }
 
   jsInit()
   prelude := readfile(prelude_path)
@@ -2036,7 +3947,22 @@ fn main() -> i64 !io {
   rt_reset()
   rt_s("__rtConfig({\"root\":\"")
   rt_json_esc(root)
-  rt_s("\",\"clockBaseMs\":")
+  rt_s("\",\"roots\":[")
+  if g_nroots == 0 {
+    rt_c('"'); rt_json_esc(root); rt_c('"')
+  } else {
+    rstart := 0
+    for j in 0..g_rootsn + 1 {
+      if j == g_rootsn || g_roots[j] == 10 {
+        if rstart > 0 { rt_c(',') }
+        rt_c('"')
+        rt_json_esc(sub(g_roots, rstart, j))
+        rt_c('"')
+        rstart = j + 1
+      }
+    }
+  }
+  rt_s("],\"clockBaseMs\":")
   rt_i(clock_base_ms)
   rt_s(",\"image\":\"")
   rt_json_esc(image_path)
@@ -2087,6 +4013,9 @@ fn main() -> i64 !io {
   print(g_rtframe)
   print("\n")
 
+  if g_live_fd >= 0 {
+    ret rt_live_loop()
+  }
   // Scripted events: the test seam now, real seat input later.
   pos := 0
   for pos < events_n {

@@ -87,6 +87,10 @@ function render() {
   return out;
 }
 
+ui.action("search-input", { label: "Search apps", kind: "input" });
+for (var ai = 0; ai < APPS.length; ai++)
+  ui.action("launch-" + APPS[ai].name,
+            { label: "Open " + APPS[ai].title, kind: "button" });
 ui.template(render);
 
 function launchClick(name) {

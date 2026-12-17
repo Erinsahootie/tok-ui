@@ -17,7 +17,10 @@ RT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOKUI_DIR = os.path.dirname(RT)
 WORKSPACE = os.path.dirname(TOKUI_DIR)
 DAEMON_DIR = os.path.join(WORKSPACE, "infektedpc", "rustos", "rust-services")
-TMP = tempfile.mkdtemp(prefix="tokui-runtime-test-")
+# Frame PPMs are ~1.8 MB each and a full run writes well over
+# 100 MB: keep TMP on the workspace disk, not tmpfs /tmp.
+TMP = tempfile.mkdtemp(prefix=".tokui-runtime-test-",
+                       dir=WORKSPACE)
 passed = failed = 0
 failures = []
 
@@ -116,6 +119,36 @@ def main():
         f.write('[tokens]\n')
         f.write(f'"full-token" = ["system:read", "files:read:{root}", "process:run"]\n')
         f.write(f'"limited-token" = ["system:read", "files:read:{root}"]\n')
+        f.write(f'''
+[[identities]]
+name = "erin"
+kind = "human"
+token = "human-token"
+grants = ["agent:approve", "audit:read:all", "system:read"]
+[[identities]]
+name = "hello-nurse"
+kind = "agent"
+token = "agent-token"
+grants = ["shell:read", "shell:act:launcher",
+          "shell:act:terminal", "shell:window", "audit:read"]
+expires_at = 1999999999
+[[identities]]
+name = "reader"
+kind = "agent"
+token = "reader-token"
+grants = ["shell:read"]
+[[identities]]
+name = "old"
+kind = "agent"
+token = "expired-token"
+grants = ["shell:read"]
+expires_at = 1000000000
+[[identities]]
+name = "revokee"
+kind = "agent"
+token = "revokee-token"
+grants = ["shell:read", "shell:act:terminal"]
+''')
     daemon = subprocess.Popen(
         [daemon_bin, "--socket", sock, "--config", config],
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -256,9 +289,10 @@ throw new Error("component boom");
                   str([(c["name"], c["open"])
                        for c in scene["components"]]))
             term = comp_texts(scene, "terminal")
-            check("terminal echo command+output+exit",
-                  "$ echo hello-shell" in term
-                  and "hello-shell" in term and "[exit 0]" in term,
+            check("terminal PTY echo + prompt + status",
+                  any("echo hello-shell" in t for t in term)
+                  and "hello-shell" in term
+                  and any(t.startswith("pty ") for t in term),
                   " | ".join(term))
             check("files panel alive in shell",
                   "alpha.txt" in comp_texts(scene, "files"),
@@ -592,6 +626,692 @@ throw new Error("badcomp boom");
             if bb:
                 print(f"bench parity {tag} ms: {bb} median "
                       f"{sorted(bb)[len(bb) // 2]}")
+
+        # ---- PTY terminal: real shell, Ctrl-C, ANSI/CR,
+        # resize -> process.resize, exit + restart ----
+        prefix = os.path.join(TMP, "pty")
+        r = shell_run(sock, root, prefix, [
+            "click:launcher:launch-terminal",
+            "type:terminal:echo pty-ok", "key:terminal:Enter",
+            "type:terminal:stty size", "key:terminal:Enter",
+            "type:terminal:sleep 30", "key:terminal:Enter",
+            "key:terminal:ctrl+c",
+            "type:terminal:echo after-ctrlc",
+            "key:terminal:Enter",
+            "type:terminal:printf 'red\\033[31mX\\033[0m\\rOVER\\n'",
+            "key:terminal:Enter",
+            # resize right edge 944 -> 844 (w 668 -> 568)
+            "pointer:down:942,200", "pointer:move:842,200",
+            "pointer:up:842,200",
+            "type:terminal:stty size", "key:terminal:Enter",
+            "type:terminal:exit", "key:terminal:Enter",
+            "click:terminal:restart-btn",
+            "type:terminal:echo back-again", "key:terminal:Enter"])
+        check("pty run exits 0", r.returncode == 0, r.stderr[-500:])
+        check("pty stderr clean", "js error" not in r.stderr,
+              r.stderr[-500:])
+        scene, pty_frames = shell_scene(prefix)
+        if scene:
+            # restart clears scrollback: assert across frames
+            term = []
+            for f in pty_frames:
+                term += comp_texts(json.load(open(f)), "terminal")
+            joined = " | ".join(term)
+            check("pty echo output", "pty-ok" in term, joined)
+            check("pty ctrl-c interrupts sleep",
+                  "after-ctrlc" in term, joined)
+            check("pty ANSI stripped + CR overwrite",
+                  any(t.startswith("OVER") for t in term)
+                  and not any("\x1b" in t for t in term), joined)
+            check("pty resize cols follow geometry",
+                  "12 43" in term, joined)
+            check("pty exit visible + restart works",
+                  any("shell exited" in t for t in term)
+                  and "back-again" in term, joined)
+
+        # ---- multi-root grants (repeated --root) ----
+        roots_js = os.path.join(TMP, "roots.js")
+        open(roots_js, "w").write("""
+ui.template(function () {
+  return 'window "Roots" { col pad=4 { label "' +
+    ui.roots().join(" + ") + '" label "first ' + ui.root() +
+    '" } }';
+});
+""")
+        prefix = os.path.join(TMP, "roots")
+        args = [os.path.join(RT, "runtime"), "--socket", sock,
+                "--token", "full-token", "--root", root,
+                "--root", "/tmp", "--out", prefix,
+                "--tokui", os.path.join(TOKUI_DIR, "tokui"),
+                "--prelude", os.path.join(RT, "prelude.js"),
+                "--js", roots_js]
+        r = run(args, cwd=RT, timeout=120)
+        check("multi-root run exits 0", r.returncode == 0,
+              r.stderr[-300:])
+        texts, _ = scene_texts(prefix)
+        check("multi-root config roots + first root",
+              any(root in t for t in texts) and "/tmp" in texts
+              and any("first " + root in t for t in texts),
+              " | ".join(texts))
+
+        # ---- live mode vs simulated rust-shell-host ----
+        import socket as _socket, struct as _struct
+        def live_host(name, extra_args=(), clock="21:59:30"):
+            hsock = os.path.join(TMP, name + ".sock")
+            srv = _socket.socket(_socket.AF_UNIX)
+            srv.bind(hsock)
+            srv.listen(1)
+            args = [os.path.join(RT, "runtime"), "--socket", sock,
+                    "--token", "full-token", "--root", root,
+                    "--root", "/tmp",
+                    "--shell", os.path.join(RT, "shell"),
+                    "--out", os.path.join(TMP, name),
+                    "--tokui", os.path.join(TOKUI_DIR, "tokui"),
+                    "--prelude", os.path.join(RT, "prelude.js"),
+                    "--clock", clock, "--live-socket", hsock]
+            args += list(extra_args)
+            proc = subprocess.Popen(args, cwd=RT,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                text=True)
+            conn, _ = srv.accept()
+            conn.settimeout(30)
+            return srv, conn, proc
+        class Live:
+            # Reader thread: frames are 2.46 MB each, so a
+            # send-then-read client deadlocks on socket buffers
+            # in long sessions. Collect continuously instead.
+            def __init__(self, conn):
+                self.conn = conn; self.buf = b""
+                self.frames = []; self.states = []
+                self.hello = None; self.dead = False
+                import threading as _threading
+                self._t = _threading.Thread(target=self._reader,
+                                             daemon=True)
+                self._t.start()
+            def _reader(self):
+                try:
+                    while True:
+                        hdr, payload = self.read_msg()
+                        if hdr["type"] == "frame":
+                            self.frames.append((hdr, payload))
+                        elif hdr["type"] == "state":
+                            self.states.append(hdr)
+                        elif hdr["type"] == "hello":
+                            self.hello = hdr
+                except Exception:
+                    self.dead = True
+            def _fill(self, n):
+                while len(self.buf) < n:
+                    d = self.conn.recv(262144)
+                    if not d:
+                        raise EOFError("runtime closed live socket")
+                    self.buf += d
+            def read_msg(self):
+                self._fill(4)
+                hlen = _struct.unpack(">I", self.buf[:4])[0]
+                self._fill(4 + hlen)
+                hdr = json.loads(self.buf[4:4 + hlen])
+                self.buf = self.buf[4 + hlen:]
+                plen = hdr.get("payload_len", 0)
+                self._fill(plen)
+                payload = self.buf[:plen]
+                self.buf = self.buf[plen:]
+                return hdr, payload
+            def send(self, obj):
+                h = json.dumps({**obj, "payload_len": 0}).encode()
+                self.conn.sendall(_struct.pack(">I", len(h)) + h)
+            def until(self, pred, timeout=30):
+                end = time.time() + timeout
+                while time.time() < end:
+                    if pred():
+                        return True
+                    if self.dead:
+                        return pred()
+                    time.sleep(0.02)
+                return pred()
+        srv, conn, proc = live_host("live")
+        lv = Live(conn)
+        lv.until(lambda: lv.hello is not None)
+        hello = lv.hello or {}
+        check("live hello shape",
+              hello["type"] == "hello" and hello["width"] == 960
+              and hello["height"] == 640
+              and hello["focused"] == "files", str(hello))
+        check("live initial frames RGBA",
+              lv.until(lambda: len(lv.frames) >= 2)
+              and all(len(p) == 960 * 640 * 4
+                      for _, p in lv.frames),
+              str([len(p) for _, p in lv.frames]))
+        first_frame = lv.frames[0][1]
+        lv.send({"v": 1, "type": "inspect"})
+        check("live inspect state + actions",
+              lv.until(lambda: len(lv.states) >= 1)
+              and any("launch-terminal" in c.get("actions", [])
+                      for c in lv.states[-1]["components"])
+              and lv.states[-1]["focused"] == "files",
+              str(lv.states[-1:])[:400])
+        # agent door = click door: dispatch opens terminal,
+        # type + Enter runs in the PTY, tick advances clock
+        lv.send({"v": 1, "type": "input", "event": "dispatch",
+                 "component": "launcher", "id": "launch-terminal",
+                 "dispatch_event": "click", "payload": {}})
+        check("live dispatch opens terminal",
+              lv.until(lambda: any(
+                  h["focused"] == "terminal"
+                  for h, _ in lv.frames)), "no terminal focus frame")
+        lv.send({"v": 1, "type": "input", "event": "dispatch",
+                 "component": "terminal", "id": "",
+                 "dispatch_event": "input",
+                 "payload": {"text": "echo live-pty-ok"}})
+        lv.send({"v": 1, "type": "input", "event": "dispatch",
+                 "component": "terminal", "id": "",
+                 "dispatch_event": "key",
+                 "payload": {"key": "Enter"}})
+        n0 = len(lv.frames)
+        check("live PTY typing paints frames",
+              lv.until(lambda: len(lv.frames) >= n0 + 1),
+              f"{len(lv.frames)} frames")
+        # pointer drag terminal title 400,84 -> 460,124
+        for kind, x, y in (("down", 400, 84), ("move", 460, 124),
+                           ("up", 460, 124)):
+            lv.send({"v": 1, "type": "input", "event": "pointer",
+                     "kind": kind, "x": x, "y": y})
+        def term_moved():
+            for h, _ in lv.frames:
+                for c in h.get("components", []):
+                    if c["name"] == "terminal" and c["x"] == 336 \
+                            and c["y"] == 104:
+                        return True
+            return False
+        check("live pointer drag + cursor in header",
+              lv.until(term_moved)
+              and lv.frames[-1][0]["cursor_x"] == 460
+              and lv.frames[-1][0]["cursor_y"] == 124,
+              str(lv.frames[-1][0])[:300])
+        lv.send({"v": 1, "type": "tick", "advance_ms": 61000})
+        n0 = len(lv.frames)
+        check("live tick repaints (clock)",
+              lv.until(lambda: len(lv.frames) > n0),
+              f"{len(lv.frames)} frames")
+        last = lv.frames[-1][1]
+        pixdiff = sum(1 for i in range(0, len(last), 4)
+                      if last[i:i + 4] != first_frame[i:i + 4])
+        check("live frames differ + opaque alpha",
+              pixdiff > 1000
+              and any(last[i] == 255
+                      for i in range(3, len(last), 4)),
+              f"pixdiff={pixdiff}")
+        check("live writes no frame files",
+              not glob.glob(os.path.join(TMP, "live.frame*")),
+              str(glob.glob(os.path.join(TMP, "live*"))))
+        # long session: 100 dispatch cycles, no trap, frames flow
+        n0 = len(lv.frames)
+        for i in range(100):
+            before = len(lv.frames)
+            lv.send({"v": 1, "type": "input", "event": "dispatch",
+                     "component": "taskbar",
+                     "id": "app-files" if i % 2 else "app-terminal",
+                     "dispatch_event": "click", "payload": {}})
+            lv.send({"v": 1, "type": "tick", "advance_ms": 1000})
+            if not lv.until(lambda: len(lv.frames) > before,
+                            timeout=10):
+                break
+        check("live long session 100 cycles",
+              len(lv.frames) >= n0 + 90
+              and proc.poll() is None,
+              f"frames {n0}->{len(lv.frames)} poll={proc.poll()}")
+        lv.send({"v": 1, "type": "shutdown"})
+        try:
+            rc = proc.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            proc.kill(); rc = None
+        out = proc.stdout.read() if proc.stdout else ""
+        check("live shutdown clean exit 0", rc == 0,
+              f"rc={rc} {out[-400:]}")
+        conn.close(); srv.close()
+
+        # live disconnect: visible failure, bounded reconnect
+        srv, conn, proc = live_host(
+            "live-drop", extra_args=["--live-reconnect", "2"])
+        lv = Live(conn)
+        lv.until(lambda: lv.hello is not None)
+        lv.until(lambda: len(lv.frames) >= 1)
+        conn.close(); srv.close()
+        try:
+            rc = proc.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            proc.kill(); rc = None
+        out = proc.stdout.read() if proc.stdout else ""
+        check("live disconnect exits 3 visibly",
+              rc == 3 and "reconnect failed" in out,
+              f"rc={rc} {out[-400:]}")
+
+        # ---- agent door (AGENTIC A1: see it / stop it) ----
+        class Agent:
+            def __init__(self, path):
+                self.sock = _socket.socket(_socket.AF_UNIX)
+                for _ in range(100):
+                    try:
+                        self.sock.connect(path); break
+                    except OSError:
+                        time.sleep(0.05)
+                self.buf = b""; self.id = 0; self.events = []
+            def _line(self, timeout=15):
+                self.sock.settimeout(timeout)
+                while b"\n" not in self.buf:
+                    d = self.sock.recv(65536)
+                    if not d:
+                        raise EOFError("agent door closed")
+                    self.buf += d
+                line, self.buf = self.buf.split(b"\n", 1)
+                return json.loads(line)
+            def call(self, mtype, **kw):
+                self.id += 1
+                self.sock.sendall((json.dumps(
+                    {"v": 1, "id": self.id, "type": mtype,
+                     **kw}) + "\n").encode())
+                while True:
+                    m = self._line()
+                    if m.get("type") == "event":
+                        self.events.append(m); continue
+                    return m
+            def drain(self, seconds=0.8):
+                end = time.time() + seconds
+                while time.time() < end:
+                    try:
+                        m = self._line(
+                            timeout=max(0.05, end - time.time()))
+                    except Exception:
+                        break
+                    if m.get("type") == "event":
+                        self.events.append(m)
+            def close(self):
+                try: self.sock.close()
+                except Exception: pass
+        def agent_live(name, extra=()):
+            asock = os.path.join(TMP, name + "-agent.sock")
+            audit = os.path.join(TMP, name + "-agent-audit.ndjson")
+            srv2, conn2, proc2 = live_host(name, extra_args=[
+                "--agent-socket", asock, "--agent-audit", audit,
+                "--agent-preempt-ms", "600", *extra])
+            lv2 = Live(conn2)
+            lv2.until(lambda: len(lv2.frames) >= 2)
+            return srv2, conn2, proc2, lv2, asock, audit
+        def stop_live(srv2, conn2, proc2, lv2):
+            lv2.send({"v": 1, "type": "shutdown"})
+            try: rc = proc2.wait(timeout=20)
+            except subprocess.TimeoutExpired:
+                proc2.kill(); rc = None
+            out = proc2.stdout.read() if proc2.stdout else ""
+            conn2.close(); srv2.close()
+            return rc, out
+        def px(frame, x, y):
+            i = (y * 960 + x) * 4
+            return tuple(frame[i:i + 3])
+
+        srv, conn, proc, lv, asock, audit = agent_live("agent")
+        ag = Agent(asock)
+        r = ag.call("state.snapshot")
+        check("agent hello-first enforced",
+              not r["ok"] and r["error"]["code"] == "invalid",
+              str(r)[:200])
+        r = ag.call("hello", token="agent-token")
+        res = r.get("result", {})
+        check("agent hello identity+grants+expiry",
+              r["ok"] and res["principal"] == "agent:hello-nurse"
+              and "shell:act:terminal" in res["capabilities"]
+              and res["expires_at"] == 1999999999
+              and "process:run" in res["warning"], str(r)[:300])
+        snap = ag.call("state.snapshot")
+        wins = {w["name"]: w
+                for w in snap["result"]["windows"]}
+        acts = {a["id"]: a for w in wins.values()
+                for a in w.get("actions", [])}
+        check("agent snapshot windows+geometry",
+              snap["ok"] and wins["terminal"]["open"] is False
+              and wins["taskbar"]["pinned"] is True
+              and wins["files"]["w"] > 100, str(snap)[:300])
+        check("agent snapshot declared+derived actions",
+              acts["launch-terminal"]["derived"] is False
+              and acts["launch-terminal"]["label"]
+                  == "Open Terminal"
+              and any(a["derived"] for a in acts.values()),
+              str(list(acts)[:12]))
+        check("agent snapshot receipt, no token leak",
+              snap["receipt"]["bytes"] > 500
+              and snap["receipt"]["approx_tokens"] > 100
+              and "agent-token" not in json.dumps(snap),
+              str(snap.get("receipt")))
+        small = ag.call("state.snapshot", max_bytes=1600)
+        check("agent snapshot budget truncation visible",
+              small["ok"] and small["receipt"]["truncated"]
+              and "actions" not in
+                  small["result"]["windows"][0],
+              str(small)[:240])
+        sub = ag.call("state.subscribe", since_seq=snap["seq"])
+        check("agent subscribe ok", sub["ok"], str(sub)[:160])
+        r = ag.call("act", component="launcher", action_id="launch-terminal", event="click",
+                    payload={})
+        check("agent act opens terminal receipt",
+              r["ok"] and r["id"] == ag.id
+              and r["result"]["changed"] == ["launcher"],
+              str(r)[:200])
+        check("agent frame terminal focused",
+              lv.until(lambda: any(
+                  h["focused"] == "terminal"
+                  for h, _ in lv.frames)), "no focus frame")
+        ag.drain(1.0)
+        check("agent diff event after act",
+              any(e.get("event") == "state.diff"
+                  and "terminal" in e.get("changed", [])
+                  for e in ag.events), str(ag.events)[:300])
+        r = ag.call("act", component="terminal", action_id="",
+                    event="input",
+                    payload={"text": "echo hello-agent"})
+        r2 = ag.call("act", component="terminal", action_id="",
+                     event="key", payload={"key": "Enter"})
+        check("agent PTY type+enter ok", r["ok"] and r2["ok"],
+              str(r2)[:160])
+        time.sleep(1.0)
+        frame = lv.frames[-1][1]
+        check("agent overlay STOP red + panel pixels",
+              px(frame, 900, 40)[0] > 180
+              and px(frame, 900, 40)[1] < 110
+              and px(frame, 530, 20) != px(frame, 400, 620),
+              str(px(frame, 900, 40)))
+        r = ag.call("window", component="terminal",
+                    action="move", x=300, y=90,
+                    w=620, h=380)
+        check("agent window move ok", r["ok"], str(r)[:160])
+        check("agent window geometry in frame header",
+              lv.until(lambda: any(
+                  c["name"] == "terminal" and c["x"] == 300
+                  for h, _ in lv.frames
+                  for c in h.get("components", []))),
+              "terminal not moved")
+        r = ag.call("act", component="sysinfo", action_id="refresh-btn", event="click", payload={})
+        check("agent out-of-scope denial structured",
+              not r["ok"]
+              and r["error"]["code"] == "denied",
+              str(r)[:200])
+        time.sleep(0.8)
+        audit_r = ag.call("audit.list", limit=30)
+        entries = audit_r.get("result", {}).get("entries", [])
+        check("agent audit own entries incl denial",
+              audit_r["ok"] and any(
+                  e["act"] == "act"
+                  and e["component"] == "sysinfo"
+                  and e["result"] == "denied"
+                  for e in entries)
+              and all(e["principal"] == "agent:hello-nurse"
+                      for e in entries),
+              str(entries)[:300])
+        check("agent audit file hash-chained",
+              os.path.exists(audit) and all(
+                  json.loads(l)["prev_hash"] ==
+                  (json.loads(open(audit).readlines()[i - 1])
+                   ["hash"] if i else "0" * 16)
+                  for i, l in enumerate(open(audit))),
+              audit)
+        # human preemption: seat pointer down pauses agent
+        lv.send({"v": 1, "type": "input", "event": "pointer",
+                 "kind": "down", "x": 400, "y": 500})
+        ag.drain(0.25)
+        r = ag.call("act", component="terminal", action_id="",
+                    event="input", payload={"text": "x"})
+        check("human preempts agent visibly",
+              not r["ok"]
+              and r["error"]["code"] == "preempted"
+              and any(e.get("event") == "preempted"
+                      for e in ag.events), str(r)[:200])
+        time.sleep(0.8)
+        r = ag.call("ping")
+        check("agent ping after preempt window", r["ok"],
+              str(r)[:120])
+        # malformed + unknown stay structured, conn survives
+        ag.sock.sendall(b"not json\n")
+        m = ag._line()
+        check("agent malformed invalid, survives",
+              not m["ok"]
+              and m["error"]["code"] == "invalid", str(m)[:160])
+        r = ag.call("bogus.type")
+        check("agent unknown type invalid",
+              not r["ok"]
+              and r["error"]["code"] == "invalid", str(r)[:160])
+        # human STOP button (overlay top-right) kills session
+        lv.send({"v": 1, "type": "input", "event": "pointer",
+                 "kind": "down", "x": 900, "y": 40})
+        ag.drain(1.0)
+        stopped = any(e.get("event") == "stopped"
+                      for e in ag.events)
+        try:
+            ag.call("ping"); alive = True
+        except Exception:
+            alive = False
+        check("human STOP stops agent session",
+              stopped and not alive,
+              f"stopped={stopped} alive={alive}")
+        ag.close()
+        # bad token + expired + read-only agent
+        ag = Agent(asock)
+        r = ag.call("hello", token="nope-token")
+        check("agent bad token denied",
+              not r["ok"]
+              and r["error"]["code"] == "denied", str(r)[:160])
+        ag.close(); time.sleep(0.3)
+        ag = Agent(asock)
+        r = ag.call("hello", token="expired-token")
+        check("agent expired hello refused",
+              not r["ok"]
+              and r["error"]["code"] == "expired", str(r)[:160])
+        ag.close(); time.sleep(0.3)
+        ag = Agent(asock)
+        r = ag.call("hello", token="reader-token")
+        snap = ag.call("state.snapshot")
+        r2 = ag.call("act", component="launcher", action_id="launch-terminal", event="click",
+                     payload={})
+        check("reader agent state ok, act denied",
+              r["ok"] and snap["ok"] and not r2["ok"]
+              and r2["error"]["code"] == "denied",
+              str(r2)[:160])
+        ag.close(); time.sleep(0.3)
+        # revoke mid-session via human identity.revoke
+        ag = Agent(asock)
+        r = ag.call("hello", token="revokee-token")
+        check("revokee hello ok", r["ok"], str(r)[:160])
+        hs = _socket.socket(_socket.AF_UNIX); hs.connect(sock)
+        hf = hs.makefile("rwb", buffering=0)
+        hf.write(b'{"v":1,"type":"hello",'
+                 b'"token":"human-token"}\n')
+        hf.readline()
+        hf.write(b'{"v":1,"id":1,"type":"request",'
+                 b'"method":"identity.revoke","params":'
+                 b'{"principal":"agent:revokee"}}\n')
+        rev = json.loads(hf.readline())
+        ag.drain(1.2)
+        try:
+            ag.call("ping"); alive = True
+        except Exception:
+            alive = False
+        check("revoke mid-session stops agent",
+              rev.get("ok") and not alive
+              and any(e.get("event") == "stopped"
+                      for e in ag.events),
+              f"rev={str(rev)[:160]} alive={alive} "
+              f"events={ag.events}")
+        ag.close(); hs.close()
+        rc, out = stop_live(srv, conn, proc, lv)
+        check("agent live shutdown clean + audit logged",
+              rc == 0 and "agent audit" in out
+              and "human stop button" in out, out[-400:])
+
+        # budget cap: 3 acts then budget_exceeded
+        srv, conn, proc, lv, asock, audit = agent_live(
+            "agent-budget",
+            extra=["--agent-max-acts", "3",
+                   "--agent-rate", "100"])
+        ag = Agent(asock)
+        ag.call("hello", token="agent-token")
+        oks = [ag.call("act", component="terminal", action_id="",
+                       event="input",
+                       payload={"text": "x"})["ok"]
+               for _ in range(3)]
+        r = ag.call("act", component="terminal", action_id="",
+                    event="input", payload={"text": "x"})
+        check("agent budget cap enforced",
+              all(oks) and not r["ok"]
+              and r["error"]["code"] == "budget_exceeded",
+              f"{oks} {str(r)[:160]}")
+        ag.close()
+        rc, out = stop_live(srv, conn, proc, lv)
+        check("agent budget instance shutdown", rc == 0,
+              out[-300:])
+        # rate cap: 2/s, third quick act rate_limited
+        srv, conn, proc, lv, asock, audit = agent_live(
+            "agent-rate", extra=["--agent-rate", "1"])
+        ag = Agent(asock)
+        ag.call("hello", token="agent-token")
+        rs = [ag.call("act", component="terminal", action_id="",
+                      event="input", payload={"text": "x"})
+              for _ in range(2)]
+        check("agent rate cap enforced",
+              rs[0]["ok"] and not rs[1]["ok"]
+              and rs[1]["error"]["code"] == "rate_limited",
+              str(rs)[:300])
+        ag.close()
+        rc, out = stop_live(srv, conn, proc, lv)
+        check("agent rate instance shutdown", rc == 0,
+              out[-300:])
+
+        # ---- real rust-shell-host e2e (mock scanout) ----
+        host_dir = os.path.join(WORKSPACE, "infektedpc", "rustos",
+                                "rust-shell-host")
+        env = dict(os.environ)
+        env["PATH"] = os.path.expanduser("~/.cargo/bin") + \
+            ":" + env["PATH"]
+        r = run(["cargo", "build"], cwd=host_dir, env=env,
+                timeout=900)
+        check("shell-host builds", r.returncode == 0,
+              r.stderr[-400:])
+        host_bin = os.path.join(host_dir, "target", "debug",
+                                "rust-shell-host")
+        if os.path.exists(host_bin):
+            rt_sock = os.path.join(TMP, "host-runtime.sock")
+            in_sock = os.path.join(TMP, "host-input.sock")
+            ppm_out = os.path.join(TMP, "host-presented.ppm")
+            host_cfg = os.path.join(TMP, "host.toml")
+            with open(host_cfg, "w") as f:
+                f.write(f'width = 960\nheight = 640\n'
+                        f'runtime_socket = "{rt_sock}"\n'
+                        f'input_socket = "{in_sock}"\n'
+                        f'tick_ms = 250\nscanout = "mock"\n'
+                        f'ppm_out = "{ppm_out}"\n'
+                        f'roots = ["{root}", "/tmp"]\n')
+            host = subprocess.Popen(
+                [host_bin, "--config", host_cfg, "serve"],
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                text=True)
+            try:
+                for _ in range(100):
+                    if os.path.exists(rt_sock) and \
+                            os.path.exists(in_sock):
+                        break
+                    time.sleep(0.05)
+                args = [os.path.join(RT, "runtime"),
+                        "--socket", sock, "--token", "full-token",
+                        "--root", root, "--root", "/tmp",
+                        "--shell", os.path.join(RT, "shell"),
+                        "--out", os.path.join(TMP, "host-live"),
+                        "--tokui", os.path.join(TOKUI_DIR, "tokui"),
+                        "--prelude", os.path.join(RT, "prelude.js"),
+                        "--clock", "21:59:30",
+                        "--live-socket", rt_sock,
+                        "--agent-socket",
+                        os.path.join(TMP, "host-agent.sock"),
+                        "--agent-audit",
+                        os.path.join(TMP, "host-agent.ndjson"),
+                        "--live-max-frames", "8"]
+                proc = subprocess.Popen(args, cwd=RT,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT, text=True)
+                # seat input: open terminal, type echo, Enter
+                seat = None
+                for _ in range(100):
+                    try:
+                        seat = _socket.socket(_socket.AF_UNIX)
+                        seat.connect(in_sock)
+                        break
+                    except OSError:
+                        time.sleep(0.05)
+                def seat_send(obj):
+                    seat.sendall((json.dumps(obj) + "\n").encode())
+                time.sleep(1.0)
+                seat_send({"type": "click",
+                           "component": "launcher",
+                           "id": "launch-terminal"})
+                time.sleep(0.5)
+                seat_send({"type": "type",
+                           "component": "terminal",
+                           "text": "echo host-e2e-ok"})
+                seat_send({"type": "key",
+                           "component": "terminal",
+                           "key": "Enter"})
+                # agent door against the real host scanout
+                try:
+                    hag = Agent(os.path.join(
+                        TMP, "host-agent.sock"))
+                    hr = hag.call("hello", token="agent-token")
+                    hsnap = hag.call("state.snapshot")
+                    hdeny = hag.call("act", component="sysinfo", action_id="refresh-btn", event="click",
+                        payload={})
+                    check("host e2e agent hello+snapshot+denial",
+                          hr["ok"] and hsnap["ok"]
+                          and not hdeny["ok"]
+                          and hdeny["error"]["code"]
+                              == "denied",
+                          str(hdeny)[:200])
+                    hag.close()
+                except Exception as e:
+                    check("host e2e agent hello+snapshot+denial",
+                          False, repr(e))
+                try:
+                    rc = proc.wait(timeout=60)
+                except subprocess.TimeoutExpired:
+                    proc.kill(); rc = None
+                out = proc.stdout.read() if proc.stdout else ""
+                check("host e2e runtime max-frames exit 0",
+                      rc == 0 and "live max frames" in out,
+                      f"rc={rc} {out[-400:]}")
+                check("host e2e presented PPM 960x640",
+                      os.path.exists(ppm_out)
+                      and open(ppm_out, "rb").read(15)
+                          .startswith(b"P6\n960 640"),
+                      ppm_out)
+                # STOP overlay red in presented scanout
+                try:
+                    raw = open(ppm_out, "rb").read()
+                    hdr_end = raw.index(b"255\n") + 4
+                    pix = raw[hdr_end:]
+                    i = (40 * 960 + 900) * 3
+                    check("host e2e agent STOP in scanout",
+                          pix[i] > 180 and pix[i + 1] < 110,
+                          str(tuple(pix[i:i + 3])))
+                except Exception as e:
+                    check("host e2e agent STOP in scanout",
+                          False, repr(e))
+                if seat:
+                    seat.close()
+            finally:
+                host.terminate()
+                try:
+                    host_out, _ = host.communicate(timeout=5)
+                except subprocess.TimeoutExpired:
+                    host.kill()
+                    host_out, _ = host.communicate()
+                check("host e2e hello + frames presented",
+                      "runtime hello 960x640" in host_out
+                      and "presented" in host_out,
+                      host_out[-600:])
 
         # ---- bad token: hello refused, host exits 1 ----
         r = runtime(sock, "wrong-token", root,

@@ -36,6 +36,12 @@ export fn tokui_parse_tdl(data:[]u8) -> i64 {
 }
 export fn tokui_paint() -> i64 { tu_paint(); ret 0 }
 export fn tokui_ppm() -> i64 { tu_ppm(); ret g_outn }
+// RGBA8 row chunk of the painted frame (see tu_rgba_rows):
+// returns byte length in the out buffer.
+export fn tokui_rgba_rows(y0:i64, rows:i64) -> i64 {
+  tu_rgba_rows(y0, rows)
+  ret g_outn
+}
 export fn tokui_out_addr() -> i64 { ret addr(g_out) }
 export fn tokui_error_addr() -> i64 { ret addr(g_tu_err) }
 export fn tokui_error_len() -> i64 { ret len(g_tu_err) }

@@ -51,7 +51,6 @@ fn main() -> i64 !io {
   ppm := tu_ppm()
   lt_check("ppm-a", len(ppm) > 100 && ppm[0] == 'P' &&
            ppm[1] == '6')
-
   src_b := "window \"Beta\" { row { button \"Go\" primary button \"Stop\" danger } }"
   st = tu_compile(src_b, "b.tui", 640, 480)
   lt_check("compile-b", st == 0)
@@ -66,6 +65,27 @@ fn main() -> i64 !io {
   lt_check("recompile-a", st == 0 &&
            tu_draw_ops() == ops_a &&
            eq(tu_scene_json(), scene_a))
+  tu_paint()
+  // RGBA row chunks (live frame protocol): exact sizes,
+  // chunked == whole, clamping, alpha where painted
+  rgba_all := lt_copy(tu_rgba_rows(0, 200))
+  lt_check("rgba-size", len(rgba_all) == 320 * 200 * 4)
+  lt_check("rgba-chunk", len(tu_rgba_rows(0, 50)) ==
+           320 * 50 * 4 && len(tu_rgba_rows(50, 999)) ==
+           320 * 150 * 4 && len(tu_rgba_rows(999, 10)) == 0)
+  rgba_top := tu_rgba_rows(0, 50)
+  same := true
+  for i in 0..len(rgba_top) {
+    if rgba_top[i] != rgba_all[i] { same = false }
+  }
+  lt_check("rgba-chunk-eq-whole", same)
+  // window paints opaque somewhere: some alpha byte is 255
+  opaque := false
+  for i in 0..320 * 200 {
+    if rgba_all[i * 4 + 3] == 255 { opaque = true }
+  }
+  lt_check("rgba-opaque-painted", opaque)
+
 
   // errors are values with line numbers; host survives
   st = tu_compile("window \"x\" {\n  wobble \"y\"\n}",

@@ -104,13 +104,35 @@
   rect/ring items (shadow/purple focus ring/dim title/
   snap ghost); cursor named in
   state/scene, not painted.
-  Terminal is command-at-a-time (no PTY in rust-services).
+  Terminal is a real PTY /bin/sh (process.input keystrokes,
+  Ctrl-C byte, ANSI/CR render, process.resize; labelled
+  command-at-a-time fallback only if PTY refused, denial
+  visible no fallback). Live mode --live-socket speaks
+  rust-shell-host protocol v1: hello + framed RGBA8 frames
+  out (cursor name+x/y, focused, component summary),
+  input pointer/dispatch + tick/inspect/shutdown in;
+  inspect -> state with action ids; bounded reconnect
+  then exit 3. Repeated --root = multi-root (ui.roots()).
+  tu_rgba_rows/tokui_rgba_rows streams framebuffer rows.
+  Agent door (AGENTIC A1) --agent-socket PATH (live only):
+  NDJSON, one agent principal, identity verified vs
+  rust-services hello (badge from real grants, token
+  host-side, revoke drops session). hello/state.snapshot/
+  state.subscribe (shell:read; seq snapshot+diffs, declared
+  ui.action + derived actions, receipts/truncation),
+  act (shell:act[:comp], same __rtDispatch/rt_pointer
+  door, attributed cursor/flash/badge/STOP overlay, human
+  preemption, rate/budget), window (shell:window),
+  audit.list (audit:read[:all], local FNV hash-chained
+  NDJSON, denials first-class; no audit.append in services
+  yet). shell:act:terminal approx= process:run until A3
+  manifests -- UI/hello say so. Demo agent/agent_demo.py.
   Demo: python3 runtime/shell/run_demo.py -> shell-demo.png.
-  e2e checks incl. in-process vs --shellout byte parity;
+  e2e checks incl. in-process vs --shellout byte parity,
+  live vs simulated + real rust-shell-host;
   repaint medians in runtime/README (sandbox load varies).
-  NOT
-  here: real input devices, compositor/scanout host (rustos
-  chat), component imports/reuse, wgpu painter, cursor
-  sprite.
+  NOT here: real input devices/scanout (rustos host),
+  component imports/reuse, wgpu painter, cursor sprite,
+  alternate-screen TUI.
 - Erinsahootie/tok-ui: Stages 1+2 at f8f75d7, runtime v1
   in the follow-up commit.

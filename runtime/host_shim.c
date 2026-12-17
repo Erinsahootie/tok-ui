@@ -24,6 +24,9 @@
 //        "ctxName\taction\ttarget" for rt_poll_shell. Returns the
 //        queued line length, -1 when the queue is full.
 //   2003 elapsed: returns rt_elapsed_ms().
+//   2004 ui.action declaration: b = ctxName + "\t" + id + "\t" +
+//        label + "\t" + kind + "\t" + secret(0/1). Queues for
+//        rt_poll_action; the agent state protocol publishes it.
 // Anything else returns -1 (absent), never a crash.
 //
 // Tok host externs (all copy-out, no NUL terminator is added;
@@ -49,6 +52,13 @@
 #include <stdio.h>
 #include <time.h>
 #include <unistd.h>
+#include <signal.h>
+
+/* Live mode writes frames to a host socket: a disconnect must
+ * surface as a write error (reconnect path), not SIGPIPE death. */
+__attribute__((constructor)) static void rt_ignore_sigpipe(void) {
+  signal(SIGPIPE, SIG_IGN);
+}
 
 // ---- JIT trampoline (same ABI as tok-js/jit_shim.c) ----
 void *tok_jit_alloc(long size) {
@@ -138,6 +148,9 @@ static char *rt_shell_queue[RT_QUEUE];
 static long rt_shell_queue_len[RT_QUEUE];
 static int rt_s_head = 0, rt_s_tail = 0;
 static long rt_next_id = 1;
+static char *rt_action_queue[RT_QUEUE];
+static long rt_action_queue_len[RT_QUEUE];
+static int rt_a_head = 0, rt_a_tail = 0;
 
 // Pending renders, one per component name (latest per name wins).
 // combined is "name\nsource"; name_len splits it. seq orders by
@@ -287,6 +300,18 @@ long pluto_host_call(long op, long a, const char *b, long bn,
         }
         return total;
     }
+    if (op == 2004) {
+        char *line = (char *)malloc((size_t)bn + 1);
+        if (!line) return -1;
+        if (bn > 0) memcpy(line, b, (size_t)bn);
+        line[bn] = 0;
+        if (ring_push(rt_action_queue, rt_action_queue_len,
+                      &rt_a_head, &rt_a_tail, line, bn) < 0) {
+            free(line);
+            return -1;
+        }
+        return bn;
+    }
     if (op == 2003) return rt_elapsed_ms();
     return -1;
 }
@@ -332,6 +357,11 @@ long rt_poll_render2(char *buf, long cap) {
 long rt_poll_render(char *buf, long cap) {
     return take_render(buf, cap, 0);
 }
+// Copy the oldest queued ui.action declaration; same contract.
+long rt_poll_action(char *buf, long cap) {
+    return ring_poll(rt_action_queue, rt_action_queue_len,
+                     &rt_a_head, &rt_a_tail, buf, cap);
+}
 // Copy env var `name`'s value into buf (no NUL added).
 //   -1        absent (or name is NULL)
 //   0..cap    value length; that many bytes were copied
@@ -370,3 +400,35 @@ long rt_memcpy(char *dst, long cap, long src, long n) {
     if (n > 0) memcpy(dst, (const void *)src, (size_t)n);
     return n;
 }
+
+// ---- agent door (A1): listen socket + clock, no policy ----
+#include <sys/socket.h>
+#include <sys/un.h>
+// Listen on a Unix stream socket at path (unlinks stale first).
+// Returns fd or -1. Policy (who may connect, grants) is Tok's.
+long rt_listen(const char *path, long pathlen) {
+    if (!path || pathlen <= 0 || pathlen > 100) return -1;
+    char pbuf[128];
+    memcpy(pbuf, path, (size_t)pathlen);
+    pbuf[pathlen] = 0;
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0) return -1;
+    struct sockaddr_un addr;
+    memset(&addr, 0, sizeof addr);
+    addr.sun_family = AF_UNIX;
+    memcpy(addr.sun_path, pbuf, (size_t)pathlen + 1);
+    unlink(pbuf);
+    if (bind(fd, (struct sockaddr *)&addr,
+             (socklen_t)(sizeof(addr.sun_family) + pathlen + 1)) != 0 ||
+        listen(fd, 4) != 0) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+// Accept one pending connection (call after poll readable).
+long rt_accept(long fd) {
+    int c = accept((int)fd, NULL, NULL);
+    return c;
+}
+long rt_unix_now(void) { return (long)time(NULL); }
