@@ -1,5 +1,15 @@
 tokui
+libtokui.a
+libtokui.so
+*.o
 *.ppm
+*.png
+*.tdl
+dist/
+target/
+crates/tokui/target/
+crates/tokui/Cargo.lock
+__pycache__/
+*.pyc
 runtime/runtime
-runtime/shell-demo.png
-runtime/shell-snap.png
+runtime/*.png

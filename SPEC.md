@@ -1,4 +1,4 @@
-# tok-ui — SPEC (Stages 1–4 + library)
+# ● tok-ui — SPEC (Stages 1–4 + library, v0.3.0)
 
 A small, opinionated UI framework written in Tok, for the web AND
 for rustos. Grid/flex/Tailwind/Bootstrap-style, but ours: fast,
@@ -517,7 +517,31 @@ preemption, rate/budget caps); `shell:window` = WM ops;
 (denials first-class). Until A3 manifests,
 `shell:act:terminal` ≈ `process:run` and the UI says so.
 
+Approvals (AGENTIC A2): `request_scope {grants, reason,
+ttl_secs?}` forwards `grant.request` to rust-services;
+approver connection (`--human-token-env/-fd`,
+`agent:approve`) receives `grant.requested` and paints a
+host-drawn card (who, exact grants + plain-words/sharp
+warnings, agent-labelled reason, Once/15m/1h/Session
+default 15m, Deny/Never/Approve; agent cannot click or
+dispatch it). Decide via `grant.decide` (server narrows,
+no self-approval); `grant.decided` applies live (badge +
+expiry countdown, once single-use, expiry event +
+re-request, connection stays; Never = standing denial
+auto-denied in the request reply; timeout = deny).
+`grant.list` agent-door shape matches the server.
+Settings → Agents component: principals/live
+grants/pending/audit + human one-tap revoke, denials
+visible; authority is the session principal until A3.
+
 ## Library: tokui in-process (for the rustos host)
+
+Version: `tu_version()` / `tokui_version()` report 0.3.0
+(packed 300 = major*10000+minor*100+patch); `VERSION` is
+the source of truth. Public API: every `tu_*` function in
+tokui.tok; all other symbols are private. Packaging
+(install layout, pkg-config, Rust crate, dist tarball):
+PACKAGING.md.
 
 `tokui.tok` is a library (no `main`); `tokui_cli.tok` is the
 thin CLI wrapper preserving the exact CLI behaviour above.

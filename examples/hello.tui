@@ -1,0 +1,18 @@
+// ● tok-ui hello: one source, browser + native + draw list.
+//   tokui examples/hello.tui --html hello.html --ppm hello.ppm --w 480 --h 320
+window "hello" {
+  col gap=3 pad=4 grow=1 {
+    heading "● tok-ui"
+    label "The same component paints in a browser, in Pluto, and on rustos."
+    row gap=2 {
+      button "Primary" primary id=ok-btn
+      button "Ghost" ghost
+    }
+    badge "0.3.0"
+  }
+  dock {
+    button "Files" icon=folder primary
+    spacer
+    label "21:59" icon=clock dim
+  }
+}

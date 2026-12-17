@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Scripted demo agent for the rustos agentic shell (A1).
+"""Scripted demo agent for the rustos agentic shell (A1+A2).
 
 Connects to the runtime agent door, proves identity against
 rust-services (via the runtime), reads structured state,
@@ -57,6 +57,11 @@ def main():
     ap.add_argument("--socket", required=True)
     ap.add_argument("--token-env", default="AGENT_TOKEN")
     ap.add_argument("--echo", default="hello-agent")
+    ap.add_argument("--request-terminal", action="store_true",
+                    help="A2: if terminal act is denied, "
+                         "request_scope shell:act:terminal "
+                         "and wait for the human's card "
+                         "decision, then retry")
     args = ap.parse_args()
     token = os.environ.get(args.token_env, "")
     if not token:
@@ -81,6 +86,25 @@ def main():
                 event="input",
                 payload={"text": f"echo {args.echo}"})
     print("type:", json.dumps(r)[:160])
+    if not r.get("ok") and args.request_terminal:
+        r = ag.call("request_scope",
+                    grants=["shell:act:terminal"],
+                    reason="type one echo in the terminal",
+                    ttl_secs=900)
+        print("request_scope:", json.dumps(r)[:240])
+        print("waiting for human approval card decision...")
+        ag.drain(30)
+        dec = [e for e in ag.events
+               if e.get("event") == "grant.decided"]
+        print("decision:", json.dumps(dec[-1])[:240]
+              if dec else "none (timeout?)")
+        if dec and dec[-1].get("decision") == "approve":
+            time.sleep(0.2)
+            r = ag.call("act", component="terminal",
+                        action_id="", event="input",
+                        payload={"text": f"echo {args.echo}"})
+            print("type after approval:",
+                  json.dumps(r)[:160])
     r = ag.call("act", component="terminal", action_id="",
                 event="key", payload={"key": "Enter"})
     print("enter:", json.dumps(r)[:160])

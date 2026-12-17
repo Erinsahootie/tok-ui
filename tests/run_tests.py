@@ -818,6 +818,25 @@ console.log(JSON.stringify(calls));
             if m:
                 passed += int(m.group(1))
 
+    # ---- packaging: version is one truth everywhere ----
+    ver = open(os.path.join(ROOT, "VERSION")).read().strip()
+    check("pkg/version-semver",
+          re.fullmatch(r"\d+\.\d+\.\d+", ver) is not None, ver)
+    r = subprocess.run([BIN, "--version"], capture_output=True,
+                       text=True)
+    check("pkg/cli-version",
+          r.returncode == 0 and r.stdout.strip() == f"tokui {ver}",
+          r.stdout + r.stderr)
+    crate = open(os.path.join(ROOT, "crates", "tokui",
+                              "Cargo.toml")).read()
+    check("pkg/crate-version", f'version = "{ver}"' in crate)
+    libsrc = open(os.path.join(ROOT, "tokui.tok")).read()
+    check("pkg/tu-version", f'ret "{ver}"' in libsrc)
+    for doc in ("CHANGELOG.md", "PACKAGING.md", "tokui.pc.in",
+                "examples/hello.tui", "examples/counter.js",
+                "examples/hello.c"):
+        check(f"pkg/{doc}", os.path.exists(os.path.join(ROOT, doc)))
+
     print(f"{passed} passed, {failed} failed")
     for f in failures:
         print("FAIL", f)

@@ -19,7 +19,8 @@ fn parse_i64(s:[]u8) -> i64 {
   ret n
 }
 fn usage() !io {
-  eprint("usage: tokui FILE.tui [--html OUT] [--scene OUT] [--draw OUT.json] [--drawbin OUT.tdl] [--canvas OUT.html] [--ppm OUT] [--w N] [--h N] [--check] [--bench-paint N]\n")
+  eprint("usage: tokui --version\n")
+  eprint("       tokui FILE.tui [--html OUT] [--scene OUT] [--draw OUT.json] [--drawbin OUT.tdl] [--canvas OUT.html] [--ppm OUT] [--w N] [--h N] [--check] [--bench-paint N]\n")
   eprint("       tokui --paint FILE.tdl [--ppm OUT] [--check] [--bench-paint N]\n")
   eprint("       tokui --composite OUT.tdl --w W --h H --layer PATH@X,Y,W,H [--layer ...] [--rect X,Y,W,H,RRGGBB,ALPHA,RADIUS] [--ring X,Y,W,H,RRGGBB,ALPHA,RADIUS,WIDTH] [--ppm OUT] [--draw OUT.json] [--check]\n")
   exit(2)
@@ -320,6 +321,13 @@ fn main() -> i64 !io {
   ppm_path := ""
   check := false
   bench_paint := 0
+  if nargs() > 1 && (eq(arg(1), "--version") ||
+                     eq(arg(1), "-V")) {
+    print("tokui ")
+    print(tu_version())
+    print("\n")
+    ret 0
+  }
   i := 1
   for i < nargs() {
     a := arg(i)

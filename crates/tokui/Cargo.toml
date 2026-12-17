@@ -1,0 +1,9 @@
+[package]
+name = "tokui"
+version = "0.3.0"
+edition = "2021"
+license = "MIT"
+description = "Safe Rust wrapper over the tok-ui layout/paint/composite library (written in Tok)"
+homepage = "https://github.com/Erinsahootie/tok-ui"
+
+[dependencies]

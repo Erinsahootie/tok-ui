@@ -1,0 +1,10 @@
+prefix=@PREFIX@
+exec_prefix=${prefix}
+libdir=${prefix}/lib
+includedir=${prefix}/include
+
+Name: tokui
+Description: tok-ui layout/paint/composite library (written in Tok)
+Version: @VERSION@
+Libs: -L${libdir} -ltokui -lm
+Cflags: -I${includedir}

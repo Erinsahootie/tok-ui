@@ -48,6 +48,13 @@ typedef long tokui_i64;
 void tok_init(void);
 tokui_i64 tokui_init(void);
 
+/* Library version: packed major*10000+minor*100+patch
+ * (300 = 0.3.0); string form (not NUL-terminated) at
+ * tokui_version_addr()/tokui_version_len(). */
+tokui_i64 tokui_version(void);
+tokui_i64 tokui_version_addr(void);
+tokui_i64 tokui_version_len(void);
+
 /* Compile .tui source at viewport w x h. label names the
  * source; image paths resolve relative to it. Returns 0 ok,
  * 1 parse/image error (tokui_error_line valid), 2 layout/

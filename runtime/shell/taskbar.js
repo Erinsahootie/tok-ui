@@ -21,7 +21,8 @@ var APPS = [
   { name: "launcher", title: "Apps", icon: "home" },
   { name: "files", title: "Files", icon: "folder" },
   { name: "terminal", title: "Terminal", icon: "term" },
-  { name: "sysinfo", title: "System", icon: "gear" }
+  { name: "sysinfo", title: "System", icon: "gear" },
+  { name: "settings", title: "Agents", icon: "gear" }
 ];
 
 var state = {
@@ -133,7 +134,8 @@ services.call("system.info", {}).then(function (info) {
   var cpus = info.cpu_count;
   if (cpus === undefined) cpus = info.cpus;
   if (cpus === undefined) cpus = info.cpuCount;
-  state.sys = host + (cpus === undefined ? "" : "  cpus " + cpus);
+  state.sys = (cpus === undefined ? "" : "cpus " + cpus + " ") +
+    String(host).slice(0, 8);
   ui.update();
 }).catch(function (e) {
   // Denial/failure is visible, short, and never fatal.

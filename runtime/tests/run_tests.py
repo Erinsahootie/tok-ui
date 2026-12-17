@@ -124,7 +124,8 @@ def main():
 name = "erin"
 kind = "human"
 token = "human-token"
-grants = ["agent:approve", "audit:read:all", "system:read"]
+grants = ["agent:approve", "audit:read:all", "system:read",
+          "process:run", "files:read:{root}"]
 [[identities]]
 name = "hello-nurse"
 kind = "agent"
@@ -143,6 +144,11 @@ kind = "agent"
 token = "expired-token"
 grants = ["shell:read"]
 expires_at = 1000000000
+[[identities]]
+name = "requester"
+kind = "agent"
+token = "requester-token"
+grants = ["shell:read", "shell:act:launcher", "audit:read"]
 [[identities]]
 name = "revokee"
 kind = "agent"
@@ -279,13 +285,15 @@ throw new Error("component boom");
             check("shell focused sysinfo at end",
                   scene["focused"] == "sysinfo", scene["focused"])
             tb = comp_of(scene, "taskbar")
-            check("taskbar topmost z", tb["z"] == 4, str(tb["z"]))
+            check("taskbar topmost z", tb["z"] == 5, str(tb["z"]))
             check("focus raises above terminal",
                   comp_of(scene, "files")["z"]
                   > comp_of(scene, "terminal")["z"],
                   str([(c["name"], c["z"]) for c in scene["components"]]))
-            check("all shell components open",
-                  all(c["open"] for c in scene["components"]),
+            check("all shell components open (settings closed)",
+                  all(c["open"] for c in scene["components"]
+                      if c["name"] != "settings")
+                  and not comp_of(scene, "settings")["open"],
                   str([(c["name"], c["open"])
                        for c in scene["components"]]))
             term = comp_texts(scene, "terminal")
@@ -456,7 +464,7 @@ throw new Error("component boom");
                      and geo(wm_comp(sc, "terminal"))
                      == (0, 0, 960, 584)
                      and wm_comp(sc, "taskbar")["y"] == 584
-                     and wm_comp(sc, "taskbar")["z"] == 4))
+                     and wm_comp(sc, "taskbar")["z"] == 5))
         check("wm snap ghost preview",
               wm_any(lambda sc: sc.get("ghost") == "left"))
         check("wm snap left half",
@@ -696,13 +704,14 @@ ui.template(function () {
 
         # ---- live mode vs simulated rust-shell-host ----
         import socket as _socket, struct as _struct
-        def live_host(name, extra_args=(), clock="21:59:30"):
+        def live_host(name, extra_args=(), clock="21:59:30",
+                      token="full-token"):
             hsock = os.path.join(TMP, name + ".sock")
             srv = _socket.socket(_socket.AF_UNIX)
             srv.bind(hsock)
             srv.listen(1)
             args = [os.path.join(RT, "runtime"), "--socket", sock,
-                    "--token", "full-token", "--root", root,
+                    "--token", token, "--root", root,
                     "--root", "/tmp",
                     "--shell", os.path.join(RT, "shell"),
                     "--out", os.path.join(TMP, name),
@@ -1181,6 +1190,287 @@ ui.template(function () {
         ag.close()
         rc, out = stop_live(srv, conn, proc, lv)
         check("agent rate instance shutdown", rc == 0,
+              out[-300:])
+
+        # ---- A2 trust it: approval cards + Settings ----
+        def seat_click(lv_, x, y):
+            lv_.send({"v": 1, "type": "input",
+                      "event": "pointer", "kind": "down",
+                      "x": x, "y": y})
+            lv_.send({"v": 1, "type": "input",
+                      "event": "pointer", "kind": "up",
+                      "x": x, "y": y})
+        asock = os.path.join(TMP, "a2-agent.sock")
+        audit = os.path.join(TMP, "a2-agent-audit.ndjson")
+        srv, conn, proc = live_host(
+            "a2", token="human-token", extra_args=[
+                "--agent-socket", asock, "--agent-audit", audit,
+                "--agent-preempt-ms", "600",
+                "--human-token", "human-token",
+                "--agent-rerequest-ms", "0"])
+        lv = Live(conn)
+        lv.until(lambda: len(lv.frames) >= 2)
+        ag = Agent(asock)
+        r = ag.call("hello", token="requester-token")
+        check("A2 requester hello no terminal grant",
+              r["ok"] and "shell:act:terminal" not in
+              r["result"]["capabilities"], str(r)[:200])
+        r = ag.call("act", component="terminal", action_id="",
+                    event="input", payload={"text": "echo no"})
+        check("A2 act before approval denied",
+              not r["ok"] and r["error"]["code"] == "denied",
+              str(r)[:160])
+        # request 6s of terminal (short expiry for the test;
+        # card default duration is 15m, human picks here via
+        # requested ttl because decide narrows to requested)
+        r = ag.call("request_scope",
+                    grants=["shell:act:terminal"],
+                    reason="run one echo to prove approval",
+                    ttl_secs=6)
+        check("A2 request_scope pending reply",
+              r["ok"] and r["result"]["status"] == "pending"
+              and r["result"]["request_id"], str(r)[:200])
+        ag.drain(0.6)
+        check("A2 approval requested event to agent",
+              any(e.get("event") == "approval.requested"
+                  for e in ag.events), str(ag.events)[:300])
+        # agent cannot click its own Approve button
+        r = ag.call("act", component="terminal",
+                    action_id="", event="pointer",
+                    payload={"kind": "down", "x": 634, "y": 422})
+        check("A2 agent pointer into card denied",
+              not r["ok"] and r["error"]["code"] == "denied",
+              str(r)[:160])
+        snap = ag.call("state.snapshot")
+        pa = snap["result"]["agent"].get("pending_approval")
+        check("A2 snapshot pending approval visible",
+              bool(pa) and pa["grants"] ==
+              ["shell:act:terminal"], str(pa))
+        time.sleep(0.5)
+        frame = lv.frames[-1][1]
+        purple = any(
+            px(frame, x, y)[0] > 150
+            and px(frame, x, y)[2] > 200
+            for x in range(198, 762, 4)
+            for y in (98, 100, 102, 458, 460, 462))
+        check("A2 card painted (purple ring pixels)",
+              purple, str(px(frame, 200, 100)))
+        # human approves (Approve button centre)
+        seat_click(lv, 634, 422)
+        ag.drain(1.2)
+        dec = [e for e in ag.events
+               if e.get("event") == "grant.decided"]
+        check("A2 approve decided event + expiry",
+              dec and dec[-1]["decision"] == "approve"
+              and dec[-1]["expires_at"] > 0, str(dec)[:300])
+        time.sleep(0.8)  # preempt window after human click
+        r = ag.call("act", component="launcher",
+                    action_id="launch-terminal", event="click",
+                    payload={})
+        r2 = ag.call("act", component="terminal", action_id="",
+                     event="input",
+                     payload={"text": "echo approved-ok"})
+        r3 = ag.call("act", component="terminal", action_id="",
+                     event="key", payload={"key": "Enter"})
+        check("A2 approved grant drives terminal",
+              r["ok"] and r2["ok"] and r3["ok"],
+              f"{str(r2)[:120]} {str(r3)[:120]}")
+        gl = ag.call("grant.list")
+        check("A2 grant.list shows approved live",
+              gl["ok"] and any(
+                  g["grant"] == "shell:act:terminal"
+                  and g["source"] == "approved"
+                  for g in gl["result"]["grants"]),
+              str(gl)[:300])
+        # expiry: 6s ttl, wait past it
+        ag.drain(6.5)
+        check("A2 expiry event visible, conn stays",
+              any(e.get("event") == "grant.expired"
+                  for e in ag.events)
+              and ag.call("ping")["ok"], str(ag.events)[:300])
+        r = ag.call("act", component="terminal", action_id="",
+                    event="input", payload={"text": "echo late"})
+        check("A2 act after expiry denied again",
+              not r["ok"] and r["error"]["code"] == "denied",
+              str(r)[:160])
+        # re-request, human denies
+        ag.events.clear()
+        r = ag.call("request_scope",
+                    grants=["shell:act:terminal"],
+                    reason="ask again after expiry",
+                    ttl_secs=900)
+        check("A2 re-request after expiry pending",
+              r["ok"] and r["result"]["status"] == "pending",
+              str(r)[:160])
+        ag.drain(0.6)
+        seat_click(lv, 291, 422)  # Deny
+        ag.drain(1.2)
+        dec = [e for e in ag.events
+               if e.get("event") == "grant.decided"]
+        check("A2 deny decided structured",
+              dec and dec[-1]["decision"] == "deny",
+              str(dec)[:300])
+        # Never: standing denial auto-denies re-request
+        ag.events.clear()
+        r = ag.call("request_scope",
+                    grants=["shell:act:sysinfo"],
+                    reason="peek at system", ttl_secs=900)
+        ag.drain(0.6)
+        seat_click(lv, 449, 422)  # Never
+        ag.drain(1.2)
+        dec = [e for e in ag.events
+               if e.get("event") == "grant.decided"]
+        check("A2 never decided structured",
+              dec and dec[-1]["decision"] == "never",
+              str(dec)[:300])
+        r = ag.call("request_scope",
+                    grants=["shell:act:sysinfo"],
+                    reason="peek again", ttl_secs=900)
+        check("A2 never auto-denies identical re-request",
+              not r["ok"] and r["error"]["code"] == "denied"
+              and "standing" in r["error"]["message"],
+              str(r)[:240])
+        # Once: approve once-only, second act denied
+        ag.events.clear()
+        r = ag.call("request_scope",
+                    grants=["shell:act:files"],
+                    reason="one files action", ttl_secs="once")
+        ag.drain(0.6)
+        seat_click(lv, 634, 422)  # Approve (Once preselected)
+        ag.drain(1.2)
+        dec = [e for e in ag.events
+               if e.get("event") == "grant.decided"]
+        time.sleep(0.8)
+        r1 = ag.call("act", component="files",
+                     action_id="refresh-btn", event="click",
+                     payload={})
+        r2 = ag.call("act", component="files",
+                     action_id="refresh-btn", event="click",
+                     payload={})
+        check("A2 once grant single use",
+              dec and dec[-1]["uses_left"] == 1
+              and r1["ok"] and not r2["ok"]
+              and r2["error"]["code"] == "denied",
+              f"{str(dec)[:160]} {str(r1)[:120]} "
+              f"{str(r2)[:120]}")
+        # agent cannot dispatch Settings revoke actions
+        r = ag.call("act", component="settings",
+                    action_id="revoke-0", event="click",
+                    payload={})
+        check("A2 agent settings revoke human-only",
+              not r["ok"] and r["error"]["code"] == "denied",
+              str(r)[:160])
+        # audit shows request/approve/expire/deny/never
+        audit_r = ag.call("audit.list", limit=50)
+        acts_seen = [e.get("act") for e in
+                     audit_r.get("result", {}).get("entries", [])]
+        check("A2 audit trail complete",
+              audit_r["ok"] and "grant.request" in acts_seen
+              and "grant.approve" in acts_seen
+              and "grant.expired" in acts_seen
+              and "grant.deny" in acts_seen
+              and "grant.never" in acts_seen, str(acts_seen))
+        ag.close(); time.sleep(0.3)
+        rc, out = stop_live(srv, conn, proc, lv)
+        check("A2 instance shutdown + approver logged",
+              rc == 0 and "approver connected" in out
+              and "agent approval card" in out, out[-500:])
+
+        # timeout = deny visible (short local card timeout;
+        # daemon pending timeout is 300s, runtime sends deny)
+        asock = os.path.join(TMP, "a2t-agent.sock")
+        srv, conn, proc = live_host(
+            "a2t", token="human-token", extra_args=[
+                "--agent-socket", asock,
+                "--agent-audit",
+                os.path.join(TMP, "a2t-audit.ndjson"),
+                "--human-token", "human-token",
+                "--agent-approval-timeout-ms", "900",
+                "--agent-rerequest-ms", "0"])
+        lv = Live(conn)
+        lv.until(lambda: len(lv.frames) >= 2)
+        ag = Agent(asock)
+        ag.call("hello", token="requester-token")
+        r = ag.call("request_scope",
+                    grants=["shell:window"],
+                    reason="move a window", ttl_secs=900)
+        ag.drain(2.5)
+        dec = [e for e in ag.events
+               if e.get("event") == "grant.decided"]
+        check("A2 card timeout denies visibly",
+              r["ok"] and dec
+              and dec[-1]["decision"] in ("deny", "timeout"),
+              str(dec)[:300])
+        ag.close()
+        rc, out = stop_live(srv, conn, proc, lv)
+        check("A2 timeout instance shutdown", rc == 0,
+              out[-300:])
+
+        # Settings -> Agents scripted scene (session=erin):
+        # principals, live grants, audit all render
+        prefix = os.path.join(TMP, "settings")
+        r = shell_run(sock, root, prefix, token="human-token",
+                  events=["click:taskbar:app-settings",
+                          "advance:1500"])
+        scene, _ = shell_scene(prefix)
+        texts = comp_texts(scene, "settings") if scene else []
+        joined = " | ".join(texts)
+        check("Settings Agents lists principals+grants+audit",
+              "agent:requester" in joined
+              and "erin@seat0" in joined
+              and "shell:read" in joined
+              and "Audit" in joined, joined[:600])
+        # Settings with limited session: denial visible
+        prefix = os.path.join(TMP, "settings-limited")
+        r = shell_run(sock, root, prefix, token="limited-token",
+                  events=["click:taskbar:app-settings",
+                          "advance:1500"])
+        scene, _ = shell_scene(prefix)
+        texts = comp_texts(scene, "settings") if scene else []
+        joined = " | ".join(texts)
+        check("Settings denial visible without approve",
+              "identity.list" in joined
+              and "denied" in joined, joined[:600])
+
+
+        # Settings revoke (human dispatch) kills agent session
+        asock = os.path.join(TMP, "a2r-agent.sock")
+        srv, conn, proc = live_host(
+            "a2r", token="human-token", extra_args=[
+                "--agent-socket", asock,
+                "--agent-audit",
+                os.path.join(TMP, "a2r-audit.ndjson"),
+                "--human-token", "human-token"])
+        lv = Live(conn)
+        lv.until(lambda: len(lv.frames) >= 2)
+        ag = Agent(asock)
+        r = ag.call("hello", token="reader-token")
+        check("A2 revoke-test reader hello", r["ok"],
+              str(r)[:160])
+        lv.send({"v": 1, "type": "input", "event": "dispatch",
+                 "component": "taskbar", "id": "app-settings",
+                 "dispatch_event": "click", "payload": {}})
+        for _ in range(6):
+            lv.send({"v": 1, "type": "tick",
+                     "advance_ms": 500})
+            time.sleep(0.25)
+        # principals order: erin, hello-nurse, reader, ...
+        lv.send({"v": 1, "type": "input", "event": "dispatch",
+                 "component": "settings", "id": "revoke-2",
+                 "dispatch_event": "click", "payload": {}})
+        ag.drain(2.0)
+        try:
+            ag.call("ping"); alive = True
+        except Exception:
+            alive = False
+        check("Settings revoke kills agent session",
+              not alive and any(
+                  e.get("event") == "stopped"
+                  for e in ag.events),
+              f"alive={alive} events={ag.events}")
+        ag.close()
+        rc, out = stop_live(srv, conn, proc, lv)
+        check("A2 revoke instance shutdown", rc == 0,
               out[-300:])
 
         # ---- real rust-shell-host e2e (mock scanout) ----

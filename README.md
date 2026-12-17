@@ -1,4 +1,8 @@
-# tok-ui
+# ● tok-ui
+
+Version **0.3.0** — reusable library packaging: CLI,
+`libtokui` (C ABI), Tok module, safe Rust crate
+(`crates/tokui`), install layout + source tarball.
 
 A small, opinionated UI framework written in Tok, for the web AND
 for rustos. Grid/flex/Tailwind/Bootstrap-style, but ours: fast,
@@ -49,10 +53,25 @@ spacing scale, Pluto palette tokens, monospace type so text
 measures the same in both outputs. Full design in
 [SPEC.md](SPEC.md).
 
-## Build and run
+## Install / quickstart
 
 ```sh
-./build.sh            # compiles tokui_cli.tok (library: tokui.tok) with ../tok-lang, regenerates demo
+bash build.sh install          # -> ~/.local (or: install PREFIX)
+~/.local/bin/tokui --version   # tokui 0.3.0
+~/.local/bin/tokui examples/hello.tui --html hello.html --ppm hello.ppm --w 480 --h 320
+cc examples/hello.c -o hello \
+  $(PKG_CONFIG_PATH=~/.local/lib/pkgconfig pkg-config --cflags --libs tokui)
+```
+
+Embedding per audience (Tok / C / Rust / JS component /
+agent): [examples/README.md](examples/README.md).
+Packaging, layout, seams: [PACKAGING.md](PACKAGING.md).
+History: [CHANGELOG.md](CHANGELOG.md).
+
+## Build and run (source tree)
+
+```sh
+bash build.sh         # CLI + libtokui.a/.so + demo (needs ../tok-lang)
 ./tokui demo.tui --html demo.html --scene demo.json --ppm demo.ppm --w 960 --h 640
 python3 tests/run_tests.py
 ```
@@ -135,7 +154,13 @@ through the same dispatch door — structured state
 snapshot/diffs (`shell:read`), scoped attributed acts
 (`shell:act:<comp>`), badge/cursor/STOP overlay, human
 preemption, hash-chained audit with visible denials.
-Demo: `runtime/agent/agent_demo.py`. Until A3 manifests,
+A2 approvals: `request_scope` → host-drawn card
+(Once/15m/1h/Session, Deny/Never/Approve, sharp-grant
+warnings) → time-boxed grant, badge/expiry live, expiry
+re-request; Settings → Agents lists principals/grants/
+audit with human revoke. Demo:
+`runtime/agent/agent_demo.py --request-terminal`.
+Until A3 manifests,
 `shell:act:terminal` ≈ `process:run`; the UI says so. Honest seams:
 evdev seat translation + DRM scanout are rustos-side and
 not proven on hardware; no alternate-screen TUI. Build/run
@@ -143,9 +168,10 @@ in runtime/README.md (`bash build.sh` if the exec bit is
 missing). Still ahead: on-box proof, component
 imports/reuse, wgpu painter.
 
-Library API for hosts (rustos next): `tokui.h` is the C
-ABI contract; SPEC.md "Library" section has the model,
-buffer ownership, caps and error model. Tok hosts can
-`use "tokui.tok"` and call `tu_*` directly.
+Library API for hosts: `tokui.h` is the C ABI contract;
+SPEC.md "Library" section has the model, buffer ownership,
+caps and error model. Tok hosts `use "tokui.tok"` and call
+the public `tu_*` API; Rust hosts use `crates/tokui`
+(safe wrapper, `Tokui::compile/paint/composite`).
 
 Erinsahootie/tok-ui. MIT, like the rest of the Tok family.

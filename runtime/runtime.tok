@@ -671,6 +671,13 @@ fn rt_broadcast_state() !io {
   if rt_now_ms() < g_ag_paused_until {
     rt_s("true")
   } else { rt_s("false") }
+  rt_s(",\"acts_used\":"); rt_i(g_ag_acts)
+  rt_s(",\"budget\":"); rt_i(g_ag_max_acts)
+  rt_s(",\"rate_per_sec\":"); rt_i(g_ag_rate)
+  rt_s(",\"badge\":\"")
+  rt_json_esc(sub(g_ag_badge, 0, g_ag_badgen))
+  rt_s("\",\"pending_approval\":")
+  ag_pending_json()
   rt_s("}}')")
   rt_eval(rt_slice(), "shell state")
   rt_shell_log()
@@ -1236,6 +1243,7 @@ fn rt_render_shell() -> bool !io {
   for i in 0..len(base) { basecopy[i] = base[i] }
   base = sub(basecopy, 0, len(base))
   ag_compile_overlay()
+  ag_compile_card()
   if g_rtshellout == 0 {
     if tokui_comp_begin(g_rtw, g_rth) == 0 {
       eprint("runtime: composite failed for frame ")
@@ -1306,7 +1314,7 @@ fn rt_render_shell() -> bool !io {
   }
   if !ghost_done { rt_ghost_chrome() }
   // agent overlay + cursor + flash: host chrome above all
-  if ag_visible() && g_rtshellout == 0 {
+  if (ag_visible() || g_card_on == 1) && g_rtshellout == 0 {
     if g_ag_flash_comp >= 0 &&
        rt_now_ms() < g_ag_flash_until &&
        rt_visible(g_ag_flash_comp) {
@@ -1322,6 +1330,13 @@ fn rt_render_shell() -> bool !io {
     if g_ag_driving == 1 && g_ag_fd >= 0 {
       rt_chrome(g_ag_x - 9, g_ag_y - 9, 18, 18, 23255)
       rt_chrome(g_ag_x - 2, g_ag_y - 2, 4, 4, 12255)
+    }
+    if g_card_on == 1 && g_card_ok == 1 && g_ncomp < 7 {
+      tokui_comp_region(ag_card_x(), ag_card_y(),
+                        ag_card_w(), ag_card_h())
+      tokui_comp_layer_stored(6, "approval-card")
+      rt_chrome(ag_card_x(), ag_card_y(), ag_card_w(),
+                ag_card_h(), 23255)
     }
   }
   if layers == 0 {
@@ -1832,6 +1847,9 @@ fn rt_pointer(kind:i64, x:i64, y:i64) !io {
   }
   // down
   rt_pointer_log("down", x, y)
+  if g_ag_acting == 0 && ag_card_click(x, y) {
+    ret
+  }
   if g_ag_acting == 0 && ag_stop_hit(x, y) {
     ag_stop("human stop button", true)
     ret
@@ -1979,6 +1997,62 @@ g_ag_b3 := alloc(u8, 128)
 g_ag_b4 := alloc(u8, 128)
 g_ag_badge := alloc(u8, 192)
 g_ag_badgen := 0
+// ---- AGENTIC A2: approvals / expiry / revoke ----
+// Approved grants (server grant.decide or local fallback
+// when the daemon has no grant.request yet): exact-match
+// texts, expiry unix secs (0=session), uses (-1=unlimited).
+g_appr_text := alloc(u8, 640)
+g_appr_len := alloc(i64, 8)
+g_appr_exp := alloc(i64, 8)
+g_appr_uses := alloc(i64, 8)
+g_appr_n := 0
+// approver (human) services connection, host-side token
+g_ap_fd := 0 - 1
+g_ap_hello := 0
+g_ap_principal := alloc(u8, 128)
+g_ap_prinn := 0
+g_ap_token := ""
+g_ap_token_env := ""
+g_ap_token_fd := 0 - 1
+// svc line buffers: slot 0 = agent conn, 1 = approver conn
+g_svc_in := alloc(u8, 16384)
+g_svc_o0 := alloc(i64, 2)
+g_svc_o1 := alloc(i64, 2)
+g_svc_req_seq := 910000
+g_card_svc_req := 0
+g_ap_decide_req := 0
+g_ap_pending_req := 0
+// pending approval card (one at a time, host-drawn)
+g_card_on := 0
+g_card_server := 0
+g_card_req := alloc(u8, 128)
+g_card_reqn := 0
+g_card_principal := alloc(u8, 128)
+g_card_prinn := 0
+g_card_grants := alloc(u8, 512)
+g_card_grantsn := 0
+g_card_reason := alloc(u8, 192)
+g_card_reasonn := 0
+g_card_ttl_req := 0 - 1
+g_card_dur := 1
+g_card_deadline_ms := 0
+g_card_timeout_ms := 300000
+g_card_decision := alloc(u8, 16)
+g_card_decisionn := 0
+g_card_hash := 0
+g_card_ok := 0
+g_card_local_seq := 0
+g_card_last_frame := 0
+// standing denials (local fallback) + deny rate limit
+g_never_text := alloc(u8, 2048)
+g_never_len := alloc(i64, 4)
+g_never_n := 0
+g_deny_at_ms := 0 - 100000000
+g_deny_grants := alloc(u8, 512)
+g_deny_grantsn := 0
+g_rerequest_ms := 60000
+g_last_decided := alloc(u8, 128)
+g_last_decidedn := 0
 // declared actions (ui.action): 12 per component, fixed slots
 g_act_n := alloc(i64, 8)
 g_act_id := alloc(u8, 2048)
@@ -2001,7 +2075,7 @@ fn ag_copy(dst:[]u8, src:[]u8) -> i64 {
   ret n
 }
 fn ag_principal() -> []u8 { ret sub(g_ag_principal, 0, g_ag_prinn) }
-fn ag_grant(g:[]u8) -> bool {
+fn ag_grant(g:[]u8) -> bool !io {
   // grants stored as the hello capabilities array text;
   // needle built in b4 (rtbuf may hold caller state)
   buf := g_ag_b4
@@ -2009,10 +2083,11 @@ fn ag_grant(g:[]u8) -> bool {
   buf[n] = '"'; n += 1
   for i in 0..len(g) { buf[n] = g[i]; n += 1 }
   buf[n] = '"'; n += 1
-  ret rt_contains(sub(g_ag_grants, 0, g_ag_grantsn),
-                  sub(buf, 0, n))
+  if rt_contains(sub(g_ag_grants, 0, g_ag_grantsn),
+                 sub(buf, 0, n)) { ret true }
+  ret ag_approved_has(g)
 }
-fn ag_can_act(comp:[]u8) -> bool {
+fn ag_can_act(comp:[]u8) -> bool !io {
   if ag_grant("shell:act") { ret true }
   buf := g_ag_b3
   pre := "shell:act:"
@@ -2150,6 +2225,8 @@ fn ag_stop(reason:[]u8, notify:bool) !io {
   g_ag_hello = 0
   g_ag_driving = 0
   g_ag_sub = 0
+  g_appr_n = 0
+  ag_card_clear()
   g_ag_seq += 1
   rt_reset()
   rt_s("stopped: "); rt_s(reason)
@@ -2367,6 +2444,26 @@ fn ag_snapshot(with_actions:i64) !io {
   rt_s(",\"y\":"); rt_i(g_ag_y)
   rt_s(",\"acts_used\":"); rt_i(g_ag_acts)
   rt_s(",\"budget\":"); rt_i(g_ag_max_acts)
+  rt_s(",\"rate_per_sec\":"); rt_i(g_ag_rate)
+  rt_s(",\"expires_at\":"); rt_i(g_ag_expires)
+  rt_s(",\"capabilities\":")
+  rt_s(sub(g_ag_grants, 0, g_ag_grantsn))
+  rt_s(",\"approved\":[")
+  for i in 0..g_appr_n {
+    if i > 0 { rt_c(',') }
+    rt_s("{\"grant\":\"")
+    rt_json_esc(sub(g_appr_text, i * 80,
+                    i * 80 + g_appr_len[i]))
+    rt_s("\",\"expires_at\":")
+    if g_appr_exp[i] > 0 { rt_i(g_appr_exp[i]) }
+    else { rt_s("null") }
+    rt_s(",\"uses_left\":")
+    if g_appr_uses[i] >= 0 { rt_i(g_appr_uses[i]) }
+    else { rt_s("null") }
+    rt_c('}')
+  }
+  rt_s("],\"pending_approval\":")
+  ag_pending_json()
   rt_s("},\"windows\":[")
   for zi in 0..g_ncomp {
     i := c_z[zi]
@@ -2564,26 +2661,7 @@ fn ag_hello(id:i64, line:[]u8) !io {
     rt_broadcast_state()
     ret
   }
-  // plain-words badge summary from the real grant set
-  rt_reset()
-  if ag_grant("shell:read") { rt_s("read ") }
-  if ag_grant("shell:act") { rt_s("act:all ") }
-  nact := 0
-  for ci in 0..g_ncomp {
-    if ag_can_act(c_name_of(ci)) &&
-       !ag_grant("shell:act") {
-      nm := c_name_of(ci)
-      if len(nm) > 4 { nm = sub(nm, 0, 4) }
-      if nact == 0 { rt_s("act:") } else { rt_c('+') }
-      rt_s(nm)
-      nact += 1
-    }
-  }
-  if nact > 0 { rt_c(' ') }
-  if ag_grant("shell:window") { rt_s("win ") }
-  if ag_grant("process:run") { rt_s("proc:run ") }
-  badge := rt_slice()
-  g_ag_badgen = ag_copy(g_ag_badge, badge)
+  ag_badge_rebuild()
   g_ag_hello = 1
   g_ag_acts = 0
   g_ag_driving = 0
@@ -2704,6 +2782,9 @@ fn ag_act(id:i64, line:[]u8) !io {
     idx := g_hit_comp
     if idx >= 0 { comp = c_name_of(idx) }
     code := ag_gate(1)
+    if len(code) == 0 && ag_card_hit(x, y) != 0 {
+      code = "denied"
+    }
     if len(code) == 0 && !ag_can_act(comp) {
       code = "denied"
     }
@@ -2725,6 +2806,7 @@ fn ag_act(id:i64, line:[]u8) !io {
     g_ag_seq += 1
     ag_audit_ctx(comp, "pointer")
   ag_audit("act", "ok", "")
+    ag_consume(comp)
     ag_receipt(id, comp)
     ret
   }
@@ -2748,6 +2830,13 @@ fn ag_act(id:i64, line:[]u8) !io {
   code := ag_gate(1)
   if len(code) == 0 && idx < 0 { code = "not_found" }
   if len(code) == 0 && !ag_can_act(comp) { code = "denied" }
+  // Settings revoke/approve actions are human-only even
+  // with shell:act:settings (card non-spoofability, A2)
+  if len(code) == 0 && rt_eq(comp, "settings") &&
+     (rt_contains(aid, "revoke") ||
+      rt_contains(aid, "approve")) {
+    code = "denied"
+  }
   if len(code) > 0 {
     ag_audit_ctx(comp, aid)
       ag_deny("act", code, "agent dispatch refused (grant/pause/budget)")
@@ -2777,6 +2866,7 @@ fn ag_act(id:i64, line:[]u8) !io {
   g_ag_seq += 1
   ag_audit_ctx(comp, aid)
   ag_audit("act", "ok", "")
+  ag_consume(comp)
   ag_receipt(id, comp)
 }
 fn ag_window(id:i64, line:[]u8) !io {
@@ -2835,6 +2925,7 @@ fn ag_window(id:i64, line:[]u8) !io {
   g_ag_seq += 1
   ag_audit_ctx(comp, action)
   ag_audit("window", "ok", "")
+  ag_consume(comp)
   ag_receipt(id, comp)
 }
 fn ag_state_req(id:i64, line:[]u8, subscribe:bool) !io {
@@ -2956,6 +3047,73 @@ fn ag_handle(line:[]u8) !io {
     ag_window(id, line)
   } else if rt_eq(mtype, "audit.list") {
     ag_audit_list(id, line)
+  } else if rt_eq(mtype, "request_scope") ||
+            rt_eq(mtype, "grant.request") {
+    ag_request_scope(id, line)
+  } else if rt_eq(mtype, "grant.list") {
+    rt_reset()
+    rt_s("{\"v\":1,\"id\":"); rt_i(id)
+    rt_s(",\"ok\":true,\"seq\":"); rt_i(g_ag_seq)
+    rt_s(",\"result\":{\"principal\":\"")
+    rt_json_esc(ag_principal())
+    rt_s("\",\"capabilities\":")
+    rt_s(sub(g_ag_grants, 0, g_ag_grantsn))
+    rt_s(",\"grants\":[")
+    // config grants parsed from the hello capabilities JSON
+    gi := 0
+    gfirst := 1
+    for gi < g_ag_grantsn {
+      if g_ag_grants[gi] == 34 {
+        gs := gi + 1
+        ge := gs
+        for ge < g_ag_grantsn && g_ag_grants[ge] != 34 {
+          ge += 1
+        }
+        if ge > gs {
+          if gfirst == 0 { rt_c(',') }
+          gfirst = 0
+          rt_s("{\"grant\":\"")
+          rt_json_esc(sub(g_ag_grants, gs, ge))
+          rt_s("\",\"source\":\"config\"")
+          rt_s(",\"expires_at\":")
+          if g_ag_expires > 0 { rt_i(g_ag_expires) }
+          else { rt_s("null") }
+          rt_s(",\"uses_left\":null}")
+        }
+        gi = ge + 1
+      } else { gi += 1 }
+    }
+    for i in 0..g_appr_n {
+      if gfirst == 0 { rt_c(',') }
+      gfirst = 0
+      rt_s("{\"grant\":\"")
+      rt_json_esc(sub(g_appr_text, i * 80,
+                      i * 80 + g_appr_len[i]))
+      rt_s("\",\"source\":\"approved\"")
+      rt_s(",\"expires_at\":")
+      if g_appr_exp[i] > 0 { rt_i(g_appr_exp[i]) }
+      else { rt_s("null") }
+      rt_s(",\"uses_left\":")
+      if g_appr_uses[i] >= 0 { rt_i(g_appr_uses[i]) }
+      else { rt_s("null") }
+      rt_c('}')
+    }
+    rt_s("],\"approved\":[")
+    for i in 0..g_appr_n {
+      if i > 0 { rt_c(',') }
+      rt_s("{\"grant\":\"")
+      rt_json_esc(sub(g_appr_text, i * 80,
+                      i * 80 + g_appr_len[i]))
+      rt_s("\",\"expires_at\":")
+      if g_appr_exp[i] > 0 { rt_i(g_appr_exp[i]) }
+      else { rt_s("null") }
+      rt_s(",\"uses_left\":")
+      if g_appr_uses[i] >= 0 { rt_i(g_appr_uses[i]) }
+      else { rt_s("null") }
+      rt_c('}')
+    }
+    rt_s("]}}\n")
+    ag_send(rt_slice())
   } else if rt_eq(mtype, "ping") {
     rt_reset()
     rt_s("{\"v\":1,\"id\":"); rt_i(id)
@@ -2966,11 +3124,1094 @@ fn ag_handle(line:[]u8) !io {
     ag_reply_err("invalid", "unknown agent message type")
   }
 }
+// ---- AGENTIC A2: approval cards, approved grants ----
+// Agent asks (request_scope / grant.request on the agent
+// door); runtime forwards grant.request on the agent's own
+// services connection (principal = agent, server audits),
+// approver connection receives grant.requested, human
+// clicks the host-drawn card, runtime sends grant.decide
+// on the approver connection, grant.decided push applies
+// here. If the daemon has no grant.request yet (unknown
+// method), the card still works locally for shell grants
+// (runtime-enforced anyway) and says so on the card.
+// Duration defaults (Erin §11, sensible defaults):
+// once / 15m / 1h / session, default 15m; Deny + Never
+// always offered; card timeout 300s = deny; re-request
+// after plain deny rate-limited 60s (server-enforced when
+// server-backed, local mirror otherwise).
+fn ag_approved_has(g:[]u8) -> bool !io {
+  now := rt_unix_now()
+  for i in 0..g_appr_n {
+    if rt_eq(sub(g_appr_text, i * 80, i * 80 + g_appr_len[i]),
+             g) && g_appr_uses[i] != 0 &&
+       (g_appr_exp[i] == 0 || now < g_appr_exp[i]) {
+      ret true
+    }
+  }
+  ret false
+}
+fn ag_config_grant(g:[]u8) -> bool {
+  buf := g_ag_b4
+  n := 0
+  buf[n] = '"'; n += 1
+  for i in 0..len(g) { buf[n] = g[i]; n += 1 }
+  buf[n] = '"'; n += 1
+  ret rt_contains(sub(g_ag_grants, 0, g_ag_grantsn),
+                  sub(buf, 0, n))
+}
+fn ag_appr_remove(i:i64) {
+  for j in i..g_appr_n - 1 {
+    g_appr_len[j] = g_appr_len[j + 1]
+    g_appr_exp[j] = g_appr_exp[j + 1]
+    g_appr_uses[j] = g_appr_uses[j + 1]
+    for k in 0..80 {
+      g_appr_text[j * 80 + k] = g_appr_text[(j + 1) * 80 + k]
+    }
+  }
+  if g_appr_n > 0 { g_appr_n -= 1 }
+}
+fn ag_appr_add(g:[]u8, exp:i64, uses:i64) {
+  for i in 0..g_appr_n {
+    if rt_eq(sub(g_appr_text, i * 80, i * 80 + g_appr_len[i]),
+             g) {
+      g_appr_exp[i] = exp
+      g_appr_uses[i] = uses
+      ret
+    }
+  }
+  if g_appr_n >= 8 { ret }
+  i := g_appr_n
+  g_appr_n += 1
+  g_appr_len[i] = rt_set_fixed(g_appr_text, i, 80, g)
+  g_appr_exp[i] = exp
+  g_appr_uses[i] = uses
+}
+// Plain-words badge from real grants (config + approved),
+// with nearest expiry countdown. Never self-described.
+fn ag_badge_rebuild() !io {
+  rt_reset()
+  if ag_grant("shell:read") { rt_s("read ") }
+  if ag_grant("shell:act") { rt_s("act:all ") }
+  nact := 0
+  for ci in 0..g_ncomp {
+    if ag_can_act(c_name_of(ci)) && !ag_grant("shell:act") {
+      nm := c_name_of(ci)
+      if len(nm) > 4 { nm = sub(nm, 0, 4) }
+      if nact == 0 { rt_s("act:") } else { rt_c('+') }
+      rt_s(nm)
+      nact += 1
+    }
+  }
+  if nact > 0 { rt_c(' ') }
+  if ag_grant("shell:window") { rt_s("win ") }
+  if ag_grant("process:run") { rt_s("proc:run ") }
+  if ag_grant("agent:approve") { rt_s("APPROVER ") }
+  now := rt_unix_now()
+  nearest := 0
+  for i in 0..g_appr_n {
+    if g_appr_exp[i] > now &&
+       (nearest == 0 || g_appr_exp[i] < nearest) {
+      nearest = g_appr_exp[i]
+    }
+    if g_appr_uses[i] > 0 { rt_s("once ") }
+  }
+  if nearest > 0 {
+    left := nearest - now
+    rt_s("exp")
+    if left >= 120 { rt_i(left / 60); rt_s("m ") }
+    else { rt_i(left); rt_s("s ") }
+  }
+  badge := rt_slice()
+  buf := g_rtscratch
+  for i in 0..len(badge) { buf[i] = badge[i] }
+  g_ag_badgen = ag_copy(g_ag_badge, sub(buf, 0, len(badge)))
+}
+fn ag_banner(msg:[]u8) !io {
+  g_ag_msgn = ag_copy(g_ag_msg, msg)
+  g_ag_msg_until = rt_now_ms() + 8000
+  g_rtneed_frame = 1
+  rt_broadcast_state()
+}
+// grants stored newline-joined -> JSON array in rtbuf
+fn ag_grants_json(joined:[]u8) {
+  rt_c('[')
+  first := true
+  start := 0
+  for i in 0..len(joined) + 1 {
+    if i == len(joined) || joined[i] == 10 {
+      if i > start {
+        if !first { rt_c(',') }
+        first = false
+        rt_c('"')
+        rt_json_esc(sub(joined, start, i))
+        rt_c('"')
+      }
+      start = i + 1
+    }
+  }
+  rt_c(']')
+}
+// Parse "grants":[...] string array -> newline-joined in
+// dst; returns count. Validates charset/length per grant.
+fn ag_parse_grants(line:[]u8, dst:[]u8) -> i64 {
+  at := rt_json_find(line, "grants")
+  if at < 0 { ret 0 - 1 }
+  for at < len(line) && line[at] != '[' { at += 1 }
+  if at >= len(line) { ret 0 - 1 }
+  at += 1
+  n := 0
+  count := 0
+  for at < len(line) && line[at] != ']' {
+    if line[at] == '"' {
+      at += 1
+      start := at
+      for at < len(line) && line[at] != '"' { at += 1 }
+      g := sub(line, start, at)
+      if len(g) == 0 || len(g) > 79 || count >= 4 {
+        ret 0 - 1
+      }
+      for j in 0..len(g) {
+        c := g[j]
+        ok := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' ||
+              c >= '0' && c <= '9' || c == ':' || c == '/' ||
+              c == '.' || c == '-' || c == '_' || c == '@'
+        if !ok { ret 0 - 1 }
+      }
+      if count > 0 && n < len(dst) { dst[n] = 10; n += 1 }
+      for j in 0..len(g) {
+        if n < len(dst) { dst[n] = g[j]; n += 1 }
+      }
+      count += 1
+    }
+    at += 1
+  }
+  if count == 0 { ret 0 - 1 }
+  // stash length in a global the caller reads via return
+  // packing: count in high bits is fragile; caller rescans
+  ret count
+}
+fn ag_joined_len(buf:[]u8, count:i64) -> i64 {
+  // newline-joined grants: scan to count-th grant end
+  seen := 0
+  for i in 0..len(buf) {
+    if buf[i] == 10 {
+      seen += 1
+      if seen >= count { ret i }
+    }
+    if buf[i] == 0 { ret i }
+  }
+  ret len(buf)
+}
+fn ag_grant_plain(g:[]u8) {
+  if rt_eq(g, "shell:read") {
+    rt_s("see desktop windows + actions")
+  } else if rt_eq(g, "shell:act") {
+    rt_s("click/type in ALL apps")
+  } else if rt_eq(g, "shell:act:terminal") {
+    rt_s("drive Terminal = RUN COMMANDS")
+  } else if rt_eq(g, "shell:window") {
+    rt_s("move/resize/minimize windows")
+  } else if rt_eq(g, "process:run") {
+    rt_s("run programs on this machine")
+  } else if rt_eq(g, "agent:approve") {
+    rt_s("approve other agents")
+  } else if rt_eq(g, "audit:read") {
+    rt_s("read its own audit entries")
+  } else if rt_eq(g, "audit:read:all") {
+    rt_s("read ALL audit entries")
+  } else if rt_contains(g, "shell:act:") {
+    rt_s("click/type in ")
+    rt_s(sub(g, 10, len(g)))
+  } else if rt_contains(g, "files:read:") {
+    rt_s("read files under ")
+    rt_s(sub(g, 11, len(g)))
+  } else if rt_contains(g, "files:write:") {
+    rt_s("WRITE files under ")
+    rt_s(sub(g, 12, len(g)))
+  } else {
+    rt_s(g)
+  }
+}
+fn ag_grant_warn(g:[]u8) -> bool {
+  ret rt_eq(g, "shell:act:terminal") ||
+      rt_eq(g, "shell:act") || rt_eq(g, "process:run") ||
+      rt_eq(g, "agent:approve") ||
+      rt_contains(g, "files:write:")
+}
+fn ag_card_clear() {
+  g_card_on = 0
+  g_card_reqn = 0
+  g_card_grantsn = 0
+  g_card_reasonn = 0
+  g_card_decisionn = 0
+  g_rtneed_frame = 1
+}
+fn ag_card_show() !io {
+  g_card_on = 1
+  g_card_dur = 1
+  if g_card_ttl_req == 0 { g_card_dur = 0 }
+  g_card_deadline_ms = rt_now_ms() + g_card_timeout_ms
+  g_card_hash = 0
+  g_rtneed_frame = 1
+  ag_audit_ctx("", sub(g_card_req, 0, g_card_reqn))
+  ag_audit("grant.requested", "ok", "")
+  if g_ag_fd >= 0 {
+    rt_reset()
+    rt_s("{\"v\":1,\"type\":\"event\"")
+    rt_s(",\"event\":\"approval.requested\"")
+    rt_s(",\"request_id\":\"")
+    rt_json_esc(sub(g_card_req, 0, g_card_reqn))
+    rt_s("\",\"grants\":")
+    ag_grants_json(sub(g_card_grants, 0, g_card_grantsn))
+    rt_s(",\"seq\":"); rt_i(g_ag_seq)
+    rt_s("}\n")
+    ag_send(rt_slice())
+  }
+  rt_broadcast_state()
+  print("agent approval card: ")
+  print(sub(g_card_principal, 0, g_card_prinn))
+  print(" wants ")
+  print(sub(g_card_grants, 0, g_card_grantsn))
+  print("\n")
+}
+// Apply a decision (server push, decide reply, or local).
+// grants_joined may be "" for deny/never/timeout.
+fn ag_apply_decision(decision:[]u8, grants_joined:[]u8,
+                     exp:i64, uses:i64) !io {
+  req := sub(g_card_req, 0, g_card_reqn)
+  rbuf := g_ag_b1
+  for i in 0..len(req) { rbuf[i] = req[i] }
+  req = sub(rbuf, 0, len(req))
+  if len(req) > 0 &&
+     rt_eq(req, sub(g_last_decided, 0, g_last_decidedn)) {
+    // decide reply + grant.decided push both arrive; the
+    // second is a confirmation, not a second decision
+    ag_card_clear()
+    ret
+  }
+  g_last_decidedn = ag_copy(g_last_decided, req)
+  approved := rt_eq(decision, "approve")
+  if approved {
+    start := 0
+    for i in 0..len(grants_joined) + 1 {
+      if i == len(grants_joined) || grants_joined[i] == 10 {
+        if i > start {
+          ag_appr_add(sub(grants_joined, start, i), exp, uses)
+        }
+        start = i + 1
+      }
+    }
+  }
+  if rt_eq(decision, "deny") || rt_eq(decision, "timeout") {
+    g_deny_at_ms = rt_now_ms()
+    g_deny_grantsn = ag_copy(g_deny_grants,
+      sub(g_card_grants, 0, g_card_grantsn))
+    // ag_copy sanitizes newlines to spaces; restore them
+    for i in 0..g_deny_grantsn {
+      if g_card_grants[i] == 10 { g_deny_grants[i] = 10 }
+    }
+  }
+  if rt_eq(decision, "never") && g_never_n < 4 {
+    i := g_never_n
+    g_never_n += 1
+    g_never_len[i] = rt_set_fixed(g_never_text, i, 512,
+      sub(g_card_grants, 0, g_card_grantsn))
+  }
+  ag_badge_rebuild()
+  ag_audit_ctx("", req)
+  if approved {
+    ag_audit("grant.approve", "ok", "")
+  } else {
+    if rt_eq(decision, "never") {
+      ag_audit("grant.never", "denied", decision)
+    } else if rt_eq(decision, "timeout") {
+      ag_audit("grant.timeout", "denied", decision)
+    } else {
+      ag_audit("grant.deny", "denied", decision)
+    }
+  }
+  // event to the agent (structured, always)
+  rt_reset()
+  rt_s("{\"v\":1,\"type\":\"event\",\"event\":")
+  rt_s("\"grant.decided\",\"request_id\":\"")
+  rt_json_esc(req)
+  rt_s("\",\"decision\":\""); rt_json_esc(decision)
+  rt_s("\",\"grants\":")
+  if approved { ag_grants_json(grants_joined) }
+  else { rt_s("[]") }
+  rt_s(",\"expires_at\":")
+  if exp > 0 { rt_i(exp) } else { rt_s("null") }
+  rt_s(",\"uses_left\":")
+  if uses >= 0 { rt_i(uses) } else { rt_s("null") }
+  rt_s(",\"seq\":"); rt_i(g_ag_seq)
+  rt_s("}\n")
+  ag_send(rt_slice())
+  ag_card_clear()
+  if approved {
+    ag_banner("grant approved (see badge)")
+  } else if rt_eq(decision, "never") {
+    ag_banner("grant denied forever (never)")
+  } else if rt_eq(decision, "timeout") {
+    ag_banner("approval timed out = denied")
+  } else {
+    ag_banner("grant denied")
+  }
+}
+fn ag_card_decide(decision:[]u8) !io {
+  if g_card_on == 0 { ret }
+  if g_ap_hello == 1 &&
+     rt_eq(sub(g_ap_principal, 0, g_ap_prinn),
+           sub(g_card_principal, 0, g_card_prinn)) {
+    ag_banner("self-approval refused")
+    ag_audit_ctx("", sub(g_card_req, 0, g_card_reqn))
+    ag_audit("grant.decide", "denied", "self-approval")
+    ret
+  }
+  g_card_decisionn = ag_copy(g_card_decision, decision)
+  if g_card_server == 1 {
+    if g_ap_fd < 0 || g_ap_hello == 0 {
+      ag_banner("no approver connection: cannot decide")
+      ret
+    }
+    g_svc_req_seq += 1
+    g_ap_decide_req = g_svc_req_seq
+    rt_reset()
+    rt_s("{\"v\":1,\"id\":"); rt_i(g_ap_decide_req)
+    rt_s(",\"type\":\"request\",\"method\":\"grant.decide\"")
+    rt_s(",\"params\":{\"request_id\":\"")
+    rt_json_esc(sub(g_card_req, 0, g_card_reqn))
+    rt_s("\",\"decision\":\""); rt_json_esc(decision)
+    rt_s("\"")
+    if rt_eq(decision, "approve") {
+      rt_s(",\"ttl_secs\":")
+      if g_card_dur == 0 { rt_s("\"once\"") }
+      else if g_card_dur == 1 { rt_i(900) }
+      else if g_card_dur == 2 { rt_i(3600) }
+      else { rt_s("null") }
+      rt_s(",\"grants\":")
+      ag_grants_json(sub(g_card_grants, 0, g_card_grantsn))
+    }
+    rt_s("}}\n")
+    if !ag_svc_send(1, rt_slice()) {
+      ag_banner("approver connection lost")
+    }
+    ret
+  }
+  // local fallback decision
+  exp := 0
+  uses := 0 - 1
+  if g_card_dur == 0 { uses = 1 }
+  else if g_card_dur == 1 { exp = rt_unix_now() + 900 }
+  else if g_card_dur == 2 { exp = rt_unix_now() + 3600 }
+  if g_card_ttl_req > 0 && exp > 0 &&
+     rt_unix_now() + g_card_ttl_req < exp {
+    exp = rt_unix_now() + g_card_ttl_req
+  }
+  joined := sub(g_card_grants, 0, g_card_grantsn)
+  jbuf := g_rtreqbuf
+  for i in 0..len(joined) { jbuf[i] = joined[i] }
+  joined = sub(jbuf, 0, len(joined))
+  ag_apply_decision(decision, joined, exp, uses)
+}
+// Agent asks for scope it lacks.
+fn ag_request_scope(id:i64, line:[]u8) !io {
+  code := ag_gate(0)
+  if len(code) > 0 {
+    ag_audit_ctx("", "")
+    ag_deny("grant.request", code,
+            "scope request refused (expired/paused)")
+    ret
+  }
+  if g_card_on == 1 {
+    ag_reply_err("invalid", "an approval is already pending")
+    ret
+  }
+  // zero the grant buffer so joined-length scan terminates
+  for i in 0..512 { g_card_grants[i] = 0 }
+  count := ag_parse_grants(line, g_card_grants)
+  if count < 0 {
+    ag_reply_err("invalid",
+      "request_scope needs grants:[...] (1-4 valid grants)")
+    ret
+  }
+  g_card_grantsn = ag_joined_len(g_card_grants, count)
+  rn := rt_json_str(line, "reason", g_jsonbuf2)
+  g_card_reasonn = 0
+  if rn > 0 {
+    g_card_reasonn = ag_copy(g_card_reason,
+                             sub(g_jsonbuf2, 0, rn))
+  }
+  if g_card_reasonn == 0 {
+    g_card_reasonn = ag_copy(g_card_reason,
+      "agent requested scope (no reason given)")
+  }
+  g_card_ttl_req = rt_json_int(line, "ttl_secs", 0 - 1)
+  if rt_contains(line, "\"ttl_secs\":\"once\"") ||
+     rt_contains(line, "\"ttl_secs\": \"once\"") {
+    g_card_ttl_req = 0
+  }
+  g_card_prinn = ag_copy(g_card_principal, ag_principal())
+  joined := sub(g_card_grants, 0, g_card_grantsn)
+  // already held? say so, no card
+  all_held := true
+  start := 0
+  for i in 0..len(joined) + 1 {
+    if i == len(joined) || joined[i] == 10 {
+      if i > start && !ag_grant(sub(joined, start, i)) {
+        all_held = false
+      }
+      start = i + 1
+    }
+  }
+  if all_held {
+    rt_reset()
+    rt_s("{\"v\":1,\"id\":"); rt_i(id)
+    rt_s(",\"ok\":true,\"seq\":"); rt_i(g_ag_seq)
+    rt_s(",\"result\":{\"status\":\"already_granted\"")
+    rt_s(",\"grants\":"); ag_grants_json(joined)
+    rt_s("}}\n")
+    ag_send(rt_slice())
+    ret
+  }
+  // standing denial / deny rate limit (local mirror; the
+  // server enforces its own when server-backed)
+  for i in 0..g_never_n {
+    if rt_eq(sub(g_never_text, i * 512,
+                 i * 512 + g_never_len[i]), joined) {
+      ag_audit_ctx("", "")
+      ag_deny("grant.request", "denied",
+              "standing denial (never) for this grant set")
+      ret
+    }
+  }
+  if rt_eq(joined, sub(g_deny_grants, 0, g_deny_grantsn)) &&
+     rt_now_ms() - g_deny_at_ms < g_rerequest_ms {
+    ag_audit_ctx("", "")
+    ag_deny("grant.request", "rate_limited",
+            "re-request after deny is rate-limited")
+    ret
+  }
+  ag_audit_ctx("", "")
+  ag_audit("grant.request", "ok", "")
+  if g_ag_svc_fd < 0 {
+    ag_reply_err("internal", "no services connection")
+    ret
+  }
+  g_svc_req_seq += 1
+  g_card_svc_req = g_svc_req_seq
+  g_card_server = 1
+  rt_reset()
+  rt_s("{\"v\":1,\"id\":"); rt_i(g_card_svc_req)
+  rt_s(",\"type\":\"request\",\"method\":\"grant.request\"")
+  rt_s(",\"params\":{\"grants\":")
+  ag_grants_json(joined)
+  rt_s(",\"reason\":\"")
+  rt_json_esc(sub(g_card_reason, 0, g_card_reasonn))
+  rt_s("\"")
+  if g_card_ttl_req == 0 { rt_s(",\"ttl_secs\":\"once\"") }
+  else if g_card_ttl_req > 0 {
+    rt_s(",\"ttl_secs\":"); rt_i(g_card_ttl_req)
+  }
+  rt_s("}}\n")
+  if !ag_svc_send(0, rt_slice()) {
+    ag_reply_err("internal", "services connection lost")
+    g_card_svc_req = 0
+    ret
+  }
+  // pending reply comes when the daemon answers (or the
+  // local fallback shows the card); stash agent req id
+  g_ag_req_id = id
+}
+fn ag_svc_send(which:i64, line:[]u8) -> bool !io {
+  fd := g_ag_svc_fd
+  if which == 1 { fd = g_ap_fd }
+  if fd < 0 { ret false }
+  off := 0
+  for off < len(line) {
+    n := write(i32(fd), addr(line) + off, len(line) - off)
+    if n <= 0 { ret false }
+    off += n
+  }
+  ret true
+}
+// Card from a grant.requested / grant.pending JSON object.
+fn ag_card_from_json(line:[]u8) !io {
+  if g_card_on == 1 { ret }
+  rn := rt_json_str(line, "request_id", g_jsonbuf)
+  if rn <= 0 { ret }
+  g_card_reqn = ag_copy(g_card_req, sub(g_jsonbuf, 0, rn))
+  pn := rt_json_str(line, "principal", g_jsonbuf)
+  g_card_prinn = 0
+  if pn > 0 {
+    g_card_prinn = ag_copy(g_card_principal,
+                           sub(g_jsonbuf, 0, pn))
+  }
+  for i in 0..512 { g_card_grants[i] = 0 }
+  count := ag_parse_grants(line, g_card_grants)
+  if count < 0 { ret }
+  g_card_grantsn = ag_joined_len(g_card_grants, count)
+  en := rt_json_str(line, "reason", g_jsonbuf2)
+  g_card_reasonn = 0
+  if en > 0 {
+    g_card_reasonn = ag_copy(g_card_reason,
+                             sub(g_jsonbuf2, 0, en))
+  }
+  g_card_ttl_req = rt_json_int(line, "ttl_secs", 0 - 1)
+  if rt_contains(line, "\"ttl_secs\":\"once\"") {
+    g_card_ttl_req = 0
+  }
+  g_card_server = 1
+  ag_card_show()
+}
+// One services line on agent (0) or approver (1) conn.
+fn ag_svc_line(which:i64, line:[]u8) !io {
+  if which == 0 &&
+     (rt_contains(line, "\"identity.revoked\"") ||
+      rt_contains(line, "\"revoked\"")) {
+    ag_stop("revoked", true)
+    ret
+  }
+  if rt_contains(line, "\"grant.decided\"") {
+    dn := rt_json_str(line, "decision", g_jsonbuf)
+    decision := "deny"
+    if dn > 0 {
+      dbuf := g_ag_b2
+      for i in 0..dn { dbuf[i] = g_jsonbuf[i] }
+      decision = sub(dbuf, 0, dn)
+    }
+    for i in 0..512 { g_card_grants[i] = 0 }
+    count := ag_parse_grants(line, g_card_grants)
+    joined := ""
+    if count > 0 {
+      g_card_grantsn = ag_joined_len(g_card_grants, count)
+      joined = sub(g_card_grants, 0, g_card_grantsn)
+      jbuf := g_rtreqbuf
+      for i in 0..len(joined) { jbuf[i] = joined[i] }
+      joined = sub(jbuf, 0, len(joined))
+    }
+    exp := rt_json_int(line, "expires_at", 0)
+    uses := rt_json_int(line, "uses_left", 0 - 1)
+    rn := rt_json_str(line, "request_id", g_jsonbuf)
+    if rn > 0 && g_card_reqn == 0 {
+      g_card_reqn = ag_copy(g_card_req, sub(g_jsonbuf, 0, rn))
+    }
+    ag_apply_decision(decision, joined, exp, uses)
+    ret
+  }
+  if which == 1 && rt_contains(line, "\"grant.requested\"") {
+    ag_card_from_json(line)
+    ret
+  }
+  if !rt_contains(line, "\"type\":\"reply\"") { ret }
+  rid := rt_json_int(line, "id", 0)
+  ok := rt_contains(line, "\"ok\":true")
+  if which == 0 && rid == g_card_svc_req && rid != 0 {
+    g_card_svc_req = 0
+    if ok && rt_contains(line, "\"status\":\"denied\"") {
+      rn := rt_json_str(line, "request_id", g_jsonbuf)
+      if rn > 0 {
+        g_card_reqn = ag_copy(g_card_req,
+                              sub(g_jsonbuf, 0, rn))
+      }
+      joined := sub(g_card_grants, 0, g_card_grantsn)
+      jbuf := g_rtreqbuf
+      for i in 0..len(joined) { jbuf[i] = joined[i] }
+      ag_apply_decision("never",
+        sub(jbuf, 0, len(joined)), 0, 0 - 1)
+      rt_reset()
+      rt_s("{\"v\":1,\"id\":"); rt_i(g_ag_req_id)
+      rt_s(",\"ok\":false,\"seq\":"); rt_i(g_ag_seq)
+      rt_s(",\"error\":{\"code\":\"denied\"")
+      rt_s(",\"message\":\"standing denial (never) ")
+      rt_s("for this grant set\"}}\n")
+      ag_send(rt_slice())
+    } else if ok {
+      rn := rt_json_str(line, "request_id", g_jsonbuf)
+      if rn > 0 {
+        g_card_reqn = ag_copy(g_card_req,
+                              sub(g_jsonbuf, 0, rn))
+      }
+      g_card_server = 1
+      ag_card_show()
+      rt_reset()
+      rt_s("{\"v\":1,\"id\":"); rt_i(g_ag_req_id)
+      rt_s(",\"ok\":true,\"seq\":"); rt_i(g_ag_seq)
+      rt_s(",\"result\":{\"request_id\":\"")
+      rt_json_esc(sub(g_card_req, 0, g_card_reqn))
+      rt_s("\",\"status\":\"pending\"}}\n")
+      ag_send(rt_slice())
+    } else {
+      cn := rt_json_str(line, "code", g_jsonbuf)
+      code := "denied"
+      if cn > 0 {
+        cbuf := g_ag_b2
+        for i in 0..cn { cbuf[i] = g_jsonbuf[i] }
+        code = sub(cbuf, 0, cn)
+      }
+      mn := rt_json_str(line, "message", g_jsonbuf2)
+      msg := ""
+      if mn > 0 { msg = sub(g_jsonbuf2, 0, mn) }
+      if rt_contains(msg, "unknown") ||
+         rt_contains(msg, "grant.request") {
+        // daemon predates A2: local card for shell grants,
+        // labelled as such; server grants still need daemon
+        g_card_server = 0
+        g_card_local_seq += 1
+        rt_reset()
+        rt_s("local-"); rt_i(g_card_local_seq)
+        rq := rt_slice()
+        rbuf := g_rtscratch
+        for i in 0..len(rq) { rbuf[i] = rq[i] }
+        g_card_reqn = ag_copy(g_card_req,
+                              sub(rbuf, 0, len(rq)))
+        ag_card_show()
+        rt_reset()
+        rt_s("{\"v\":1,\"id\":"); rt_i(g_ag_req_id)
+        rt_s(",\"ok\":true,\"seq\":"); rt_i(g_ag_seq)
+        rt_s(",\"result\":{\"request_id\":\"")
+        rt_json_esc(sub(g_card_req, 0, g_card_reqn))
+        rt_s("\",\"status\":\"pending\"")
+        rt_s(",\"local\":true}}\n")
+        ag_send(rt_slice())
+      } else {
+        ag_audit_ctx("", "")
+        ag_deny("grant.request", code, msg)
+      }
+    }
+    ret
+  }
+  if which == 1 && rid == g_ap_decide_req && rid != 0 {
+    g_ap_decide_req = 0
+    if !ok {
+      mn := rt_json_str(line, "message", g_jsonbuf2)
+      msg := "decide refused"
+      if mn > 0 { msg = sub(g_jsonbuf2, 0, mn) }
+      mbuf := g_rtscratch
+      for i in 0..len(msg) { mbuf[i] = msg[i] }
+      ag_banner(sub(mbuf, 0, len(msg)))
+      ag_audit_ctx("", sub(g_card_req, 0, g_card_reqn))
+      ag_audit("grant.decide", "denied", "server")
+      ret
+    }
+    // grant.decided push on the agent conn applies it; if
+    // this reply itself carries grants/decision, apply now
+    // (apply is idempotent for the store; card clears so a
+    // later push re-applies the same grant harmlessly)
+    decision := sub(g_card_decision, 0, g_card_decisionn)
+    if len(decision) == 0 { ret }
+    if rt_eq(decision, "approve") &&
+       !rt_contains(line, "\"grants\"") {
+      // wait for the push with minted expiry/uses
+      ag_banner("approved by server, applying...")
+      ret
+    }
+    joined := sub(g_card_grants, 0, g_card_grantsn)
+    jbuf := g_rtreqbuf
+    for i in 0..len(joined) { jbuf[i] = joined[i] }
+    joined = sub(jbuf, 0, len(joined))
+    exp := rt_json_int(line, "expires_at", 0)
+    uses := rt_json_int(line, "uses_left", 0 - 1)
+    if rt_eq(decision, "approve") && exp == 0 && uses < 0 {
+      if g_card_dur == 0 { uses = 1 }
+      else if g_card_dur == 1 { exp = rt_unix_now() + 900 }
+      else if g_card_dur == 2 { exp = rt_unix_now() + 3600 }
+      if g_card_ttl_req > 0 && exp > 0 &&
+         rt_unix_now() + g_card_ttl_req < exp {
+        exp = rt_unix_now() + g_card_ttl_req
+      }
+    }
+    dbuf := g_ag_b2
+    for i in 0..len(decision) { dbuf[i] = decision[i] }
+    ag_apply_decision(sub(dbuf, 0, len(decision)),
+                      joined, exp, uses)
+    ret
+  }
+  if which == 1 && rid == g_ap_pending_req && rid != 0 {
+    g_ap_pending_req = 0
+    if ok && rt_contains(line, "\"request_id\"") {
+      ag_card_from_json(line)
+    }
+    ret
+  }
+}
+fn ag_svc_pump(which:i64) !io {
+  fd := g_ag_svc_fd
+  if which == 1 { fd = g_ap_fd }
+  if fd < 0 { ret }
+  pfd := g_rtpfd
+  for i in 0..8 { pfd[i] = 0 }
+  pfd[0] = u8(fd & 255)
+  pfd[1] = u8((fd >> 8) & 255)
+  pfd[4] = 1
+  if poll(addr(pfd), 1, 0) <= 0 { ret }
+  base := which * 8192
+  if g_svc_o1[which] >= 8192 {
+    keep := g_svc_o1[which] - g_svc_o0[which]
+    for i in 0..keep {
+      g_svc_in[base + i] = g_svc_in[base + g_svc_o0[which] + i]
+    }
+    g_svc_o0[which] = 0
+    g_svc_o1[which] = keep
+  }
+  if g_svc_o1[which] >= 8192 {
+    g_svc_o0[which] = 0
+    g_svc_o1[which] = 0
+  }
+  n := read(i32(fd), addr(g_svc_in) + base + g_svc_o1[which],
+            8192 - g_svc_o1[which])
+  if n <= 0 {
+    if which == 0 {
+      ag_stop("revoked or services connection lost", true)
+    } else {
+      close(i32(g_ap_fd))
+      g_ap_fd = 0 - 1
+      g_ap_hello = 0
+      ag_banner("approver connection lost")
+    }
+    ret
+  }
+  g_svc_o1[which] += n
+  for true {
+    line := sub(g_svc_in, 0, 0)
+    for i in g_svc_o0[which]..g_svc_o1[which] {
+      if g_svc_in[base + i] == 10 {
+        line = sub(g_svc_in, base + g_svc_o0[which],
+                   base + i)
+        g_svc_o0[which] = i + 1
+        i = g_svc_o1[which]
+      }
+    }
+    if len(line) == 0 {
+      if g_svc_o0[which] >= g_svc_o1[which] {
+        g_svc_o0[which] = 0
+        g_svc_o1[which] = 0
+      }
+      ret
+    }
+    lbuf := g_rtreqbuf
+    ln := len(line)
+    if ln > 8192 { ln = 8192 }
+    for i in 0..ln { lbuf[i] = line[i] }
+    ag_svc_line(which, sub(lbuf, 0, ln))
+    if which == 0 && g_ag_fd < 0 && g_ag_hello == 0 { ret }
+  }
+}
+// Approver connection: human principal, agent:approve.
+// Token host-side only (env/fd preferred), never in JS.
+fn ag_approver_connect(token:[]u8) -> bool !io {
+  fd := rt_connect_to(g_svc_path)
+  if fd < 0 { ret false }
+  rt_reset()
+  rt_s("{\"v\":1,\"type\":\"hello\",\"token\":\"")
+  rt_json_esc(token)
+  rt_s("\"}\n")
+  line := rt_slice()
+  off := 0
+  for off < len(line) {
+    n := write(i32(fd), addr(line) + off, len(line) - off)
+    if n <= 0 { close(i32(fd)); ret false }
+    off += n
+  }
+  buf := g_ag_in
+  total := 0
+  deadline := rt_now_ms() + 5000
+  reply := sub(buf, 0, 0)
+  for rt_now_ms() < deadline {
+    for i in 0..total {
+      if buf[i] == 10 {
+        reply = sub(buf, 0, i)
+        i = total
+      }
+    }
+    if len(reply) > 0 { break }
+    pfd := g_rtpfd
+    for i in 0..8 { pfd[i] = 0 }
+    pfd[0] = u8(fd & 255)
+    pfd[1] = u8((fd >> 8) & 255)
+    pfd[4] = 1
+    if poll(addr(pfd), 1, 100) > 0 {
+      n := read(i32(fd), addr(buf) + total, 8192 - total)
+      if n <= 0 { break }
+      total += n
+    }
+  }
+  if len(reply) == 0 || !rt_contains(reply, "\"ok\":true") {
+    eprint("runtime: approver hello refused\n")
+    close(i32(fd))
+    ret false
+  }
+  pn := rt_json_str(reply, "principal", g_jsonbuf)
+  g_ap_prinn = 0
+  if pn > 0 {
+    g_ap_prinn = ag_copy(g_ap_principal,
+                         sub(g_jsonbuf, 0, pn))
+  }
+  if !rt_contains(reply, "\"agent:approve\"") {
+    eprint("runtime: approver lacks agent:approve\n")
+    close(i32(fd))
+    ret false
+  }
+  g_ap_fd = fd
+  g_ap_hello = 1
+  print("runtime: approver connected as ")
+  print(sub(g_ap_principal, 0, g_ap_prinn))
+  print("\n")
+  // pick up any already-pending request for the card
+  g_svc_req_seq += 1
+  g_ap_pending_req = g_svc_req_seq
+  rt_reset()
+  rt_s("{\"v\":1,\"id\":"); rt_i(g_ap_pending_req)
+  rt_s(",\"type\":\"request\",\"method\":\"grant.pending\"")
+  rt_s(",\"params\":{}}\n")
+  ag_svc_send(1, rt_slice())
+  ret true
+}
+// Expiry + card timeout sweep, once per pump.
+
+// pending_approval as object (or null) in snapshot + shell
+// state: request_id, grants, deadline unix secs.
+fn ag_pending_json() !io {
+  if g_card_on == 0 { rt_s("null"); ret }
+  rt_s("{\"request_id\":\"")
+  rt_json_esc(sub(g_card_req, 0, g_card_reqn))
+  rt_s("\",\"principal\":\"")
+  rt_json_esc(sub(g_card_principal, 0, g_card_prinn))
+  rt_s("\",\"grants\":")
+  ag_grants_json(sub(g_card_grants, 0, g_card_grantsn))
+  rt_s(",\"deadline\":")
+  rt_i(rt_unix_now() +
+       (g_card_deadline_ms - rt_now_ms()) / 1000)
+  rt_c('}')
+}
+fn ag_sweep() !io {
+  now := rt_unix_now()
+  i := 0
+  for i < g_appr_n {
+    if g_appr_exp[i] > 0 && now >= g_appr_exp[i] {
+      gname := sub(g_appr_text, i * 80,
+                   i * 80 + g_appr_len[i])
+      nbuf := g_ag_b1
+      for j in 0..len(gname) { nbuf[j] = gname[j] }
+      gname = sub(nbuf, 0, len(gname))
+      ag_appr_remove(i)
+      ag_badge_rebuild()
+      ag_audit_ctx("", gname)
+      ag_audit("grant.expired", "expired", "")
+      rt_reset()
+      rt_s("{\"v\":1,\"type\":\"event\",\"event\":")
+      rt_s("\"grant.expired\",\"grants\":[\"")
+      rt_json_esc(gname)
+      rt_s("\"],\"seq\":"); rt_i(g_ag_seq)
+      rt_s("}\n")
+      ag_send(rt_slice())
+      ag_banner("approved grant expired: re-request")
+    } else {
+      i += 1
+    }
+  }
+  if g_card_on == 1 && rt_now_ms() >= g_card_deadline_ms {
+    if g_card_server == 1 {
+      // server times out at its own deadline too; decide
+      // deny now so the card and agent agree visibly
+      ag_card_decide("deny")
+      // if decide could not send, still clear locally
+      if g_card_on == 1 && g_ap_decide_req == 0 {
+        joined := sub(g_card_grants, 0, g_card_grantsn)
+        jbuf := g_rtreqbuf
+        for j in 0..len(joined) { jbuf[j] = joined[j] }
+        ag_apply_decision("timeout",
+          sub(jbuf, 0, len(joined)), 0, 0 - 1)
+      }
+    } else {
+      joined := sub(g_card_grants, 0, g_card_grantsn)
+      jbuf := g_rtreqbuf
+      for j in 0..len(joined) { jbuf[j] = joined[j] }
+      ag_apply_decision("timeout",
+        sub(jbuf, 0, len(joined)), 0, 0 - 1)
+    }
+  }
+  // countdown repaint once a second while card/expiry live
+  if (g_card_on == 1 || g_appr_n > 0) &&
+     rt_now_ms() - g_card_last_frame >= 1000 {
+    g_card_last_frame = rt_now_ms()
+    g_rtneed_frame = 1
+    ag_badge_rebuild()
+  }
+}
+// Consume a once-grant relied on for this act, if config
+// grants did not already cover it.
+fn ag_consume(comp:[]u8) !io {
+  // candidate grant texts in reliance order
+  cands := 0
+  for pass in 0..3 {
+    gname := ""
+    if pass == 0 {
+      buf := g_ag_b3
+      pre := "shell:act:"
+      n := 0
+      for j in 0..len(pre) { buf[n] = pre[j]; n += 1 }
+      for j in 0..len(comp) { buf[n] = comp[j]; n += 1 }
+      gname = sub(buf, 0, n)
+    } else if pass == 1 { gname = "shell:act" }
+    else { gname = "shell:window" }
+    if ag_config_grant(gname) { ret }
+    for i in 0..g_appr_n {
+      if rt_eq(sub(g_appr_text, i * 80,
+                   i * 80 + g_appr_len[i]), gname) &&
+         g_appr_uses[i] > 0 {
+        g_appr_uses[i] -= 1
+        if g_appr_uses[i] == 0 {
+          ag_appr_remove(i)
+          ag_badge_rebuild()
+          ag_audit_ctx(comp, gname)
+          ag_audit("grant.consumed", "ok", "once")
+          rt_reset()
+          rt_s("{\"v\":1,\"type\":\"event\",\"event\":")
+          rt_s("\"grant.expired\",\"grants\":[\"")
+          rt_json_esc(gname)
+          rt_s("\"],\"reason\":\"once used\",\"seq\":")
+          rt_i(g_ag_seq)
+          rt_s("}\n")
+          ag_send(rt_slice())
+          ag_banner("once grant used up")
+        }
+        ret
+      }
+    }
+    cands += 1
+  }
+}
+// Card geometry (host chrome, centred). Buttons:
+// duration row y+252 h40, decision row y+300 h44.
+fn ag_card_w() -> i64 { ret 560 }
+fn ag_card_h() -> i64 { ret 360 }
+fn ag_card_x() -> i64 { ret (g_rtw - ag_card_w()) / 2 }
+fn ag_card_y() -> i64 { ret 100 }
+fn ag_card_hit(x:i64, y:i64) -> i64 {
+  if g_card_on == 0 { ret 0 }
+  cx := ag_card_x()
+  cy := ag_card_y()
+  if x < cx || x >= cx + ag_card_w() ||
+     y < cy || y >= cy + ag_card_h() { ret 0 - 1 }
+  if y >= cy + 252 && y < cy + 292 {
+    for i in 0..4 {
+      bx := cx + 16 + i * 128
+      if x >= bx && x < bx + 120 { ret i + 1 }
+    }
+  }
+  if y >= cy + 300 && y < cy + 344 {
+    if x >= cx + 16 && x < cx + 166 { ret 5 }
+    if x >= cx + 174 && x < cx + 324 { ret 6 }
+    if x >= cx + 332 && x < cx + 536 { ret 7 }
+  }
+  ret 0 - 1
+}
+fn ag_card_click(x:i64, y:i64) -> bool !io {
+  hit := ag_card_hit(x, y)
+  if hit == 0 { ret false }
+  if hit >= 1 && hit <= 4 {
+    g_card_dur = hit - 1
+    g_card_hash = 0
+    g_rtneed_frame = 1
+    ret true
+  }
+  if hit == 5 { ag_card_decide("deny") }
+  else if hit == 6 { ag_card_decide("never") }
+  else if hit == 7 { ag_card_decide("approve") }
+  ret true
+}
+fn ag_compile_card() !io {
+  if g_card_on == 0 || g_ncomp >= 7 || g_rtshellout == 1 {
+    ret
+  }
+  rt_reset()
+  rt_s("panel pad=3 { col gap=2 {")
+  rt_s(" label \"Agent wants access\" bold")
+  rt_s(" row gap=2 { label \"")
+  rt_s(sub(g_card_principal, 0, g_card_prinn))
+  rt_s("\" bold nowrap label \"asks for:\" dim nowrap }")
+  joined := sub(g_card_grants, 0, g_card_grantsn)
+  start := 0
+  for i in 0..len(joined) + 1 {
+    if i == len(joined) || joined[i] == 10 {
+      if i > start {
+        g := sub(joined, start, i)
+        rt_s(" label \"- ")
+        ag_grant_plain(g)
+        rt_s(" (")
+        rt_s(g)
+        rt_s(")\" wrap")
+        if ag_grant_warn(g) {
+          rt_s(" label \"  warning: sharp grant\" bold nowrap")
+        }
+      }
+      start = i + 1
+    }
+  }
+  if g_card_reasonn > 0 {
+    rt_s(" label \"reason (agent words): ")
+    rt_s(sub(g_card_reason, 0, g_card_reasonn))
+    rt_s("\" dim wrap")
+  }
+  if g_card_server == 0 {
+    rt_s(" label \"local approval: daemon has no grant")
+    rt_s(" flow yet, shell grants only\" dim wrap")
+  }
+  left := (g_card_deadline_ms - rt_now_ms()) / 1000
+  if left < 0 { left = 0 }
+  rt_s(" label \"choose how long, then Approve.")
+  rt_s(" Deny once, Never = standing denial. ")
+  rt_i(left)
+  rt_s("s left\" dim wrap")
+  rt_s(" spacer shrink=1")
+  rt_s(" row gap=2 shrink=0 {")
+  durs := 0
+  for durs in 0..4 {
+    rt_s(" button \"")
+    if durs == 0 { rt_s("Once") }
+    else if durs == 1 { rt_s("15 min") }
+    else if durs == 2 { rt_s("1 hour") }
+    else { rt_s("Session") }
+    rt_s("\"")
+    if g_card_dur == durs { rt_s(" primary") }
+    else { rt_s(" ghost") }
+    rt_s(" shrink=0 w=120 h=40")
+  }
+  rt_s(" }")
+  rt_s(" row gap=2 shrink=0 {")
+  rt_s(" button \"Deny\" ghost shrink=0 w=150 h=44")
+  rt_s(" button \"Never\" danger shrink=0 w=150 h=44")
+  rt_s(" button \"Approve\" primary shrink=0 w=204 h=44")
+  rt_s(" }")
+  rt_s(" } }")
+  src := rt_slice()
+  h := ag_hash(src, g_card_dur * 7 + left)
+  if h == g_card_hash && g_card_ok == 1 { ret }
+  sbuf := g_rtreqbuf
+  for i in 0..len(src) { sbuf[i] = src[i] }
+  src = sub(sbuf, 0, len(src))
+  if tokui_compile(src, "approval-card.tui",
+                   ag_card_w(), ag_card_h()) != 0 {
+    eprint("runtime: approval card compile failed: ")
+    eprint(rt_tu_err())
+    eprint("\n")
+    g_card_ok = 0
+    ret
+  }
+  scenelen := tokui_scene_json()
+  if tokui_stage_scene(scenelen) == 0 { ret }
+  tdllen := tokui_draw_bin()
+  if tokui_commit_staged(6, scenelen, tdllen) == 0 { ret }
+  g_card_hash = h
+  g_card_ok = 1
+}
 // Pump agent door once: accept, read lines, watch the agent's
 // services connection for revoke/expiry drop.
 fn ag_pump() !io {
   if g_ag_listen < 0 { ret }
   if g_ag_fd < 0 {
+    ag_svc_pump(1)
+    ag_sweep()
     pfd := g_rtpfd
     for i in 0..8 { pfd[i] = 0 }
     pfd[0] = u8(g_ag_listen & 255)
@@ -2987,25 +4228,10 @@ fn ag_pump() !io {
     }
     ret
   }
-  // revoked/expired services connection drops -> stop agent
-  if g_ag_svc_fd >= 0 {
-    pfd := g_rtpfd
-    for i in 0..8 { pfd[i] = 0 }
-    pfd[0] = u8(g_ag_svc_fd & 255)
-    pfd[1] = u8((g_ag_svc_fd >> 8) & 255)
-    pfd[4] = 1
-    if poll(addr(pfd), 1, 0) > 0 {
-      n := read(i32(g_ag_svc_fd), addr(g_jsonbuf2), 2048)
-      if n <= 0 {
-        ag_stop("revoked or services connection lost", true)
-        ret
-      }
-      if rt_contains(sub(g_jsonbuf2, 0, n), "revoked") {
-        ag_stop("revoked", true)
-        ret
-      }
-    }
-  }
+  ag_svc_pump(0)
+  if g_ag_fd < 0 && g_ag_hello == 0 { ret }
+  ag_svc_pump(1)
+  ag_sweep()
   pfd := g_rtpfd
   for i in 0..8 { pfd[i] = 0 }
   pfd[0] = u8(g_ag_fd & 255)
@@ -3656,6 +4882,7 @@ fn rt_usage() !io {
   eprint("   or: runtime ... --component name:js:tui:x:y:w:h:open ...\n")
   eprint("   live: --live-socket PATH [--live-max-frames N] [--live-reconnect N] (rust-shell-host protocol; --root may repeat)\n")
   eprint("   agent: --agent-socket PATH [--agent-audit PATH] [--agent-max-acts N] [--agent-rate N] [--agent-preempt-ms N] (AGENTIC A1 door, live mode)\n")
+  eprint("   approve: --human-token-env VAR|--human-token-fd N [--agent-approval-timeout-ms N] (AGENTIC A2 cards)\n")
   exit(2)
 }
 // split s at first ':' -> index or -1
@@ -3671,6 +4898,7 @@ fn rt_title_for(name:[]u8) -> []u8 {
   if rt_eq(name, "terminal") { ret "Terminal" }
   if rt_eq(name, "files") { ret "Files" }
   if rt_eq(name, "sysinfo") { ret "System" }
+  if rt_eq(name, "settings") { ret "Settings" }
   if rt_eq(name, "main") { ret "Main" }
   ret name
 }
@@ -3737,6 +4965,11 @@ fn main() -> i64 !io {
     else if rt_eq(a, "--agent-max-acts") && i + 1 < nargs() { g_ag_max_acts = rt_parse_i64(arg(i + 1)); i += 2 }
     else if rt_eq(a, "--agent-rate") && i + 1 < nargs() { g_ag_rate = rt_parse_i64(arg(i + 1)); i += 2 }
     else if rt_eq(a, "--agent-preempt-ms") && i + 1 < nargs() { g_ag_preempt_ms = rt_parse_i64(arg(i + 1)); i += 2 }
+    else if rt_eq(a, "--human-token") && i + 1 < nargs() { g_ap_token = arg(i + 1); i += 2 }
+    else if rt_eq(a, "--human-token-env") && i + 1 < nargs() { g_ap_token_env = arg(i + 1); i += 2 }
+    else if rt_eq(a, "--human-token-fd") && i + 1 < nargs() { g_ap_token_fd = rt_parse_i64(arg(i + 1)); i += 2 }
+    else if rt_eq(a, "--agent-approval-timeout-ms") && i + 1 < nargs() { g_card_timeout_ms = rt_parse_i64(arg(i + 1)); i += 2 }
+    else if rt_eq(a, "--agent-rerequest-ms") && i + 1 < nargs() { g_rerequest_ms = rt_parse_i64(arg(i + 1)); i += 2 }
     else if rt_eq(a, "--out") && i + 1 < nargs() { g_rtprefix = arg(i + 1); i += 2 }
     else if rt_eq(a, "--tokui") && i + 1 < nargs() { g_rttokui = arg(i + 1); i += 2 }
     else if rt_eq(a, "--shellout") { g_rtshellout = 1; i += 1 }
@@ -3833,6 +5066,9 @@ fn main() -> i64 !io {
     idx = rt_add_comp("sysinfo", "System")
     rt_add_paths(rt_join(shell_dir, "sysinfo.js"), rt_join(shell_dir, "sysinfo.tui"))
     rt_geo(idx, 276, 64, g_rtw - 292, 380, 0)
+    idx = rt_add_comp("settings", "Settings")
+    rt_add_paths(rt_join(shell_dir, "settings.js"), rt_join(shell_dir, "settings.tui"))
+    rt_geo(idx, 276, 32, g_rtw - 292, 500, 0)
     idx = rt_add_comp("taskbar", "Taskbar")
     rt_add_paths(rt_join(shell_dir, "taskbar.js"), rt_join(shell_dir, "taskbar.tui"))
     rt_geo(idx, 0, g_rth - 56, g_rtw, 56, 1)
@@ -3928,6 +5164,35 @@ fn main() -> i64 !io {
     print("runtime: agent door listening on ")
     print(g_ag_path)
     print("\n")
+    htoken := g_ap_token
+    if len(htoken) == 0 && len(g_ap_token_env) > 0 {
+      hbuf := alloc(u8, 4096)
+      hn := rt_env(g_ap_token_env, hbuf)
+      if hn > 0 && hn <= 4096 { htoken = sub(hbuf, 0, hn) }
+    }
+    if len(htoken) == 0 && g_ap_token_fd >= 0 {
+      hbuf := alloc(u8, 4096)
+      hn := 0
+      for hn < 4096 {
+        n := read(i32(g_ap_token_fd), addr(hbuf) + hn,
+                  4096 - hn)
+        if n <= 0 { break }
+        hn += n
+      }
+      for hn > 0 && (hbuf[hn - 1] == 10 ||
+                     hbuf[hn - 1] == 13 ||
+                     hbuf[hn - 1] == ' ') { hn -= 1 }
+      htoken = sub(hbuf, 0, hn)
+    }
+    if len(htoken) > 0 {
+      if !ag_approver_connect(htoken) {
+        eprint("runtime: approver unavailable; cards ")
+        eprint("cannot be decided server-side\n")
+      }
+    } else {
+      print("runtime: no human token; approval cards ")
+      print("need --human-token-env\n")
+    }
   }
 
   jsInit()

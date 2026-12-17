@@ -22,7 +22,8 @@ var APPS = [
   { name: "terminal", title: "Terminal", icon: "term" },
   // Deliberately long label: wraps inside its card instead of
   // overflowing the narrow 260px region.
-  { name: "sysinfo", title: "System information and seat", icon: "gear" }
+  { name: "sysinfo", title: "System information and seat", icon: "gear" },
+  { name: "settings", title: "Settings - Agents", icon: "gear" }
 ];
 
 var state = { query: "" };

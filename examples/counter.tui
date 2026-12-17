@@ -1,0 +1,12 @@
+// Counter component, initial structure (counter.js re-renders).
+window "Counter" {
+  col gap=3 pad=4 grow=1 {
+    heading "0" id=count
+    row gap=2 {
+      button "-1" id=dec
+      button "+1" primary id=inc
+      button "Reset" ghost id=reset
+    }
+    label "clicks dispatch through the same door agents use" dim wrap
+  }
+}

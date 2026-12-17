@@ -1,0 +1,18 @@
+window "Settings" {
+  col gap=2 pad=2 grow=1 {
+    label "Agents" bold
+    label "loading..." dim wrap id=settings-agent
+    panel {
+      label "Principals" bold
+      label "loading..." dim wrap
+    }
+    panel grow=1 {
+      label "Audit (latest)" bold
+      label "loading..." dim wrap
+    }
+    row gap=2 align=center {
+      button "Refresh" icon=gear primary shrink=0 id=settings-refresh
+      label "loading" dim wrap grow=1 id=settings-status
+    }
+  }
+}

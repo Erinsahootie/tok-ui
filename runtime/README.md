@@ -1,4 +1,4 @@
-# tok-ui component runtime + shell + WM + library rendering + live host mode + PTY terminal + agent door (A1)
+# tok-ui component runtime + shell + WM + library rendering + live host mode + PTY terminal + agent door (A1) + approval cards/Settings (A2)
 
 Stage 3+4 slice of the rustos web-component shell: real
 components — tok-ui structure + tok-js logic — talking to the
@@ -355,7 +355,75 @@ lives in the runtime until rust-shell-host grows its own
 (spec puts the socket host-side; protocol is the same);
 overlay uses library store slot 7, so it needs <8
 components; input values unpublished in A1; tasks are a
-placeholder in state until A4; approval cards are A2.
+placeholder in state until A4.
+
+## Approvals + Settings (AGENTIC A2: trust it)
+
+An agent that lacks a scope asks instead of failing
+forever: `request_scope {grants:[...], reason, ttl_secs?}`
+(alias `grant.request`; `ttl_secs:"once"` for single-use,
+seconds, or absent/null for session) is forwarded on the
+agent's held rust-services connection as `grant.request`.
+The daemon pushes `grant.requested` to `agent:approve`
+holders; the runtime's approver connection
+(`--human-token-env VAR` / `--human-token-fd N`, preferred
+over `--human-token`; hello must hold `agent:approve`)
+receives it and paints a host-drawn approval card above
+every component: who, exact grants with plain-words
+summaries derived tok-ui side (`shell:act:terminal` =
+"drive Terminal = RUN COMMANDS", sharp grants flagged),
+the agent's reason labelled as agent words, duration
+choices Once / 15 min / 1 hour / Session (default 15 min;
+a once request preselects Once), and Deny / Never /
+Approve. The agent cannot dismiss, fake, or click the
+card (agent pointer into the card rect is denied; agent
+dispatch to Settings `revoke*` actions is human-only even
+with `shell:act:settings`). Human click sends
+`grant.decide` on the approver connection; the server
+enforces subset/narrowing, refuses self-approval, and
+pushes `grant.decided` to the requester, which the
+runtime applies live (badge rebuilds with expiry
+countdown / `once`, approved store enforced in the same
+gate as config grants, once consumed after the first
+successful matching act). Deny, Never (standing denial:
+identical re-request auto-denied in the `grant.request`
+reply, no card), and timeout (card
+`--agent-approval-timeout-ms`, default 300000 = daemon
+pending default; timeout sends deny) are structured
+`grant.decided` events + audit entries, never silent.
+Plain-deny re-request is rate-limited (daemon 60s;
+`--agent-rerequest-ms` local mirror, default 60000).
+Expiry sweeps the grant, emits `grant.expired`, banners
+"re-request", and the connection stays open for the
+re-request path. `grant.list` on the agent door returns
+`{principal, grants:[{grant,source,expires_at,uses_left}]}`
+(config + approved, server shape); snapshot/shell state
+carry `pending_approval` (object or null), approved
+grants, rate/budget. If the daemon has no grant flow
+(unknown-method), shell grants fall back to a local card
+labelled as such; server grants still need the daemon.
+Tokens stay host-side only (agent + approver), never in
+component JS; `token_sha256` daemon configs work
+unchanged (the runtime only presents tokens).
+
+Settings → Agents (`shell/settings.{tui,js}`, taskbar
+"Agents", launcher "Settings - Agents") lists principals
+(`identity.list`), live grants per principal
+(`grant.list`, source/expiry/uses), pending approvals
+(`grant.pending`), and the latest audit (`audit.list`),
+with one-tap human revoke (`identity.revoke`,
+`grant.revoke` for approved grants) and budget/rate/badge
+from shell state. Every panel shows its denial visibly
+when the session principal lacks `agent:approve`.
+Honest seam: components share session scope until A3
+manifests, so Settings authority is the session token's
+grants — run the shell session as the human principal.
+
+Demo: `AGENT_TOKEN=... python3 agent/agent_demo.py
+--socket PATH --request-terminal` requests
+`shell:act:terminal` when denied and waits for the card
+decision. Frames: `approval-card.png`,
+`settings-agents.png`.
 
 ## Running it
 
@@ -432,7 +500,8 @@ quiet box / Joel's box for absolute numbers.
   static buffers are sized down to stretch it).
 - Agent door seams are listed at the end of its section
   above (one agent, runtime-hosted socket, local FNV audit
-  chain, no values/tasks/approvals yet).
+  chain, no values/tasks yet; one approval card
+  at a time, card needs <7 components for slot 6).
 - Scripted mode is settle-driven; live mode loops
   continuously on host input/ticks + services events.
   Runtime live header cap is 16 KiB (host allows 64 KiB;

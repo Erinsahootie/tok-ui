@@ -1,4 +1,15 @@
-# tok-ui
+# ● tok-ui
+
+> Version 0.3.0 (VERSION file; tokui --version;
+> tu_version()/tokui_version()). Packaged library:
+> bash build.sh install [PREFIX] -> bin/tokui,
+> lib/libtokui.a+.so, include/tokui.h, share/tok-ui/
+> {components,shell,examples,docs}, lib/pkgconfig/tokui.pc;
+> uninstall + dist (source tarball+sha256) too. Rust crate
+> crates/tokui (safe wrapper, build.rs runs tokc, TOK_LANG).
+> Examples per audience in examples/README.md; packaging
+> seams (runtime arena sed workaround -> tokc --arena-mib)
+> in PACKAGING.md; stages in CHANGELOG.md.
 
 > A small opinionated UI framework written in Tok, for the web
 > AND for rustos. A compiler/library (tokui.tok, in Tok;
@@ -126,7 +137,19 @@
   audit.list (audit:read[:all], local FNV hash-chained
   NDJSON, denials first-class; no audit.append in services
   yet). shell:act:terminal approx= process:run until A3
-  manifests -- UI/hello say so. Demo agent/agent_demo.py.
+  manifests -- UI/hello say so. A2: request_scope
+  {grants,reason,ttl_secs?} -> grant.request; approver
+  --human-token-env/-fd (agent:approve) gets
+  grant.requested, host card Once/15m/1h/Session
+  (default 15m) Deny/Never/Approve, plain-words + sharp
+  warnings tok-ui side; grant.decide server-narrowed, no
+  self-approval; grant.decided applies live, badge/expiry
+  countdown, once single-use, expiry grant.expired +
+  re-request (conn stays), Never auto-denied in reply,
+  timeout=deny; grant.list server shape; Settings ->
+  Agents principals/grants/pending/audit + human revoke,
+  denials visible, session-scope authority until A3.
+  Demo agent/agent_demo.py --request-terminal.
   Demo: python3 runtime/shell/run_demo.py -> shell-demo.png.
   e2e checks incl. in-process vs --shellout byte parity,
   live vs simulated + real rust-shell-host;
