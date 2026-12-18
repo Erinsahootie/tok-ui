@@ -61,6 +61,18 @@ __attribute__((constructor)) static void rt_ignore_sigpipe(void) {
 }
 
 // ---- JIT trampoline (same ABI as tok-js/jit_shim.c) ----
+// The tok-js JIT emits x86-64 machine code. On any other arch
+// (riscv64-linux guest first) the runtime must run the
+// interpreter only; this is the compile-time truth the Tok
+// host queries before jsInit (TOK_UI_NO_JIT=1 forces off,
+// TOK_UI_JIT=1 forces on -- dangerous off x86-64).
+long rt_jit_supported(void) {
+#if defined(__x86_64__)
+    return 1;
+#else
+    return 0;
+#endif
+}
 void *tok_jit_alloc(long size) {
     long page = 4096;
     long n = (size + page - 1) / page * page;

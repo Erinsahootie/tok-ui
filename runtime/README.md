@@ -110,18 +110,21 @@ Every component except the taskbar is a window; the host owns
 geometry, focus and z-order (taskbar pinned topmost, work
 area = viewport above the taskbar). Chrome is host-drawn
 around each component layer as composite rect/ring items:
-desktop background, shadow strips, RustyIDE-purple
-(#CF7DFF) focus ring, dimmed title bar when unfocused,
-snap ghost preview (Pluto blue #3E88FF). The title bar
+desktop background, shadow strips, muted-turquoise
+(#2EB8A8, active-secondary) focus ring, dimmed title bar
+when unfocused, snap ghost preview (muted turquoise),
+violet (#8F00FF) agent flash/approval-card ring. The
+title bar
 itself is the component's own `window` primitive; title
 text left, controls RIGHT in Windows order — green
 horizontal line = minimize, yellow square outline =
 maximize/unmaximize, red circle with X = close (centres
 x+w-60/-40/-20, y+20 in a 40px bar; press acts on release
-over the same control). House palette: Pluto base
-#2E2E2E, hover #434343, divider/on-colour #C0C0C0, white
-#FFFFFF, accent #3E88FF, secondary #A1C0EB, plus RustyIDE
-purple #CF7DFF; no Ubuntu colours.
+over the same control). Identity: Erin's vibrant set
+(2026-12-18) — base #23232C, raised #2E2E38, titlebar
+depth Indigo #4B0082, active Vibrant Indigo #3C40C6,
+hover Violet #8F00FF, focus muted turquoise #2EB8A8,
+highlight Turquoise #40E0D0; see ../SPEC.md tokens.
 
 Pointer seam (viewport pixels, origin top-left):
 `--event pointer:down:X,Y`, `pointer:move:X,Y`,
@@ -477,6 +480,36 @@ on 1.5 CPUs — the subprocess spawn + file IO is gone, the
 remaining cost is JS settle (25 ms poll granularity),
 compile/layout, composite and paint. Re-measure on a
 quiet box / Joel's box for absolute numbers.
+
+### riscv64-linux (rustos guest)
+
+`build-riscv.sh` builds the same runtime as a static musl
+riscv64-linux binary (tokc `--target riscv64-linux`,
+512 MiB arena; tok-js interpreter-only — `host_shim.c`
+`rt_jit_supported()` is 0 off x86-64 and `runtime.tok`
+disables the JIT before `jsInit`, printing
+`runtime: tok-js interpreter only (JIT off)`;
+`TOK_UI_NO_JIT=1` forces off, `TOK_UI_JIT=1` forces on and
+is dangerous off x86-64). On Joel's box:
+
+```sh
+cd /media/infektedpc/1TB/Workspace/tok-ui/runtime
+./build-riscv.sh
+# uses /opt/riscv64-linux-musl-cross/bin/riscv64-linux-musl-gcc
+# -march=rv64imfd -mabi=lp64d -O2 -static ... -lm
+# -> ./tok-ui-runtime (static, no PT_INTERP)
+```
+
+Sibling checkouts `../../tok-lang` + `../../tok-js` are
+needed (override `TOK_LANG`/`TOK_JS`); `RISCV_CC` overrides
+the compiler, `RISCV_SYSROOT` switches to clang+ld.lld
+against a musl sysroot when the gcc driver cannot run
+(sandbox). Sandbox proof so far: static binary builds and
+starts/serves under the bundled RV64 Linux emulator in
+tok-lang (`tests/rv64_linux_emu.py`, not QEMU). Owed:
+build on Joel's box, install as `/bin/tok-ui-runtime` in
+the rustos initramfs, QEMU guest boot into the desktop
+with rust-shell-host spawning it.
 
 ## What is NOT here (yet)
 

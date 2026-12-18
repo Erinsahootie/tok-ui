@@ -83,6 +83,7 @@ extern fn rt_listen(path:[]u8) -> i64 !io
 extern fn rt_accept(fd:i64) -> i64 !io
 extern fn rt_unix_now() -> i64 !io
 extern fn rt_poll_action(buf:[]u8) -> i64 !io
+extern fn rt_jit_supported() -> i64 !io
 
 g_rtbuf := alloc(u8, 49152)  // trimmed for A1 arena
 g_rtbufn := 0
@@ -1184,20 +1185,20 @@ fn rt_cursor_name() -> []u8 {
 // One synthetic composite chrome item: in-process it goes
 // straight to tu_comp_rect; shellout appends to the cmd.
 // kind 1 = --rect fill, 2 = --ring outline. Colours are the
-// Pluto palette (bg 2E2E2E, accent 3E88FF) or shadow black.
-// packed = kind*10000 + col*1000 + alpha (6-register budget);
-// kind 1 rect / 2 ring; col 0 shadow black, 1 Pluto bg,
-// 2 Pluto accent, 3 RustyIDE purple (focus ring accent;
-// Pluto blue stays the primary accent)
+// Vibrant identity (Erin 2026-12-18): col 0 shadow black,
+// 1 surface/base 23232C, 2 active-secondary muted turquoise
+// 2EB8A8 (focus/ghost/cursor: visible on near-black),
+// 3 hover violet 8F00FF (agent flash/card ring). Active
+// indigo 3C40C6 is fill-only on dark, never a dark mark.
 fn rt_chrome(x:i64, y:i64, w:i64, h:i64, packed:i64) !io {
   kind := packed / 10000
   col := packed / 1000 % 10
   alpha := packed % 1000
   if g_rtshellout == 0 {
     rgb := 0
-    if col == 1 { rgb = 0x2E2E2E }
-    if col == 2 { rgb = 0x3E88FF }
-    if col == 3 { rgb = 0xCF7DFF }
+    if col == 1 { rgb = 0x23232C }
+    if col == 2 { rgb = 0x2EB8A8 }
+    if col == 3 { rgb = 0x8F00FF }
     tokui_comp_region(x, y, w, h)
     tokui_comp_rect(kind, rgb, alpha, 14, 2)
     ret
@@ -1206,9 +1207,9 @@ fn rt_chrome(x:i64, y:i64, w:i64, h:i64, packed:i64) !io {
   rt_i(x); rt_c(','); rt_i(y); rt_c(',')
   rt_i(w); rt_c(','); rt_i(h); rt_c(',')
   if col == 0 { rt_s("000000") }
-  if col == 1 { rt_s("2E2E2E") }
-  if col == 2 { rt_s("3E88FF") }
-  if col == 3 { rt_s("CF7DFF") }
+  if col == 1 { rt_s("23232C") }
+  if col == 2 { rt_s("2EB8A8") }
+  if col == 3 { rt_s("8F00FF") }
   rt_c(','); rt_i(alpha); rt_s(",14")
   if kind == 2 { rt_s(",2") }
 }
@@ -1253,9 +1254,9 @@ fn rt_render_shell() -> bool !io {
       eprint("\n")
       ret false
     }
-    // desktop background (Pluto --bg), so shadow/dim read
+    // desktop background (surface/base), so shadow/dim read
     tokui_comp_region(0, 0, g_rtw, g_rth)
-    tokui_comp_rect(1, 0x2E2E2E, 255, 0, 1)
+    tokui_comp_rect(1, 0x23232C, 255, 0, 1)
   } else {
     rt_reset()
     rt_s(g_rttokui)
@@ -1263,7 +1264,7 @@ fn rt_render_shell() -> bool !io {
     rt_s(" --w "); rt_i(g_rtw)
     rt_s(" --h "); rt_i(g_rth)
     rt_s(" --rect 0,0,"); rt_i(g_rtw); rt_c(','); rt_i(g_rth)
-    rt_s(",2E2E2E,255,0")
+    rt_s(",23232C,255,0")
   }
   ghost_done := false
   for zi in 0..g_ncomp {
@@ -1307,8 +1308,8 @@ fn rt_render_shell() -> bool !io {
                   11110)
       }
       if win && i == g_focus {
-        // RustyIDE purple focus ring (house accent #2)
-        rt_chrome(c_x[i], c_y[i], c_w[i], c_h[i], 23255)
+        // focus ring: active-secondary muted turquoise
+        rt_chrome(c_x[i], c_y[i], c_w[i], c_h[i], 22255)
       }
     }
   }
@@ -5195,6 +5196,20 @@ fn main() -> i64 !io {
     }
   }
 
+  // tok-js JIT emits x86-64 only: interpreter-only on
+  // riscv64 (rt_jit_supported is compile-time arch truth in
+  // host_shim.c). TOK_UI_NO_JIT=1 forces off anywhere;
+  // TOK_UI_JIT=1 forces on (dangerous off x86-64).
+  jit_on := rt_jit_supported()
+  jbuf := alloc(u8, 64)
+  jn := rt_env("TOK_UI_NO_JIT", jbuf)
+  if jn == 1 && jbuf[0] == '1' { jit_on = 0 }
+  jn = rt_env("TOK_UI_JIT", jbuf)
+  if jn == 1 && jbuf[0] == '1' { jit_on = 1 }
+  jsSetJitEnabled(jit_on)
+  if jit_on == 0 {
+    print("runtime: tok-js interpreter only (JIT off)\n")
+  }
   jsInit()
   prelude := readfile(prelude_path)
   if len(prelude) == 0 { prelude = readfile("runtime/prelude.js") }
