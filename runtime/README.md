@@ -117,8 +117,8 @@ violet (#8F00FF) agent flash/approval-card ring. The
 title bar
 itself is the component's own `window` primitive; title
 text left, controls RIGHT in Windows order — green
-horizontal line = minimize, yellow square outline =
-maximize/unmaximize, red circle with X = close (centres
+horizontal line = minimize (vibrant blue), purple
+square outline = maximize/unmaximize, red ring O = close (centres
 x+w-60/-40/-20, y+20 in a 40px bar; press acts on release
 over the same control). Identity: Erin's vibrant set
 (2026-12-18) — base #23232C, raised #2E2E38, titlebar

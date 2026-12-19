@@ -70,8 +70,8 @@
   #737382 muted text #BEBEC9). White text on dark, dark
   #101014 on light; AA pairings in SPEC. Legacy Pluto
   palette documented in SPEC/PLUTO-PALETTE.md. Window
-  controls RIGHT, Windows order: green line minimize,
-  yellow square outline maximize, red ring O close (no X, no fill).
+  controls RIGHT, Windows order: vibrant blue line minimize,
+  violet square outline maximize, red ring O close (no X, no fill).
 - Caps: 8192 components, 32768 scene ops, 131072 draw ops,
   512 atlas glyphs, 256KiB text pool, viewport 16..1920 x
   16..1200 (small component regions compile), 64 images / 524288 image pixels total (PPM P6/P3,

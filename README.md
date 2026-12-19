@@ -16,8 +16,8 @@ Turquoise #40E0D0, Vibrant Blue #0339F8, Vibrant Indigo
 #3C40C6 over cool greys (#101014..#FFFFFF); active =
 Vibrant Indigo fill, hover = Violet, focus/secondary =
 muted turquoise #2EB8A8, titlebar depth = Indigo. Window
-title controls sit right, Windows order: green line =
-minimize, yellow square outline = maximize, red ring
+title controls sit right, Windows order: vibrant blue
+line = minimize, violet square outline = maximize, red ring
 (just an O, no X, no fill) = close.
 
 One source file compiles at build time to:

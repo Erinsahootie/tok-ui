@@ -129,8 +129,9 @@ Defaults that carry the opinion:
   (`row`, `dock`, `tabs` are rows; `grid` is a grid; `stack`
   overlaps children full-box, paint order = source order).
 - `window`/`dialog` get a 40px title bar (title text left,
-  controls right in Windows order: green horizontal line =
-  minimize, yellow square outline = maximize/unmaximize,
+  controls right in Windows order: vibrant blue
+  horizontal line = minimize, violet square outline =
+  maximize/unmaximize,
   red ring (just an O, no X, no fill) = close; centres x+w-60/-40/-20, y+20)
   and padded content. `dock` is a 56px centred bar.
   `menu`/`list` are tight columns of `item`s. `scroll` is a
@@ -197,8 +198,8 @@ in light mode too.
 | `--link` | `#40E0D0` | `#0E7C72` | interactive/link |
 | `--on-light` | `#101014` | `#101014` | dark text on light colours |
 | `--danger` | `#E5484D` | `#E5484D` | destructive/close, dark text |
-| `--ok` | `#46A758` | `#46A758` | success/minimize, dark text |
-| `--warn` | `#E5C07B` | `#E5C07B` | warning/maximize, dark text |
+| `--ok` | `#46A758` | `#46A758` | success, dark text |
+| `--warn` | `#E5C07B` | `#E5C07B` | warning, dark text |
 
 Contrast (AA body 4.5): white/base 15.58, white/raised
 13.43, muted/base 8.45, white/active-indigo 7.66,

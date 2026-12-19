@@ -2036,14 +2036,15 @@ fn emit_node(node:i64) {
     op_rect(x + 1, y + 1, w - 2, 39, C_DEPTH, 13)
     op_rect(x + 1, y + 28, w - 2, 12, C_DEPTH, 0)
     // title controls on the RIGHT, Windows order (Erin,
-    // 2026-12-16): green horizontal line = minimize,
-    // yellow square outline = maximize/unmaximize,
+    // 2026-12-16; colours Erin 2026-12-19): vibrant blue
+    // horizontal line = minimize, violet square outline =
+    // maximize/unmaximize,
     // red ring (just an O: no X, no fill) = close
     // (rightmost, Erin 2026-12-18). Centres
     // x+w-60/-40/-20, y+20; title text left, ellipsized
     // before the controls (text_avail reserves the space).
-    op_rect(x + w - 66, y + 19, 12, 3, C_OK, 0)
-    op_outline(x + w - 46, y + 14, 12, 12, C_WARN, 2)
+    op_rect(x + w - 66, y + 19, 12, 3, P_VIBRANT_BLUE, 0)
+    op_outline(x + w - 46, y + 14, 12, 12, C_PURPLE, 2)
     op_ring(x + w - 20, y + 20, 6, C_DANGER, 2)
     emit_text(node, x + 14, y + 10, text_avail(node, w), C_TEXT, 0)
   } else if k == K_BUTTON {
@@ -3465,7 +3466,7 @@ fn html_page() {
   out_s(".t-menu,.t-list{list-style:none;margin:0}.t-menu{background:var(--surface);border:1px solid var(--border);border-radius:10px;min-width:180px}\n")
   out_s(".t-window,.t-dialog{background:var(--bg);border:1px solid var(--border);border-radius:14px;display:flex;flex-direction:column;overflow:hidden}\n")
   out_s(".t-titlebar{height:40px;background:var(--depth);color:#fff;display:flex;align-items:center;gap:8px;padding:0 14px;flex:none}\n")
-  out_s(".t-title{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.t-ctl{width:14px;height:14px;line-height:12px;text-align:center;font-size:14px;flex:none}.t-ctl.min{margin-left:auto;color:var(--ok)}.t-ctl.max{color:var(--warn)}.t-ctl.close{background:transparent;border:2px solid var(--danger);border-radius:50%}\n")
+  out_s(".t-title{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.t-ctl{width:14px;height:14px;line-height:12px;text-align:center;font-size:14px;flex:none}.t-ctl.min{margin-left:auto;color:#0339F8}.t-ctl.max{color:var(--purple)}.t-ctl.close{background:transparent;border:2px solid var(--danger);border-radius:50%}\n")
   out_s(".t-winbody{flex:1;min-height:0}\n")
   out_s(".t-button{height:36px;padding:0 14px;border:0;border-radius:6px;background:var(--hover);color:var(--text);font:inherit;display:inline-flex;align-items:center;justify-content:center;gap:6px;cursor:pointer}\n")
   out_s(".t-button{border:1px solid var(--outline)}.t-button:hover{background:var(--hover-purple);color:var(--on-hover)}.t-button.primary{background:var(--accent);color:#fff}.t-button.danger{background:var(--danger);color:var(--on-light)}.t-button.ghost{background:transparent}\n")

@@ -162,17 +162,17 @@ def main():
                 if pix[i] > 230 and pix[i+1] > 230 and pix[i+2] > 230)
     check("raster/text-pixels", white > 50, str(white))
     # window title controls RIGHT, Windows order (Erin):
-    # green line minimize, yellow square outline maximize,
+    # vibrant blue line minimize, violet square outline maximize,
     # red ring O close (no X, no fill). Window 320 wide: centres
     # 260/280/300, y=20.
-    check("controls/minimize-green-line",
-          px(260, 20) == (0x46, 0xA7, 0x58)
+    check("controls/minimize-vibrant-blue-line",
+          px(260, 20) == (0x03, 0x39, 0xF8)
           and px(260, 14) == (0x4B, 0x00, 0x82)
           and px(260, 26) == (0x4B, 0x00, 0x82),
           f"{px(260,20)} {px(260,14)} {px(260,26)}")
-    check("controls/maximize-yellow-outline",
-          px(274, 14) == (0xE5, 0xC0, 0x7B)
-          and px(285, 25) == (0xE5, 0xC0, 0x7B)
+    check("controls/maximize-violet-outline",
+          px(274, 14) == (0x8F, 0x00, 0xFF)
+          and px(285, 25) == (0x8F, 0x00, 0xFF)
           and px(280, 20) == (0x4B, 0x00, 0x82),
           f"{px(274,14)} {px(285,25)} {px(280,20)}")
     check("controls/close-red-ring-only",
@@ -187,6 +187,8 @@ def main():
           't-ctl min" title="minimize"' in html
           and 't-ctl max" title="maximize"' in html
           and 't-ctl close" title="close"></span>' in html
+          and '.t-ctl.min{margin-left:auto;color:#0339F8}' in html
+          and '.t-ctl.max{color:var(--purple)}' in html
           and '.t-ctl.close{background:transparent;'
               'border:2px solid var(--danger)' in html
           and html.index('title="minimize"')

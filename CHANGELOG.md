@@ -10,6 +10,10 @@ against it in tests. The Tok family is at 0.2.0; tok-ui
 
 ## Unreleased
 
+- **Window control colours** (Erin, 2026-12-19): minimize
+  vibrant blue line, maximize/unmaximize violet square
+  outline, close red ring O — native + HTML alike.
+
 - **Close control is a red ring** (Erin, 2026-12-18):
   window/dialog close is just a hollow red O — no X,
   no fill — native ring op and HTML border alike.
