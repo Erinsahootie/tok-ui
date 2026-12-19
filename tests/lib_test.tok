@@ -120,11 +120,11 @@ fn main() -> i64 !io {
   layer := lt_copy(tu_draw_bin())
   lt_check("comp-begin", tu_comp_begin(640, 480))
   tu_comp_region(0, 0, 640, 480)
-  lt_check("comp-bg", tu_comp_rect(1, 0x2E2E2E, 255, 0, 1))
+  lt_check("comp-bg", tu_comp_rect(1, 0x23232C, 255, 0, 1))
   tu_comp_region(10, 10, 320, 200)
   lt_check("comp-layer", tu_comp_layer("alpha", layer))
   tu_comp_region(10, 10, 320, 200)
-  lt_check("comp-ring", tu_comp_rect(2, 0x3E88FF, 255, 14, 2))
+  lt_check("comp-ring", tu_comp_rect(2, 0x2EB8A8, 255, 14, 2))
   lt_check("comp-finish", tu_comp_finish())
   lt_check("comp-stats", tu_comp_layers() == 1 &&
            tu_comp_ops() > ops_a)
@@ -171,7 +171,7 @@ fn main() -> i64 !io {
     layer = lt_copy(tu_draw_bin())
     if !tu_comp_begin(960, 640) { break }
     tu_comp_region(0, 0, 960, 640)
-    tu_comp_rect(1, 0x2E2E2E, 255, 0, 1)
+    tu_comp_rect(1, 0x23232C, 255, 0, 1)
     tu_comp_region(20, 20, tu_viewport_w(), tu_viewport_h())
     if !tu_comp_layer("win", layer) { break }
     if !tu_comp_finish() { break }

@@ -8,6 +8,37 @@ of truth; CLI `--version`, `tu_version()` /
 against it in tests. The Tok family is at 0.2.0; tok-ui
 0.3.0 is its own minor (library + shell + agentic A1/A2).
 
+## Unreleased
+
+- **Close control is a red ring** (Erin, 2026-12-18):
+  window/dialog close is just a hollow red O — no X,
+  no fill — native ring op and HTML border alike.
+
+- **Vibrant identity colours** (Erin, 2026-12-18): tok-ui
+  identity redone to Erin's vibrant set (Bright & Cool) —
+  Violet #8F00FF, Indigo #4B0082, Turquoise #40E0D0,
+  Vibrant Blue #0339F8, Vibrant Indigo #3C40C6 over cool
+  greys, primitives -> semantics -> components, dark +
+  light. Active = Vibrant Indigo fill, hover = Violet,
+  focus/tab = muted turquoise, titlebar = Indigo depth;
+  white text on dark, dark text on light (danger/ok/warn
+  text now dark, AA). Pluto palette kept as documented
+  legacy; PLUTO-PALETTE.md is the migration note for Pluto
+  (Pluto tree untouched until Erin says).
+
+- **Tok Mono everywhere** (Erin, 2026-12-16): the native
+  rasterizer/shell now paint Tok Mono, our own font from
+  RustyIDE (`docs/TOK-FONT.md`, c2360ec), replacing the 5×7
+  bitmap font. Stroke source ported into `gen_font.py`, which
+  generates `font.tok` (10×20px at scale 2, 15×30px heading);
+  advance (12/18px), line steps, wrap and ellipsis measure are
+  unchanged. All 95 printable glyphs pairwise-distinct at both
+  scales (tested), dotted `0` / broken `|` / hooked `l` /
+  barred `I` survive. Non-ASCII bytes paint a visible
+  placeholder; `●` paints the identity dot. HTML/CSS font
+  stack names `"Tok Mono"` first; no webfont embedded (not a
+  TTF/OTF yet — that path lives RustyIDE-side).
+
 ## 0.3.0 — library packaging (2026-12-16)
 
 - Packaged as a reusable library: `bash build.sh install

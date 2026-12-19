@@ -10,18 +10,20 @@ simple, token-lean. Stage 1: structure + style + layout.
 Stage 2: a formal draw list + CPU rasterizer. Stage 3: text
 wrap/shrink + real images. Stage 4: component runtime +
 shell with window management, rendering in-process through
-the tokui library. House palette: Pluto (#2E2E2E base,
-#434343 hover, #C0C0C0 divider/on-colour, #FFFFFF white,
-#3E88FF accent, #A1C0EB secondary) + RustyIDE purple
-#CF7DFF as second accent (focus ring, avatar). Window
+the tokui library. Identity colours are Erin's vibrant set
+(2026-12-18, Bright & Cool): Violet #8F00FF, Indigo #4B0082,
+Turquoise #40E0D0, Vibrant Blue #0339F8, Vibrant Indigo
+#3C40C6 over cool greys (#101014..#FFFFFF); active =
+Vibrant Indigo fill, hover = Violet, focus/secondary =
+muted turquoise #2EB8A8, titlebar depth = Indigo. Window
 title controls sit right, Windows order: green line =
-minimize, yellow square outline = maximize, red circle
-with X = close.
+minimize, yellow square outline = maximize, red ring
+(just an O, no X, no fill) = close.
 
 One source file compiles at build time to:
 
 - **HTML + CSS** for the browser (semantic HTML, one stylesheet,
-  Pluto palette as CSS custom properties)
+  vibrant identity as CSS custom properties, dark + light)
 - **A native scene** (JSON, layout resolved) for rustos/Pluto
 - **A draw list** (JSON + compact binary `.tdl`): paint-only ops
   — `clip_push/pop`, `fill_rect`, `border_rect`, `glyph_blit`
@@ -49,7 +51,9 @@ window "rustos" {
 30 primitives (row/col/grid/stack, panel/card/window/dock/menu/
 dialog/tabs, button/label/input/toggle/slider/progress/badge/
 icon/image, list/item, heading/avatar/spinner/toast), a 4px
-spacing scale, Pluto palette tokens, monospace type so text
+spacing scale, vibrant identity tokens, Tok Mono type (our own
+font, from RustyIDE; HTML names it first in the mono stack, no
+webfont yet — it is stroke data + bitmaps, not a TTF) so text
 measures the same in both outputs. Full design in
 [SPEC.md](SPEC.md).
 
@@ -175,3 +179,11 @@ the public `tu_*` API; Rust hosts use `crates/tokui`
 (safe wrapper, `Tokui::compile/paint/composite`).
 
 Erinsahootie/tok-ui. MIT, like the rest of the Tok family.
+
+## Platform hosts
+
+Native windows for the same .tui app: Linux/Wayland, Windows
+(Win32) and macOS (Cocoa) hosts behind one small contract
+(`hosts/tokui_host.h`), with a shared demo (`hosts/host_demo.c`).
+Android and iPhone/iPadOS are the next stages. See
+[hosts/README.md](hosts/README.md).

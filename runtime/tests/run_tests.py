@@ -489,8 +489,8 @@ throw new Error("component boom");
                   scene["focused"] == "files", scene["focused"])
         wm_draws = [open(f).read() for f in
                     glob.glob(prefix + ".frame*.draw.json")]
-        check("wm purple focus ring (RustyIDE accent)",
-              any("#CF7DFF" in d for d in wm_draws),
+        check("wm turquoise focus ring (active-secondary)",
+              any("#2EB8A8" in d for d in wm_draws),
               f"{len(wm_draws)} draw files")
         check("wm hover cursors named",
               "cursor=ew-resize" in r.stdout
@@ -1249,11 +1249,12 @@ ui.template(function () {
         time.sleep(0.5)
         frame = lv.frames[-1][1]
         purple = any(
-            px(frame, x, y)[0] > 150
+            px(frame, x, y)[0] > 120
+            and px(frame, x, y)[1] < 80
             and px(frame, x, y)[2] > 200
             for x in range(198, 762, 4)
             for y in (98, 100, 102, 458, 460, 462))
-        check("A2 card painted (purple ring pixels)",
+        check("A2 card painted (violet ring pixels)",
               purple, str(px(frame, 200, 100)))
         # human approves (Approve button centre)
         seat_click(lv, 634, 422)

@@ -1466,7 +1466,7 @@ fn rt_drain_render() -> bool !io {
 // controls), 6 resize edge (handle bits 1 L, 2 R, 4 T,
 // 8 B), 7 taskbar. Controls sit on the RIGHT in Windows
 // order minimize/maximize/close (green line, yellow square
-// outline, red circle+X), centres x+w-60/-40/-20, y+20 in
+// outline, red ring O, no X/fill), centres x+w-60/-40/-20, y+20 in
 // the 40px title bar -- the window primitive paints them,
 // the host hit-tests the same centres.
 fn rt_abs(v:i64) -> i64 {

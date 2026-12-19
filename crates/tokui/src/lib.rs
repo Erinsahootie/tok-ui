@@ -358,7 +358,7 @@ mod tests {
         comp.region(10, 10, 200, 120);
         comp.layer("a", &layer).unwrap();
         comp.region(0, 0, 400, 300);
-        comp.rect(2, 0xCF7DFF, 255, 8, 2).unwrap();
+        comp.rect(2, 0x8F00FF, 255, 8, 2).unwrap();
         let merged = comp.finish().unwrap();
         assert!(!merged.is_empty());
         ui.parse_tdl(&merged).unwrap();

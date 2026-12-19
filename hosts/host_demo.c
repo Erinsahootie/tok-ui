@@ -1,0 +1,117 @@
+/* tok-ui host demo: one .tui app through every platform host.
+ *
+ * The same binary source links against exactly one host
+ * (linux_wayland.c / windows_win32.c / macos_cocoa.m) plus
+ * libtokui. It compiles the embedded component at the current
+ * window size, paints RGBA via tokui_rgba_rows, counts clicks
+ * and typed characters, and re-renders -- proving resize,
+ * pointer, key/text and repaint through the host contract.
+ * Esc or window close quits; Ctrl+C copies a greeting to the
+ * clipboard where the host supports it.
+ *
+ * Build (Linux): see hosts/README.md.
+ */
+#include <stdio.h>
+#include <string.h>
+#include "tokui_host.h"
+#include "../tokui.h"
+
+typedef struct {
+  int w, h;
+  long clicks;
+  long chars;
+  char last[64];
+} Demo;
+
+static int demo_render(void *user, uint8_t *rgba, int w, int h,
+                       int stride) {
+  Demo *d = (Demo *)user;
+  char src[1024];
+  int cw = w < 16 ? 16 : (w > 1920 ? 1920 : w);
+  int ch = h < 16 ? 16 : (h > 1200 ? 1200 : h);
+  int n = snprintf(src, sizeof src,
+    "window \"tok-ui host demo\" {\n"
+    "  col gap=3 pad=4 grow=1 {\n"
+    "    heading \"● tok-ui everywhere\"\n"
+    "    label \"same .tui, native host window\"\n"
+    "    label \"clicks %ld   typed %ld   last %s\"\n"
+    "    button \"Primary\" primary id=go\n"
+    "    label \"Esc quits - Ctrl+C copies\" dim\n"
+    "  }\n"
+    "}\n", d->clicks, d->chars, d->last[0] ? d->last : "-");
+  if (n < 0) return 1;
+  if (tokui_compile(src, n, "host_demo.tui", 13, cw, ch) != 0) {
+    fprintf(stderr, "tokui compile error line %lld: %.*s\n",
+            (long long)tokui_error_line(),
+            (int)tokui_error_len(),
+            (const char *)(uintptr_t)tokui_error_addr());
+    return 1;
+  }
+  tokui_paint();
+  for (int y = 0; y < ch; y += 64) {
+    int rows = ch - y < 64 ? ch - y : 64;
+    long bytes = (long)tokui_rgba_rows(y, rows);
+    const uint8_t *src_rows =
+        (const uint8_t *)(uintptr_t)tokui_out_addr();
+    int got = (int)(bytes / (cw * 4));
+    for (int r = 0; r < got; r++)
+      memcpy(rgba + (size_t)(y + r) * stride,
+             src_rows + (size_t)r * cw * 4, (size_t)cw * 4);
+  }
+  /* Letterbox area past tokui caps: surface/base #23232C. */
+  for (int y = 0; y < h; y++) {
+    uint8_t *row = rgba + (size_t)y * stride;
+    int x0 = y < ch ? cw : 0;
+    for (int x = x0; x < w; x++) {
+      row[x * 4 + 0] = 0x2E; row[x * 4 + 1] = 0x2E;
+      row[x * 4 + 2] = 0x2E; row[x * 4 + 3] = 0xFF;
+    }
+  }
+  return 0;
+}
+
+static int demo_event(void *user, const TokuiHostEvent *ev) {
+  Demo *d = (Demo *)user;
+  switch (ev->type) {
+    case TOKUI_EV_RESIZE:
+      d->w = ev->w; d->h = ev->h;
+      snprintf(d->last, sizeof d->last, "resize %dx%d", ev->w, ev->h);
+      return 1;
+    case TOKUI_EV_POINTER_DOWN:
+    case TOKUI_EV_TOUCH_DOWN:
+      d->clicks++;
+      snprintf(d->last, sizeof d->last, "click %d,%d", ev->x, ev->y);
+      tokui_host_set_cursor(TOKUI_CURSOR_POINTER);
+      return 1;
+    case TOKUI_EV_TEXT:
+      d->chars++;
+      snprintf(d->last, sizeof d->last, "typed U+%04X", ev->ch);
+      return 1;
+    case TOKUI_EV_KEY_DOWN:
+      if (ev->key == TOKUI_KEY_ESCAPE) { tokui_host_quit(); return 0; }
+      if (ev->key == TOKUI_KEY_C && (ev->mods & TOKUI_MOD_CTRL)) {
+        const char *msg = "hello from tok-ui";
+        if (tokui_host_clipboard_set(msg, (long)strlen(msg)) == 0)
+          snprintf(d->last, sizeof d->last, "copied");
+        else
+          snprintf(d->last, sizeof d->last, "clipboard n/a");
+        return 1;
+      }
+      snprintf(d->last, sizeof d->last, "key %d", (int)ev->key);
+      return 1;
+    default:
+      return 0;
+  }
+}
+
+int main(void) {
+  Demo d;
+  TokuiHostApp app;
+  memset(&d, 0, sizeof d);
+  d.w = 720; d.h = 480;
+  tokui_init();
+  app.user = &d;
+  app.render = demo_render;
+  app.event = demo_event;
+  return tokui_host_run("tok-ui host demo", d.w, d.h, &app);
+}

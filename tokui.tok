@@ -55,34 +55,76 @@ F_BOLD := 64
 F_WRAP := 128
 F_NOWRAP := 256
 
-// House palette (Pluto + RustyIDE purple, Erin 2026-12-16):
-// base/hover/divider/white/accent/secondary/purple are the
-// exact house hexes; surface/border are derived neutral
-// shades between base and hover; danger/ok/warn are the
-// window-control + status colours. No Ubuntu colours.
-C_BG := 0x2E2E2E
-C_SURFACE := 0x383838
-C_HOVER := 0x434343
-C_BORDER := 0x4A4A4A
-C_DIVIDER := 0xC0C0C0
+// Identity colours: Erin's vibrant set (Bright & Cool,
+// tok-ui-identity Space, adopted 2026-12-18). Three layers:
+// primitives -> semantics (dark default; light in SPEC/CSS
+// vars) -> component aliases C_* used by paint code.
+// Primitives (Erin's five + derived turquoise tints dagger):
+P_VIOLET := 0x8F00FF
+P_INDIGO_DEEP := 0x4B0082
+P_TURQUOISE := 0x40E0D0
+P_VIBRANT_BLUE := 0x0339F8
+P_VIBRANT_INDIGO := 0x3C40C6
+P_TURQ_MUTED := 0x2EB8A8
+P_TURQ_DEEP := 0x0E7C72
+P_N950 := 0x101014
+P_N900 := 0x1A1A21
+P_N850 := 0x23232C
+P_N800 := 0x2E2E38
+P_N700 := 0x3D3D4A
+P_N600 := 0x555562
+P_N500 := 0x737382
+P_N400 := 0x9A9AA8
+P_N300 := 0xBEBEC9
+P_N200 := 0xD6D6DE
+P_N100 := 0xE8E8EE
+P_N50 := 0xF4F4F8
+P_WHITE := 0xFFFFFF
+// Semantics, dark (shell default). State rule (Erin):
+// non-active greyed outline, active softer/deep fill,
+// hover vibrant. Text: white on dark, dark on light.
+S_SURFACE_DEEP := 0x101014
+S_SURFACE_BASE := 0x23232C
+S_SURFACE_RAISED := 0x2E2E38
+S_SURFACE_HOVER := 0x3D3D4A
+S_SURFACE_DEPTH := 0x4B0082
+S_TEXT := 0xFFFFFF
+S_TEXT_MUTED := 0xBEBEC9
+S_TEXT_ON_LIGHT := 0x101014
+S_OUTLINE := 0x737382
+S_ACTIVE := 0x3C40C6
+S_HOVER := 0x8F00FF
+S_ACTIVE_SECOND := 0x2EB8A8
+S_HOVER_SECOND := 0x40E0D0
+S_HIGHLIGHT := 0x40E0D0
+S_LINK := 0x40E0D0
+// Component aliases (paint code reads these only).
+C_BG := 0x23232C
+C_SURFACE := 0x2E2E38
+C_HOVER := 0x3D3D4A
+C_BORDER := 0x737382
+C_DIVIDER := 0x3D3D4A
 C_TEXT := 0xFFFFFF
-C_DIM := 0xC0C0C0
-C_ACCENT := 0x3E88FF
-C_SECOND := 0xA1C0EB
-C_PURPLE := 0xCF7DFF
+C_DIM := 0xBEBEC9
+C_ACCENT := 0x3C40C6
+C_SECOND := 0x2EB8A8
+C_PURPLE := 0x8F00FF
+C_DEPTH := 0x4B0082
+C_HIGHLIGHT := 0x40E0D0
+C_ON_LIGHT := 0x101014
+// Window-control/status hues unchanged (identity silent);
+// dark text on them (AA: danger 4.85, ok 6.26, warn 10.99).
 C_DANGER := 0xE5484D
 C_OK := 0x46A758
 C_WARN := 0xE5C07B
 C_WHITE := 0xFFFFFF
-// tok-ui visual identity tokens (RustyIDE
-// docs/TOK-UI-IDENTITY.md, Erin 2026-12-16): non-active =
-// greyed outline, active/selected = softer blue/purple
-// (C_SECOND/C_PURPLE above), hover = vibrant blue/purple.
-// Purple means tok-ui; blue stays Pluto chrome.
-C_DEEP := 0x161616
-C_OUTLINE := 0x5A5A5A
-C_HOVER_PURPLE := 0xB44DFF
-C_ON_HOVER := 0x161616
+C_DEEP := 0x101014
+C_OUTLINE := 0x737382
+C_HOVER_PURPLE := 0x8F00FF
+C_ON_HOVER := 0xFFFFFF
+// Legacy Pluto palette (pre-2026-12-18), documented only:
+// bg 2E2E2E surface 383838 hover 434343 border 4A4A4A
+// divider C0C0C0 accent 3E88FF secondary A1C0EB purple CF7DFF
 
 NCAP := 8192
 n_kind := alloc(i64, 8192)
@@ -1845,7 +1887,7 @@ fn op_border(x:i64, y:i64, w:i64, h:i64, fill:i64, r:i64) {
 }
 fn op_text_slice(x:i64, y:i64, off:i64, ln:i64, col:i64, scale:i64) {
   if ln == 0 { ret }
-  i := add_op(1, x, y, text_w(ln, scale), 7 * scale, col)
+  i := add_op(1, x, y, text_w(ln, scale), 10 * scale, col)
   if i >= 0 {
     o_toff[i] = off
     o_tlen[i] = ln
@@ -1942,8 +1984,16 @@ fn op_line(x1:i64, y1:i64, x2:i64, y2:i64, col:i64) {
 fn op_circle(cx:i64, cy:i64, r:i64, col:i64) {
   add_op(4, cx, cy, r, r, col)
 }
+// Full ring (transparent centre): window close glyph.
+// Kind 5 is shared with the spinner arc; o_aux=1 marks a
+// complete ring and o_scale carries the stroke width.
+fn op_ring(cx:i64, cy:i64, r:i64, col:i64, width:i64) {
+  i := add_op(5, cx - r - 1, cy - r - 1,
+    (r + 1) * 2, (r + 1) * 2, col)
+  if i >= 0 { o_aux[i] = 1; o_scale[i] = width }
+}
 fn text_y(node:i64, scale:i64) -> i64 {
-  ret n_y[node] + (n_rh[node] - 7 * scale) / 2
+  ret n_y[node] + (n_rh[node] - 10 * scale) / 2
 }
 fn label_col(node:i64) -> i64 {
   if has_flag(node, F_DIM) { ret C_DIM }
@@ -1978,30 +2028,29 @@ fn emit_node(node:i64) {
     r := 10
     if k == K_TOAST { r = 12 }
     op_border(x, y, w, h, C_SURFACE, r)
-    if k == K_TOAST { op_rect(x, y + 8, 4, h - 16, C_ACCENT, 2) }
+    if k == K_TOAST { op_rect(x, y + 8, 4, h - 16, C_HIGHLIGHT, 2) }
   } else if k == K_DOCK {
     op_border(x, y, w, h, C_SURFACE, 14)
   } else if k == K_WINDOW || k == K_DIALOG {
     op_border(x, y, w, h, C_BG, 14)
-    op_rect(x + 1, y + 1, w - 2, 39, C_HOVER, 13)
-    op_rect(x + 1, y + 28, w - 2, 12, C_HOVER, 0)
+    op_rect(x + 1, y + 1, w - 2, 39, C_DEPTH, 13)
+    op_rect(x + 1, y + 28, w - 2, 12, C_DEPTH, 0)
     // title controls on the RIGHT, Windows order (Erin,
     // 2026-12-16): green horizontal line = minimize,
     // yellow square outline = maximize/unmaximize,
-    // red circle with X = close (rightmost). Centres
+    // red ring (just an O: no X, no fill) = close
+    // (rightmost, Erin 2026-12-18). Centres
     // x+w-60/-40/-20, y+20; title text left, ellipsized
     // before the controls (text_avail reserves the space).
     op_rect(x + w - 66, y + 19, 12, 3, C_OK, 0)
     op_outline(x + w - 46, y + 14, 12, 12, C_WARN, 2)
-    op_circle(x + w - 20, y + 20, 6, C_DANGER)
-    op_line(x + w - 23, y + 17, x + w - 17, y + 23, C_WHITE)
-    op_line(x + w - 23, y + 23, x + w - 17, y + 17, C_WHITE)
-    emit_text(node, x + 14, y + 13, text_avail(node, w), C_TEXT, 0)
+    op_ring(x + w - 20, y + 20, 6, C_DANGER, 2)
+    emit_text(node, x + 14, y + 10, text_avail(node, w), C_TEXT, 0)
   } else if k == K_BUTTON {
     bg := C_HOVER
     fg := C_TEXT
     if has_flag(node, F_PRIMARY) { bg = C_ACCENT; fg = C_WHITE }
-    if has_flag(node, F_DANGER) { bg = C_DANGER; fg = C_WHITE }
+    if has_flag(node, F_DANGER) { bg = C_DANGER; fg = C_ON_LIGHT }
     if has_flag(node, F_GHOST) { bg = C_BG }
     op_rect(x, y, w, h, bg, 6)
     avail := text_avail(node, w)
@@ -2026,21 +2075,22 @@ fn emit_node(node:i64) {
       sx += 26
     }
     ty := text_y(node, 2)
-    if lines > 1 { ty = y + 2 }
+    if lines > 1 { ty = y - 1 }
     emit_text(node, sx, ty, avail, label_col(node), -1)
   } else if k == K_HEADING {
     avail := text_avail(node, w)
     lines := compute_lines(node, avail)
     ty := text_y(node, 3)
-    if lines > 1 { ty = y + 4 }
+    if lines > 1 { ty = y }
     emit_text(node, x, ty, avail, C_TEXT, -1)
   } else if k == K_BADGE {
     bg := C_ACCENT
-    if has_flag(node, F_DANGER) { bg = C_DANGER }
+    fg := C_WHITE
+    if has_flag(node, F_DANGER) { bg = C_DANGER; fg = C_ON_LIGHT }
     if has_flag(node, F_DIM) { bg = C_HOVER }
     op_rect(x, y, w, h, bg, h / 2)
     emit_text(node, x + 8, text_y(node, 2), text_avail(node, w),
-      C_WHITE, 1)
+      fg, 1)
   } else if k == K_ITEM {
     fg := C_TEXT
     if has_flag(node, F_SEL) {
@@ -2067,9 +2117,9 @@ fn emit_node(node:i64) {
       sx += 26
     }
     emit_text(node, sx, text_y(node, 2), avail, fg, 0)
-    if has_flag(node, F_SEL) { op_rect(x + 8, y + h - 3, w - 16, 3, C_ACCENT, 1) }
+    if has_flag(node, F_SEL) { op_rect(x + 8, y + h - 3, w - 16, 3, C_SECOND, 1) }
   } else if k == K_INPUT {
-    op_border(x, y, w, h, C_BG, 6)
+    op_border(x, y, w, h, C_DEEP, 6)
     emit_text(node, x + 12, text_y(node, 2), text_avail(node, w),
       C_DIM, 0)
   } else if k == K_TOGGLE {
@@ -2114,7 +2164,7 @@ fn emit_node(node:i64) {
     emit_text(node, x, text_y(node, 2), text_avail(node, w),
       C_WHITE, 1)
   } else if k == K_SPINNER {
-    add_op(5, x, y, w, h, C_ACCENT)
+    add_op(5, x, y, w, h, C_HIGHLIGHT)
   }
   g_clipx = svx
   g_clipy = svy
@@ -2209,6 +2259,12 @@ fn scene_json() {
       out_s(",\"h\":"); out_i(o_h[i])
     }
     if k == 0 || k == 6 || k == 7 { out_s(",\"r\":"); out_i(o_r[i]) }
+    if k == 5 {
+      out_s(",\"width\":")
+      if o_aux[i] == 1 { out_i(o_scale[i]) } else { out_i(3) }
+      out_s(",\"partial\":")
+      if o_aux[i] == 1 { out_i(0) } else { out_i(1) }
+    }
     if k == 6 {
       out_s(",\"width\":"); out_i(o_scale[i])
       if o_aux[i] < 0 { out_s(",\"fill\":\"transparent\"") }
@@ -2431,8 +2487,9 @@ fn d_outline(x:i64, y:i64, w:i64, h:i64, col:i64) {
 // ---- glyph atlas (shelf packing) ----
 // Glyphs (char, scale) pack left-to-right into shelves (rows) of
 // a 256px-wide alpha atlas; a shelf is as tall as its tallest
-// glyph, 1px padding between glyphs. General mechanism: entry
-// sizes vary (10x14 at scale 2, 15x21 at scale 3 today).
+// glyph, 1px padding between glyphs. Tok Mono bitmaps (font.tok,
+// gen_font.py): 10x20 at scale 2, 15x30 at scale 3; advance is
+// the unchanged 12px/18px monospace measure.
 ACAP := 512
 a_ch := alloc(i64, 512)
 a_scale := alloc(i64, 512)
@@ -2465,7 +2522,7 @@ fn ensure_glyph(ch:i64, scale:i64) -> i64 {
     ret -1
   }
   w := 5 * scale
-  h := 7 * scale
+  h := 10 * scale
   if g_shelf_x + w > g_atlas_w {
     g_shelf_y += g_shelf_h + 1
     g_shelf_x = 0
@@ -2483,21 +2540,12 @@ fn ensure_glyph(ch:i64, scale:i64) -> i64 {
   a_y[i] = g_shelf_y
   a_w[i] = w
   a_h[i] = h
-  // paint the 5x7 bitmap scaled into the atlas as alpha
-  for row in 0..7 {
-    bits := glyph_row(u8(ch), row)
-    div := 16
-    for col_i in 0..5 {
-      if (bits / div) % 2 == 1 {
-        for dy in 0..scale {
-          for dx in 0..scale {
-            px := a_x[i] + col_i * scale + dx
-            py := a_y[i] + row * scale + dy
-            g_atlas[py * g_atlas_w + px] = 255
-          }
-        }
+  // paint the Tok Mono bitmap into the atlas as alpha
+  for row in 0..h {
+    for col_i in 0..w {
+      if glyph_bit(ch, scale, col_i, row) == 1 {
+        g_atlas[(a_y[i] + row) * g_atlas_w + a_x[i] + col_i] = 255
       }
-      div = div / 2
     }
   }
   g_shelf_x += w + 1
@@ -2663,8 +2711,20 @@ fn lower_scene() {
       }
     } else if k == 1 {
       scale := o_scale[i]
-      for ci in 0..o_tlen[i] {
+      ci := 0
+      for ci < o_tlen[i] {
         ch := i64(g_pool[o_toff[i] + ci])
+        adv := 1
+        // U+25CF identity dot: one glyph, three bytes of advance
+        // (measure stays byte-based; see SPEC text section)
+        if ch == 226 && ci + 2 < o_tlen[i] &&
+           i64(g_pool[o_toff[i] + ci + 1]) == 151 &&
+           i64(g_pool[o_toff[i] + ci + 2]) == 143 {
+          ch = 128
+          adv = 3
+        } else if ch < 32 || ch > 126 {
+          ch = 127
+        }
         if ch != 32 {
           e := ensure_glyph(ch, scale)
           if e >= 0 {
@@ -2674,6 +2734,7 @@ fn lower_scene() {
               a_w[e], a_h[e], o_col[i])
           }
         }
+        ci += adv
       }
     } else if k == 2 {
       emit_icon(o_x[i], o_y[i], o_w[i], o_ioff[i], o_ilen[i], o_col[i])
@@ -2682,8 +2743,16 @@ fn lower_scene() {
     } else if k == 4 {
       d_circle(o_x[i], o_y[i], o_w[i], o_col[i])
     } else if k == 5 {
-      d_ring(o_x[i] + o_w[i] / 2, o_y[i] + o_h[i] / 2,
-        imin(o_w[i], o_h[i]) / 2 - 1, o_col[i], 3, 1)
+      // o_aux=1: full ring at o_scale width (close glyph);
+      // otherwise the spinner's partial arc, width 3.
+      if o_aux[i] == 1 {
+        d_ring(o_x[i] + o_w[i] / 2, o_y[i] + o_h[i] / 2,
+          imin(o_w[i], o_h[i]) / 2 - 1, o_col[i],
+          o_scale[i], 0)
+      } else {
+        d_ring(o_x[i] + o_w[i] / 2, o_y[i] + o_h[i] / 2,
+          imin(o_w[i], o_h[i]) / 2 - 1, o_col[i], 3, 1)
+      }
     } else if k == 7 {
       // image: resolve fit to a dst rect + src rect here, so
       // hosts only blit. contain letterboxes, cover crops,
@@ -3264,7 +3333,7 @@ fn html_node(node:i64, is_root:bool) {
     html_attrs(node, is_root)
     out_s("><div class=\"t-titlebar\"><span class=\"t-title\">")
     html_text(node)
-    out_s("</span><span class=\"t-ctl min\" title=\"minimize\">–</span><span class=\"t-ctl max\" title=\"maximize\">□</span><span class=\"t-ctl close\" title=\"close\">×</span></div><div class=\"t-winbody\" style=\"gap:")
+    out_s("</span><span class=\"t-ctl min\" title=\"minimize\">–</span><span class=\"t-ctl max\" title=\"maximize\">□</span><span class=\"t-ctl close\" title=\"close\"></span></div><div class=\"t-winbody\" style=\"gap:")
     out_i(def_gap(node))
     out_s("px;padding:")
     out_i(def_pad(node))
@@ -3386,41 +3455,42 @@ fn html_page() {
   out_s("<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">")
   out_s("<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">")
   out_s("<title>tok-ui</title><style>\n")
-  out_s(":root{--bg:#2E2E2E;--surface:#383838;--hover:#434343;--border:#4A4A4A;--divider:#C0C0C0;--text:#FFFFFF;--dim:#C0C0C0;--accent:#3E88FF;--secondary:#A1C0EB;--purple:#CF7DFF;--danger:#E5484D;--ok:#46A758;--warn:#E5C07B;--deep:#161616;--outline:#5A5A5A;--hover-purple:#B44DFF;--on-hover:#161616}\n")
-  out_s("*{box-sizing:border-box}html,body{margin:0;height:100%}body{background:var(--bg);color:var(--text);font:14px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}\n")
+  out_s(":root{--bg:#23232C;--surface:#2E2E38;--hover:#3D3D4A;--border:#737382;--divider:#3D3D4A;--text:#FFFFFF;--dim:#BEBEC9;--accent:#3C40C6;--secondary:#2EB8A8;--purple:#8F00FF;--depth:#4B0082;--highlight:#40E0D0;--link:#40E0D0;--danger:#E5484D;--ok:#46A758;--warn:#E5C07B;--deep:#101014;--outline:#737382;--hover-purple:#8F00FF;--on-hover:#FFFFFF;--on-light:#101014}\n")
+  out_s("@media (prefers-color-scheme:light){:root{--bg:#F4F4F8;--surface:#E8E8EE;--hover:#D6D6DE;--border:#737382;--divider:#D6D6DE;--text:#23232C;--dim:#555562;--accent:#3C40C6;--secondary:#0E7C72;--purple:#8F00FF;--depth:#4B0082;--highlight:#0339F8;--link:#0E7C72;--deep:#FFFFFF;--outline:#737382;--hover-purple:#8F00FF;--on-hover:#FFFFFF;--on-light:#101014}}\n")
+  out_s("*{box-sizing:border-box}html,body{margin:0;height:100%}body{background:var(--bg);color:var(--text);font:14px/1.4 \"Tok Mono\",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}\n")
   out_s(".t-row,.t-dock,.t-tabs{display:flex;flex-direction:row}.t-col,.t-panel,.t-card,.t-menu,.t-list,.t-scroll,.t-toast,.t-winbody{display:flex;flex-direction:column}\n")
   out_s(".t-grid{display:grid}.t-stack{position:relative}.t-stack>*{position:absolute;inset:0}.t-scroll{overflow:auto}\n")
   out_s(".t-panel,.t-card{background:var(--surface);border:1px solid var(--border);border-radius:10px}\n")
   out_s(".t-dock{background:var(--surface);border:1px solid var(--border);border-radius:14px;min-height:56px}\n")
   out_s(".t-menu,.t-list{list-style:none;margin:0}.t-menu{background:var(--surface);border:1px solid var(--border);border-radius:10px;min-width:180px}\n")
   out_s(".t-window,.t-dialog{background:var(--bg);border:1px solid var(--border);border-radius:14px;display:flex;flex-direction:column;overflow:hidden}\n")
-  out_s(".t-titlebar{height:40px;background:var(--hover);display:flex;align-items:center;gap:8px;padding:0 14px;flex:none}\n")
-  out_s(".t-title{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.t-ctl{width:14px;height:14px;line-height:12px;text-align:center;font-size:14px;flex:none}.t-ctl.min{margin-left:auto;color:var(--ok)}.t-ctl.max{color:var(--warn)}.t-ctl.close{background:var(--danger);border-radius:50%;color:#fff;font-size:12px}\n")
+  out_s(".t-titlebar{height:40px;background:var(--depth);color:#fff;display:flex;align-items:center;gap:8px;padding:0 14px;flex:none}\n")
+  out_s(".t-title{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.t-ctl{width:14px;height:14px;line-height:12px;text-align:center;font-size:14px;flex:none}.t-ctl.min{margin-left:auto;color:var(--ok)}.t-ctl.max{color:var(--warn)}.t-ctl.close{background:transparent;border:2px solid var(--danger);border-radius:50%}\n")
   out_s(".t-winbody{flex:1;min-height:0}\n")
   out_s(".t-button{height:36px;padding:0 14px;border:0;border-radius:6px;background:var(--hover);color:var(--text);font:inherit;display:inline-flex;align-items:center;justify-content:center;gap:6px;cursor:pointer}\n")
-  out_s(".t-button{border:1px solid var(--outline)}.t-button:hover{background:var(--accent);color:var(--on-hover)}.t-button.primary{background:var(--accent);color:#fff}.t-button.danger{background:var(--danger);color:#fff}.t-button.ghost{background:transparent}\n")
+  out_s(".t-button{border:1px solid var(--outline)}.t-button:hover{background:var(--hover-purple);color:var(--on-hover)}.t-button.primary{background:var(--accent);color:#fff}.t-button.danger{background:var(--danger);color:var(--on-light)}.t-button.ghost{background:transparent}\n")
   out_s(".t-tab{height:36px;padding:0 12px;border:0;background:transparent;color:var(--dim);font:inherit;display:inline-flex;align-items:center;gap:6px;cursor:pointer;border-bottom:3px solid transparent}\n")
-  out_s(".t-tab.sel{color:var(--text);border-bottom-color:var(--accent)}\n")
+  out_s(".t-tab.sel{color:var(--text);border-bottom-color:var(--secondary)}\n")
   out_s(".t-label{display:inline-flex;align-items:center;gap:6px;min-height:18px}.t-label.dim,.dim{color:var(--dim)}.bold{font-weight:700}\n")
   out_s(".t-heading{font-size:20px;margin:0;font-weight:700}\n")
-  out_s(".t-input{height:36px;width:180px;background:var(--bg);border:1px solid var(--border);border-radius:6px;color:var(--text);font:inherit;padding:0 12px}\n")
-  out_s(".t-item{height:36px;padding:0 12px;display:flex;align-items:center;gap:8px;border-radius:6px;cursor:pointer}.t-item:hover{background:var(--hover)}.t-item.sel{background:var(--secondary);color:var(--on-hover)}\n")
+  out_s(".t-input{height:36px;width:180px;background:var(--deep);border:1px solid var(--border);border-radius:6px;color:var(--text);font:inherit;padding:0 12px}\n")
+  out_s(".t-item{height:36px;padding:0 12px;display:flex;align-items:center;gap:8px;border-radius:6px;cursor:pointer}.t-item:hover{background:var(--hover)}.t-item.sel{background:var(--accent);color:#fff}\n")
   out_s(".t-toggle{display:inline-flex;align-items:center;gap:8px;min-height:28px;cursor:pointer}.t-track{width:40px;height:22px;border-radius:11px;background:var(--hover);position:relative;flex:none}\n")
   out_s(".t-toggle .t-knob{position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:#fff}.t-toggle.on .t-track{background:var(--accent)}.t-toggle.on .t-knob{left:21px}\n")
   out_s(".t-slider{height:28px;width:160px;background:transparent;position:relative;display:flex;align-items:center}.t-slider::before{content:'';position:absolute;left:0;right:0;height:4px;border-radius:2px;background:var(--hover)}\n")
   out_s(".t-slider .t-fill{height:4px;border-radius:2px;background:var(--accent);position:relative}.t-slider .t-knob{position:absolute;right:-9px;top:50%;transform:translateY(-50%);width:18px;height:18px;border-radius:50%;background:#fff}\n")
   out_s(".t-progress{height:10px;width:160px;background:var(--hover);border-radius:5px;overflow:hidden}.t-progress .t-fill{height:100%;background:var(--accent)}\n")
-  out_s(".t-badge{display:inline-flex;align-items:center;justify-content:center;height:20px;padding:0 8px;border-radius:10px;background:var(--accent);color:#fff}.t-badge.danger{background:var(--danger)}.t-badge.dim{background:var(--hover);color:var(--text)}\n")
+  out_s(".t-badge{display:inline-flex;align-items:center;justify-content:center;height:20px;padding:0 8px;border-radius:10px;background:var(--accent);color:#fff}.t-badge.danger{background:var(--danger);color:var(--on-light)}.t-badge.dim{background:var(--hover);color:var(--text)}\n")
   out_s(".t-icon{display:inline-flex}.t-ic{display:inline-flex}.t-ic svg{width:20px;height:20px}\n")
   out_s(".t-image{width:160px;height:100px;background:linear-gradient(to top right,transparent calc(50% - 1px),var(--border) 50%,transparent calc(50% + 1px)),linear-gradient(to bottom right,transparent calc(50% - 1px),var(--border) 50%,transparent calc(50% + 1px)),var(--surface);border:1px solid var(--border);border-radius:8px}\n")
-  out_s(".t-avatar{width:36px;height:36px;border-radius:50%;background:var(--purple);color:#2E2E2E;display:inline-flex;align-items:center;justify-content:center}\n")
-  out_s(".t-spinner{width:24px;height:24px;border-radius:50%;border:3px solid var(--hover);border-top-color:var(--accent);animation:t-spin 0.8s linear infinite}@keyframes t-spin{to{transform:rotate(360deg)}}\n")
-  out_s(".t-toast{background:var(--surface);border:1px solid var(--border);border-left:4px solid var(--accent);border-radius:12px;min-width:240px}\n")
+  out_s(".t-avatar{width:36px;height:36px;border-radius:50%;background:var(--purple);color:#fff;display:inline-flex;align-items:center;justify-content:center}\n")
+  out_s(".t-spinner{width:24px;height:24px;border-radius:50%;border:3px solid var(--hover);border-top-color:var(--highlight);animation:t-spin 0.8s linear infinite}@keyframes t-spin{to{transform:rotate(360deg)}}\n")
+  out_s(".t-toast{background:var(--surface);border:1px solid var(--border);border-left:4px solid var(--highlight);border-radius:12px;min-width:240px}\n")
   out_s(".t-divider{background:var(--border);min-width:1px;min-height:1px}.t-spacer{flex-grow:1}\n")
   out_s(".t-row>*,.t-dock>*,.t-tabs>*{min-width:0}.t-col>*,.t-panel>*,.t-card>*,.t-winbody>*{min-height:0}\n")
   out_s(".nowrap{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.t-line{display:block}.t-lines{display:block;min-width:0}\n")
   out_s("img.t-image{background:var(--surface);border:1px solid var(--border);border-radius:8px}\n")
-  out_s(":focus-visible{outline:2px solid var(--accent);outline-offset:1px}\n")
+  out_s(":focus-visible{outline:2px solid var(--secondary);outline-offset:1px}\n")
   out_s("</style></head><body>")
   html_node(g_root, true)
   out_s("</body></html>\n")
@@ -3934,8 +4004,8 @@ fn canvas_page() {
   out_reset()
   out_s("<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">")
   out_s("<title>tok-ui draw list on canvas</title>")
-  out_s("<style>body{margin:0;background:#2E2E2E;color:#FFFFFF;")
-  out_s("font:14px ui-monospace,Menlo,Consolas,monospace}")
+  out_s("<style>body{margin:0;background:#23232C;color:#FFFFFF;")
+  out_s("font:14px \"Tok Mono\",ui-monospace,Menlo,Consolas,monospace}")
   out_s("p{margin:12px}canvas{display:block;margin:0 auto}</style>")
   out_s("</head><body>")
   out_s("<p>tok-ui draw list replayed on canvas (same ops the Tok ")

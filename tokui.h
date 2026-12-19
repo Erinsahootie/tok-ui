@@ -38,11 +38,15 @@
 #ifndef TOKUI_H
 #define TOKUI_H
 
+#include <stdint.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-typedef long tokui_i64;
+/* int64_t, not long: Windows LLP64 long is 32-bit, Tok i64
+ * is always 64-bit (addresses cross this ABI). */
+typedef int64_t tokui_i64;
 
 /* Tok library entry: run global initialisers, once. */
 void tok_init(void);

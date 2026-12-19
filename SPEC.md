@@ -131,7 +131,7 @@ Defaults that carry the opinion:
 - `window`/`dialog` get a 40px title bar (title text left,
   controls right in Windows order: green horizontal line =
   minimize, yellow square outline = maximize/unmaximize,
-  red circle with X = close; centres x+w-60/-40/-20, y+20)
+  red ring (just an O, no X, no fill) = close; centres x+w-60/-40/-20, y+20)
   and padded content. `dock` is a 56px centred bar.
   `menu`/`list` are tight columns of `item`s. `scroll` is a
   column that clips (native) / scrolls (web).
@@ -149,41 +149,106 @@ Defaults that carry the opinion:
 
 ## Design tokens
 
-House palette (Pluto + RustyIDE purple; base/hover/
-divider/white/accent/secondary/purple are the exact house
-hexes, surface/border derived neutral shades, no Ubuntu
-colours), one source of truth, emitted as CSS custom
-properties on the web side and as the same hex values in the
-native scene:
+Identity colours are Erin's vibrant set (Bright & Cool,
+tok-ui-identity Space; adopted 2026-12-18, replacing the
+Pluto palette). Three layers: primitives -> semantics ->
+components. Same values native + CSS vars; shell is dark by
+default, light defined for HTML (`prefers-color-scheme`).
 
-| Token | Value | Use |
-|---|---|---|
-| `--bg` | `#2E2E2E` | app background |
-| `--surface` | `#383838` | panel/card/dock fill |
-| `--hover` | `#434343` | hover / default button |
-| `--border` | `#4A4A4A` | hairlines |
-| `--divider` | `#C0C0C0` | dividers, on-colour |
-| `--text` | `#FFFFFF` | primary text (white) |
-| `--dim` | `#C0C0C0` | muted text (on-colour) |
-| `--accent` | `#3E88FF` | Pluto blue: primary actions, selection |
-| `--secondary` | `#A1C0EB` | secondary accents |
-| `--purple` | `#CF7DFF` | RustyIDE purple: focus ring, avatar, highlights |
-| `--danger` | `#E5484D` | destructive |
-| `--ok` | `#46A758` | success |
+Primitives: Violet `color/violet/500 #8F00FF`, Indigo
+`color/indigo/700 #4B0082`, Turquoise `color/turquoise/400
+#40E0D0`, Vibrant Blue `color/blue/600 #0339F8`, Vibrant
+Indigo `color/indigo/500 #3C40C6`; derived turquoise tints
+(dagger, not in Erin's five): muted `#2EB8A8`, deep
+`#0E7C72`. Cool grey ramp: 950 `#101014`, 900 `#1A1A21`,
+850 `#23232C`, 800 `#2E2E38`, 700 `#3D3D4A`, 600 `#555562`,
+500 `#737382`, 400 `#9A9AA8`, 300 `#BEBEC9`, 200 `#D6D6DE`,
+100 `#E8E8EE`, 50 `#F4F4F8`, 0 `#FFFFFF`.
+
+State rule (Erin): non-active = greyed outline `#737382`,
+no fill; active/selected = Vibrant Indigo `#3C40C6` fill
+(white text, both modes; dark fill-only, never dark text/
+mark); hover = Violet `#8F00FF` (white text). Secondary:
+active muted turquoise `#2EB8A8` dark / deep `#0E7C72`
+light (tab underline, focus ring), hover Turquoise
+`#40E0D0` (dark text on it). Text rule: white on dark
+colours, dark `#101014` on light colours (turquoise,
+danger/ok/warn), no exceptions. Vibrant Blue `#0339F8` is
+light-mode highlight/link-hover + white-text fill; never
+dark-mode text/mark (2.66 on near-black). Indigo `#4B0082`
+is depth/titlebar fill with white text (12.95), dark island
+in light mode too.
+
+| Token | Dark | Light | Use |
+|---|---|---|---|
+| `--bg` | `#23232C` | `#F4F4F8` | surface/base |
+| `--surface` | `#2E2E38` | `#E8E8EE` | surface/raised |
+| `--hover` | `#3D3D4A` | `#D6D6DE` | hover surface / default button |
+| `--border`/`--outline` | `#737382` | `#737382` | greyed outline, hairlines |
+| `--divider` | `#3D3D4A` | `#D6D6DE` | dividers |
+| `--deep` | `#101014` | `#FFFFFF` | surface/deep, input bg |
+| `--depth` | `#4B0082` | `#4B0082` | window titlebar, white text |
+| `--text` | `#FFFFFF` | `#23232C` | primary text |
+| `--dim` | `#BEBEC9` | `#555562` | muted text |
+| `--accent` | `#3C40C6` | `#3C40C6` | state/active primary fill |
+| `--secondary` | `#2EB8A8` | `#0E7C72` | state/active secondary, focus |
+| `--purple`/`--hover-purple` | `#8F00FF` | `#8F00FF` | state/hover primary, avatar |
+| `--highlight` | `#40E0D0` | `#0339F8` | accent/highlight |
+| `--link` | `#40E0D0` | `#0E7C72` | interactive/link |
+| `--on-light` | `#101014` | `#101014` | dark text on light colours |
+| `--danger` | `#E5484D` | `#E5484D` | destructive/close, dark text |
+| `--ok` | `#46A758` | `#46A758` | success/minimize, dark text |
+| `--warn` | `#E5C07B` | `#E5C07B` | warning/maximize, dark text |
+
+Contrast (AA body 4.5): white/base 15.58, white/raised
+13.43, muted/base 8.45, white/active-indigo 7.66,
+white/hover-violet 5.81, white/depth 12.95,
+white/vibrant-blue 7.13, dark/turquoise 11.56,
+dark/muted-turquoise 7.72, white/deep-turquoise 5.07,
+dark/danger 4.85, dark/ok 6.26, dark/warn 10.99;
+light text/base 14.20, light muted/base 6.69,
+deep-turquoise/light-base 4.62, vibrant-blue/light-base
+6.50. Outline `#737382` on base is 3.34 (border/UI only,
+never body text).
+
+Legacy Pluto palette (pre-2026-12-18, documented only):
+bg `#2E2E2E`, surface `#383838`, hover `#434343`, border
+`#4A4A4A`, divider `#C0C0C0`, accent `#3E88FF`, secondary
+`#A1C0EB`, purple `#CF7DFF`. Pluto adoption of the vibrant
+set: see PLUTO-PALETTE.md (note only; Pluto tree untouched
+until Erin says).
 
 - Spacing: 4px scale — `gap=3` is 12px, `pad=4` is 16px.
 - Radius: 6 / 10 / 14px (controls / panels / windows+dock);
   pills and avatars are fully round.
-- Type: monospace stack (`ui-monospace, SFMono-Regular, Menlo,
-  Consolas, monospace`) at 14px base, 18px heading, 12px small.
+- Type: **Tok Mono** (Erin, 2026-12-16: "use our font
+  everywhere"), designed in RustyIDE (`docs/TOK-FONT.md`,
+  pushed c2360ec): stroke polylines on a 10×20 cell, every
+  confusable pair deliberately unlike (dotted `0`, flag+base
+  `1`, hooked `l`, barred `I`, broken `|`, open `r`). Native
+  rasterizer paints its bitmaps (`font.tok`, generated by
+  `gen_font.py` from the ported stroke source); HTML/CSS names
+  `"Tok Mono"` first in the stack (`"Tok Mono", ui-monospace,
+  SFMono-Regular, Menlo, Consolas, monospace`) at 14px base,
+  18px heading, 12px small — no webfont is embedded, because
+  Tok Mono is not a TTF/OTF yet (stroke data + tested bitmap
+  rasterizer today; outline/TTF is the RustyIDE-side path), so
+  browsers without it installed fall back to system mono.
   Mono is deliberate: it is the Tok/rustos voice, and it makes
   text measure identical in the browser and on hardware.
 
 ### Text measure (honest approximation)
 
 Layout measures text as monospace: 12px advance per character at
-base size (the native bitmap font is 5×7 scaled ×2, 6px cell →
-12px advance, 14px tall), 18px advance for `heading` (×3). The
+base size (Tok Mono bitmap 10×20px in a 12px advance), 18px
+advance for `heading` (bitmap 15×30px). Advance and line steps
+(18px label / 26px heading) are unchanged from the old 5×7 font,
+so layout, wrap and ellipsis measure exactly as before; only
+the glyphs and their centred vertical offset changed. Coverage
+is printable ASCII; any other byte paints a visible placeholder
+(hollow box + diagonal), except U+25CF `●`, the identity dot,
+which paints as a filled circle (measure stays byte-based, so
+it still advances three cells). The
 browser side uses a real monospace font at 14px, whose advance is
 close to but not exactly 12px, so a text-heavy row may differ by
 a few pixels between outputs. Boxes, gaps, and alignment match;
@@ -249,7 +314,7 @@ attributes are emitted for later tok-js binding.
 
 ```json
 {"viewport":[960,640],"ops":[
-  {"op":"rect","x":0,"y":0,"w":960,"h":640,"fill":"#2E2E2E","r":0},
+  {"op":"rect","x":0,"y":0,"w":960,"h":640,"fill":"#23232C","r":0},
   {"op":"text","x":24,"y":18,"text":"Files","color":"#FFFFFF","scale":2},
   {"op":"icon","x":16,"y":580,"w":20,"h":20,"icon":"folder","color":"#FFFFFF"}
 ]}
@@ -319,8 +384,10 @@ match the reference rasterizer's nearest-neighbour).
 shelf is as tall as its tallest glyph, 1px padding between
 glyphs. The atlas travels with the draw list (base64 in JSON,
 raw bytes in binary), so hosts never need the font. Today glyph
-sizes are 10×14 (scale 2) and 15×21 (scale 3) from the 5×7
-bitmap font; the packing mechanism is size-general.
+sizes are 10×20 (scale 2) and 15×30 (scale 3) Tok Mono
+bitmaps; the packing mechanism is size-general. Tests assert
+all 95 printable glyphs rasterize pairwise-distinct at both
+scales, plus the dotted-zero / broken-pipe features.
 
 **Binary encoding (`.tdl`)** — the RustV/bare-metal artifact.
 Version 2 header, 20 bytes: magic `TDL`, version `u8` (=2),
@@ -616,3 +683,28 @@ Still NOT here: real input devices / scanout (rustos
 host side; live mode proven vs its mock scanout), Pluto
 host, component imports/reuse, wgpu painter, cursor
 sprite (host composites it), alternate-screen terminal.
+
+## Platform hosts (stage 1: Linux, Windows, macOS)
+
+`hosts/tokui_host.h` is the host contract: the host owns the
+window and event loop, the app paints RGBA8 frames on demand
+and receives platform-neutral events (resize+scale, pointer,
+scroll, key, committed UTF-32 text, touch, focus, quit),
+plus UTF-8 clipboard and named cursors. One host linked per
+binary; single thread; errors are codes.
+
+Hosts: Linux/Wayland (`hosts/linux_wayland.c`, wl_shm,
+generalised from gist-browser's proven shim; clipboard/cursor/
+scale/key-repeat stage 2), Windows (`hosts/windows_win32.c`,
+StretchDIBits, CF_UNICODETEXT), macOS (`hosts/macos_cocoa.m`,
+CGImage/NSView, NSPasteboard, Retina scale). `hosts/host_demo.c`
+is the same .tui app on every host. Key translation tables are
+pure header functions, unit-tested
+(`hosts/tests/host_contract_test.c`).
+
+`tokui_i64` is `int64_t` (Windows LLP64 `long` is 32-bit;
+addresses cross the ABI). Windows/macOS compile proof is CI
+(`hosts/ci/hosts.yml.draft`, workflow files need a web-UI or
+proper-git install). Android (NDK surface/touch/IME) and
+iPhone/iPadOS (UIKit, signing, arm64 execution proof) are the
+next stages. Full detail: `hosts/README.md`.

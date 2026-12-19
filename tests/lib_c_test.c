@@ -51,7 +51,7 @@ int main(void) {
     check("stored-scene-len", tokui_stored_scene_len(0) == scenelen);
     check("comp-begin", tokui_comp_begin(640, 480) == 1);
     tokui_comp_region(0, 0, 640, 480);
-    check("comp-bg", tokui_comp_rect(1, 0x2E2E2E, 255, 0, 1) == 1);
+    check("comp-bg", tokui_comp_rect(1, 0x23232C, 255, 0, 1) == 1);
     tokui_comp_region(10, 10, 320, 200);
     check("comp-layer-stored",
           tokui_comp_layer_stored(0, "cee", 3) == 1);

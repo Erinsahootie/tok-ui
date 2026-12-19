@@ -78,12 +78,12 @@ def main():
 
     # ---- layout math ----
     r, scene, _, _ = run('row pad=0 gap=0 { panel w=100 panel w=1 grow=1 panel w=1 grow=3 }')
-    rects = [o for o in ops(scene, "border", color="#4A4A4A")]
+    rects = [o for o in ops(scene, "border", color="#737382")]
     widths = sorted(o["w"] for o in rects)
     check("layout/flex-grow", r.returncode == 0 and widths == [75, 100, 225], str(widths))
 
     r, scene, _, _ = run('row pad=0 gap=0 justify=between { button "A" button "B" }')
-    btns = ops(scene, "rect", color="#434343")
+    btns = ops(scene, "rect", color="#3D3D4A")
     check("layout/justify-between", len(btns) == 2 and btns[1]["x"] + btns[1]["w"] == 400,
           str(btns))
 
@@ -93,7 +93,7 @@ def main():
 
     r, scene, _, _ = run('grid cols=3 gap=0 pad=0 { panel h=50 panel h=50 panel h=50 '
                          'panel h=50 panel h=50 panel h=50 }')
-    rects = sorted(ops(scene, "border", color="#4A4A4A"), key=lambda o: (o["y"], o["x"]))
+    rects = sorted(ops(scene, "border", color="#737382"), key=lambda o: (o["y"], o["x"]))
     xs = [o["x"] for o in rects[:3]]
     check("layout/grid-tracks", xs == [0, 133, 266] and rects[3]["y"] == 50, str(xs))
 
@@ -113,9 +113,9 @@ def main():
     r, scene, html, _ = run('label "Hi"', w=100, h=64)
     check("golden/scene", scene["viewport"] == [100, 64] and
           scene["ops"][0] == {"op": "rect", "x": 0, "y": 0, "w": 100, "h": 64,
-                              "r": 0, "color": "#2E2E2E"} and
+                              "r": 0, "color": "#23232C"} and
           ops(scene, "text", text="Hi")[0]["scale"] == 2, str(scene)[:200])
-    check("golden/html-tokens", "--accent:#3E88FF" in html and "--bg:#2E2E2E" in html
+    check("golden/html-tokens", "--accent:#3C40C6" in html and "--bg:#23232C" in html
           and 'data-kind="label"' in html, html[:200])
 
     r, scene, html, _ = run('button "Go" primary id=go-btn')
@@ -154,59 +154,63 @@ def main():
     def px(x, y):
         i = (y * W + x) * 3
         return tuple(pix[i:i+3])
-    check("raster/bg-corner", px(2, 60) == (0x2E, 0x2E, 0x2E), str(px(2, 60)))
-    btn = ops(scene, "rect", color="#3E88FF")[0]
+    check("raster/bg-corner", px(2, 60) == (0x23, 0x23, 0x2C), str(px(2, 60)))
+    btn = ops(scene, "rect", color="#3C40C6")[0]
     cx, cy = btn["x"] + 4, btn["y"] + btn["h"] // 2
-    check("raster/button-accent", px(cx, cy) == (0x3E, 0x88, 0xFF), str(px(cx, cy)))
+    check("raster/button-accent", px(cx, cy) == (0x3C, 0x40, 0xC6), str(px(cx, cy)))
     white = sum(1 for i in range(0, len(pix), 3)
                 if pix[i] > 230 and pix[i+1] > 230 and pix[i+2] > 230)
     check("raster/text-pixels", white > 50, str(white))
     # window title controls RIGHT, Windows order (Erin):
     # green line minimize, yellow square outline maximize,
-    # red circle+X close. Window is 320 wide: centres
+    # red ring O close (no X, no fill). Window 320 wide: centres
     # 260/280/300, y=20.
     check("controls/minimize-green-line",
           px(260, 20) == (0x46, 0xA7, 0x58)
-          and px(260, 14) == (0x43, 0x43, 0x43)
-          and px(260, 26) == (0x43, 0x43, 0x43),
+          and px(260, 14) == (0x4B, 0x00, 0x82)
+          and px(260, 26) == (0x4B, 0x00, 0x82),
           f"{px(260,20)} {px(260,14)} {px(260,26)}")
     check("controls/maximize-yellow-outline",
           px(274, 14) == (0xE5, 0xC0, 0x7B)
           and px(285, 25) == (0xE5, 0xC0, 0x7B)
-          and px(280, 20) == (0x43, 0x43, 0x43),
+          and px(280, 20) == (0x4B, 0x00, 0x82),
           f"{px(274,14)} {px(285,25)} {px(280,20)}")
-    check("controls/close-red-circle-x",
-          px(300, 15) == (0xE5, 0x48, 0x4D)
-          and px(295, 20) == (0xE5, 0x48, 0x4D)
-          and px(300, 20)[0] > 200 and px(300, 20)[1] > 200,
-          f"{px(300,15)} {px(295,20)} {px(300,20)}")
+    check("controls/close-red-ring-only",
+          px(300, 14) == (0xE5, 0x48, 0x4D)
+          and px(294, 20) == (0xE5, 0x48, 0x4D)
+          and px(300, 20) == (0x4B, 0x00, 0x82),
+          f"{px(300,14)} {px(294,20)} {px(300,20)}")
     check("controls/none-on-left",
-          px(20, 20) == (0x43, 0x43, 0x43)
+          px(20, 20) == (0x4B, 0x00, 0x82)
           or px(20, 20)[0] > 200, str(px(20, 20)))
     check("controls/html-right-order",
           't-ctl min" title="minimize"' in html
           and 't-ctl max" title="maximize"' in html
-          and 't-ctl close" title="close"' in html
+          and 't-ctl close" title="close"></span>' in html
+          and '.t-ctl.close{background:transparent;'
+              'border:2px solid var(--danger)' in html
           and html.index('title="minimize"')
           < html.index('title="maximize"')
           < html.index('title="close"')
           and html.index('class="t-title"')
           < html.index('title="minimize"'),
           html[:600])
-    # house palette exact hexes (Pluto + RustyIDE purple)
-    for var, hexv in (("--bg", "#2E2E2E"), ("--hover", "#434343"),
-                      ("--divider", "#C0C0C0"),
+    # vibrant identity exact hexes (Erin 2026-12-18)
+    for var, hexv in (("--bg", "#23232C"), ("--hover", "#3D3D4A"),
+                      ("--divider", "#3D3D4A"),
                       ("--text", "#FFFFFF"),
-                      ("--accent", "#3E88FF"),
-                      ("--secondary", "#A1C0EB"),
-                      ("--purple", "#CF7DFF")):
+                      ("--accent", "#3C40C6"),
+                      ("--secondary", "#2EB8A8"),
+                      ("--purple", "#8F00FF"),
+                      ("--depth", "#4B0082"),
+                      ("--highlight", "#40E0D0")):
         check(f"palette/{var}", f"{var}:{hexv}" in html, html[:300])
     r, scene, html, ppm = run(
         'col { label "hi" label "muted" dim divider '
         'avatar "E" button "Go" primary }', w=320, h=300)
     cols = {o.get("color") for o in scene["ops"]}
     check("palette/scene-hexes",
-          {"#FFFFFF", "#C0C0C0", "#CF7DFF", "#3E88FF"} <= cols,
+          {"#FFFFFF", "#BEBEC9", "#8F00FF", "#3C40C6"} <= cols,
           str(sorted(c for c in cols if c)))
 
     # ---- demo compiles ----
@@ -273,6 +277,75 @@ def main():
                  for x, y, w, h in rects)
     check("draw/atlas-shelf", inside and not overlap and len(rects) >= 40,
           f"glyphs={len(rects)} inside={inside} overlap={overlap}")
+
+    # ---- Tok Mono (Erin: "use our font everywhere") ----
+    # Every printable glyph at both scales, reconstructed from
+    # the draw-list atlas: pairwise distinct bitmaps, confusable
+    # features present, placeholder/dot extras distinct too.
+    def glyph_bitmaps(kind, scale, wpx, hpx):
+        chars = "".join(chr(c) for c in range(33, 127))
+        esc = chars.replace("\\", "\\\\").replace('"', '\\"')
+        half = len(esc) // 2
+        # split at a char boundary (escapes are 2 chars)
+        while esc[half - 1] == "\\":
+            half += 1
+        src = (f'col {{ {kind} "{esc[:half]}" nowrap w=1200 '
+               f'{kind} "{esc[half:]}" nowrap w=1200 }}')
+        r, o = run_draw(src, w=1400, h=200, tag=f"font{scale}")
+        at = o["draw"]["atlas"]
+        raw = base64.b64decode(at["alpha_b64"])
+        bl = [b for b in o["draw"]["ops"] if b["op"] == "glyph_blit"]
+        bm = {}
+        for ch, b in zip(chars, bl):
+            bm[ch] = tuple(
+                bytes(raw[(b["ay"] + y) * at["w"] + b["ax"]:
+                          (b["ay"] + y) * at["w"] + b["ax"] + b["w"]])
+                for y in range(b["h"]))
+            assert (b["w"], b["h"]) == (wpx, hpx), (ch, b)
+        return bm
+
+    for kind, scale, wpx, hpx in (("label", 2, 10, 20),
+                                  ("heading", 3, 15, 30)):
+        bm = glyph_bitmaps(kind, scale, wpx, hpx)
+        check(f"font/distinct-scale{scale}",
+              len(bm) == 94 and len(set(bm.values())) == 94,
+              f"glyphs={len(bm)} distinct={len(set(bm.values()))}")
+        if scale == 2:
+            ink = lambda ch, x, y: bm[ch][y][x] == 255
+            check("font/dotted-zero", ink("0", 4, 9) and not ink("O", 4, 9),
+                  "0 centre dot / O centre empty")
+            check("font/broken-pipe",
+                  all(v == 0 for v in bm["|"][9]) and any(bm["l"][9]),
+                  "pipe gap at mid-height, l continuous")
+            check("font/confusables",
+                  len({bm[c] for c in "1lI|"}) == 4
+                  and len({bm[c] for c in "0Oo"}) == 3
+                  and bm["r"] != bm["m"],
+                  "1/l/I/|, 0/O/o, r/m all unlike")
+    # non-ASCII paints the visible placeholder, never blank;
+    # the identity dot is its own glyph
+    r, o = run_draw('col { label "caf\\u00e9" nowrap w=400 }'.replace(
+        "\\u00e9", "\u00e9"), w=600, h=200, tag="fontph")
+    bl = [b for b in o["draw"]["ops"] if b["op"] == "glyph_blit"]
+    at = o["draw"]["atlas"]
+    raw = base64.b64decode(at["alpha_b64"])
+    def blit_bm(b):
+        return tuple(bytes(raw[(b["ay"] + y) * at["w"] + b["ax"]:
+                               (b["ay"] + y) * at["w"] + b["ax"] + b["w"]])
+                     for y in range(b["h"]))
+    ph = blit_bm(bl[-1]) if bl else ()
+    check("font/placeholder-visible",
+          len(bl) == 5 and any(any(row) for row in ph)
+          and ph == blit_bm(bl[-2]),
+          f"blits={len(bl)} (2 placeholder bytes, same glyph)")
+    r, o = run_draw('col { heading "\u25cf tok-ui" nowrap w=600 }',
+                    w=800, h=200, tag="fontdot")
+    bl = [b for b in o["draw"]["ops"] if b["op"] == "glyph_blit"]
+    check("font/identity-dot", len(bl) == 7,
+          f"blits={len(bl)} (dot + 6 letters, no placeholder bytes)")
+    r, scene, html, _ = run('label "hi"')
+    check("font/html-stack",
+          '"Tok Mono",ui-monospace' in html, html[html.find("font:"):][:80])
 
     # clip push/pop from scroll, balanced
     r, out2 = run_draw('col { scroll h=50 { col { label "a" label "b" label "c" } } }',
@@ -432,8 +505,8 @@ console.log(JSON.stringify(calls));
         (1, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255),                   # clip pop
         (2, 255, 0, 88, 48, 8, 8, 0xFF00FF, 0, 0, 0, 0, 255),          # after pop
         (4, 255, 0, 88, 8, 4, 4, 0x00FFFF, 0, 0, 0, 0, 255),           # glyph
-        (6, 255, 10, 104, 72, 0, 0, 0xCF7DFF, 0, 0, 0, 0, 255),        # circle
-        (7, 255, 10, 24, 80, 0, 0, 0x3E88FF, 0, 3, 0, 0, 255),         # ring
+        (6, 255, 10, 104, 72, 0, 0, 0x8F00FF, 0, 0, 0, 0, 255),        # circle
+        (7, 255, 10, 24, 80, 0, 0, 0x3C40C6, 0, 3, 0, 0, 255),         # ring
         (5, 255, 0, 88, 88, 120, 88, 0xFFFFFF, 0, 2, 0, 0, 255),       # line
     ]
     craft = os.path.join(TMP, "craft.tdl")
@@ -467,8 +540,8 @@ console.log(JSON.stringify(calls));
     exp = blend((0, 255, 255), 255, 128 * 256 // 255, (0, 0, 0))
     check("pixel/glyph-alpha", cpx(89, 8) == exp, f"got {cpx(89, 8)} want {exp}")
     check("pixel/glyph-transparent", cpx(90, 8) == (0, 0, 0), str(cpx(90, 8)))
-    check("pixel/circle-centre", cpx(104, 72) == (0xCF, 0x7D, 0xFF), str(cpx(104, 72)))
-    check("pixel/ring-top", cpx(24, 70) == (0x3E, 0x88, 0xFF), str(cpx(24, 70)))
+    check("pixel/circle-centre", cpx(104, 72) == (0x8F, 0x00, 0xFF), str(cpx(104, 72)))
+    check("pixel/ring-top", cpx(24, 70) == (0x3C, 0x40, 0xC6), str(cpx(24, 70)))
     check("pixel/line", cpx(104, 88) == (255, 255, 255), str(cpx(104, 88)))
 
     # ---- SWAR blend: alpha sweep 0..255 vs scalar reference ----
@@ -522,8 +595,8 @@ console.log(JSON.stringify(calls));
           str(texts(scene)))
     r, scene, _, _ = run(r'col align=start gap=0 { label "one\n" label "next" }')
     nxt = ops(scene, "text", text="next")
-    check("wrap/trailing-newline-height", nxt and nxt[0]["y"] == 38,
-          str(nxt))  # 2 lines * 18 + centred glyph offset 2
+    check("wrap/trailing-newline-height", nxt and nxt[0]["y"] == 35,
+          str(nxt))  # 2 lines * 18 + centred Tok Mono offset -1
     r, scene, _, _ = run('col align=start { label "hi" w=120 align=center }')
     t = ops(scene, "text", text="hi")
     check("wrap/align-center", t and t[0]["x"] == 48, str(t))
@@ -534,7 +607,7 @@ console.log(JSON.stringify(calls));
                           'five six seven" label "next" } }')
     bord = ops(scene, "border")[0]
     nxt = ops(scene, "text", text="next")[0]
-    check("wrap/parent-grows", bord["h"] == 112 and nxt["y"] == 80,
+    check("wrap/parent-grows", bord["h"] == 112 and nxt["y"] == 77,
           f"h={bord['h']} next_y={nxt['y']}")
     r, scene, _, _ = run('col align=start { heading "Big heading here" w=198 }')
     check("wrap/heading", texts(scene) == ["Big heading", "here"],
@@ -551,7 +624,7 @@ console.log(JSON.stringify(calls));
     # ---- Stage 3: shrink + ellipsis ----
     r, scene, _, _ = run('row pad=0 gap=0 { button "A very long button '
                          'label here" button "B" }', w=300, h=200)
-    btns = ops(scene, "rect", color="#434343")
+    btns = ops(scene, "rect", color="#3D3D4A")
     check("shrink/row-fits", sum(o["w"] for o in btns) == 300
           and any(t.endswith("...") for t in texts(scene))
           and "B" in texts(scene),
@@ -559,14 +632,14 @@ console.log(JSON.stringify(calls));
     r, scene, _, _ = run('row pad=0 gap=0 { label "alpha beta gamma delta '
                          'epsilon zeta eta theta" button "OK" }',
                          w=300, h=200)
-    btn = ops(scene, "rect", color="#434343")
+    btn = ops(scene, "rect", color="#3D3D4A")
     check("shrink/wrap-first", btn and btn[0]["w"] == 52
           and "OK" in texts(scene) and len(texts(scene)) > 2,
           f"btn={btn} texts={texts(scene)}")
     r, scene, _, _ = run('row pad=0 gap=0 { button "Fixed" shrink=0 '
                          'button "A very long other button" }',
                          w=240, h=200)
-    btns = ops(scene, "rect", color="#434343")
+    btns = ops(scene, "rect", color="#3D3D4A")
     check("shrink/rigid-respected", btns[0]["w"] == 88
           and sum(o["w"] for o in btns) == 240
           and "Fixed" in texts(scene),
@@ -614,7 +687,7 @@ console.log(JSON.stringify(calls));
           ppm_px(iout["ppm"], 200, 30, 10) == (255, 0, 0)
           and ppm_px(iout["ppm"], 200, 70, 10) == (0, 255, 0)
           and ppm_px(iout["ppm"], 200, 30, 40) == (0, 0, 255)
-          and ppm_px(iout["ppm"], 200, 5, 25) == (0x38, 0x38, 0x38),
+          and ppm_px(iout["ppm"], 200, 5, 25) == (0x2E, 0x2E, 0x38),
           f"{ppm_px(iout['ppm'],200,30,10)} {ppm_px(iout['ppm'],200,5,25)}")
     # rounded corner: image corner pixel is not image red
     check("image/rounded-corner",
@@ -651,7 +724,7 @@ console.log(JSON.stringify(calls));
     # PAM alpha blends over the background
     r, iout = run_draw('col { image "alpha.pam" w=100 h=50 fit=fill }',
                       w=200, h=150, tag="img-alpha")
-    exp = blend((255, 0, 0), 128, 256, (0x2E, 0x2E, 0x2E))
+    exp = blend((255, 0, 0), 128, 256, (0x23, 0x23, 0x2C))
     check("image/pam-alpha", ppm_px(iout["ppm"], 200, 10, 25) == exp
           and ppm_px(iout["ppm"], 200, 90, 25) == (0, 255, 0),
           f"got {ppm_px(iout['ppm'],200,10,25)} want {exp}")
@@ -691,9 +764,9 @@ console.log(JSON.stringify(calls));
     comp_ppm = os.path.join(TMP, "chrome.ppm")
     r = subprocess.run([BIN, "--composite", comp_tdl, "--w", "200",
                         "--h", "120",
-                        "--rect", "0,0,200,120,2E2E2E,255,0",
+                        "--rect", "0,0,200,120,23232C,255,0",
                         "--rect", "20,20,100,60,000000,100,14",
-                        "--ring", "14,14,100,60,3E88FF,255,14,2",
+                        "--ring", "14,14,100,60,2EB8A8,255,14,2",
                         "--draw", comp_json, "--ppm", comp_ppm,
                         "--check"], capture_output=True, text=True)
     check("composite/rect-ring", r.returncode == 0
@@ -704,7 +777,7 @@ console.log(JSON.stringify(calls));
               [o["op"] for o in cops] ==
               ["fill_rect", "fill_rect", "border_rect"]
               and cops[1]["color"] == "#00000064"
-              and cops[2]["color"] == "#3E88FFFF"
+              and cops[2]["color"] == "#2EB8A8FF"
               and cops[2]["fill"] == "#00000000"
               and cops[2]["width"] == 2, str(cops))
         with open(comp_ppm, "rb") as fh:

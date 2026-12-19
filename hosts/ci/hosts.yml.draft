@@ -1,0 +1,54 @@
+# DRAFT GitHub Actions workflow for tok-ui platform hosts.
+# Install as .github/workflows/hosts.yml via web UI or a proper
+# git push (the Muse GitHub App cannot push workflow files).
+# Proves: contract tests everywhere, Linux host compile,
+# Windows host compile (MSVC), macOS host compile (clang+Cocoa).
+# Full demo link needs tokui_lib.s per target from tok-lang;
+# wire TOKC checkout once tok-lang is a pinned dependency.
+name: hosts
+on: [push, pull_request]
+jobs:
+  contract:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Contract tests
+        shell: bash
+        run: |
+          cc -O2 -Wall -Wextra hosts/tests/host_contract_test.c -o host_contract_test || \
+          clang -O2 -Wall -Wextra hosts/tests/host_contract_test.c -o host_contract_test
+          ./host_contract_test || ./host_contract_test.exe
+  linux-host:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y libwayland-dev libxkbcommon-dev wayland-protocols
+      - name: Compile Wayland host
+        run: |
+          cd hosts
+          wayland-scanner client-header /usr/share/wayland-protocols/stable/xdg-shell/xdg-shell.xml xdg-shell-client-protocol.h
+          cc -O2 -Wall -Wextra -c linux_wayland.c $(pkg-config --cflags wayland-client xkbcommon)
+          cc -O2 -Wall -Wextra -c host_demo.c
+  windows-host:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+      - name: Compile Win32 host
+        shell: cmd
+        run: |
+          cd hosts
+          cl /O2 /W3 /c windows_win32.c
+          cl /O2 /W3 /c host_demo.c
+  macos-host:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile Cocoa host
+        run: |
+          cd hosts
+          clang -O2 -Wall -Wextra -c macos_cocoa.m
+          clang -O2 -Wall -Wextra -c host_demo.c

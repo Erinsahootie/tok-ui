@@ -71,7 +71,7 @@ install_all() {
   install -m 644 tokui.h "$PREFIX/include/tokui.h"
   write_pc "$PREFIX" "$PREFIX/lib/pkgconfig/tokui.pc"
   # Tok module sources (use "tokui.tok" from a Tok host)
-  install -m 644 tokui.tok tokui_lib.tok tokui_cli.tok font.tok \
+  install -m 644 tokui.tok tokui_lib.tok tokui_cli.tok font.tok gen_font.py \
     VERSION LICENSE "$PREFIX/share/tok-ui/"
   # components + shell + runtime prelude/agent client
   cp runtime/demo/files.tui runtime/demo/files.js \
@@ -86,7 +86,7 @@ install_all() {
   mkdir -p "$PREFIX/share/tok-ui/agent"
   cp runtime/agent/agent_demo.py "$PREFIX/share/tok-ui/agent/"
   cp -r examples/. "$PREFIX/share/tok-ui/examples/"
-  cp README.md SPEC.md CHANGELOG.md PACKAGING.md llms.txt \
+  cp README.md SPEC.md CHANGELOG.md PACKAGING.md PLUTO-PALETTE.md llms.txt \
     "$PREFIX/share/tok-ui/docs/"
   cp runtime/README.md "$PREFIX/share/tok-ui/docs/runtime-README.md"
   # runtime binary: build if tok-js is around, else reuse/skip
@@ -117,9 +117,9 @@ dist_all() {
   mkdir -p "$STAGE"
   # source only: no binaries, no generated demo outputs
   for f in VERSION LICENSE README.md SPEC.md CHANGELOG.md \
-           PACKAGING.md llms.txt build.sh tokui.tok \
+           PACKAGING.md PLUTO-PALETTE.md llms.txt build.sh tokui.tok \
            tokui_cli.tok tokui_lib.tok tokui.h font.tok \
-           demo.tui make_demo_image.py tokui.pc.in .gitignore; do
+           demo.tui make_demo_image.py gen_font.py tokui.pc.in .gitignore; do
     cp "$f" "$STAGE/"
   done
   mkdir -p "$STAGE/runtime/demo" "$STAGE/runtime/shell" \
