@@ -28,6 +28,9 @@ python3 "$TOK_LANG/tokc.py" runtime.tok --target riscv64-linux \
 # tokui library object (--lib, own arena), same target.
 python3 "$TOK_LANG/tokc.py" ../tokui_lib.tok \
     --target riscv64-linux --lib -o "$WORK/tokui-lib"
+# Both objects define tok_init; rename the library's so both
+# global initialisers run (see build.sh).
+sed -i 's/tok_init/tokui_tok_init/g' "$WORK/tokui-lib.s"
 
 if [ -n "${RISCV_SYSROOT:-}" ]; then
     # clang + ld.lld against a musl sysroot (no gcc driver).

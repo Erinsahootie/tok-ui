@@ -125,7 +125,7 @@ def main():
     r, scene, html, _ = run('label "<b>&"')
     check("golden/html-escape", "&lt;b&gt;&amp;" in html, html[-200:])
 
-    # ---- all 30 primitives compile in both outputs ----
+    # ---- all 34 primitives compile in both outputs ----
     all_src = '''window "All" {
       tabs { tab "One" sel tab "Two" }
       row { menu { item "Open" item "Quit" }
@@ -134,14 +134,17 @@ def main():
       list { item "only" }
       scroll h=80 { col { label "a" label "b" } }
       row { avatar "EJ" spinner icon star divider toggle "T" on slider 10 progress 20 input "x" }
+      row { checkbox "C" on radio "R" sel
+            select "S" { item "A" sel item "B" }
+            textarea "T" rows=2 }
       toast { label "Saved" }
       dock { spacer label "end" }
     }'''
     r, scene, html, ppm = run(all_src, w=960, h=800)
     kinds = set(re.findall(r'data-kind="([^"]+)"', html or ""))
-    check("all30/html", r.returncode == 0 and len(kinds) == 30,
+    check("all34/html", r.returncode == 0 and len(kinds) == 34,
           f"rc={r.returncode} kinds={len(kinds)} err={r.stderr.strip()}")
-    check("all30/scene", scene is not None and len(scene["ops"]) > 40,
+    check("all34/scene", scene is not None and len(scene["ops"]) > 40,
           str(len(scene["ops"]) if scene else None))
 
     # ---- rasterizer pixels ----
@@ -759,6 +762,290 @@ console.log(JSON.stringify(calls));
         check(f"image/error-{name}", r.returncode == 1
               and f"line {line}:" in r.stderr and frag in r.stderr,
               f"rc={r.returncode} err={r.stderr.strip()}")
+
+
+    # ---- form widgets: checkbox/radio/select/textarea ----
+    def ppm_pixels(ppm, W):
+        pix = ppm.split(b"\n", 3)[3]
+        return lambda x, y: tuple(pix[(y * W + x) * 3:(y * W + x) * 3 + 3])
+
+    # checkbox: checked = indigo box + white check, label text,
+    # real <input> inside <label for/id>, name/value carried
+    r, scene, html, ppm = run(
+        'col align=start { checkbox "Wi-Fi" on name=boot id=boot-wifi }',
+        w=320, h=120)
+    box = [o for o in ops(scene, "rect", color="#3C40C6")
+           if o["w"] == 20 and o["h"] == 20]
+    check("form/checkbox-checked-scene",
+          r.returncode == 0 and len(box) == 1
+          and len(ops(scene, "line", color="#FFFFFF")) == 2
+          and ops(scene, "text", text="Wi-Fi")[0]["x"] == 28,
+          str(scene["ops"]))
+    check("form/checkbox-html",
+          '<label class="t-checkbox on nowrap" data-kind="checkbox"'
+          in html and 'for="boot-wifi"' in html
+          and '<input type="checkbox" checked id="boot-wifi" '
+              'name="boot" value="Wi-Fi">' in html
+          and 'input:checked+.t-box' in html, html[-600:])
+    px = ppm_pixels(ppm, 320)
+    check("form/checkbox-paint",
+          px(box[0]["x"] + 2, box[0]["y"] + 2) == (0x3C, 0x40, 0xC6),
+          str(px(box[0]["x"] + 2, box[0]["y"] + 2)))
+    # unchecked: greyed outline, no fill, no checked attr
+    r, scene, html, _ = run('col { checkbox "Telemetry" }', w=320, h=120)
+    bord = [o for o in ops(scene, "border") if o["w"] == 20]
+    check("form/checkbox-unchecked",
+          bord and bord[0]["fill"] == "transparent"
+          and bord[0]["color"] == "#737382"
+          and '<input type="checkbox" value="Telemetry">' in html,
+          f"{bord} {html[-300:]}")
+    # disabled checkbox: hover-grey fill, dim label, disabled attr
+    r, scene, html, _ = run('col { checkbox "Locked" on disabled }',
+                            w=320, h=120)
+    check("form/checkbox-disabled",
+          ops(scene, "rect", color="#3D3D4A")
+          and ops(scene, "text", text="Locked")[0]["color"] == "#BEBEC9"
+          and "checked disabled" in html
+          and "t-checkbox on disabled" in html, html[-400:])
+
+    # radio: sel/on/checked all check it; indigo disc + white dot
+    r, scene, html, ppm = run(
+        'row pad=0 gap=4 { radio "Dark" sel name=theme value=dark '
+        'radio "Light" name=theme value=light }', w=400, h=120)
+    discs = [o for o in ops(scene, "circle", color="#3C40C6")
+             if o["r"] == 10]
+    rings = [o for o in ops(scene, "ring") if o["partial"] == 0]
+    check("form/radio-scene", len(discs) == 1 and len(rings) == 1
+          and rings[0]["color"] == "#737382"
+          and [o for o in ops(scene, "circle", color="#FFFFFF")
+               if o["r"] == 4], str(scene["ops"]))
+    check("form/radio-html",
+          '<input type="radio" checked name="theme" value="dark">'
+          in html
+          and '<input type="radio" name="theme" value="light">'
+          in html, html[-500:])
+    px = ppm_pixels(ppm, 400)
+    check("form/radio-paint",
+          px(discs[0]["cx"], discs[0]["cy"]) == (255, 255, 255)
+          and px(discs[0]["cx"] - 8, discs[0]["cy"])
+              == (0x3C, 0x40, 0xC6),
+          f"{px(discs[0]['cx'], discs[0]['cy'])}")
+    r, scene, html, _ = run('col { radio "A" checked name=g }',
+                            w=200, h=100)
+    check("form/radio-checked-alias", "checked" in html
+          and ops(scene, "circle", color="#3C40C6"), html[-300:])
+
+    # select: closed control paints chosen option + chevron;
+    # HTML is a real <select> with option values/states
+    r, scene, html, ppm = run(
+        'col align=start { select "Theme" name=theme id=theme-sel { '
+        'item "Dark" value=dark item "Light" value=light sel '
+        'item "Solarized" disabled } }', w=400, h=160)
+    bord = ops(scene, "border")
+    check("form/select-scene",
+          bord and bord[0]["h"] == 36 and bord[0]["fill"] == "#101014"
+          and ops(scene, "text", text="Light")
+          and not ops(scene, "text", text="Dark")
+          and len(ops(scene, "line", color="#2EB8A8")) == 2,
+          str(scene["ops"]))
+    check("form/select-html",
+          '<select class="t-select" data-kind="select" '
+          'id="theme-sel"' in html
+          and 'name="theme" aria-label="Theme"' in html
+          and '<option value="dark">Dark</option>' in html
+          and '<option value="light" selected>Light</option>' in html
+          and '<option value="Solarized" disabled>Solarized</option>'
+              in html, html[-700:])
+    # value= picks the matching item; placeholder shows when
+    # nothing is chosen; bare select paints its first option
+    r, scene, html, _ = run(
+        'col { select "Theme" value=light { item "Dark" value=dark '
+        'item "Light" value=light } }', w=400, h=160)
+    check("form/select-value",
+          ops(scene, "text", text="Light")
+          and '<option value="light" selected>' in html, html[-400:])
+    r, scene, html, _ = run(
+        'col { select "Pick" placeholder="Choose..." { '
+        'item "One" item "Two" } }', w=400, h=160)
+    t = ops(scene, "text", text="Choose...")
+    check("form/select-placeholder",
+          t and t[0]["color"] == "#BEBEC9"
+          and '<option value="" disabled selected>Choose...</option>'
+              in html, html[-400:])
+    r, scene, html, _ = run(
+        'col { select { item "First" item "Second" } }',
+        w=400, h=160)
+    check("form/select-first-default",
+          ops(scene, "text", text="First")
+          and "selected" not in html.split("<select")[1],
+          str(texts(scene)))
+    # intrinsic width follows the widest option
+    r, scene, html, _ = run(
+        'row pad=0 gap=0 align=start { select "S" { item "Longer option" sel } }',
+        w=600, h=120)
+    bord = ops(scene, "border")
+    check("form/select-intrinsic",
+          bord and bord[0]["w"] == 200 and bord[0]["h"] == 36,
+          str(bord))
+    # shrink: select ellipsizes instead of overflowing its row
+    r, scene, html, _ = run(
+        'row pad=0 gap=0 { select "S" { '
+        'item "A very long option label here" sel } '
+        'button "OK" }', w=240, h=120)
+    bord = ops(scene, "border")
+    btn = ops(scene, "rect", color="#3D3D4A")
+    check("form/select-shrink",
+          bord and btn and bord[0]["w"] + btn[0]["w"] <= 240
+          and any(t.endswith("...") for t in texts(scene)),
+          f"bord={bord} btn={btn} texts={texts(scene)}")
+
+    # textarea: rows height, wrapped value lines, placeholder
+    r, scene, html, _ = run(
+        'col align=start { textarea "Notes..." rows=3 name=notes '
+        'value="aaaa bbbb cccc" w=156 }', w=400, h=240)
+    bord = ops(scene, "border")
+    check("form/textarea-scene",
+          bord and bord[0]["w"] == 156 and bord[0]["h"] == 70
+          and texts(scene) == ["aaaa bbbb", "cccc"],
+          f"bord={bord} texts={texts(scene)}")
+    check("form/textarea-html",
+          '<textarea class="t-textarea" data-kind="textarea"'
+          in html and 'name="notes" rows="3" '
+          'placeholder="Notes..." aria-label="Notes...">'
+          'aaaa bbbb cccc</textarea>' in html, html[-500:])
+    r, scene, html, _ = run(
+        r'col align=start { textarea "Hint" rows=4 '
+        r'value="one\ntwo" w=200 }', w=400, h=300)
+    bord = ops(scene, "border")
+    check("form/textarea-newlines",
+          texts(scene) == ["one", "two"] and bord[0]["h"] == 88,
+          f"texts={texts(scene)} bord={bord}")
+    r, scene, html, _ = run('col { textarea "Type here" rows=2 }',
+                            w=400, h=200)
+    t = ops(scene, "text", text="Type here")
+    check("form/textarea-placeholder",
+          t and t[0]["color"] == "#BEBEC9"
+          and 'placeholder="Type here"' in html
+          and "></textarea>" in html, html[-400:])
+    r, scene, html, _ = run(
+        'col { textarea "Nope" rows=2 disabled value="x" }',
+        w=400, h=200)
+    bord = ops(scene, "border")
+    check("form/textarea-disabled",
+          bord and bord[0]["fill"] == "#2E2E38"
+          and bord[0]["color"] == "#3D3D4A"
+          and " disabled rows=" in html, html[-400:])
+    # escaping: a value cannot break out of the element/attr
+    r, scene, html, _ = run(
+        'col { textarea "x" value="</textarea><b>" '
+        'checkbox "<b>&" on }', w=400, h=300)
+    check("form/html-escape",
+          "&lt;/textarea&gt;&lt;b&gt;" in html
+          and "&lt;b&gt;&amp;" in html
+          and html.count("</textarea>") == 1, html[-500:])
+
+    # disabled across the older controls + input value/name
+    r, scene, html, _ = run(
+        'col { button "Delete" danger disabled '
+        'input "Search" name=q disabled '
+        'toggle "Airplane" disabled slider 40 disabled }',
+        w=400, h=300)
+    check("form/disabled-html",
+          'class="t-button danger disabled nowrap"' in html
+          and " disabled>Delete</button>" in html
+          and 'name="q" disabled placeholder="Search"' in html
+          and 'role="switch" aria-checked="false" disabled' in html
+          and 'role="slider"' in html
+          and 'aria-disabled="true"' in html, html[-900:])
+    check("form/disabled-scene",
+          ops(scene, "text", text="Delete")[0]["color"] == "#BEBEC9"
+          and ops(scene, "text", text="Airplane")[0]["color"]
+              == "#BEBEC9", str(texts(scene)))
+    r, scene, html, _ = run(
+        'col { input placeholder="Name" value="Erin" name=who }',
+        w=400, h=160)
+    t = ops(scene, "text", text="Erin")
+    check("form/input-value",
+          t and t[0]["color"] == "#FFFFFF"
+          and '<input type="text" class="t-input"' in html
+          and 'name="who" value="Erin" placeholder="Name" '
+              'aria-label="Name"' in html, html[-400:])
+    r, scene, html, _ = run('col { toggle "Wi-Fi" on id=wifi }',
+                            w=400, h=160)
+    check("form/toggle-switch-html",
+          'for="wifi"' in html
+          and '<input type="checkbox" role="switch" '
+              'aria-checked="true" checked id="wifi">' in html,
+          html[-400:])
+    r, scene, html, _ = run('col { progress 62 }', w=400, h=120)
+    check("form/progress-aria",
+          'role="progressbar"' in html
+          and 'aria-valuenow="62"' in html, html[-300:])
+
+    # leaf w= without h= keeps its intrinsic height
+    # (button/input/select/textarea used to collapse to h=-1)
+    r, scene, html, _ = run(
+        'col align=start gap=0 { button "Hi" w=200 label "next" }',
+        w=400, h=200)
+    btn = ops(scene, "rect", color="#3D3D4A")
+    nxt = ops(scene, "text", text="next")
+    check("form/leaf-w-keeps-height",
+          btn and btn[0]["w"] == 200 and btn[0]["h"] == 36
+          and nxt and nxt[0]["y"] == 35,  # 36 + centred glyph offset -1
+          f"btn={btn} next={nxt}")
+
+    # draw list carries the form paint (glyphs + lines + fills)
+    r, fout = run_draw(
+        'col pad=4 gap=3 { checkbox "On" on radio "R" sel '
+        'select "S" { item "Dark" sel } '
+        'textarea "Notes" rows=2 value="hi there" }',
+        w=480, h=420, tag="form")
+    dk = [o["op"] for o in fout.get("draw", {}).get("ops", [])]
+    check("form/draw-list",
+          r.returncode == 0 and "glyph_blit" in dk
+          and "line" in dk and "fill_circle" in dk
+          and "border_rect" in dk, f"rc={r.returncode} kinds={set(dk)}")
+
+    # form errors: line-numbered, exit 1, never a crash
+    form_errs = [
+        ("checkbox-children", 'checkbox "x" { label "y" }', 1,
+         "takes no children"),
+        ("textarea-children", 'textarea "x" { label "y" }', 1,
+         "takes no children"),
+        ("select-empty", 'select "S"', 1,
+         "select needs at least one item"),
+        ("select-non-item", 'select "S" { label "x" }', 1,
+         "select children must be item"),
+        ("select-two-sel",
+         'select "S" {\n item "A" sel\n item "B" sel }', 3,
+         "more than one selected"),
+        ("select-value-nomatch",
+         'select "S" value=nope { item "A" }', 1,
+         "select value matches no item"),
+        ("select-value-disagrees",
+         'select "S" value=b { item "A" sel value=a '
+         'item "B" value=b }', 1, "disagrees with the selected"),
+        ("radio-group-two-checked",
+         'col {\n radio "A" sel name=g\n radio "B" on name=g }',
+         3, "radio group has more than one checked"),
+        ("rows-zero", 'textarea "x" rows=0', 1, "rows must be 1..32"),
+        ("rows-big", 'textarea "x" rows=99', 1, "rows must be 1..32"),
+        ("unknown-prop", 'checkbox "x" colour=red', 1,
+         "unknown prop 'colour'"),
+        ("placeholder-number", 'textarea "x" placeholder=3', 1,
+         "need a quoted string or a name"),
+    ]
+    for name, src, line, frag in form_errs:
+        r, *_ = run(src)
+        check(f"form/error-{name}",
+              r.returncode == 1 and f"line {line}:" in r.stderr
+              and frag in r.stderr,
+              f"rc={r.returncode} err={r.stderr.strip()}")
+    # same checked radio in different groups is fine
+    r, scene, html, _ = run(
+        'col { radio "A" sel name=g1 radio "B" sel name=g2 }',
+        w=300, h=160)
+    check("form/radio-groups-ok", r.returncode == 0, r.stderr.strip())
 
     # ---- composite rect/ring chrome items ----
     comp_tdl = os.path.join(TMP, "chrome.tdl")

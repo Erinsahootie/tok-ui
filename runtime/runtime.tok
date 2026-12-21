@@ -18,10 +18,14 @@
 // subprocess path through the tokui binary (--tokui PATH) as
 // a documented fallback; see README.md.
 //
-// JS reaches the host only via __tokHost ops 2000..2003, queued
+// JS reaches the host only via __tokHost ops 2000..2005, queued
 // by host_shim.c (a Tok host cannot define tok-js's externs):
 //   2000 services.call   2001 ui.render (per component)
 //   2002 shell action    2003 elapsed ms
+//   2004 ui.action       2005 ui.embed component file read
+// Component imports (ui.embed / embed node) live in prelude.js;
+// the host only hands each component its own .js path (via
+// __rtCtx) so relative imports resolve against its directory.
 // Input seam: scripted --click/--event dispatch into
 // __rtDispatch(comp,id,event,payload); real seat input (rustos
 // chat) feeds the same dispatch. Timers: host __rtTick(elapsed)
@@ -5282,6 +5286,8 @@ fn main() -> i64 !io {
     rt_s(comp)
     rt_s("\n})(c.services,c.ui,c.shell)})(__rtCtx(\"")
     rt_json_esc(c_name_of(ci))
+    rt_s("\",\"")
+    rt_json_esc(c_js_of(ci))
     rt_s("\"))")
     rt_eval(rt_slice(), c_js_of(ci))
   }

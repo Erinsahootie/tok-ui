@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- tok-ui iOS host app template (hosts/ios_uikit.m).
+     Copy into the .app bundle as Info.plist and replace the
+     bundle identifier with your own (signing team + bundle
+     id are what Xcode/device installs gate on).
+     Deliberately NO UIApplicationSceneManifest: stage 1 uses
+     the classic app-delegate lifecycle; a scene manifest
+     would route window creation to a scene delegate the
+     host does not provide yet. UILaunchScreen (empty dict,
+     iOS 14+) gets full-screen resolution without a launch
+     storyboard. -->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+  "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key>
+  <string>TokuiDemo</string>
+  <key>CFBundleDisplayName</key>
+  <string>tok-ui demo</string>
+  <key>CFBundleIdentifier</key>
+  <string>example.tokui.demo</string>
+  <key>CFBundleExecutable</key>
+  <string>TokuiDemo</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleShortVersionString</key>
+  <string>0.4.0</string>
+  <key>CFBundleVersion</key>
+  <string>1</string>
+  <key>LSRequiresIPhoneOS</key>
+  <true/>
+  <key>MinimumOSVersion</key>
+  <string>13.0</string>
+  <key>UILaunchScreen</key>
+  <dict/>
+  <key>UIRequiresFullScreen</key>
+  <false/>
+  <key>UISupportedInterfaceOrientations</key>
+  <array>
+    <string>UIInterfaceOrientationPortrait</string>
+    <string>UIInterfaceOrientationLandscapeLeft</string>
+    <string>UIInterfaceOrientationLandscapeRight</string>
+  </array>
+  <key>UISupportedInterfaceOrientations~ipad</key>
+  <array>
+    <string>UIInterfaceOrientationPortrait</string>
+    <string>UIInterfaceOrientationPortraitUpsideDown</string>
+    <string>UIInterfaceOrientationLandscapeLeft</string>
+    <string>UIInterfaceOrientationLandscapeRight</string>
+  </array>
+  <key>UIDeviceFamily</key>
+  <array>
+    <integer>1</integer>
+    <integer>2</integer>
+  </array>
+</dict>
+</plist>

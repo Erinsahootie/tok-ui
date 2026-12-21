@@ -1,0 +1,20 @@
+// Counter: a reusable embedded component (structure).
+// Embed it from another component, e.g.
+//   var a = ui.embed("counter.tui",
+//                    {key: "a", label: "Apples", start: 2});
+//   // splice a.render() into the parent template
+// or declaratively in template source:
+//   embed "counter.tui" key=a label="Apples" start=2
+// Props: label (string), start (number, initial count).
+// The sibling counter.js is the logic; this .tui is the
+// initial structure (and the {{prop}} form a logic-free
+// component would render as-is).
+panel {
+  col pad=3 gap=2 {
+    label "{{label}}: 0" bold id=count
+    row gap=2 {
+      button "-" id=dec
+      button "+" primary id=inc
+    }
+  }
+}

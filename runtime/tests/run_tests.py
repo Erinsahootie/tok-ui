@@ -558,6 +558,72 @@ throw new Error("badcomp boom");
                       for t in comp_texts(scene, "badcomp")),
                   " | ".join(comp_texts(scene, "badcomp")))
 
+        # ---- component imports: ui.embed + embed node ----
+        # (fast fake-daemon companion: tests/test_imports.py)
+        prefix = os.path.join(TMP, "embed-demo")
+        r = runtime(sock, "full-token", root, prefix,
+                    clicks=["main--apples--inc",
+                            "main--apples--inc",
+                            "main--pears--dec"],
+                    js=os.path.join(RT, "demo", "embed-demo.js"),
+                    tui=os.path.join(RT, "demo", "embed-demo.tui"))
+        check("embed demo exits 0", r.returncode == 0,
+              r.stderr[-500:])
+        texts, last = scene_texts(prefix)
+        scene = json.load(open(last)) if last else {"ops": []}
+        ids = [o["id"] for o in scene["ops"] if o.get("id")]
+        check("embed two instances independent + routed clicks",
+              "Apples: 4" in texts and "Pears: 4" in texts,
+              " | ".join(texts))
+        check("embed ids namespaced, static badge rendered",
+              "main--apples--inc" in ids
+              and "main--pears--inc" in ids and "inc" not in ids
+              and "static .tui embed" in texts, str(ids))
+        # cycle + missing: visible error panels, parent survives
+        imp = os.path.join(TMP, "imports")
+        os.makedirs(imp)
+        for name, body in (
+            ("cycle-a.tui", 'panel { label "A" }\n'),
+            ("cycle-a.js",
+             'var b = ui.embed("cycle-b.tui", {key: "b"});\n'
+             'ui.template(function () { return '
+             '\'panel { col pad=3 { label "Cycle A" \' + '
+             'b.render() + \' } }\'; });\n'),
+            ("cycle-b.tui", 'panel { label "B" }\n'),
+            ("cycle-b.js",
+             'var a = ui.embed("cycle-a.tui", {key: "a"});\n'
+             'ui.template(function () { return '
+             '\'panel { col pad=3 { label "Cycle B" \' + '
+             'a.render() + \' } }\'; });\n'),
+            ("parent.js",
+             'var cyc = ui.embed("cycle-a.tui", {key: "cyc"});\n'
+             'var miss = ui.embed("nope.tui", {key: "miss"});\n'
+             'ui.template(function () { return '
+             '\'window "Imports" { col pad=4 gap=3 {\' + '
+             'cyc.render() + miss.render() + '
+             '\' embed "'
+             + os.path.join(RT, "demo", "counter.tui")
+             + '" key=decl label="Decl" start=1 } }\'; });\n')):
+            open(os.path.join(imp, name), "w").write(body)
+        prefix = os.path.join(TMP, "imports-run")
+        r = runtime(sock, "full-token", root, prefix,
+                    clicks=["main--decl--inc", "main--decl--inc"],
+                    js=os.path.join(imp, "parent.js"),
+                    tui=os.path.join(RT, "demo", "embed-demo.tui"))
+        check("imports cycle/missing run exits 0",
+              r.returncode == 0, r.stderr[-500:])
+        texts, _ = scene_texts(prefix)
+        joined = " ".join(texts)
+        check("embed cycle + missing errors visible, parent alive",
+              "component cycle" in joined
+              and "component not found" in joined
+              and "Cycle A" in texts and "Decl: 3" in texts,
+              joined)
+        check("embed cycle + missing logged",
+              "component cycle" in r.stderr
+              and "component not found" in r.stderr,
+              r.stderr[-500:])
+
         # ---- token via fd ----
         rd, wr = os.pipe()
         os.write(wr, b"full-token\n")

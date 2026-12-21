@@ -153,6 +153,102 @@ fn main() -> i64 !io {
   lt_check("comp-layer-stored", tu_comp_layer_stored(3, "beta"))
   lt_check("comp-finish3", tu_comp_finish())
 
+  // hit-testing + focus order on the compiled tree
+  hit_src := "col pad=0 gap=0 id=root { button \"Go\" id=go w=100 h=40 input \"n\" id=name w=100 h=40 label \"x\" id=lab w=100 h=20 }"
+  st = tu_compile(hit_src, "hit.tui", 320, 200)
+  lt_check("hit-compile", st == 0)
+  lt_check("hit-button", tu_hit_test(50, 20) &&
+           eq(tu_hit_id(), "go") &&
+           eq(tu_hit_kind(), "button") &&
+           tu_hit_control() == 0 && tu_hit_depth() == 1 &&
+           tu_hit_x() == 0 && tu_hit_y() == 0 &&
+           tu_hit_w() == 100 && tu_hit_h() == 40 &&
+           tu_hit_node() > 0)
+  // half-open box: last inside pixel hits, edge falls to root
+  lt_check("hit-half-open", tu_hit_test(99, 39) &&
+           eq(tu_hit_id(), "go") && tu_hit_test(100, 20) &&
+           eq(tu_hit_id(), "root"))
+  lt_check("hit-input-label", tu_hit_test(50, 60) &&
+           eq(tu_hit_id(), "name") &&
+           eq(tu_hit_kind(), "input") &&
+           tu_hit_test(50, 90) && eq(tu_hit_id(), "lab"))
+  // miss is a value, not an error
+  lt_check("hit-miss", !tu_hit_test(0 - 1, 20) &&
+           tu_hit_node() == -1 && len(tu_hit_id()) == 0 &&
+           len(tu_hit_kind()) == 0 && len(tu_error()) == 0)
+  lt_check("hit-miss-outside", !tu_hit_test(320, 20) &&
+           !tu_hit_test(20, 200))
+  // hit-testing does not touch the out buffer
+  scene_hit := lt_copy(tu_scene_json())
+  tu_hit_test(50, 20)
+  lt_check("hit-out-untouched", eq(tu_out(), scene_hit))
+  // focus order: focusable kinds with id, source order
+  lt_check("focus-order", tu_focus_count() == 2 &&
+           eq(tu_focus_id(0), "go") &&
+           eq(tu_focus_kind(0), "button") &&
+           eq(tu_focus_id(1), "name") &&
+           eq(tu_focus_kind(1), "input") &&
+           tu_focus_node(0) > 0 &&
+           tu_focus_node(0) != tu_focus_node(1))
+  lt_check("focus-out-of-range", tu_focus_node(2) == -1 &&
+           len(tu_focus_id(2)) == 0 &&
+           tu_focus_node(0 - 1) == -1)
+  // stack: later child covers earlier; unnamed never blocks
+  st = tu_compile("stack { panel id=under { label \"u\" } panel { button \"B\" id=top } }",
+                  "hit.tui", 200, 100)
+  lt_check("hit-stack-top", st == 0 && tu_hit_test(100, 50) &&
+           eq(tu_hit_id(), "top") && tu_hit_depth() == 2)
+  lt_check("hit-stack-fallthrough", tu_hit_test(4, 4) &&
+           eq(tu_hit_id(), "under"))
+  // window controls: synthetic, runtime geometry, id or not
+  st = tu_compile("window \"T\" id=win { label \"x\" }",
+                  "hit.tui", 320, 200)
+  lt_check("hit-control-close", st == 0 &&
+           tu_hit_test(300, 20) && tu_hit_control() == 3 &&
+           eq(tu_hit_id(), "win") &&
+           eq(tu_hit_kind(), "window") &&
+           tu_hit_x() == 290 && tu_hit_y() == 9 &&
+           tu_hit_w() == 21 && tu_hit_h() == 23)
+  lt_check("hit-control-min-max", tu_hit_test(260, 20) &&
+           tu_hit_control() == 1 && tu_hit_test(280, 20) &&
+           tu_hit_control() == 2)
+  lt_check("hit-titlebar-plain", tu_hit_test(160, 20) &&
+           tu_hit_control() == 0 && eq(tu_hit_id(), "win"))
+  st = tu_compile("window \"T\" { label \"x\" }",
+                  "hit.tui", 320, 200)
+  lt_check("hit-control-no-id", st == 0 &&
+           tu_hit_test(300, 20) && tu_hit_control() == 3 &&
+           len(tu_hit_id()) == 0 &&
+           eq(tu_hit_kind(), "window"))
+  lt_check("hit-unnamed-miss", !tu_hit_test(160, 100))
+  // focus kinds: tab/item/toggle/slider in, label/no-id out
+  st = tu_compile("col pad=0 gap=0 { tabs { tab \"One\" id=t1 tab \"Two\" id=t2 } list { item \"I1\" id=i1 item \"I2\" } button \"NoId\" toggle \"T\" id=tog slider 10 id=sld label \"L\" id=lab2 }",
+                  "hit.tui", 400, 400)
+  lt_check("focus-kinds", st == 0 && tu_focus_count() == 5 &&
+           eq(tu_focus_id(0), "t1") &&
+           eq(tu_focus_id(1), "t2") &&
+           eq(tu_focus_id(2), "i1") &&
+           eq(tu_focus_id(3), "tog") &&
+           eq(tu_focus_id(4), "sld") &&
+           eq(tu_focus_kind(2), "item"))
+  // .tdl / composite have no node tree: every point misses,
+  // and a fresh compile restores hit-testing
+  st = tu_compile(hit_src, "hit.tui", 320, 200)
+  tdl_hit := lt_copy(tu_draw_bin())
+  lt_check("hit-before-tdl", tu_hit_test(50, 20))
+  lt_check("hit-after-tdl-miss", tu_parse_tdl(tdl_hit) &&
+           !tu_hit_test(50, 20) && tu_focus_count() == 0)
+  st = tu_compile(hit_src, "hit.tui", 320, 200)
+  layer_hit := lt_copy(tu_draw_bin())
+  lt_check("hit-comp-setup", tu_comp_begin(320, 200))
+  tu_comp_region(0, 0, 320, 200)
+  lt_check("hit-comp-layer", tu_comp_layer("hit", layer_hit))
+  lt_check("hit-after-comp-miss", tu_comp_finish() &&
+           !tu_hit_test(50, 20) && tu_focus_count() == 0)
+  st = tu_compile(hit_src, "hit.tui", 320, 200)
+  lt_check("hit-restored", st == 0 && tu_hit_test(50, 20) &&
+           eq(tu_hit_id(), "go"))
+
   // long session: 600 renders, alternating sources/sizes,
   // image compile every 10th, composite + paint each time.
   // Arena must not grow after warm-up.
@@ -168,6 +264,8 @@ fn main() -> i64 !io {
       st = tu_compile(src_b, "b.tui", 640, 480 - i % 3 * 16)
     }
     if st != 0 { break }
+    tu_hit_test(10, 10)
+    tu_focus_count()
     layer = lt_copy(tu_draw_bin())
     if !tu_comp_begin(960, 640) { break }
     tu_comp_region(0, 0, 960, 640)

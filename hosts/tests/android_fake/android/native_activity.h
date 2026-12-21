@@ -1,0 +1,60 @@
+/* FAKE android/native_activity.h -- sandbox harness only,
+ * NOT the NDK. Field order/signatures mirror the real header
+ * for what android_ndk.c touches. */
+#ifndef FAKE_NATIVE_ACTIVITY_H
+#define FAKE_NATIVE_ACTIVITY_H
+#include <stddef.h>
+#include <stdint.h>
+#include <jni.h>
+struct AAssetManager;
+struct AInputQueue;
+struct ANativeWindow;
+struct ANativeActivity;
+typedef struct ANativeActivityCallbacks {
+  void (*onStart)(struct ANativeActivity *);
+  void (*onResume)(struct ANativeActivity *);
+  void *(*onSaveInstanceState)(struct ANativeActivity *, size_t *);
+  void (*onPause)(struct ANativeActivity *);
+  void (*onStop)(struct ANativeActivity *);
+  void (*onDestroy)(struct ANativeActivity *);
+  void (*onWindowFocusChanged)(struct ANativeActivity *, int);
+  void (*onNativeWindowCreated)(struct ANativeActivity *,
+                                struct ANativeWindow *);
+  void (*onNativeWindowResized)(struct ANativeActivity *,
+                                struct ANativeWindow *);
+  void (*onNativeWindowRedrawNeeded)(struct ANativeActivity *,
+                                     struct ANativeWindow *);
+  void (*onNativeWindowDestroyed)(struct ANativeActivity *,
+                                  struct ANativeWindow *);
+  void (*onInputQueueCreated)(struct ANativeActivity *,
+                              struct AInputQueue *);
+  void (*onInputQueueDestroyed)(struct ANativeActivity *,
+                                struct AInputQueue *);
+  void (*onContentRectChanged)(struct ANativeActivity *, void *);
+  void (*onConfigurationChanged)(struct ANativeActivity *);
+  void (*onLowMemory)(struct ANativeActivity *);
+} ANativeActivityCallbacks;
+typedef struct ANativeActivity {
+  ANativeActivityCallbacks *callbacks;
+  JavaVM *vm;
+  JNIEnv *env;
+  jobject clazz;
+  const char *internalDataPath;
+  const char *externalDataPath;
+  int32_t sdkVersion;
+  void *instance;
+  struct AAssetManager *assetManager;
+  const char *obbPath;
+} ANativeActivity;
+enum {
+  ANATIVEACTIVITY_SHOW_SOFT_INPUT_IMPLICIT = 0x0001,
+  ANATIVEACTIVITY_SHOW_SOFT_INPUT_FORCED = 0x0002,
+  ANATIVEACTIVITY_HIDE_SOFT_INPUT_IMPLICIT_ONLY = 0x0001,
+  ANATIVEACTIVITY_HIDE_SOFT_INPUT_NOT_ALWAYS = 0x0002
+};
+void ANativeActivity_onCreate(ANativeActivity *, void *, size_t);
+void ANativeActivity_finish(ANativeActivity *);
+void ANativeActivity_setWindowFormat(ANativeActivity *, int32_t);
+void ANativeActivity_showSoftInput(ANativeActivity *, uint32_t);
+void ANativeActivity_hideSoftInput(ANativeActivity *, uint32_t);
+#endif

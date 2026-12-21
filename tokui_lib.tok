@@ -12,8 +12,8 @@ use "tokui.tok"
 // call. Errors are values: status + tokui_error_*.
 
 export fn tokui_init() -> i64 { tu_init(); ret 0 }
-// Packed version: major*10000 + minor*100 + patch (300 =
-// 0.3.0). String form at tokui_version_addr/len.
+// Packed version: major*10000 + minor*100 + patch (400 =
+// 0.4.0). String form at tokui_version_addr/len.
 export fn tokui_version() -> i64 { ret tu_version_packed() }
 export fn tokui_version_addr() -> i64 { ret addr(tu_version()) }
 export fn tokui_version_len() -> i64 { ret len(tu_version()) }
@@ -46,6 +46,45 @@ export fn tokui_ppm() -> i64 { tu_ppm(); ret g_outn }
 export fn tokui_rgba_rows(y0:i64, rows:i64) -> i64 {
   tu_rgba_rows(y0, rows)
   ret g_outn
+}
+// Hit-test + focus order (see tu_hit_test in tokui.tok for
+// the exact semantics): 1 hit / 0 miss. Result id/kind are
+// (addr, len), not NUL-terminated; the id points into the
+// node pool, valid until the next tokui_compile, and
+// hit-testing never touches the out buffer. Control:
+// 0 none, 1 minimize, 2 maximize, 3 close.
+export fn tokui_hit_test(x:i64, y:i64) -> i64 {
+  if tu_hit_test(x, y) { ret 1 }
+  ret 0
+}
+export fn tokui_hit_id_addr() -> i64 { ret addr(tu_hit_id()) }
+export fn tokui_hit_id_len() -> i64 { ret len(tu_hit_id()) }
+export fn tokui_hit_kind_addr() -> i64 {
+  ret addr(tu_hit_kind())
+}
+export fn tokui_hit_kind_len() -> i64 { ret len(tu_hit_kind()) }
+export fn tokui_hit_node() -> i64 { ret tu_hit_node() }
+export fn tokui_hit_control() -> i64 { ret tu_hit_control() }
+export fn tokui_hit_x() -> i64 { ret tu_hit_x() }
+export fn tokui_hit_y() -> i64 { ret tu_hit_y() }
+export fn tokui_hit_w() -> i64 { ret tu_hit_w() }
+export fn tokui_hit_h() -> i64 { ret tu_hit_h() }
+export fn tokui_hit_depth() -> i64 { ret tu_hit_depth() }
+export fn tokui_focus_count() -> i64 { ret tu_focus_count() }
+export fn tokui_focus_node(i:i64) -> i64 {
+  ret tu_focus_node(i)
+}
+export fn tokui_focus_id_addr(i:i64) -> i64 {
+  ret addr(tu_focus_id(i))
+}
+export fn tokui_focus_id_len(i:i64) -> i64 {
+  ret len(tu_focus_id(i))
+}
+export fn tokui_focus_kind_addr(i:i64) -> i64 {
+  ret addr(tu_focus_kind(i))
+}
+export fn tokui_focus_kind_len(i:i64) -> i64 {
+  ret len(tu_focus_kind(i))
 }
 export fn tokui_out_addr() -> i64 { ret addr(g_out) }
 export fn tokui_error_addr() -> i64 { ret addr(g_tu_err) }

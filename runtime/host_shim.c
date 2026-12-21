@@ -27,6 +27,12 @@
 //   2004 ui.action declaration: b = ctxName + "\t" + id + "\t" +
 //        label + "\t" + kind + "\t" + secret(0/1). Queues for
 //        rt_poll_action; the agent state protocol publishes it.
+//   2005 component file read (ui.embed): b = path, string
+//        copy-out (wantStr). Only regular .tui/.js files up to
+//        128 KiB; anything else (missing, directory, other
+//        extension, too big) returns -1 and JS sees null.
+//        Returns the needed length when out is too small
+//        (the bridge retries with a bigger buffer).
 // Anything else returns -1 (absent), never a crash.
 //
 // Tok host externs (all copy-out, no NUL terminator is added;
@@ -46,6 +52,7 @@
 //   rt_now_ms(), rt_sleep_ms(ms)
 #include <sys/mman.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
@@ -53,6 +60,7 @@
 #include <time.h>
 #include <unistd.h>
 #include <signal.h>
+#include <sys/stat.h>
 
 /* Live mode writes frames to a host socket: a disconnect must
  * surface as a write error (reconnect path), not SIGPIPE death. */
@@ -123,6 +131,67 @@ long tok_libm_addr(long id) {
     case 12: return (long)(void *)rt_math_round;
     default: return 0;
     }
+}
+// tok-js grew a WASM JIT + tok_jit_supported extern after this
+// shim was written; the runtime link needs these host symbols
+// (mirroring tok-js/jit_shim.c). Without them the runtime no
+// longer links against current tok-js at all.
+long tok_jit_supported(void) { return rt_jit_supported(); }
+long tok_jit_free_all(void) { return 0; } /* mappings leak to exit */
+long tok_wasm_dispatch(long ctx, long event, long index,
+                       long args, long results);
+typedef long (*rt_wasm_fn)(long *ctx, long *args, long *results);
+long tok_wasm_call(long fn, long ctx, long args, long results) {
+    rt_wasm_fn f = (rt_wasm_fn)(uintptr_t)fn;
+    return f((long *)(uintptr_t)ctx, (long *)(uintptr_t)args,
+             (long *)(uintptr_t)results);
+}
+static long rt_wasm_host(long *ctx, long event, long index,
+                         long *args, long *results) {
+    return tok_wasm_dispatch((long)(uintptr_t)ctx, event, index,
+                             (long)(uintptr_t)args,
+                             (long)(uintptr_t)results);
+}
+long tok_wasm_host_addr(void) {
+    return (long)(uintptr_t)(void *)rt_wasm_host;
+}
+void *tok_wasm_mem_alloc(long bytes) {
+    if (bytes <= 0) bytes = 4096;
+    long n = (bytes + 4095) / 4096 * 4096;
+    void *p = mmap(NULL, (size_t)n, PROT_READ | PROT_WRITE,
+                   MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    return p == MAP_FAILED ? NULL : p;
+}
+long tok_wasm_mem_free(long p, long bytes) {
+    if (!p) return 0;
+    long n = (bytes + 4095) / 4096 * 4096;
+    if (n <= 0) n = 4096;
+    return munmap((void *)(uintptr_t)p, (size_t)n);
+}
+void tok_wasm_log(const char *msg, long len) {
+    if (len > 0) fwrite(msg, 1, (size_t)len, stderr);
+    fputc('\n', stderr);
+    fflush(stderr);
+}
+long tok_wasm_sync_in(long dst, double *src, long n) {
+    unsigned char *d = (unsigned char *)(uintptr_t)dst;
+    for (long i = 0; i < n; i++) d[i] = (unsigned char)src[i];
+    return 0;
+}
+long tok_wasm_sync_out(double *dst, long src, long n) {
+    const unsigned char *s = (const unsigned char *)(uintptr_t)src;
+    for (long i = 0; i < n; i++) dst[i] = (double)s[i];
+    return 0;
+}
+long tok_wasm_entries_fill(long dst, long n, long v) {
+    long *d = (long *)(uintptr_t)dst;
+    for (long i = 0; i < n; i++) d[i] = v;
+    return 0;
+}
+long tok_wasm_fill_bytes(long dst, long n, long v) {
+    if (!dst || n <= 0) return 0;
+    memset((void *)(uintptr_t)dst, (int)(v & 0xff), (size_t)n);
+    return 0;
 }
 
 // ---- console + inert DOM-family-1 defaults ----
@@ -325,6 +394,38 @@ long pluto_host_call(long op, long a, const char *b, long bn,
         return bn;
     }
     if (op == 2003) return rt_elapsed_ms();
+    if (op == 2005) {
+        /* ui.embed component read. Components are trusted
+         * first-party shell code (their .js is evaluated), but
+         * the read itself stays narrow: .tui/.js regular
+         * files only, 128 KiB cap, no other host files. */
+        if (!b || bn <= 0 || bn > 1023) return -1;
+        if (memchr(b, 0, (size_t)bn)) return -1;
+        int is_tui = bn > 4 && memcmp(b + bn - 4, ".tui", 4) == 0;
+        int is_js = bn > 3 && memcmp(b + bn - 3, ".js", 3) == 0;
+        if (!is_tui && !is_js) return -1;
+        char pbuf[1024];
+        memcpy(pbuf, b, (size_t)bn);
+        pbuf[bn] = 0;
+        struct stat st;
+        if (stat(pbuf, &st) != 0 || !S_ISREG(st.st_mode))
+            return -1;
+        FILE *f = fopen(pbuf, "rb");
+        if (!f) return -1;
+        if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return -1; }
+        long size = ftell(f);
+        if (size < 0 || size > 131072) { fclose(f); return -1; }
+        if (size > cap) { fclose(f); return size; }
+        if (size > 0) {
+            if (!out || fseek(f, 0, SEEK_SET) != 0 ||
+                fread(out, 1, (size_t)size, f) != (size_t)size) {
+                fclose(f);
+                return -1;
+            }
+        }
+        fclose(f);
+        return size;
+    }
     return -1;
 }
 

@@ -1,0 +1,614 @@
+/* tok-ui iPhone/iPadOS host (UIKit, Objective-C). Stage 1.
+ *
+ * UIWindow + UIView drawing the app RGBA frame via
+ * CGImageCreateWithDataProvider, same blit shape as the macOS
+ * host (no Metal needed for a CPU rasterizer; CAMetalLayer is
+ * the stage-2 swap if profiling asks). Touch (incl. Pencil)
+ * is TOKUI_EV_TOUCH_* with stable per-finger ids, indirect
+ * pointer (iPad trackpad/mouse) is TOKUI_EV_POINTER_*.
+ * Hardware keyboards arrive as UIPress/UIKey (HID usages ->
+ * TOKUI_KEY_*, see tokui_host.h); committed text -- software
+ * keyboard, dictation, hardware typing alike -- arrives via
+ * UIKeyInput insertText: as UTF-32 TOKUI_EV_TEXT. Resize
+ * covers rotation, iPad split-view and display-scale changes
+ * (device px + scale); safe-area and software-keyboard
+ * insets are queryable extras, re-asked after a RESIZE that
+ * may repeat the same size. Clipboard is UIPasteboard.
+ *
+ * Entry seam mirrors Android: the host provides main() and
+ * calls the app's tokui_ios_entry() from the app delegate;
+ * the entry calls tokui_host_run(), which registers the app,
+ * attaches the view and RETURNS (UIKit owns the loop --
+ * blocking in didFinishLaunching would trip the launch
+ * watchdog). So TokuiHostApp/user must outlive the call,
+ * title and initial w/h are advisory (the screen decides),
+ * and tokui_host_quit() only delivers TOKUI_EV_QUIT for
+ * state-saving: iOS apps do not terminate themselves, so the
+ * demo's Esc does not exit here (swipe up / Home does).
+ *
+ * Honest partials, stage 1:
+ * - Cursor is a no-op: touch has no cursor, and iPad pointer
+ *   styling (UIPointerInteraction) is stage 2. The requested
+ *   cursor is stored, like Android.
+ * - No TOKUI_EV_SCROLL: touch drags are TOUCH_MOVE (apps
+ *   scroll from those); indirect-pointer wheel deltas are not
+ *   exposed through touches. Stage 2 if a wheel source shows.
+ * - Classic app-delegate lifecycle, no UIScene: the app's
+ *   Info.plist must not declare a scene manifest yet
+ *   (hosts/ios/Info.plist is the template). Scene delegate,
+ *   multiple windows and external displays are stage 2.
+ * - The view stays first responder with a suppressed (empty)
+ *   input view so hardware keys always land; the software
+ *   keyboard only appears via tokui_host_ios_show_keyboard().
+ *   Enter/Tab/Backspace can arrive twice for hardware keys
+ *   (UIPress + UIKeyInput); a 50 ms same-key guard dedupes
+ *   them -- a deliberate double-press faster than that is
+ *   eaten. This ordering is NOT device-proven (see below).
+ * - Proof status: syntax/type-checked in the sandbox against
+ *   stub UIKit headers (hosts/tests/run_ios_fake.sh, stubs in
+ *   hosts/tests/ios_fake/ are NOT the iOS SDK). This file has
+ *   not yet been compiled with Xcode/the real SDK, signed, or
+ *   run on a device/simulator -- see hosts/README.md. The
+ *   demo also needs a libtokui object for arm64 iOS, which
+ *   Tok cannot emit yet (no arm64-ios target); any C app
+ *   implementing render/event links today.
+ *
+ * Build (on a Mac with Xcode; signing team required to run
+ * on a device, simulator needs none):
+ *   xcrun --sdk iphoneos clang -arch arm64 -O2 -fobjc-arc \
+ *     host_demo.c ios_uikit.m tokui_lib.s \
+ *     -framework UIKit -framework Foundation \
+ *     -framework CoreGraphics -o TokuiDemo.app/TokuiDemo
+ *   cp ios/Info.plist TokuiDemo.app/Info.plist
+ * Simulator: --sdk iphonesimulator, -arch arm64 (Apple
+ * Silicon) or x86_64 (Intel). CI compile proof route:
+ * hosts/ci/hosts.yml.draft (macos runner, SDK compile only;
+ * device proof stays manual).
+ */
+#import <UIKit/UIKit.h>
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+#include "tokui_host.h"
+
+static TokuiHostApp *g_app;
+static TokuiHostCursor g_cursor = TOKUI_CURSOR_ARROW;
+static int g_keyboard_shown;
+static int g_keyboard_height_px; /* device px, 0 = hidden */
+
+@interface TokuiView : UIView <UIKeyInput> {
+  UIView *_suppressed_input_view;
+  int _sent_w, _sent_h;
+  double _sent_scale;
+  int _sent_inset_l, _sent_inset_t, _sent_inset_r, _sent_inset_b;
+}
+- (void)hostAttach;
+- (CGFloat)hostScale;
+- (void)sendResize:(BOOL)force;
+@end
+
+static TokuiView *g_view; /* owned by the view controller */
+
+static void send_event(TokuiHostEvent *ev) {
+  if (g_app && g_app->event(g_app->user, ev) && g_view)
+    [g_view setNeedsDisplay];
+}
+
+/* Enter/Tab/Backspace dedupe (see header comment): whichever
+ * of UIPress / UIKeyInput arrives first wins, the twin inside
+ * 50 ms is dropped. Printable text has one source
+ * (insertText:) and key codes one source (UIPress), so only
+ * these three synthesised keys need the guard. */
+static TokuiHostKey g_special_key = TOKUI_KEY_NONE;
+static double g_special_at;
+static int special_key_wins(TokuiHostKey key) {
+  double now = CFAbsoluteTimeGetCurrent();
+  if (key == g_special_key && now - g_special_at < 0.050)
+    return 0;
+  g_special_key = key;
+  g_special_at = now;
+  return 1;
+}
+
+static int is_special(TokuiHostKey key) {
+  return key == TOKUI_KEY_ENTER || key == TOKUI_KEY_TAB ||
+         key == TOKUI_KEY_BACKSPACE;
+}
+
+@implementation TokuiView
+
+- (instancetype)initWithFrame:(CGRect)frame {
+  self = [super initWithFrame:frame];
+  if (self) {
+    self.opaque = YES;
+    self.backgroundColor = [UIColor blackColor];
+    self.contentMode = UIViewContentModeRedraw;
+    self.multipleTouchEnabled = YES;
+    CGFloat scale = [[UIScreen mainScreen] nativeScale];
+    if (scale > 0) self.contentScaleFactor = scale;
+    /* Empty input view: first responder (hardware keys land)
+     * without the software keyboard popping up. */
+    _suppressed_input_view =
+        [[UIView alloc] initWithFrame:CGRectZero];
+    NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+    [nc addObserver:self
+           selector:@selector(keyboardFrameChanged:)
+               name:UIKeyboardWillChangeFrameNotification
+             object:nil];
+    [nc addObserver:self
+           selector:@selector(keyboardFrameChanged:)
+               name:UIKeyboardWillHideNotification
+             object:nil];
+  }
+  return self;
+}
+
+- (void)dealloc {
+  [[NSNotificationCenter defaultCenter] removeObserver:self];
+}
+
+- (BOOL)canBecomeFirstResponder { return YES; }
+
+- (UIView *)inputView {
+  return g_keyboard_shown ? nil : _suppressed_input_view;
+}
+
+- (CGFloat)hostScale {
+  CGFloat scale = self.traitCollection.displayScale;
+  if (scale <= 0) scale = self.contentScaleFactor;
+  if (scale <= 0) scale = [[UIScreen mainScreen] nativeScale];
+  return scale > 0 ? scale : 1;
+}
+
+- (void)hostAttach {
+  [self sendResize:YES];
+  [self setNeedsDisplay];
+  if (![self isFirstResponder]) [self becomeFirstResponder];
+}
+
+/* RESIZE in device px + scale. Sent on real size/scale/
+ * safe-area change, and forced (same size allowed) when the
+ * keyboard height changes so apps re-query the insets. */
+- (void)sendResize:(BOOL)force {
+  if (!g_app) return;
+  CGFloat scale = [self hostScale];
+  CGSize size = self.bounds.size;
+  int w = (int)lround(size.width * scale);
+  int h = (int)lround(size.height * scale);
+  if (w <= 0 || h <= 0) return;
+  UIEdgeInsets in = self.safeAreaInsets;
+  int il = (int)lround(in.left * scale);
+  int it = (int)lround(in.top * scale);
+  int ir = (int)lround(in.right * scale);
+  int ib = (int)lround(in.bottom * scale);
+  if (!force && w == _sent_w && h == _sent_h &&
+      scale == _sent_scale && il == _sent_inset_l &&
+      it == _sent_inset_t && ir == _sent_inset_r &&
+      ib == _sent_inset_b)
+    return;
+  _sent_w = w; _sent_h = h; _sent_scale = scale;
+  _sent_inset_l = il; _sent_inset_t = it;
+  _sent_inset_r = ir; _sent_inset_b = ib;
+  TokuiHostEvent ev;
+  memset(&ev, 0, sizeof ev);
+  ev.type = TOKUI_EV_RESIZE;
+  ev.w = w; ev.h = h; ev.scale = scale;
+  send_event(&ev);
+}
+
+- (void)layoutSubviews {
+  [super layoutSubviews];
+  [self sendResize:NO];
+}
+
+- (void)safeAreaInsetsDidChange {
+  [super safeAreaInsetsDidChange];
+  [self sendResize:NO];
+}
+
+- (void)traitCollectionDidChange:(UITraitCollection *)previous {
+  [super traitCollectionDidChange:previous];
+  CGFloat scale = [self hostScale];
+  if (scale != self.contentScaleFactor)
+    self.contentScaleFactor = scale;
+  [self sendResize:NO];
+}
+
+- (void)keyboardFrameChanged:(NSNotification *)note {
+  CGRect frame = CGRectZero;
+  NSValue *value =
+      [[note userInfo] objectForKey:UIKeyboardFrameEndUserInfoKey];
+  if (value) frame = [value CGRectValue];
+  CGFloat screen_h = [[UIScreen mainScreen] bounds].size.height;
+  CGFloat height = frame.origin.y < screen_h ? frame.size.height : 0;
+  int px = (int)lround(height * [self hostScale]);
+  if (px == g_keyboard_height_px) return;
+  g_keyboard_height_px = px;
+  [self sendResize:YES]; /* same size; re-query insets */
+  [self setNeedsDisplay];
+}
+
+- (void)drawRect:(CGRect)dirty {
+  (void)dirty;
+  if (!g_app) return;
+  CGFloat scale = [self hostScale];
+  CGSize size = self.bounds.size;
+  int w = (int)lround(size.width * scale);
+  int h = (int)lround(size.height * scale);
+  if (w <= 0 || h <= 0) return;
+  uint8_t *rgba = (uint8_t *)malloc((size_t)w * h * 4);
+  if (!rgba) return;
+  if (g_app->render(g_app->user, rgba, w, h, w * 4) != 0) {
+    free(rgba);
+    return;
+  }
+  CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+  CGDataProviderRef provider = CGDataProviderCreateWithData(
+      NULL, rgba, (size_t)w * h * 4, NULL);
+  CGImageRef image = CGImageCreate(
+      (size_t)w, (size_t)h, 8, 32, (size_t)w * 4, space,
+      kCGImageAlphaNoneSkipLast | kCGBitmapByteOrder32Big,
+      provider, NULL, false, kCGRenderingIntentDefault);
+  CGContextRef ctx = UIGraphicsGetCurrentContext();
+  if (ctx && image) {
+    /* UIKit's context is pre-flipped (top-left origin);
+     * CGImage drawing is not, so flip back -- same dance as
+     * the macOS host. */
+    CGContextSaveGState(ctx);
+    CGContextTranslateCTM(ctx, 0, size.height);
+    CGContextScaleCTM(ctx, 1, -1);
+    CGContextDrawImage(ctx, CGRectMake(0, 0, size.width,
+                                       size.height),
+                       image);
+    CGContextRestoreGState(ctx);
+  }
+  if (image) CGImageRelease(image);
+  CGDataProviderRelease(provider);
+  CGColorSpaceRelease(space);
+  free(rgba);
+}
+
+/* ---- touch / indirect pointer ---- */
+
+/* Stable small ids per live UITouch (contract touch_id).
+ * 16 simultaneous touches; extras are dropped, not aliased. */
+static const void *g_touch_slots[16];
+
+static int touch_slot(UITouch *touch, int allocate) {
+  int free_slot = -1;
+  for (int i = 0; i < 16; i++) {
+    if (g_touch_slots[i] == (__bridge const void *)touch) return i;
+    if (!g_touch_slots[i] && free_slot < 0) free_slot = i;
+  }
+  if (!allocate || free_slot < 0) return -1;
+  g_touch_slots[free_slot] = (__bridge const void *)touch;
+  return free_slot;
+}
+
+- (void)dispatchTouches:(NSSet *)touches
+                   type:(TokuiHostEventType)type {
+  CGFloat scale = [self hostScale];
+  NSArray *all = [touches allObjects];
+  for (NSUInteger i = 0; i < [all count]; i++) {
+    UITouch *touch = [all objectAtIndex:i];
+    int down = type == TOKUI_EV_TOUCH_DOWN;
+    int slot = touch_slot(touch, down);
+    if (slot < 0 && down) continue; /* >16 fingers: drop */
+    CGPoint p = [touch locationInView:self];
+    TokuiHostEvent ev;
+    memset(&ev, 0, sizeof ev);
+    ev.scale = scale;
+    ev.x = (int)lround(p.x * scale);
+    ev.y = (int)lround(p.y * scale);
+    ev.touch_id = slot;
+    if ([touch type] == UITouchTypeIndirectPointer) {
+      /* iPad trackpad/mouse: pointer, primary button. */
+      ev.type = type == TOKUI_EV_TOUCH_DOWN ? TOKUI_EV_POINTER_DOWN
+                : type == TOKUI_EV_TOUCH_UP ? TOKUI_EV_POINTER_UP
+                                            : TOKUI_EV_POINTER_MOVE;
+      ev.button = 0;
+    } else {
+      ev.type = type; /* direct + Pencil: touch, like Android */
+    }
+    send_event(&ev);
+    if (type == TOKUI_EV_TOUCH_UP && slot >= 0)
+      g_touch_slots[slot] = NULL;
+  }
+}
+
+- (void)touchesBegan:(NSSet *)touches withEvent:(UIEvent *)event {
+  (void)event;
+  [self dispatchTouches:touches type:TOKUI_EV_TOUCH_DOWN];
+}
+- (void)touchesMoved:(NSSet *)touches withEvent:(UIEvent *)event {
+  (void)event;
+  [self dispatchTouches:touches type:TOKUI_EV_TOUCH_MOVE];
+}
+- (void)touchesEnded:(NSSet *)touches withEvent:(UIEvent *)event {
+  (void)event;
+  [self dispatchTouches:touches type:TOKUI_EV_TOUCH_UP];
+}
+- (void)touchesCancelled:(NSSet *)touches withEvent:(UIEvent *)event {
+  (void)event;
+  /* Cancel is an up: the finger is gone either way. */
+  [self dispatchTouches:touches type:TOKUI_EV_TOUCH_UP];
+}
+
+/* ---- hardware keyboard (UIPress/UIKey) ---- */
+
+- (void)dispatchPresses:(NSSet *)presses
+                   type:(TokuiHostEventType)type {
+  NSArray *all = [presses allObjects];
+  for (NSUInteger i = 0; i < [all count]; i++) {
+    UIPress *press = [all objectAtIndex:i];
+    UIKey *key = [press key];
+    if (!key) continue;
+    TokuiHostEvent ev;
+    memset(&ev, 0, sizeof ev);
+    ev.type = type;
+    ev.key = tokui_key_from_ios_hid_usage((int)[key keyCode]);
+    ev.mods = tokui_mods_from_ios_modifier_flags(
+        (long)[key modifierFlags]);
+    ev.scale = [self hostScale];
+    if (ev.key == TOKUI_KEY_NONE) continue;
+    if (type == TOKUI_EV_KEY_DOWN && is_special(ev.key) &&
+        !special_key_wins(ev.key))
+      continue; /* UIKeyInput twin already sent it */
+    send_event(&ev);
+    /* Printable TEXT comes from insertText: only, so a
+     * hardware letter is KEY_DOWN here + TEXT there, once. */
+  }
+}
+
+- (void)pressesBegan:(NSSet *)presses withEvent:(UIPressesEvent *)event {
+  (void)event;
+  [self dispatchPresses:presses type:TOKUI_EV_KEY_DOWN];
+}
+- (void)pressesEnded:(NSSet *)presses withEvent:(UIPressesEvent *)event {
+  (void)event;
+  [self dispatchPresses:presses type:TOKUI_EV_KEY_UP];
+}
+- (void)pressesCancelled:(NSSet *)presses
+               withEvent:(UIPressesEvent *)event {
+  (void)event;
+  [self dispatchPresses:presses type:TOKUI_EV_KEY_UP];
+}
+
+/* ---- committed text (UIKeyInput) ---- */
+
+- (BOOL)hasText {
+  /* No backing store: always allow deleteBackward through. */
+  return YES;
+}
+
+- (void)sendSpecialKey:(TokuiHostKey)key {
+  if (!special_key_wins(key)) return; /* UIPress twin sent it */
+  TokuiHostEvent ev;
+  memset(&ev, 0, sizeof ev);
+  ev.type = TOKUI_EV_KEY_DOWN;
+  ev.key = key;
+  ev.scale = [self hostScale];
+  send_event(&ev);
+  ev.type = TOKUI_EV_KEY_UP;
+  send_event(&ev);
+}
+
+- (void)insertText:(NSString *)text {
+  NSUInteger n = [text length];
+  for (NSUInteger i = 0; i < n; i++) {
+    unichar c = [text characterAtIndex:i];
+    if (c == '\n' || c == '\r') {
+      [self sendSpecialKey:TOKUI_KEY_ENTER];
+      continue;
+    }
+    if (c == '\t') {
+      [self sendSpecialKey:TOKUI_KEY_TAB];
+      continue;
+    }
+    if (c < 32 || c == 127) continue;
+    TokuiHostEvent ev;
+    memset(&ev, 0, sizeof ev);
+    ev.type = TOKUI_EV_TEXT;
+    ev.ch = c;
+    ev.scale = [self hostScale];
+    if (c >= 0xD800 && c <= 0xDBFF && i + 1 < n) {
+      unichar lo = [text characterAtIndex:++i];
+      if (lo >= 0xDC00 && lo <= 0xDFFF)
+        ev.ch = 0x10000 + (((uint32_t)c - 0xD800) << 10) +
+                (lo - 0xDC00);
+      else
+        ev.ch = 0xFFFD;
+    } else if (c >= 0xDC00 && c <= 0xDFFF) {
+      ev.ch = 0xFFFD;
+    }
+    send_event(&ev);
+  }
+}
+
+- (void)deleteBackward {
+  [self sendSpecialKey:TOKUI_KEY_BACKSPACE];
+}
+
+/* UITextInputTraits: raw typing, no autocorrect rewriting
+ * what the app receives (apps do their own editing). */
+- (UIKeyboardType)keyboardType { return UIKeyboardTypeDefault; }
+- (UITextAutocorrectionType)autocorrectionType {
+  return UITextAutocorrectionTypeNo;
+}
+- (UITextAutocapitalizationType)autocapitalizationType {
+  return UITextAutocapitalizationTypeNone;
+}
+- (UITextSpellCheckingType)spellCheckingType {
+  return UITextSpellCheckingTypeNo;
+}
+- (UITextSmartQuotesType)smartQuotesType {
+  return UITextSmartQuotesTypeNo;
+}
+- (UITextSmartDashesType)smartDashesType {
+  return UITextSmartDashesTypeNo;
+}
+- (UIReturnKeyType)returnKeyType { return UIReturnKeyDefault; }
+
+@end
+
+@interface TokuiViewController : UIViewController
+@end
+
+@implementation TokuiViewController
+- (void)loadView {
+  TokuiView *view = [[TokuiView alloc]
+      initWithFrame:[[UIScreen mainScreen] bounds]];
+  self.view = view;
+  g_view = view;
+}
+- (void)viewDidLoad {
+  [super viewDidLoad];
+  if (g_app) [g_view hostAttach];
+}
+@end
+
+@interface TokuiAppDelegate : NSObject <UIApplicationDelegate>
+@property (nonatomic, strong) UIWindow *window;
+@end
+
+@implementation TokuiAppDelegate
+
+- (BOOL)application:(UIApplication *)application
+    didFinishLaunchingWithOptions:(NSDictionary *)options {
+  (void)application; (void)options;
+  UIWindow *window = [[UIWindow alloc]
+      initWithFrame:[[UIScreen mainScreen] bounds]];
+  window.backgroundColor = [UIColor blackColor];
+  window.rootViewController = [[TokuiViewController alloc] init];
+  self.window = window;
+  [window makeKeyAndOrderFront:nil];
+  int rc = tokui_ios_entry();
+  if (rc != 0)
+    NSLog(@"tokui: tokui_ios_entry returned %d", rc);
+  return YES;
+}
+
+- (void)applicationDidBecomeActive:(UIApplication *)application {
+  (void)application;
+  TokuiHostEvent ev;
+  memset(&ev, 0, sizeof ev);
+  ev.type = TOKUI_EV_FOCUS;
+  ev.focused = 1;
+  if (g_view) ev.scale = [g_view hostScale];
+  send_event(&ev);
+  if (g_view) [g_view setNeedsDisplay];
+}
+
+- (void)applicationWillResignActive:(UIApplication *)application {
+  (void)application;
+  TokuiHostEvent ev;
+  memset(&ev, 0, sizeof ev);
+  ev.type = TOKUI_EV_FOCUS;
+  ev.focused = 0;
+  if (g_view) ev.scale = [g_view hostScale];
+  send_event(&ev);
+}
+
+- (void)applicationWillTerminate:(UIApplication *)application {
+  (void)application;
+  TokuiHostEvent ev;
+  memset(&ev, 0, sizeof ev);
+  ev.type = TOKUI_EV_QUIT;
+  if (g_app) g_app->event(g_app->user, &ev);
+}
+
+@end
+
+/* Weak default so a missing entry is a visible log line and a
+ * black window, not a link error the app author chases. */
+__attribute__((weak)) int tokui_ios_entry(void) {
+  NSLog(@"tokui: no tokui_ios_entry() linked");
+  return 1;
+}
+
+int main(int argc, char *argv[]) {
+  @autoreleasepool {
+    return UIApplicationMain(
+        argc, argv, nil,
+        NSStringFromClass([TokuiAppDelegate class]));
+  }
+}
+
+/* ---- contract entry points ---- */
+
+int tokui_host_run(const char *title, int w, int h,
+                   TokuiHostApp *app) {
+  (void)w; (void)h; /* screen decides; see header comment */
+  if (!app || !app->render || !app->event) return 1;
+  g_app = app;
+  if (title && g_view)
+    [[g_view window] rootViewController].title =
+        [NSString stringWithUTF8String:title];
+  /* Attach now if the view exists (normal entry path); if
+   * called before launch, viewDidLoad attaches instead.
+   * Returns immediately either way: UIKit owns the loop. */
+  if (g_view) [g_view hostAttach];
+  return 0;
+}
+
+void tokui_host_quit(void) {
+  /* iOS apps do not terminate themselves (App Store rule);
+   * deliver QUIT so the app can save state, stay running. */
+  NSLog(@"tokui: tokui_host_quit (iOS stays running)");
+  TokuiHostEvent ev;
+  memset(&ev, 0, sizeof ev);
+  ev.type = TOKUI_EV_QUIT;
+  if (g_view) ev.scale = [g_view hostScale];
+  send_event(&ev);
+}
+
+void tokui_host_set_cursor(TokuiHostCursor cursor) {
+  g_cursor = cursor; /* touch first; iPad pointer is stage 2 */
+  (void)g_cursor;
+}
+
+long tokui_host_clipboard_get(char *buf, long cap) {
+  /* Note: iOS shows a paste banner / may prompt when reading
+   * another app's pasteboard content. */
+  NSString *s = [[UIPasteboard generalPasteboard] string];
+  if (!s) return -1;
+  const char *utf8 = [s UTF8String];
+  if (!utf8) return -1;
+  long need = (long)strlen(utf8);
+  if (buf && cap > 0)
+    memcpy(buf, utf8, (size_t)(cap < need ? cap : need));
+  return need;
+}
+
+int tokui_host_clipboard_set(const char *utf8, long len) {
+  if (!utf8 || len < 0) return -1;
+  NSString *s = [[NSString alloc] initWithBytes:utf8
+      length:(NSUInteger)len encoding:NSUTF8StringEncoding];
+  if (!s) return -1;
+  [UIPasteboard generalPasteboard].string = s;
+  return 0;
+}
+
+/* ---- iOS extras ---- */
+
+void tokui_host_ios_show_keyboard(int show) {
+  g_keyboard_shown = show ? 1 : 0;
+  if (!g_view) return;
+  if (![g_view isFirstResponder]) [g_view becomeFirstResponder];
+  [g_view reloadInputViews];
+}
+
+void tokui_host_ios_safe_area_insets(int *left, int *top,
+                                     int *right, int *bottom) {
+  UIEdgeInsets in = g_view ? [g_view safeAreaInsets]
+                           : UIEdgeInsetsZero;
+  CGFloat scale = g_view ? [g_view hostScale] : 1;
+  if (left) *left = (int)lround(in.left * scale);
+  if (top) *top = (int)lround(in.top * scale);
+  if (right) *right = (int)lround(in.right * scale);
+  if (bottom) *bottom = (int)lround(in.bottom * scale);
+}
+
+int tokui_host_ios_keyboard_height(void) {
+  return g_keyboard_height_px;
+}

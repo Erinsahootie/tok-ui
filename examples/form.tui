@@ -1,0 +1,37 @@
+// tok-ui form widgets: checkbox/radio/select/textarea +
+// disabled, same source -> HTML form controls and native
+// scene/draw list. tokui examples/form.tui --html form.html
+//   --ppm form.ppm --w 640 --h 700
+window "Settings" {
+  col pad=4 gap=3 grow=1 {
+    heading "Form widgets"
+    checkbox "Wi-Fi on boot" on name=boot id=boot-wifi
+    checkbox "Telemetry"
+    checkbox "Locked option" on disabled
+    row gap=4 {
+      radio "Dark" sel name=theme value=dark
+      radio "Light" name=theme value=light
+      radio "Auto" name=theme disabled
+    }
+    select "Theme" name=theme2 id=theme-sel {
+      item "Dark" value=dark
+      item "Light" value=light sel
+      item "Solarized" disabled
+    }
+    select "Pick one" placeholder="Choose..." {
+      item "One"
+      item "Two"
+    }
+    input "Search files" name=q
+    input placeholder="Name" value="Erin"
+    textarea "Notes..." rows=3 name=notes
+      value="line one\nline two wraps around the box nicely"
+    textarea "Disabled notes" rows=2 disabled
+    row gap=2 {
+      button "Save" primary
+      button "Delete" danger disabled
+      toggle "Bluetooth" on
+      toggle "Airplane" disabled
+    }
+  }
+}

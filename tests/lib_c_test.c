@@ -60,12 +60,63 @@ int main(void) {
     tokui_paint();
     check("comp-ppm", tokui_ppm() > 1000);
 
+    /* hit-testing + focus order through the C ABI */
+    const char *hit_src =
+        "window \"T\" id=win { col pad=0 gap=0 {"
+        " button \"Go\" id=go w=100 h=40"
+        " input \"n\" id=name w=100 h=40 } }";
+    st = tokui_compile(hit_src, (long)strlen(hit_src),
+                       "hit.tui", 7, 320, 200);
+    check("hit-compile", st == 0);
+    check("hit-control-close",
+          tokui_hit_test(300, 20) == 1 &&
+          tokui_hit_control() == 3 &&
+          tokui_hit_id_len() == 3 &&
+          memcmp((const char *)tokui_hit_id_addr(), "win", 3) == 0 &&
+          tokui_hit_kind_len() == 6 &&
+          memcmp((const char *)tokui_hit_kind_addr(), "window", 6) == 0 &&
+          tokui_hit_x() == 290 && tokui_hit_y() == 9 &&
+          tokui_hit_w() == 21 && tokui_hit_h() == 23);
+    check("hit-control-min",
+          tokui_hit_test(260, 20) == 1 &&
+          tokui_hit_control() == 1);
+    check("hit-button",
+          tokui_hit_test(20, 70) == 1 &&
+          tokui_hit_control() == 0 &&
+          tokui_hit_id_len() == 2 &&
+          memcmp((const char *)tokui_hit_id_addr(), "go", 2) == 0 &&
+          tokui_hit_kind_len() == 6 &&
+          memcmp((const char *)tokui_hit_kind_addr(), "button", 6) == 0 &&
+          tokui_hit_w() == 100 && tokui_hit_h() == 40 &&
+          tokui_hit_depth() > 0 && tokui_hit_node() > 0);
+    check("hit-input",
+          tokui_hit_test(20, 110) == 1 &&
+          tokui_hit_id_len() == 4 &&
+          memcmp((const char *)tokui_hit_id_addr(), "name", 4) == 0);
+    check("hit-miss",
+          tokui_hit_test(-1, 20) == 0 &&
+          tokui_hit_node() == -1 && tokui_hit_id_len() == 0 &&
+          tokui_hit_kind_len() == 0);
+    check("focus-order",
+          tokui_focus_count() == 2 &&
+          tokui_focus_id_len(0) == 2 &&
+          memcmp((const char *)tokui_focus_id_addr(0), "go", 2) == 0 &&
+          tokui_focus_id_len(1) == 4 &&
+          memcmp((const char *)tokui_focus_id_addr(1), "name", 4) == 0 &&
+          tokui_focus_kind_len(1) == 5 &&
+          memcmp((const char *)tokui_focus_kind_addr(1), "input", 5) == 0 &&
+          tokui_focus_node(0) > 0 &&
+          tokui_focus_node(0) != tokui_focus_node(1) &&
+          tokui_focus_node(2) == -1 && tokui_focus_id_len(2) == 0);
+
     /* long session: arena inside the library must not grow */
     long arena0 = 0, renders = 0;
     for (int i = 0; i < 300; i++) {
         st = tokui_compile(src, (long)strlen(src), "c.tui", 5,
                            320 + (i % 5) * 16, 200);
         if (st != 0) break;
+        tokui_hit_test(10, 10);
+        tokui_focus_count();
         scenelen = tokui_scene_json();
         if (!tokui_stage_scene(scenelen)) break;
         tdllen = tokui_draw_bin();

@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- tok-ui Android demo: pure NativeActivity, no Java/Kotlin.
+     hasCode=false is honest today -- the host is C only.
+     Stage 2 (IME InputConnection shim) will need a small Java
+     activity subclass and hasCode=true. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="org.tokui.demo">
+
+    <uses-sdk android:minSdkVersion="24"
+              android:targetSdkVersion="34" />
+
+    <application android:label="tok-ui demo"
+                 android:hasCode="false">
+        <activity android:name="android.app.NativeActivity"
+                  android:exported="true"
+                  android:configChanges="orientation|keyboardHidden|screenSize|density"
+                  android:windowSoftInputMode="adjustResize">
+            <meta-data android:name="android.app.lib_name"
+                       android:value="tokui_demo" />
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

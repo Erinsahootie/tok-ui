@@ -1,7 +1,8 @@
 /* tok-ui host demo: one .tui app through every platform host.
  *
  * The same binary source links against exactly one host
- * (linux_wayland.c / windows_win32.c / macos_cocoa.m) plus
+ * (linux_wayland.c / windows_win32.c / macos_cocoa.m /
+ * android_ndk.c / ios_uikit.m) plus
  * libtokui. It compiles the embedded component at the current
  * window size, paints RGBA via tokui_rgba_rows, counts clicks
  * and typed characters, and re-renders -- proving resize,
@@ -13,6 +14,9 @@
  */
 #include <stdio.h>
 #include <string.h>
+#ifdef __APPLE__
+#include <TargetConditionals.h>
+#endif
 #include "tokui_host.h"
 #include "../tokui.h"
 
@@ -36,7 +40,11 @@ static int demo_render(void *user, uint8_t *rgba, int w, int h,
     "    label \"same .tui, native host window\"\n"
     "    label \"clicks %ld   typed %ld   last %s\"\n"
     "    button \"Primary\" primary id=go\n"
+#if defined(__APPLE__) && TARGET_OS_IOS
+    "    label \"swipe up to leave - Ctrl+C copies\" dim\n"
+#else
     "    label \"Esc quits - Ctrl+C copies\" dim\n"
+#endif
     "  }\n"
     "}\n", d->clicks, d->chars, d->last[0] ? d->last : "-");
   if (n < 0) return 1;
@@ -104,9 +112,12 @@ static int demo_event(void *user, const TokuiHostEvent *ev) {
   }
 }
 
-int main(void) {
-  Demo d;
-  TokuiHostApp app;
+static int demo_main(void) {
+  /* Static, not stack: the iOS host's tokui_host_run returns
+   * immediately (UIKit owns the loop), so app/user must
+   * outlive this call. Harmless on blocking hosts. */
+  static Demo d;
+  static TokuiHostApp app;
   memset(&d, 0, sizeof d);
   d.w = 720; d.h = 480;
   tokui_init();
@@ -115,3 +126,18 @@ int main(void) {
   app.event = demo_event;
   return tokui_host_run("tok-ui host demo", d.w, d.h, &app);
 }
+
+#ifdef __ANDROID__
+/* NativeActivity entry: android_ndk.c calls this on the host
+ * thread; tokui_host_run blocks until BACK/quit/destroy.
+ * Title/size are advisory on Android (surface decides). */
+int tokui_android_entry(void) { return demo_main(); }
+#elif defined(__APPLE__) && TARGET_OS_IOS
+/* UIKit entry: ios_uikit.m provides main() and calls this
+ * from the app delegate; tokui_host_run registers the app
+ * and returns (UIKit owns the loop). Title/size are advisory
+ * on iOS (screen decides). */
+int tokui_ios_entry(void) { return demo_main(); }
+#else
+int main(void) { return demo_main(); }
+#endif

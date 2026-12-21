@@ -1,0 +1,12 @@
+/* FAKE android/keycodes.h -- sandbox harness only. */
+#ifndef FAKE_KEYCODES_H
+#define FAKE_KEYCODES_H
+enum {
+  AKEY_EVENT_ACTION_DOWN = 0, AKEY_EVENT_ACTION_UP = 1,
+  AKEY_EVENT_ACTION_MULTIPLE = 2,
+  AMETA_SHIFT_ON = 0x01, AMETA_ALT_ON = 0x02,
+  AMETA_SHIFT_LEFT_ON = 0x40, AMETA_CTRL_ON = 0x1000,
+  AMETA_META_ON = 0x10000,
+  AKEYCODE_BACK = 4, AKEYCODE_A = 29
+};
+#endif

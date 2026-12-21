@@ -46,6 +46,24 @@ mod ffi {
         pub fn tokui_paint() -> I64;
         pub fn tokui_ppm() -> I64;
         pub fn tokui_rgba_rows(y0: I64, rows: I64) -> I64;
+        pub fn tokui_hit_test(x: I64, y: I64) -> I64;
+        pub fn tokui_hit_id_addr() -> I64;
+        pub fn tokui_hit_id_len() -> I64;
+        pub fn tokui_hit_kind_addr() -> I64;
+        pub fn tokui_hit_kind_len() -> I64;
+        pub fn tokui_hit_node() -> I64;
+        pub fn tokui_hit_control() -> I64;
+        pub fn tokui_hit_x() -> I64;
+        pub fn tokui_hit_y() -> I64;
+        pub fn tokui_hit_w() -> I64;
+        pub fn tokui_hit_h() -> I64;
+        pub fn tokui_hit_depth() -> I64;
+        pub fn tokui_focus_count() -> I64;
+        pub fn tokui_focus_node(i: I64) -> I64;
+        pub fn tokui_focus_id_addr(i: I64) -> I64;
+        pub fn tokui_focus_id_len(i: I64) -> I64;
+        pub fn tokui_focus_kind_addr(i: I64) -> I64;
+        pub fn tokui_focus_kind_len(i: I64) -> I64;
         pub fn tokui_out_addr() -> I64;
         pub fn tokui_error_addr() -> I64;
         pub fn tokui_error_len() -> I64;
@@ -77,7 +95,7 @@ mod ffi {
 
 static LOCK: Mutex<()> = Mutex::new(());
 
-/// Library version string, e.g. `"0.3.0"`.
+/// Library version string, e.g. `"0.4.0"`.
 pub fn version() -> String {
     // SAFETY: static string in the library object, never freed.
     unsafe {
@@ -141,6 +159,44 @@ fn out_bytes(len: i64) -> Vec<u8> {
         let addr = ffi::tokui_out_addr() as *const u8;
         std::slice::from_raw_parts(addr, len as usize).to_vec()
     }
+}
+
+/// Window/dialog title control under the point, if any.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Control {
+    None,
+    Minimize,
+    Maximize,
+    Close,
+}
+
+/// What is under a point: the winning `id=` node (or a
+/// window/dialog title control). See [`Tokui::hit_test`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Hit {
+    /// Node `id=` (empty only for a title control on a
+    /// window/dialog with no id).
+    pub id: String,
+    /// Primitive kind name, e.g. `"button"`, `"window"`.
+    pub kind: String,
+    /// Node index in the compiled tree (root = 0).
+    pub node: i64,
+    pub control: Control,
+    /// Winner box (the control hit box for a control hit).
+    pub x: i64,
+    pub y: i64,
+    pub w: i64,
+    pub h: i64,
+    /// Tree depth (root = 0).
+    pub depth: i64,
+}
+
+/// One focusable node, in focus (source) order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FocusTarget {
+    pub id: String,
+    pub kind: String,
+    pub node: i64,
 }
 
 fn err_string(addr: i64, len: i64) -> String {
@@ -241,6 +297,71 @@ impl Tokui {
         out_bytes(unsafe { ffi::tokui_rgba_rows(y0, rows) })
     }
 
+    /// Hit-test the component from the last successful
+    /// `compile`: the last candidate in paint order (parent
+    /// before children, siblings in source order, so the
+    /// deepest/topmost wins) among nodes with a non-empty
+    /// `id=` whose box contains the point (half-open,
+    /// rounded corners ignored) and which survive the
+    /// effective clip (viewport + clipping ancestors:
+    /// `scroll` always, other containers on content
+    /// overflow). Nodes without `id=` never block.
+    /// Window/dialog title controls are synthetic
+    /// candidates. `None` is a miss, not an error; after
+    /// `parse_tdl`/composite there is no node tree, so
+    /// every point misses.
+    pub fn hit_test(&mut self, x: i64, y: i64) -> Option<Hit> {
+        if unsafe { ffi::tokui_hit_test(x, y) } != 1 {
+            return None;
+        }
+        // SAFETY: id/kind slices are valid until the next
+        // compile; copied out here before returning.
+        let control = match unsafe { ffi::tokui_hit_control() } {
+            1 => Control::Minimize,
+            2 => Control::Maximize,
+            3 => Control::Close,
+            _ => Control::None,
+        };
+        Some(Hit {
+            id: err_string(
+                unsafe { ffi::tokui_hit_id_addr() },
+                unsafe { ffi::tokui_hit_id_len() },
+            ),
+            kind: err_string(
+                unsafe { ffi::tokui_hit_kind_addr() },
+                unsafe { ffi::tokui_hit_kind_len() },
+            ),
+            node: unsafe { ffi::tokui_hit_node() },
+            control,
+            x: unsafe { ffi::tokui_hit_x() },
+            y: unsafe { ffi::tokui_hit_y() },
+            w: unsafe { ffi::tokui_hit_w() },
+            h: unsafe { ffi::tokui_hit_h() },
+            depth: unsafe { ffi::tokui_hit_depth() },
+        })
+    }
+
+    /// Focusable nodes (button, input, toggle, slider, tab,
+    /// item) with an `id=` and a visible box, in source
+    /// order. The host owns the current-focus index: next
+    /// is `(cur + 1) % len`.
+    pub fn focusables(&mut self) -> Vec<FocusTarget> {
+        let n = unsafe { ffi::tokui_focus_count() };
+        (0..n)
+            .map(|i| FocusTarget {
+                id: err_string(
+                    unsafe { ffi::tokui_focus_id_addr(i) },
+                    unsafe { ffi::tokui_focus_id_len(i) },
+                ),
+                kind: err_string(
+                    unsafe { ffi::tokui_focus_kind_addr(i) },
+                    unsafe { ffi::tokui_focus_kind_len(i) },
+                ),
+                node: unsafe { ffi::tokui_focus_node(i) },
+            })
+            .collect()
+    }
+
     pub fn nodes(&self) -> i64 { unsafe { ffi::tokui_nodes() } }
     pub fn scene_ops(&self) -> i64 { unsafe { ffi::tokui_scene_ops() } }
     pub fn draw_ops(&self) -> i64 { unsafe { ffi::tokui_draw_ops() } }
@@ -332,8 +453,8 @@ mod tests {
     // One test fn: the library is single-instance by design.
     #[test]
     fn compile_paint_composite() {
-        assert_eq!(version(), "0.3.0");
-        assert_eq!(version_packed(), 300);
+        assert_eq!(version(), "0.4.0");
+        assert_eq!(version_packed(), 400);
         let mut ui = Tokui::new().unwrap();
         assert!(matches!(Tokui::new(), Err(Error::Busy)));
         ui.compile(
@@ -347,6 +468,34 @@ mod tests {
         ui.paint();
         assert!(ui.ppm().starts_with(b"P6"));
         assert_eq!(ui.rgba_rows(0, 2).len(), 320 * 2 * 4);
+        // hit-testing + focus order on the compiled tree
+        ui.compile(
+            "window \"T\" id=win { col pad=0 gap=0 { \
+             button \"Go\" id=go w=100 h=40 \
+             input \"n\" id=name w=100 h=40 } }",
+            "hit.tui", 320, 200,
+        )
+        .unwrap();
+        let hit = ui.hit_test(300, 20).unwrap();
+        assert_eq!(hit.control, Control::Close);
+        assert_eq!((hit.id.as_str(), hit.kind.as_str()), ("win", "window"));
+        assert_eq!(ui.hit_test(260, 20).unwrap().control,
+                   Control::Minimize);
+        assert_eq!(ui.hit_test(160, 20).unwrap().id, "win");
+        let go = ui.hit_test(20, 70).unwrap();
+        assert_eq!((go.id.as_str(), go.kind.as_str()), ("go", "button"));
+        assert_eq!(go.control, Control::None);
+        assert!(go.depth > 0 && go.w == 100 && go.h == 40);
+        assert_eq!(ui.hit_test(20, 110).unwrap().id, "name");
+        assert!(ui.hit_test(-1, 20).is_none());
+        let foc: Vec<String> =
+            ui.focusables().into_iter().map(|f| f.id).collect();
+        assert_eq!(foc, ["go", "name"]);
+        // a .tdl has no node tree: every point misses
+        let tdl2 = ui.draw_bin();
+        ui.parse_tdl(&tdl2).unwrap();
+        assert!(ui.hit_test(20, 70).is_none());
+        assert!(ui.focusables().is_empty());
         // error is a value with a line number
         let e = ui.compile("window {", "bad.tui", 320, 200).unwrap_err();
         assert!(matches!(e, Error::Compile { .. }));

@@ -47,11 +47,18 @@ of them: taskbar, launcher, terminal, files, sysinfo.
 - `demo/files.tui` + `demo/files.js` — the original demo
   component: system.info header, files.list, Run button
   streaming `/bin/echo` output. Also the shell's Files app.
+- `demo/counter.{tui,js}` + `demo/badge.tui` +
+  `demo/embed-demo.{tui,js}` — component imports demo: one
+  counter component instantiated twice with independent
+  state, plus a logic-free badge (see Component imports).
 - `shell/` — shell v1 components (below) + `run_demo.py`.
 - `tests/run_tests.py` — end-to-end: builds runtime + tokui +
   daemon; single-component full/limited token, denial, bad-JS
   survival; full shell session, limited-token shell denial,
-  multi-component isolation + timers, token via env/fd,
+  multi-component isolation + timers, component imports
+  (embed instances/props/routing/cycle/missing; fast
+  fake-daemon companion in `tests/test_imports.py`),
+  token via env/fd,
   composite draw-list checks, pointer window management
   (drag/resize/minimize/maximize/snap/close), bench,
   in-process vs --shellout byte parity, purple focus ring,
@@ -164,6 +171,93 @@ function returning `.tui` source built from state. See
 `demo/files.js`. Component render source cap is 32 KiB
 (arena next to tok-js globals is tight; templates are small).
 
+## Component imports (embed / reuse)
+
+A component can embed another component file — `.tui`
+structure plus optional sibling `.js` logic — by path,
+instantiate it more than once, and pass props. Two spellings,
+same instances:
+
+```js
+// in the parent's .js (setup time, or in the template with a key)
+var apples = ui.embed("counter.tui",
+                      {key: "apples", label: "Apples", start: 2});
+var pears  = ui.embed("counter.tui",
+                      {key: "pears",  label: "Pears",  start: 5});
+ui.template(function () {
+  return 'window "Fruit" { col pad=4 gap=3 {' +
+         apples.render() + pears.render() + ' } }';
+});
+```
+
+```js
+// declarative, inside any template source string:
+'window "Fruit" { col pad=4 gap=3 {' +
+'  embed "counter.tui" key=apples label="Apples" start=2' +
+'  embed "badge.tui" key=note text="fresh"' +
+'} }'
+```
+
+Semantics:
+
+- Path resolves against the embedding component's directory
+  (`../shared/counter.tui` works; absolute paths work). The
+  `.tui` and the sibling `.js` are both optional individually
+  (at least one must exist): logic-free components render
+  their `.tui` with `{{prop}}` substitution (escaped inside
+  strings, raw scalar outside, e.g. `slider {{value}}`;
+  unknown props stay visible as `{{prop}}`). With logic, the
+  `.js` is evaluated fresh per instance in its own
+  `(services, ui, shell)` scope — closures are the instance
+  state, fully independent between instances — and its
+  template renders a fragment (`panel`/`col`/`row`…, not a
+  `window`). Embedded fragments splice into the parent's
+  render, so the 32 KiB render cap covers the whole tree.
+- Props: the object minus `key` is the child's `ui.props`
+  (declarative attrs become string/number/boolean props).
+  Parent-owned: re-embedding with the same key replaces
+  props, `instance.setProps({...})` merges and re-renders;
+  child state survives both. Function props are the
+  child→parent channel (`ui.props.onSave(...)`).
+- Identity: instances are cached per parent by `key` (give
+  one whenever embedding inside a template; without a key
+  every `ui.embed` call is a fresh instance, and a keyless
+  declarative embed keys by occurrence). Ids inside an
+  instance are namespaced in the scene —
+  `main--apples--inc`, nested `main--outer--inner--inc` —
+  while child code binds raw ids (`ui.on("inc", …)`,
+  `ui.action("inc", …)`); clicks (scripted, pointer, agent
+  act) route to the owning instance. That prefix space is
+  reserved: a hand-written top-level id starting with an
+  instance prefix routes there too.
+- Errors are visible, never fatal: a missing file, an import
+  cycle (`parent -> cycle-a -> cycle-b -> cycle-a`, detected
+  on the lexical import chain; depth cap 16 backstops
+  symlink aliases), bad child logic with no template, or a
+  throwing child template renders a `component error` panel
+  in place of the instance and logs to stderr; siblings and
+  the parent keep running. `instance.error` carries the
+  message. Diamond imports (two branches embedding the same
+  file) are fine — only ancestor cycles are refused.
+- Child `services.on` / `shell.onState` receive broadcasts
+  like top-level components, and child `ui.update()` /
+  `ui.setText` re-render the root. Not routed (yet): typed
+  input / keys go to the top-level component only, so an
+  embedded `ui.onInput` does not fire — there is no focus
+  model inside a component yet.
+- File reads go through host op 2005, reachable only via
+  `ui.embed`: regular `.tui`/`.js` files up to 128 KiB,
+  cached after first read (no file-watch). Components are
+  trusted first-party shell code — an embedded `.js` is
+  evaluated with the parent's services scope, same trust as
+  the shell directory itself; this is not a
+  capability-gated `files.read`, so never embed a path an
+  untrusted party controls.
+
+Demo: `--tui demo/embed-demo.tui --js demo/embed-demo.js`
+(two counters + badge). Tests: `tests/test_imports.py`
+(fake daemon, fast) plus a section in `tests/run_tests.py`.
+
 ## JS API (prelude)
 
 - `services.call(method, params)` → Promise. Resolves with
@@ -175,6 +269,10 @@ function returning `.tui` source built from state. See
 - `services.decodeText(b64)` / `services.encodeText(s)` —
   base64 decode/encode (no `atob`/`btoa` yet; encode is
   UTF-8, for `process.input` keystrokes).
+- `ui.embed(path, {key, ...props})` → instance
+  `{key, path, props, idPrefix, error, render(),
+  setProps(p)}`; `ui.props` / `ui.key` / `ui.path` in the
+  child (Component imports, above).
 - `ui.template(fn)` / `ui.update()` / `ui.render(tui)`;
   `ui.on(id, "click", fn)`; `ui.onInput(fn)` (typed text);
   `ui.onKey(fn)` (named keys: Enter, Backspace, ArrowUp…);
@@ -522,8 +620,10 @@ with rust-shell-host spawning it.
   524,288 bytes in the library store); --shellout has no
   such cap. One current draw list in the library,
   single-threaded.
-- No component imports/reuse beyond files-as-app; no
-  file-watch events. Terminal rendering is line-based
+- Component imports are embed-only (above): no slots/
+  children projection, no per-instance input/key focus, no
+  unmount/dispose hook, no file-watch events (imported files
+  are cached at first read). Terminal rendering is line-based
   (ANSI stripped, CR overwrite; no alternate-screen/cursor
   addressing, so full-screen TUIs will look wrong). Window
   management is host-side only: no cursor sprite, no

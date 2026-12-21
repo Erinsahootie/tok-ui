@@ -8,7 +8,7 @@ window "hello" {
       button "Primary" primary id=ok-btn
       button "Ghost" ghost
     }
-    badge "0.3.0"
+    badge "0.4.0"
   }
   dock {
     button "Files" icon=folder primary

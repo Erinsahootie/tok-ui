@@ -44,6 +44,10 @@ K_HEADING := 27
 K_AVATAR := 28
 K_SPINNER := 29
 K_TOAST := 30
+K_CHECKBOX := 31
+K_RADIO := 32
+K_SELECT := 33
+K_TEXTAREA := 34
 
 F_PRIMARY := 1
 F_GHOST := 2
@@ -54,6 +58,7 @@ F_DIM := 32
 F_BOLD := 64
 F_WRAP := 128
 F_NOWRAP := 256
+F_DISABLED := 512
 
 // Identity colours: Erin's vibrant set (Bright & Cool,
 // tok-ui-identity Space, adopted 2026-12-18). Three layers:
@@ -138,6 +143,15 @@ n_ioff := alloc(i64, 8192)
 n_ilen := alloc(i64, 8192)
 n_doff := alloc(i64, 8192)
 n_dlen := alloc(i64, 8192)
+// form slots: value= (vlen -1 = unset), name=, placeholder=
+// (plen -1 = unset), rows= (textarea, -1 = default 4)
+n_voff := alloc(i64, 8192)
+n_vlen := alloc(i64, 8192)
+n_noff := alloc(i64, 8192)
+n_nlen := alloc(i64, 8192)
+n_poff := alloc(i64, 8192)
+n_plen := alloc(i64, 8192)
+n_rows := alloc(i64, 8192)
 n_gap := alloc(i64, 8192)
 n_pad := alloc(i64, 8192)
 n_w := alloc(i64, 8192)
@@ -333,6 +347,10 @@ fn kind_of(name:[]u8) -> i64 {
   if eq(name, "avatar") { ret K_AVATAR }
   if eq(name, "spinner") { ret K_SPINNER }
   if eq(name, "toast") { ret K_TOAST }
+  if eq(name, "checkbox") { ret K_CHECKBOX }
+  if eq(name, "radio") { ret K_RADIO }
+  if eq(name, "select") { ret K_SELECT }
+  if eq(name, "textarea") { ret K_TEXTAREA }
   ret 0
 }
 fn kind_name(k:i64) -> []u8 {
@@ -366,6 +384,10 @@ fn kind_name(k:i64) -> []u8 {
   if k == K_AVATAR { ret "avatar" }
   if k == K_SPINNER { ret "spinner" }
   if k == K_TOAST { ret "toast" }
+  if k == K_CHECKBOX { ret "checkbox" }
+  if k == K_RADIO { ret "radio" }
+  if k == K_SELECT { ret "select" }
+  if k == K_TEXTAREA { ret "textarea" }
   ret "?"
 }
 fn is_container(k:i64) -> bool {
@@ -384,6 +406,8 @@ fn flag_of(name:[]u8) -> i64 {
   if eq(name, "bold") { ret F_BOLD }
   if eq(name, "wrap") { ret F_WRAP }
   if eq(name, "nowrap") { ret F_NOWRAP }
+  if eq(name, "disabled") { ret F_DISABLED }
+  if eq(name, "checked") { ret F_ON }
   ret 0
 }
 fn icon_ok(name:[]u8) -> bool {
@@ -396,6 +420,75 @@ fn icon_ok(name:[]u8) -> bool {
     eq(name, "arrow")
 }
 fn text_w(ln:i64, scale:i64) -> i64 { ret ln * 6 * scale }
+
+// ---- form widgets (checkbox/radio/select/textarea) ----
+// checkbox "Label" on, radio "Label" sel name=group,
+// select "Label" { item "Dark" sel item "Light" },
+// textarea "Placeholder" rows=4 value="...".
+// `on`/`checked`/`sel` all mean checked/selected on these;
+// `disabled` greys any control. Display text for input/
+// textarea is value= when non-empty, else placeholder=,
+// else the positional string (the placeholder, as input
+// has always read it).
+fn checked(node:i64) -> bool {
+  ret has_flag(node, F_ON) || has_flag(node, F_SEL)
+}
+fn rows_of(node:i64) -> i64 {
+  if n_rows[node] >= 1 { ret n_rows[node] }
+  ret 4
+}
+fn disp_off(node:i64) -> i64 {
+  k := n_kind[node]
+  if k == K_INPUT || k == K_TEXTAREA {
+    if n_vlen[node] > 0 { ret n_voff[node] }
+    if n_plen[node] >= 0 { ret n_poff[node] }
+  }
+  ret n_toff[node]
+}
+fn disp_len(node:i64) -> i64 {
+  k := n_kind[node]
+  if k == K_INPUT || k == K_TEXTAREA {
+    if n_vlen[node] > 0 { ret n_vlen[node] }
+    if n_plen[node] >= 0 { ret n_plen[node] }
+  }
+  ret n_tlen[node]
+}
+fn pool_eq2(o1:i64, l1:i64, o2:i64, l2:i64) -> bool {
+  if l1 != l2 { ret false }
+  for i in 0..l1 { if g_pool[o1 + i] != g_pool[o2 + i] { ret false } }
+  ret true
+}
+// an option's submitted value: value= if set, else its text
+fn ival_off(node:i64) -> i64 {
+  if n_vlen[node] >= 0 { ret n_voff[node] }
+  ret n_toff[node]
+}
+fn ival_len(node:i64) -> i64 {
+  if n_vlen[node] >= 0 { ret n_vlen[node] }
+  ret n_tlen[node]
+}
+// the select's chosen item: sel/on flag wins, else the item
+// whose value matches the select's value=, else -1 (the
+// browser then shows the first option; a placeholder=
+// shows instead when set). Children are items only
+// (validate_tree); select is a leaf for layout/paint, so
+// its items never lay out as rows.
+fn sel_item(node:i64) -> i64 {
+  c := n_first[node]
+  for c >= 0 {
+    if checked(c) { ret c }
+    c = n_next[c]
+  }
+  if n_vlen[node] >= 0 {
+    c = n_first[node]
+    for c >= 0 {
+      if pool_eq2(ival_off(c), ival_len(c),
+          n_voff[node], n_vlen[node]) { ret c }
+      c = n_next[c]
+    }
+  }
+  ret -1
+}
 
 // ---- text wrap / ellipsis (Stage 3) ----
 // label/heading wrap by default; controls are single-line and
@@ -410,7 +503,8 @@ fn text_scale(node:i64) -> i64 {
 fn wraps(node:i64) -> bool {
   if has_flag(node, F_NOWRAP) { ret false }
   if has_flag(node, F_WRAP) { ret true }
-  ret n_kind[node] == K_LABEL || n_kind[node] == K_HEADING
+  ret n_kind[node] == K_LABEL || n_kind[node] == K_HEADING ||
+    n_kind[node] == K_TEXTAREA
 }
 fn line_step(node:i64) -> i64 {
   if n_kind[node] == K_HEADING { ret 26 }
@@ -427,6 +521,9 @@ fn text_avail(node:i64, w:i64) -> i64 {
   else if k == K_BADGE { a = w - 16 }
   else if k == K_INPUT { a = w - 24 }
   else if k == K_TOGGLE { a = w - 52 }
+  else if k == K_CHECKBOX || k == K_RADIO { a = w - 28 }
+  else if k == K_SELECT { a = w - 44 }
+  else if k == K_TEXTAREA { a = w - 24 }
   else if k == K_WINDOW || k == K_DIALOG { a = w - 92 }
   if a < 0 { a = 0 }
   ret a
@@ -455,7 +552,7 @@ fn add_line(off:i64, ln:i64) {
 }
 fn wrap_segment(node:i64, s:i64, e:i64, maxc:i64) {
   before := g_nlines
-  base := n_toff[node]
+  base := disp_off(node)
   cur_start := -1
   cur_end := -1
   pos := s
@@ -495,7 +592,7 @@ fn wrap_segment(node:i64, s:i64, e:i64, maxc:i64) {
 fn compute_lines(node:i64, avail:i64) -> i64 {
   g_nlines = 0
   if !wraps(node) {
-    add_line(0, n_tlen[node])
+    add_line(0, disp_len(node))
     ret 1
   }
   maxc := avail / (6 * text_scale(node))
@@ -503,9 +600,9 @@ fn compute_lines(node:i64, avail:i64) -> i64 {
   i := 0
   for true {
     s := i
-    for i < n_tlen[node] && g_pool[n_toff[node] + i] != '\n' { i += 1 }
+    for i < disp_len(node) && g_pool[disp_off(node) + i] != '\n' { i += 1 }
     wrap_segment(node, s, i, maxc)
-    if i >= n_tlen[node] { break }
+    if i >= disp_len(node) { break }
     i += 1
   }
   ret g_nlines
@@ -542,7 +639,7 @@ fn ellipsize_range(off:i64, ln:i64, maxc:i64, force:bool) {
 }
 fn ellipsize(node:i64, avail:i64) {
   maxc := avail / (6 * text_scale(node))
-  ellipsize_range(n_toff[node], n_tlen[node], maxc, false)
+  ellipsize_range(disp_off(node), disp_len(node), maxc, false)
 }
 
 // ---- lexer / parser ----
@@ -635,6 +732,13 @@ fn new_node(kind:i64, parent:i64, line:i64) -> i64 {
   n_ilen[i] = 0
   n_doff[i] = 0
   n_dlen[i] = 0
+  n_voff[i] = 0
+  n_vlen[i] = -1
+  n_noff[i] = 0
+  n_nlen[i] = 0
+  n_poff[i] = 0
+  n_plen[i] = -1
+  n_rows[i] = -1
   n_gap[i] = -1
   n_pad[i] = -1
   n_w[i] = -1
@@ -665,7 +769,9 @@ fn is_prop(name:[]u8) -> bool {
     eq(name, "h") || eq(name, "grow") || eq(name, "cols") ||
     eq(name, "align") || eq(name, "justify") || eq(name, "icon") ||
     eq(name, "id") || eq(name, "fit") || eq(name, "src") ||
-    eq(name, "alt") || eq(name, "shrink")
+    eq(name, "alt") || eq(name, "shrink") || eq(name, "name") ||
+    eq(name, "value") || eq(name, "placeholder") ||
+    eq(name, "rows")
 }
 fn align_of(name:[]u8) -> i64 {
   if eq(name, "start") { ret 0 }
@@ -688,6 +794,31 @@ fn apply_prop(node:i64, name:[]u8) {
   if peek() != '=' { fail("expected = after prop"); ret }
   g_pos += 1
   skip_ws()
+  if eq(name, "name") || eq(name, "value") ||
+     eq(name, "placeholder") {
+    off := 0
+    ln := 0
+    if peek() == '"' {
+      read_string()
+      if g_failed { ret }
+      off = g_str_off; ln = g_str_len
+    } else if is_ident_start(peek()) {
+      v := read_ident()
+      off = pool_add(v); ln = len(v)
+    } else if eq(name, "value") &&
+        ((peek() >= '0' && peek() <= '9') || peek() == '-') {
+      out_reset()
+      out_i(read_int())
+      off = pool_add(out_slice()); ln = g_outn
+    } else {
+      fail("name/value/placeholder need a quoted string or a name")
+      ret
+    }
+    if eq(name, "name") { n_noff[node] = off; n_nlen[node] = ln }
+    else if eq(name, "value") { n_voff[node] = off; n_vlen[node] = ln }
+    else { n_poff[node] = off; n_plen[node] = ln }
+    ret
+  }
   if eq(name, "src") || eq(name, "alt") {
     if peek() != '"' { fail("src/alt need a quoted string"); ret }
     read_string()
@@ -775,6 +906,9 @@ fn apply_prop(node:i64, name:[]u8) {
   } else if eq(name, "shrink") {
     if v < 0 || v > 16 { fail("shrink must be 0..16"); ret }
     n_shrink[node] = v
+  } else if eq(name, "rows") {
+    if v < 1 || v > 32 { fail("rows must be 1..32"); ret }
+    n_rows[node] = v
   }
 }
 
@@ -877,7 +1011,7 @@ fn parse_node(parent:i64, depth:i64) -> i64 {
   // children
   skip_ws()
   if peek() == '{' {
-    if !is_container(kind) {
+    if !is_container(kind) && kind != K_SELECT {
       out_reset()
       out_s(kind_name(kind))
       out_s(" takes no children")
@@ -899,6 +1033,70 @@ fn parse_node(parent:i64, depth:i64) -> i64 {
   ret node
 }
 
+// Semantic checks the grammar cannot say, line-numbered:
+// select children are items (at least one, at most one
+// selected, value= must match an item and agree with a
+// sel item); a named radio group has at most one checked.
+fn validate_tree(node:i64) {
+  if g_failed { ret }
+  k := n_kind[node]
+  if k == K_SELECT {
+    cnt := 0
+    selcnt := 0
+    c := n_first[node]
+    for c >= 0 {
+      cnt += 1
+      if n_kind[c] != K_ITEM {
+        fail_at("select children must be item", n_line[c])
+        ret
+      }
+      if checked(c) {
+        selcnt += 1
+        if selcnt > 1 {
+          fail_at("select has more than one selected item",
+            n_line[c])
+          ret
+        }
+      }
+      c = n_next[c]
+    }
+    if cnt == 0 {
+      fail_at("select needs at least one item child", n_line[node])
+      ret
+    }
+    if n_vlen[node] >= 0 {
+      s := sel_item(node)
+      if s < 0 {
+        fail_at("select value matches no item", n_line[node])
+        ret
+      }
+      if !pool_eq2(ival_off(s), ival_len(s),
+          n_voff[node], n_vlen[node]) {
+        fail_at("select value disagrees with the selected item",
+          n_line[node])
+        ret
+      }
+    }
+  }
+  if k == K_RADIO && checked(node) && n_nlen[node] > 0 {
+    for i in 0..node {
+      if n_kind[i] == K_RADIO && checked(i) &&
+         pool_eq2(n_noff[i], n_nlen[i],
+           n_noff[node], n_nlen[node]) {
+        fail_at("radio group has more than one checked",
+          n_line[node])
+        ret
+      }
+    }
+  }
+  c := n_first[node]
+  for c >= 0 {
+    validate_tree(c)
+    if g_failed { ret }
+    c = n_next[c]
+  }
+}
+
 fn parse_file() -> bool {
   g_pos = 0
   g_line = 1
@@ -911,6 +1109,8 @@ fn parse_file() -> bool {
     fail("trailing content after the root component (one root per file)")
     ret false
   }
+  validate_tree(g_root)
+  if g_failed { ret false }
   ret true
 }
 
@@ -1198,7 +1398,8 @@ fn shrink_w(node:i64) -> i64 {
   // a container inherits its most flexible child's weight
   if (k == K_LABEL || k == K_HEADING) && wraps(node) { ret 16 }
   if k == K_IMAGE && n_w[node] < 0 { ret 4 }
-  if k == K_INPUT || k == K_SLIDER || k == K_PROGRESS { ret 4 }
+  if k == K_INPUT || k == K_SLIDER || k == K_PROGRESS ||
+     k == K_SELECT || k == K_TEXTAREA { ret 4 }
   if is_container(k) {
     best := 1
     c := n_first[node]
@@ -1240,7 +1441,12 @@ fn min_w(node:i64) -> i64 {
     }
     if k == K_BADGE { ret 16 + imin(36, text_w(n_tlen[node], 2)) }
     if k == K_TOGGLE { ret 52 + imin(36, text_w(n_tlen[node], 2)) }
+    if k == K_CHECKBOX || k == K_RADIO {
+      ret 28 + imin(36, text_w(n_tlen[node], 2))
+    }
     if k == K_INPUT { ret 60 }
+    if k == K_SELECT { ret 96 }
+    if k == K_TEXTAREA { ret 96 }
     if k == K_SLIDER || k == K_PROGRESS { ret 40 }
     if k == K_IMAGE { ret 24 }
     if k == K_ICON { ret 20 }
@@ -1277,6 +1483,8 @@ fn min_h(node:i64) -> i64 {
     if k == K_IMAGE { ret 18 }
     if k == K_BADGE { ret 20 }
     if k == K_TOGGLE || k == K_SLIDER { ret 28 }
+    if k == K_CHECKBOX || k == K_RADIO { ret 28 }
+    if k == K_TEXTAREA { ret imin(rows_of(node), 2) * 18 + 16 }
     if k == K_PROGRESS { ret 10 }
     if k == K_ICON || k == K_AVATAR { ret 20 }
     if k == K_SPINNER { ret 12 }
@@ -1567,6 +1775,22 @@ fn measure(node:i64) {
       h = 36
     } else if k == K_INPUT { w = 180; h = 36 }
     else if k == K_TOGGLE { w = text_w(n_tlen[node], 2) + 52; h = 28 }
+    else if k == K_CHECKBOX || k == K_RADIO {
+      w = text_w(n_tlen[node], 2) + 28; h = 28
+    } else if k == K_SELECT {
+      // closed control: widest option (or placeholder) +
+      // left pad + chevron zone, at least input width
+      longest := 0
+      if n_plen[node] > 0 { longest = n_plen[node] }
+      c := n_first[node]
+      for c >= 0 {
+        longest = imax(longest, n_tlen[c])
+        c = n_next[c]
+      }
+      w = imax(180, text_w(longest, 2) + 44); h = 36
+    } else if k == K_TEXTAREA {
+      w = 280; h = rows_of(node) * 18 + 16
+    }
     else if k == K_SLIDER { w = 160; h = 28 }
     else if k == K_PROGRESS { w = 160; h = 10 }
     else if k == K_ICON { w = 20; h = 20 }
@@ -1653,6 +1877,11 @@ fn measure(node:i64) {
       if k == K_TOAST { w = imax(w, 240) }
     }
   }
+  // publish intrinsic size first: height_at reads n_mh for
+  // leaves, so a leaf with w= but no h= used to collapse
+  // to h=-1 (button/input/select/textarea all hit this)
+  n_mw[node] = w
+  n_mh[node] = h
   if n_w[node] >= 0 {
     w = n_w[node]
     if n_h[node] < 0 { h = height_at(node, w) }
@@ -1878,10 +2107,16 @@ fn add_op(kind:i64, x:i64, y:i64, w:i64, h:i64, col:i64) -> i64 {
 fn op_rect(x:i64, y:i64, w:i64, h:i64, col:i64, r:i64) {
   if w > 0 && h > 0 { g_op_r = r; add_op(0, x, y, w, h, col) }
 }
+// border colour override for the next op_border (-1 =
+// C_BORDER); a global because Tok caps functions at 6 args
+g_op_bord := -1
 fn op_border(x:i64, y:i64, w:i64, h:i64, fill:i64, r:i64) {
   if w > 0 && h > 0 {
     g_op_r = r
-    i := add_op(6, x, y, w, h, C_BORDER)
+    bord := C_BORDER
+    if g_op_bord >= 0 { bord = g_op_bord }
+    g_op_bord = -1
+    i := add_op(6, x, y, w, h, bord)
     if i >= 0 { o_aux[i] = fill; o_scale[i] = 1 }
   }
 }
@@ -1933,7 +2168,7 @@ fn emit_text(node:i64, x:i64, y:i64, avail:i64, col:i64,
   // snapshot line ranges: ellipsize may append to the pool but
   // never touches l_off/l_len, so iterating them is safe
   for i in 0..visible {
-    off := n_toff[node] + l_off[i]
+    off := disp_off(node) + l_off[i]
     ln := l_len[i]
     if i == visible - 1 && lines > visible {
       maxc := avail / (6 * scale)
@@ -2053,6 +2288,7 @@ fn emit_node(node:i64) {
     if has_flag(node, F_PRIMARY) { bg = C_ACCENT; fg = C_WHITE }
     if has_flag(node, F_DANGER) { bg = C_DANGER; fg = C_ON_LIGHT }
     if has_flag(node, F_GHOST) { bg = C_BG }
+    if has_flag(node, F_DISABLED) { bg = C_SURFACE; fg = C_DIM }
     op_rect(x, y, w, h, bg, 6)
     avail := text_avail(node, w)
     ellipsize(node, avail)
@@ -2098,6 +2334,7 @@ fn emit_node(node:i64) {
       op_rect(x, y, w, h, C_ACCENT, 6)
       fg = C_WHITE
     }
+    if has_flag(node, F_DISABLED) { fg = C_DIM }
     sx := x + 12
     if n_ilen[node] > 0 {
       op_icon(sx, y + (h - 20) / 2, 20, n_ioff[node], n_ilen[node], fg)
@@ -2107,6 +2344,7 @@ fn emit_node(node:i64) {
   } else if k == K_TAB {
     fg := C_DIM
     if has_flag(node, F_SEL) { fg = C_TEXT }
+    if has_flag(node, F_DISABLED) { fg = C_DIVIDER }
     avail := text_avail(node, w)
     ellipsize(node, avail)
     content := text_w(g_ell_len, 2)
@@ -2120,19 +2358,30 @@ fn emit_node(node:i64) {
     emit_text(node, sx, text_y(node, 2), avail, fg, 0)
     if has_flag(node, F_SEL) { op_rect(x + 8, y + h - 3, w - 16, 3, C_SECOND, 1) }
   } else if k == K_INPUT {
-    op_border(x, y, w, h, C_DEEP, 6)
+    dis := has_flag(node, F_DISABLED)
+    fill := C_DEEP
+    bord := C_BORDER
+    fg := C_DIM
+    if n_vlen[node] > 0 { fg = C_TEXT }
+    if dis { fill = C_SURFACE; bord = C_DIVIDER; fg = C_DIM }
+    g_op_bord = bord
+    op_border(x, y, w, h, fill, 6)
     emit_text(node, x + 12, text_y(node, 2), text_avail(node, w),
-      C_DIM, 0)
+      fg, 0)
   } else if k == K_TOGGLE {
     on := has_flag(node, F_ON)
+    dis := has_flag(node, F_DISABLED)
     track := C_HOVER
     if on { track = C_ACCENT }
+    knob := C_WHITE
+    fg := C_TEXT
+    if dis { track = C_SURFACE; knob = C_DIM; fg = C_DIM }
     op_rect(x, y + (h - 22) / 2, 40, 22, track, 11)
     kx := x + 11
     if on { kx = x + 29 }
-    op_circle(kx, y + h / 2, 8, C_WHITE)
+    op_circle(kx, y + h / 2, 8, knob)
     emit_text(node, x + 48, text_y(node, 2), text_avail(node, w),
-      C_TEXT, 0)
+      fg, 0)
   } else if k == K_SLIDER || k == K_PROGRESS {
     v := n_val[node]
     if v < 0 { v = 0 }
@@ -2144,8 +2393,96 @@ fn emit_node(node:i64) {
     fw := w * v / 100
     fc := C_ACCENT
     if k == K_PROGRESS && v >= 100 { fc = C_OK }
+    knob := C_WHITE
+    if k == K_SLIDER && has_flag(node, F_DISABLED) {
+      fc = C_DIVIDER; knob = C_DIM
+    }
     if fw > 0 { op_rect(x, ty, fw, th, fc, th / 2) }
-    if k == K_SLIDER { op_circle(x + fw, y + h / 2, 9, C_WHITE) }
+    if k == K_SLIDER { op_circle(x + fw, y + h / 2, 9, knob) }
+  } else if k == K_CHECKBOX || k == K_RADIO {
+    // identity state rule: unchecked = greyed outline, no
+    // fill; checked = Vibrant Indigo fill, white mark;
+    // disabled = surface/hover fill, dim mark + label
+    on := checked(node)
+    dis := has_flag(node, F_DISABLED)
+    by := y + (h - 20) / 2
+    fg := C_TEXT
+    if dis { fg = C_DIM }
+    if k == K_CHECKBOX {
+      if on {
+        fill := C_ACCENT
+        mark := C_WHITE
+        if dis { fill = C_HOVER; mark = C_DIM }
+        op_rect(x, by, 20, 20, fill, 5)
+        op_line(x + 5, by + 10, x + 9, by + 14, mark)
+        op_line(x + 9, by + 14, x + 15, by + 6, mark)
+      } else {
+        bord := C_OUTLINE
+        if dis { bord = C_DIVIDER }
+        op_outline(x, by, 20, 20, bord, 2)
+      }
+    } else {
+      if on {
+        fill := C_ACCENT
+        mark := C_WHITE
+        if dis { fill = C_HOVER; mark = C_DIM }
+        op_circle(x + 10, y + h / 2, 10, fill)
+        op_circle(x + 10, y + h / 2, 4, mark)
+      } else {
+        bord := C_OUTLINE
+        if dis { bord = C_DIVIDER }
+        op_ring(x + 10, y + h / 2, 9, bord, 2)
+      }
+    }
+    emit_text(node, x + 28, text_y(node, 2),
+      text_avail(node, w), fg, 0)
+  } else if k == K_SELECT {
+    // closed control only: chosen option (or placeholder,
+    // or first option like a browser) + turquoise chevron.
+    // The option list itself is the host's popup, not paint.
+    dis := has_flag(node, F_DISABLED)
+    fill := C_DEEP
+    bord := C_BORDER
+    fg := C_TEXT
+    chev := C_SECOND
+    if dis {
+      fill = C_SURFACE; bord = C_DIVIDER; fg = C_DIM
+      chev = C_DIVIDER
+    }
+    g_op_bord = bord
+    op_border(x, y, w, h, fill, 6)
+    s := sel_item(node)
+    if s >= 0 {
+      // paint the option text through this node's clip/id
+      ellipsize_range(n_toff[s], n_tlen[s],
+        text_avail(node, w) / 12, false)
+      op_text_slice(x + 12, text_y(node, 2), g_ell_off,
+        g_ell_len, fg, 2)
+    } else if n_plen[node] >= 0 {
+      ellipsize_range(n_poff[node], n_plen[node],
+        text_avail(node, w) / 12, false)
+      op_text_slice(x + 12, text_y(node, 2), g_ell_off,
+        g_ell_len, C_DIM, 2)
+    } else if n_first[node] >= 0 {
+      f := n_first[node]
+      ellipsize_range(n_toff[f], n_tlen[f],
+        text_avail(node, w) / 12, false)
+      op_text_slice(x + 12, text_y(node, 2), g_ell_off,
+        g_ell_len, fg, 2)
+    }
+    cy := y + h / 2
+    op_line(x + w - 20, cy - 3, x + w - 14, cy + 3, chev)
+    op_line(x + w - 14, cy + 3, x + w - 8, cy - 3, chev)
+  } else if k == K_TEXTAREA {
+    dis := has_flag(node, F_DISABLED)
+    fill := C_DEEP
+    bord := C_BORDER
+    fg := C_DIM
+    if n_vlen[node] > 0 { fg = C_TEXT }
+    if dis { fill = C_SURFACE; bord = C_DIVIDER; fg = C_DIM }
+    g_op_bord = bord
+    op_border(x, y, w, h, fill, 6)
+    emit_text(node, x + 12, y + 6, text_avail(node, w), fg, 0)
   } else if k == K_DIVIDER {
     op_rect(x, y, w, h, C_DIVIDER, 0)
   } else if k == K_ICON {
@@ -3192,7 +3529,8 @@ fn html_style(node:i64, is_root:bool) {
      (n_kind[node] == K_LABEL || n_kind[node] == K_HEADING ||
       n_kind[node] == K_BUTTON || n_kind[node] == K_TAB ||
       n_kind[node] == K_ITEM || n_kind[node] == K_BADGE ||
-      n_kind[node] == K_TOGGLE) {
+      n_kind[node] == K_TOGGLE || n_kind[node] == K_CHECKBOX ||
+      n_kind[node] == K_RADIO) {
     avail := text_avail(node, n_rw[node])
     if wraps(node) {
       if compute_lines(node, avail) > 1 {
@@ -3217,17 +3555,20 @@ fn html_attrs(node:i64, is_root:bool) {
   if has_flag(node, F_ON) { out_s(" on") }
   if has_flag(node, F_DIM) { out_s(" dim") }
   if has_flag(node, F_BOLD) { out_s(" bold") }
+  if has_flag(node, F_DISABLED) { out_s(" disabled") }
   if n_kind[node] == K_LABEL || n_kind[node] == K_HEADING ||
      n_kind[node] == K_BUTTON || n_kind[node] == K_TAB ||
      n_kind[node] == K_ITEM || n_kind[node] == K_BADGE ||
-     n_kind[node] == K_TOGGLE {
+     n_kind[node] == K_TOGGLE || n_kind[node] == K_CHECKBOX ||
+     n_kind[node] == K_RADIO {
     if wraps(node) { out_s(" wrap") } else { out_s(" nowrap") }
   }
   out_c('"')
   out_s(" data-kind=\"")
   out_s(kind_name(n_kind[node]))
   out_c('"')
-  if n_dlen[node] > 0 {
+  if n_dlen[node] > 0 && n_kind[node] != K_CHECKBOX &&
+     n_kind[node] != K_RADIO && n_kind[node] != K_TOGGLE {
     out_s(" id=\"")
     out_esc_html(n_doff[node], n_dlen[node])
     out_c('"')
@@ -3262,10 +3603,10 @@ fn html_lines(node:i64, avail:i64) {
     out_s("<span class=\"t-line\">")
     if i == visible - 1 && lines > visible {
       maxc := avail / (6 * text_scale(node))
-      ellipsize_range(n_toff[node] + l_off[i], l_len[i], maxc, true)
+      ellipsize_range(disp_off(node) + l_off[i], l_len[i], maxc, true)
       out_esc_html(g_ell_off, g_ell_len)
     } else {
-      out_esc_html(n_toff[node] + l_off[i], l_len[i])
+      out_esc_html(disp_off(node) + l_off[i], l_len[i])
     }
     out_s("</span>")
   }
@@ -3327,6 +3668,40 @@ fn out_bmp_b64(idx:i64) {
   }
 }
 
+// name=/value=/id/disabled/checked attrs for a form control.
+// id here is for label-wrapped controls whose inner <input>
+// carries it (html_attrs skips it on the <label>).
+fn html_form_attrs(node:i64) {
+  if n_dlen[node] > 0 {
+    out_s(" id=\"")
+    out_esc_html(n_doff[node], n_dlen[node])
+    out_c('"')
+  }
+  if n_nlen[node] > 0 {
+    out_s(" name=\"")
+    out_esc_html(n_noff[node], n_nlen[node])
+    out_c('"')
+  }
+  if has_flag(node, F_DISABLED) { out_s(" disabled") }
+}
+fn html_name_attr(node:i64) {
+  if n_nlen[node] > 0 {
+    out_s(" name=\"")
+    out_esc_html(n_noff[node], n_nlen[node])
+    out_c('"')
+  }
+  if has_flag(node, F_DISABLED) { out_s(" disabled") }
+}
+// placeholder text: placeholder= wins over the positional
+fn ph_off(node:i64) -> i64 {
+  if n_plen[node] >= 0 { ret n_poff[node] }
+  ret n_toff[node]
+}
+fn ph_len(node:i64) -> i64 {
+  if n_plen[node] >= 0 { ret n_plen[node] }
+  ret n_tlen[node]
+}
+
 fn html_node(node:i64, is_root:bool) {
   k := n_kind[node]
   if k == K_WINDOW || k == K_DIALOG {
@@ -3350,6 +3725,7 @@ fn html_node(node:i64, is_root:bool) {
   if k == K_BUTTON || k == K_TAB {
     out_s("<button")
     html_attrs(node, is_root)
+    if has_flag(node, F_DISABLED) { out_s(" disabled") }
     out_c('>')
     out_icon_svg(n_ioff[node], n_ilen[node])
     html_lines(node, text_avail(node, n_rw[node]))
@@ -3376,17 +3752,31 @@ fn html_node(node:i64, is_root:bool) {
     ret
   }
   if k == K_INPUT {
-    out_s("<input")
+    out_s("<input type=\"text\"")
     html_attrs(node, is_root)
+    html_name_attr(node)
+    if n_vlen[node] >= 0 {
+      out_s(" value=\"")
+      out_esc_html(n_voff[node], n_vlen[node])
+      out_c('"')
+    }
     out_s(" placeholder=\"")
-    ellipsize(node, text_avail(node, n_rw[node]))
-    out_esc_html(g_ell_off, g_ell_len)
-    out_s("\">")
+    out_esc_html(ph_off(node), ph_len(node))
+    out_c('"')
+    if ph_len(node) > 0 {
+      out_s(" aria-label=\"")
+      out_esc_html(ph_off(node), ph_len(node))
+      out_c('"')
+    }
+    out_c('>')
     ret
   }
   if k == K_ITEM {
     out_s("<li")
     html_attrs(node, is_root)
+    if has_flag(node, F_DISABLED) {
+      out_s(" aria-disabled=\"true\"")
+    }
     out_c('>')
     out_icon_svg(n_ioff[node], n_ilen[node])
     html_lines(node, text_avail(node, n_rw[node]))
@@ -3396,9 +3786,104 @@ fn html_node(node:i64, is_root:bool) {
   if k == K_TOGGLE {
     out_s("<label")
     html_attrs(node, is_root)
-    out_s("><span class=\"t-track\"><span class=\"t-knob\"></span></span>")
+    if n_dlen[node] > 0 {
+      out_s(" for=\"")
+      out_esc_html(n_doff[node], n_dlen[node])
+      out_c('"')
+    }
+    out_s("><input type=\"checkbox\" role=\"switch\" aria-checked=\"")
+    if has_flag(node, F_ON) { out_s("true\" checked") }
+    else { out_s("false\"") }
+    html_form_attrs(node)
+    if n_vlen[node] >= 0 {
+      out_s(" value=\"")
+      out_esc_html(n_voff[node], n_vlen[node])
+      out_c('"')
+    }
+    out_s("><span class=\"t-track\" aria-hidden=\"true\"><span class=\"t-knob\"></span></span>")
     html_lines(node, text_avail(node, n_rw[node]))
     out_s("</label>")
+    ret
+  }
+  if k == K_CHECKBOX || k == K_RADIO {
+    // implicit label (input inside <label>) + for/id when
+    // id= is given; the visible box is CSS driven by
+    // :checked, so clicking in a browser just works
+    out_s("<label")
+    html_attrs(node, is_root)
+    if n_dlen[node] > 0 {
+      out_s(" for=\"")
+      out_esc_html(n_doff[node], n_dlen[node])
+      out_c('"')
+    }
+    out_s("><input type=\"")
+    if k == K_CHECKBOX { out_s("checkbox\"") }
+    else { out_s("radio\"") }
+    if checked(node) { out_s(" checked") }
+    html_form_attrs(node)
+    out_s(" value=\"")
+    if n_vlen[node] >= 0 {
+      out_esc_html(n_voff[node], n_vlen[node])
+    } else {
+      out_esc_html(n_toff[node], n_tlen[node])
+    }
+    out_s("\"><span class=\"t-box\" aria-hidden=\"true\"></span>")
+    html_lines(node, text_avail(node, n_rw[node]))
+    out_s("</label>")
+    ret
+  }
+  if k == K_SELECT {
+    out_s("<select")
+    html_attrs(node, is_root)
+    html_name_attr(node)
+    if n_tlen[node] > 0 {
+      out_s(" aria-label=\"")
+      out_esc_html(n_toff[node], n_tlen[node])
+      out_c('"')
+    }
+    out_c('>')
+    chosen := sel_item(node)
+    if n_plen[node] >= 0 {
+      out_s("<option value=\"\" disabled")
+      if chosen < 0 { out_s(" selected") }
+      out_c('>')
+      out_esc_html(n_poff[node], n_plen[node])
+      out_s("</option>")
+    }
+    c := n_first[node]
+    for c >= 0 {
+      out_s("<option value=\"")
+      out_esc_html(ival_off(c), ival_len(c))
+      out_c('"')
+      if c == chosen { out_s(" selected") }
+      if has_flag(c, F_DISABLED) { out_s(" disabled") }
+      out_c('>')
+      out_esc_html(n_toff[c], n_tlen[c])
+      out_s("</option>")
+      c = n_next[c]
+    }
+    out_s("</select>")
+    ret
+  }
+  if k == K_TEXTAREA {
+    out_s("<textarea")
+    html_attrs(node, is_root)
+    html_name_attr(node)
+    out_s(" rows=\"")
+    out_i(rows_of(node))
+    out_s("\" placeholder=\"")
+    out_esc_html(ph_off(node), ph_len(node))
+    out_c('"')
+    if ph_len(node) > 0 {
+      out_s(" aria-label=\"")
+      out_esc_html(ph_off(node), ph_len(node))
+      out_c('"')
+    }
+    out_c('>')
+    if n_vlen[node] > 0 {
+      out_esc_html(n_voff[node], n_vlen[node])
+    }
+    out_s("</textarea>")
     ret
   }
   if k == K_SLIDER || k == K_PROGRESS {
@@ -3407,6 +3892,16 @@ fn html_node(node:i64, is_root:bool) {
     if v > 100 { v = 100 }
     out_s("<div")
     html_attrs(node, is_root)
+    if k == K_SLIDER {
+      out_s(" role=\"slider\" aria-valuemin=\"0\" aria-valuemax=\"100\" aria-valuenow=\"")
+    } else {
+      out_s(" role=\"progressbar\" aria-valuemin=\"0\" aria-valuemax=\"100\" aria-valuenow=\"")
+    }
+    out_i(v)
+    out_c('"')
+    if has_flag(node, F_DISABLED) {
+      out_s(" aria-disabled=\"true\"")
+    }
     out_s("><div class=\"t-fill\" style=\"width:")
     out_i(v)
     out_s("%\">")
@@ -3491,6 +3986,24 @@ fn html_page() {
   out_s(".t-row>*,.t-dock>*,.t-tabs>*{min-width:0}.t-col>*,.t-panel>*,.t-card>*,.t-winbody>*{min-height:0}\n")
   out_s(".nowrap{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.t-line{display:block}.t-lines{display:block;min-width:0}\n")
   out_s("img.t-image{background:var(--surface);border:1px solid var(--border);border-radius:8px}\n")
+  out_s(".t-checkbox,.t-radio{display:inline-flex;align-items:center;gap:8px;min-height:28px;cursor:pointer;position:relative}\n")
+  out_s(".t-checkbox input,.t-radio input,.t-toggle input{position:absolute;opacity:0;width:20px;height:20px;margin:0;cursor:pointer}\n")
+  out_s(".t-box{width:20px;height:20px;border:2px solid var(--outline);border-radius:5px;flex:none;position:relative;background:transparent}\n")
+  out_s(".t-radio .t-box{border-radius:50%}.t-checkbox:hover .t-box,.t-radio:hover .t-box{border-color:var(--purple)}\n")
+  out_s(".t-checkbox input:checked+.t-box,.t-radio input:checked+.t-box{background:var(--accent);border-color:var(--accent)}\n")
+  out_s(".t-checkbox .t-box::after{content:'';position:absolute;left:6px;top:2px;width:5px;height:10px;border:solid #fff;border-width:0 2px 2px 0;transform:rotate(45deg);opacity:0}\n")
+  out_s(".t-radio .t-box::after{content:'';position:absolute;inset:4px;border-radius:50%;background:#fff;opacity:0}\n")
+  out_s(".t-checkbox input:checked+.t-box::after,.t-radio input:checked+.t-box::after{opacity:1}\n")
+  out_s(".t-checkbox input:focus-visible+.t-box,.t-radio input:focus-visible+.t-box,.t-toggle input:focus-visible+.t-track{outline:2px solid var(--secondary);outline-offset:2px}\n")
+  out_s(".t-toggle{position:relative}.t-toggle input:checked+.t-track{background:var(--accent)}.t-toggle input:checked+.t-track .t-knob{left:21px}\n")
+  out_s(".t-select{height:36px;min-width:180px;background:var(--deep);border:1px solid var(--border);border-radius:6px;color:var(--text);font:inherit;padding:0 32px 0 12px;appearance:none;background-image:url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%232EB8A8' stroke-width='2'/%3E%3C/svg%3E\");background-repeat:no-repeat;background-position:right 10px center;cursor:pointer}\n")
+  out_s(".t-textarea{width:280px;background:var(--deep);border:1px solid var(--border);border-radius:6px;color:var(--text);font:inherit;padding:8px 12px;resize:vertical;line-height:18px}\n")
+  out_s(".t-input:not(:disabled):hover,.t-select:not(:disabled):hover,.t-textarea:not(:disabled):hover{border-color:var(--purple)}\n")
+  out_s(".disabled{color:var(--dim);cursor:not-allowed}.t-button:disabled,.t-tab:disabled{background:var(--surface);color:var(--dim);cursor:not-allowed}\n")
+  out_s(".t-input:disabled,.t-select:disabled,.t-textarea:disabled{background:var(--surface);color:var(--dim);cursor:not-allowed}\n")
+  out_s(".t-checkbox input:disabled+.t-box,.t-radio input:disabled+.t-box{border-color:var(--divider);background:var(--surface);cursor:not-allowed}\n")
+  out_s(".t-checkbox input:disabled:checked+.t-box,.t-radio input:disabled:checked+.t-box{background:var(--hover)}\n")
+  out_s(".t-toggle.disabled .t-track{background:var(--surface)}.t-toggle.disabled .t-knob{background:var(--dim)}\n")
   out_s(":focus-visible{outline:2px solid var(--secondary);outline-offset:1px}\n")
   out_s("</style></head><body>")
   html_node(g_root, true)
@@ -4108,11 +4621,29 @@ fn canvas_page() {
 // 1..1920 x 1..1200 to composite/paint.
 g_tu_err := ""
 g_tu_err_line := 0
+// Hit-test / focus state (tu_hit_test below): valid only
+// while the node tree of the last successful tu_compile is
+// current. tu_reset, tu_parse_tdl and a successful
+// tu_comp_finish clear it (a .tdl carries no ids/kinds).
+g_tu_hit_valid := 0
+g_hit_node := -1
+g_hit_control := 0
+g_hit_x := 0
+g_hit_y := 0
+g_hit_w := 0
+g_hit_h := 0
+g_hit_depth := 0
+g_hit_px := 0
+g_hit_py := 0
+g_hit_cur_depth := 0
+g_foc_want := -1
+g_foc_seen := 0
+g_foc_node := -1
 // Library version (semver; VERSION file is source of truth,
 // checked by tests/run_tests.py packaging checks).
-fn tu_version() -> []u8 { ret "0.3.0" }
+fn tu_version() -> []u8 { ret "0.4.0" }
 // Packed: major*10000 + minor*100 + patch.
-fn tu_version_packed() -> i64 { ret 300 }
+fn tu_version_packed() -> i64 { ret 400 }
 fn tu_init() { font_init() }
 fn tu_error() -> []u8 { ret g_tu_err }
 fn tu_error_line() -> i64 { ret g_tu_err_line }
@@ -4126,6 +4657,9 @@ fn tu_viewport_h() -> i64 { ret g_vh }
 fn tu_tdl_version() -> i64 { ret g_tdl_version }
 fn tu_out() -> []u8 { ret out_slice() }
 fn tu_reset() {
+  g_tu_hit_valid = 0
+  g_hit_node = -1
+  g_hit_control = 0
   g_nnodes = 0
   g_root = -1
   g_pooln = 0
@@ -4137,6 +4671,7 @@ fn tu_reset() {
   g_cur_doff = 0
   g_cur_dlen = 0
   g_op_r = 0
+  g_op_bord = -1
   g_src = ""
   g_pos = 0
   g_line = 1
@@ -4208,6 +4743,7 @@ fn tu_compile(src:[]u8, label:[]u8, w:i64, h:i64) -> i64 !io {
     ret 2
   }
   g_tdl_version = 2
+  g_tu_hit_valid = 1
   ret 0
 }
 fn tu_scene_json() -> []u8 { scene_json(); ret out_slice() }
@@ -4218,6 +4754,9 @@ fn tu_canvas() -> []u8 { canvas_page(); ret out_slice() }
 // Load a binary draw list as the current draw list.
 fn tu_parse_tdl(data:[]u8) -> bool {
   tu_init()
+  g_tu_hit_valid = 0
+  g_hit_node = -1
+  g_hit_control = 0
   g_tu_err = ""
   g_tu_err_line = 0
   if !parse_tdl(data) {
@@ -4256,6 +4795,218 @@ fn tu_rgba_rows(y0:i64, rows:i64) -> []u8 {
     }
   }
   ret out_slice()
+}
+
+// ---- hit-testing + focus order ----
+// tu_hit_test(x, y) -> bool: what is under the point in the
+// component from the last successful tu_compile (the node
+// tree is still current; scene/draw/paint calls do not
+// disturb it). On true, tu_hit_id/kind/node/control/x/y/
+// w/h/depth describe the winner until the next tu_hit_test
+// or tu_compile; the id slice points into the node pool
+// (NOT the out buffer, which hit-testing never touches),
+// valid until the next tu_compile. A miss is false with
+// tu_hit_node() == -1 and empty id/kind -- not an error:
+// tu_error() is untouched. After tu_parse_tdl or a
+// successful tu_comp_finish there is no node tree (a .tdl
+// carries no ids/kinds), so every point misses.
+//
+// Semantics, exactly: candidates are nodes with a non-empty
+// id= whose laid-out box contains the point (half-open
+// [x, x+w) x [y, y+h), rounded corners ignored) AND whose
+// point survives the effective clip -- the viewport
+// intersected with every clipping ancestor (scroll always
+// clips its children; any other container clips only when
+// its content overflows its box, the same rule emit_node
+// paints by). A non-clipping ancestor does not bound its
+// children: a child painted overflowing it is hittable
+// there. The winner is the LAST candidate in paint order
+// (depth-first: parent before children, siblings in source
+// order), so the deepest node wins in normal nesting, a
+// later stack child covers an earlier one, and a later
+// sibling subtree wins an overlap even if shallower --
+// that is what is actually on top. Nodes without id= never
+// block: the point falls through them to an id= node below.
+//
+// Window/dialog title controls are synthetic candidates at
+// their window's place in paint order (before its children,
+// which start below the 40px title bar): centres
+// x+w-60/-40/-20, y+20, hit box |dx| <= 10, |dy| <= 11 --
+// the same geometry the runtime host hit-tests. A control
+// hit reports the window node (its id, possibly empty),
+// kind "window"/"dialog", tu_hit_control() 1 minimize /
+// 2 maximize / 3 close (0 = not a control), and the
+// control's hit box as x/y/w/h instead of the window box.
+//
+// Focus order falls out of the same walk: focusable kinds
+// (button, input, toggle, slider, tab, item, checkbox,
+// radio, select, textarea; disabled excluded) with an id=
+// and a non-empty visible box (box intersect effective
+// clip), in paint/source order. tu_focus_count() and
+// tu_focus_id/kind/node(i) (i out of range: "" / -1); each
+// call is one O(nodes) walk, allocates nothing. The host
+// owns the current-focus index: next is (cur+1) % count.
+fn hit_record(node:i64, control:i64, x:i64, y:i64,
+              w:i64, h:i64) {
+  g_hit_node = node
+  g_hit_control = control
+  g_hit_x = x
+  g_hit_y = y
+  g_hit_w = w
+  g_hit_h = h
+  g_hit_depth = g_hit_cur_depth
+}
+// Clip for node's children: unchanged unless node clips
+// (scroll, or content overflow), then intersect its box.
+fn hit_child_clip(node:i64, cx:i64, cy:i64, cw:i64,
+                  ch:i64, which:i64) -> i64 {
+  if n_kind[node] != K_SCROLL && n_clip[node] != 1 {
+    if which == 0 { ret cx }
+    if which == 1 { ret cy }
+    if which == 2 { ret cw }
+    ret ch
+  }
+  nx := imax(cx, n_x[node])
+  ny := imax(cy, n_y[node])
+  nx2 := imin(cx + cw, n_x[node] + n_rw[node])
+  ny2 := imin(cy + ch, n_y[node] + n_rh[node])
+  if which == 0 { ret nx }
+  if which == 1 { ret ny }
+  if which == 2 { ret imax(nx2 - nx, 0) }
+  ret imax(ny2 - ny, 0)
+}
+fn hit_walk(node:i64, cx:i64, cy:i64, cw:i64, ch:i64) {
+  px := g_hit_px
+  py := g_hit_py
+  x := n_x[node]
+  y := n_y[node]
+  w := n_rw[node]
+  h := n_rh[node]
+  if w > 0 && h > 0 && px >= x && px < x + w &&
+     py >= y && py < y + h && px >= cx && px < cx + cw &&
+     py >= cy && py < cy + ch {
+    if n_dlen[node] > 0 {
+      hit_record(node, 0, x, y, w, h)
+    }
+    if n_kind[node] == K_WINDOW ||
+       n_kind[node] == K_DIALOG {
+      for d in 0..3 {
+        ccx := x + w - 60 + d * 20
+        if iabs(px - ccx) <= 10 &&
+           iabs(py - (y + 20)) <= 11 {
+          hit_record(node, d + 1, ccx - 10, y + 9,
+                     21, 23)
+        }
+      }
+    }
+  }
+  // Children may paint (and hit) outside this box when
+  // this node does not clip, so always walk them.
+  if is_container(n_kind[node]) {
+    ncx := hit_child_clip(node, cx, cy, cw, ch, 0)
+    ncy := hit_child_clip(node, cx, cy, cw, ch, 1)
+    ncw := hit_child_clip(node, cx, cy, cw, ch, 2)
+    nch := hit_child_clip(node, cx, cy, cw, ch, 3)
+    g_hit_cur_depth += 1
+    c := n_first[node]
+    for c >= 0 {
+      hit_walk(c, ncx, ncy, ncw, nch)
+      c = n_next[c]
+    }
+    g_hit_cur_depth -= 1
+  }
+}
+fn tu_hit_test(x:i64, y:i64) -> bool {
+  g_hit_node = -1
+  g_hit_control = 0
+  g_hit_x = 0
+  g_hit_y = 0
+  g_hit_w = 0
+  g_hit_h = 0
+  g_hit_depth = 0
+  if g_tu_hit_valid != 1 || g_root < 0 { ret false }
+  g_hit_px = x
+  g_hit_py = y
+  g_hit_cur_depth = 0
+  hit_walk(g_root, 0, 0, g_vw, g_vh)
+  ret g_hit_node >= 0
+}
+fn tu_hit_id() -> []u8 {
+  if g_hit_node < 0 { ret "" }
+  ret sub(g_pool, n_doff[g_hit_node],
+          n_doff[g_hit_node] + n_dlen[g_hit_node])
+}
+fn tu_hit_kind() -> []u8 {
+  if g_hit_node < 0 { ret "" }
+  ret kind_name(n_kind[g_hit_node])
+}
+fn tu_hit_node() -> i64 { ret g_hit_node }
+fn tu_hit_control() -> i64 { ret g_hit_control }
+fn tu_hit_x() -> i64 { ret g_hit_x }
+fn tu_hit_y() -> i64 { ret g_hit_y }
+fn tu_hit_w() -> i64 { ret g_hit_w }
+fn tu_hit_h() -> i64 { ret g_hit_h }
+fn tu_hit_depth() -> i64 { ret g_hit_depth }
+
+fn foc_kind(k:i64) -> bool {
+  ret k == K_BUTTON || k == K_INPUT || k == K_TOGGLE ||
+    k == K_SLIDER || k == K_TAB || k == K_ITEM ||
+    k == K_CHECKBOX || k == K_RADIO || k == K_SELECT ||
+    k == K_TEXTAREA
+}
+fn foc_walk(node:i64, cx:i64, cy:i64, cw:i64, ch:i64) {
+  x := n_x[node]
+  y := n_y[node]
+  w := n_rw[node]
+  h := n_rh[node]
+  vx := imax(x, cx)
+  vy := imax(y, cy)
+  vx2 := imin(x + w, cx + cw)
+  vy2 := imin(y + h, cy + ch)
+  if foc_kind(n_kind[node]) && n_dlen[node] > 0 &&
+     !has_flag(node, F_DISABLED) &&
+     vx2 > vx && vy2 > vy {
+    if g_foc_seen == g_foc_want { g_foc_node = node }
+    g_foc_seen += 1
+  }
+  if is_container(n_kind[node]) {
+    ncx := hit_child_clip(node, cx, cy, cw, ch, 0)
+    ncy := hit_child_clip(node, cx, cy, cw, ch, 1)
+    ncw := hit_child_clip(node, cx, cy, cw, ch, 2)
+    nch := hit_child_clip(node, cx, cy, cw, ch, 3)
+    c := n_first[node]
+    for c >= 0 {
+      foc_walk(c, ncx, ncy, ncw, nch)
+      c = n_next[c]
+    }
+  }
+}
+fn foc_run(want:i64) {
+  g_foc_want = want
+  g_foc_seen = 0
+  g_foc_node = -1
+  if g_tu_hit_valid == 1 && g_root >= 0 {
+    foc_walk(g_root, 0, 0, g_vw, g_vh)
+  }
+}
+fn tu_focus_count() -> i64 {
+  foc_run(-1)
+  ret g_foc_seen
+}
+fn tu_focus_node(i:i64) -> i64 {
+  if i < 0 { ret -1 }
+  foc_run(i)
+  ret g_foc_node
+}
+fn tu_focus_id(i:i64) -> []u8 {
+  node := tu_focus_node(i)
+  if node < 0 { ret "" }
+  ret sub(g_pool, n_doff[node], n_doff[node] + n_dlen[node])
+}
+fn tu_focus_kind(i:i64) -> []u8 {
+  node := tu_focus_node(i)
+  if node < 0 { ret "" }
+  ret kind_name(n_kind[node])
 }
 
 // ---- draw list compositing ----
@@ -4831,6 +5582,9 @@ fn tu_comp_finish() -> bool {
   }
   g_vw = vw
   g_vh = vh
+  g_tu_hit_valid = 0
+  g_hit_node = -1
+  g_hit_control = 0
   ret true
 }
 

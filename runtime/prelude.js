@@ -18,8 +18,26 @@
 //   2000 services.call queue: b=method, c=params JSON -> wire id
 //   2001 render: b = name + "\n" + .tui source (latest per name)
 //   2002 shell action: b = ctxName + "\t" + action, c = target name
+//   2004 ui.action declaration (agent state protocol)
+//   2005 component file read: b=path (.tui/.js only, size-capped)
+//        -> file text, or null when missing/unreadable. Only
+//        ui.embed reaches it; component code cannot call the
+//        host directly (the global is deleted below).
 // Host -> JS entry points: __rtConfig, __rtReply, __rtDispatch,
 // __rtShellState, __rtTick, __rtAdvance (test seam).
+//
+// Component imports: ui.embed("counter.tui", {key:"a", ...props})
+// instantiates another component file (structure .tui plus
+// optional sibling .js logic, evaluated fresh per instance with
+// its own ui/services/shell scope and ui.props). The returned
+// instance's render() yields .tui source to splice into the
+// parent template; ids inside are namespaced per instance
+// ("main--a--inc") and clicks route back to that instance.
+// A declarative form works in any template source:
+//   embed "counter.tui" key=a label="Apples" start=2
+// expanded by the prelude before the source reaches the host.
+// Cycles and missing files render a visible error panel in
+// place of the instance; the parent keeps running.
 (function () {
   var host = __tokHost;
   var pending = {};    // wire id -> {res, rej} (global: ids are unique)
@@ -27,6 +45,9 @@
   var ctxs = {};       // name -> internal ctx
   var ctxOrder = [];   // ctx names in creation order (broadcast order)
   var shellState = null; // last __rtShellState, or null
+  var fileCache = {};  // component path -> text or null (no watch)
+  var instanceByPrefix = {}; // id prefix -> embedded instance ctx
+  var MAX_EMBED_DEPTH = 16;
 
   // ---- virtual clock + timers ----
   // Effective now = lastTick + advanceOffset. The host calls
@@ -194,31 +215,325 @@
     return shellState || { open: [], focused: "", components: [] };
   }
 
+  // ---- component imports (ui.embed) helpers ----
+  function sanitizeKey(s) {
+    var out = String(s).replace(/[^A-Za-z0-9_-]/g, "-");
+    return out === "" ? "x" : out;
+  }
+  function dirnameOf(path) {
+    var i = path.lastIndexOf("/");
+    return i < 0 ? "" : path.slice(0, i);
+  }
+  function basenameOf(path) {
+    var i = path.lastIndexOf("/");
+    return i < 0 ? path : path.slice(i + 1);
+  }
+  // Lexical canonicalisation ("." / ".." folded, no symlink
+  // resolution) -- enough for relative imports and cycle
+  // detection; MAX_EMBED_DEPTH backstops symlink aliases.
+  function canonicalPath(path) {
+    var abs = path.charAt(0) === "/";
+    var parts = path.split("/");
+    var out = [];
+    for (var i = 0; i < parts.length; i++) {
+      var p = parts[i];
+      if (p === "" || p === ".") continue;
+      if (p === "..") {
+        if (out.length && out[out.length - 1] !== "..") out.pop();
+        else if (!abs) out.push("..");
+      } else out.push(p);
+    }
+    return (abs ? "/" : "") + out.join("/");
+  }
+  function resolvePath(baseDir, path) {
+    path = String(path);
+    if (path.charAt(0) === "/") return canonicalPath(path);
+    return canonicalPath((baseDir ? baseDir + "/" : "") + path);
+  }
+  function stripComponentExt(path) {
+    if (path.slice(-4) === ".tui" || path.slice(-3) === ".js")
+      return path.slice(0, path.lastIndexOf("."));
+    return path;
+  }
+  // Host op 2005: read a .tui/.js component file (the shim
+  // enforces extension + size). null = missing/unreadable.
+  function readComponentFile(path) {
+    if (Object.prototype.hasOwnProperty.call(fileCache, path))
+      return fileCache[path];
+    var text = host(2005, 0, path, "", true);
+    if (typeof text !== "string") text = null;
+    fileCache[path] = text;
+    return text;
+  }
+  function isIdentChar(ch) {
+    return (ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z") ||
+           (ch >= "0" && ch <= "9") || ch === "_" || ch === "-";
+  }
+  // Rewrite id=foo / id="foo" outside strings and comments to
+  // id=<prefix>foo, so instances never collide in the scene.
+  // Ids already carrying this prefix (nested instances, whose
+  // render() namespaced them) are left alone.
+  function namespaceIds(src, prefix) {
+    var out = "", i = 0, n = src.length;
+    while (i < n) {
+      var ch = src.charAt(i);
+      if (ch === '"') { // string literal: copy verbatim
+        var j = i + 1;
+        while (j < n && src.charAt(j) !== '"') {
+          if (src.charAt(j) === "\\") j++;
+          j++;
+        }
+        out += src.slice(i, Math.min(j + 1, n));
+        i = j + 1;
+        continue;
+      }
+      if (ch === "/" && src.charAt(i + 1) === "/") { // comment
+        var k = src.indexOf("\n", i);
+        if (k < 0) k = n;
+        out += src.slice(i, k);
+        i = k;
+        continue;
+      }
+      if (src.slice(i, i + 3) === "id=" &&
+          (i === 0 || !isIdentChar(src.charAt(i - 1)))) {
+        var v = i + 3, quoted = src.charAt(v) === '"';
+        if (quoted) v++;
+        var e = v;
+        while (e < n && isIdentChar(src.charAt(e))) e++;
+        if (e > v) {
+          var id = src.slice(v, e);
+          out += "id=" + (quoted ? '"' : "") +
+                 (id.indexOf(prefix) === 0 ? id : prefix + id) +
+                 (quoted ? '"' : "");
+          i = quoted && src.charAt(e) === '"' ? e + 1 : e;
+          continue;
+        }
+      }
+      out += ch;
+      i++;
+    }
+    return out;
+  }
+  // {{prop}} substitution for a static .tui (no .js template):
+  // inside a string the value is escaped for the literal;
+  // outside, scalars go in raw (slider {{value}}), anything
+  // else as a quoted string. Unknown props stay visible as
+  // {{prop}} so the author sees the typo. Functions/objects
+  // are not substituted (they are for .js logic via ui.props).
+  function substituteProps(src, props) {
+    var out = "", i = 0, n = src.length, inStr = false;
+    while (i < n) {
+      var ch = src.charAt(i);
+      if (inStr && ch === "\\" && i + 1 < n) {
+        out += src.slice(i, i + 2); i += 2; continue;
+      }
+      if (ch === '"') { inStr = !inStr; out += ch; i++; continue; }
+      if (!inStr && ch === "/" && src.charAt(i + 1) === "/") {
+        var k = src.indexOf("\n", i);
+        if (k < 0) k = n;
+        out += src.slice(i, k); i = k; continue;
+      }
+      if (ch === "{" && src.charAt(i + 1) === "{") {
+        var e = src.indexOf("}}", i + 2);
+        if (e > i) {
+          var name = src.slice(i + 2, e).replace(/^\s+|\s+$/g, "");
+          if (Object.prototype.hasOwnProperty.call(props, name) &&
+              props[name] != null &&
+              typeof props[name] !== "function" &&
+              typeof props[name] !== "object") {
+            var val = String(props[name]);
+            if (inStr) out += esc(val);
+            else if (/^[A-Za-z0-9_.-]+$/.test(val)) out += val;
+            else out += '"' + esc(val) + '"';
+            i = e + 2;
+            continue;
+          }
+        }
+      }
+      out += ch;
+      i++;
+    }
+    return out;
+  }
+  function errorPanel(msg) {
+    // Pre-wrap into short lines: a long label ellipsizes
+    // instead of wrapping in a nested panel, and an error
+    // the user cannot read is not a visible error.
+    var words = String(msg).split(" "), lines = [], line = "";
+    for (var i = 0; i < words.length; i++) {
+      if (line && (line + " " + words[i]).length > 44) {
+        lines.push(line);
+        line = words[i];
+      } else line = line ? line + " " + words[i] : words[i];
+    }
+    if (line) lines.push(line);
+    var out = 'panel { col pad=4 gap=2 { ' +
+              'label "component error" bold';
+    for (var j = 0; j < lines.length; j++)
+      out += ' label "' + esc(lines[j]) + '"';
+    return out + ' } }';
+  }
+  function replaceProps(inst, props) {
+    for (var k in inst.props)
+      if (!Object.prototype.hasOwnProperty.call(props, k))
+        delete inst.props[k];
+    for (var k2 in props) inst.props[k2] = props[k2];
+  }
+
+  // Expand declarative embed nodes in template source:
+  //   embed "counter.tui" key=a label="Apples" start=2
+  // Attrs are ident=(string|int|ident); the node ends at the
+  // first token that is not an attr. Instances are cached by
+  // key on the embedding ctx, so state survives re-renders;
+  // without a key the occurrence index is the key (explicit
+  // key= is the stable choice under conditional rendering).
+  function expandEmbeds(src, ctx) {
+    if (src.indexOf("embed") < 0) return src;
+    var out = "", i = 0, n = src.length, occurrence = 0;
+    while (i < n) {
+      var ch = src.charAt(i);
+      if (ch === '"') {
+        var j = i + 1;
+        while (j < n && src.charAt(j) !== '"') {
+          if (src.charAt(j) === "\\") j++;
+          j++;
+        }
+        out += src.slice(i, Math.min(j + 1, n));
+        i = j + 1;
+        continue;
+      }
+      if (ch === "/" && src.charAt(i + 1) === "/") {
+        var k = src.indexOf("\n", i);
+        if (k < 0) k = n;
+        out += src.slice(i, k);
+        i = k;
+        continue;
+      }
+      if (src.slice(i, i + 5) === "embed" &&
+          (i === 0 || !isIdentChar(src.charAt(i - 1))) &&
+          !isIdentChar(src.charAt(i + 5))) {
+        var p = i + 5;
+        while (p < n && /\s/.test(src.charAt(p))) p++;
+        if (src.charAt(p) === '"') {
+          var path = "", q = p + 1;
+          while (q < n && src.charAt(q) !== '"') {
+            if (src.charAt(q) === "\\" && q + 1 < n) q++;
+            path += src.charAt(q);
+            q++;
+          }
+          q++; // closing quote
+          var props = {};
+          for (;;) {
+            var save = q;
+            while (q < n && /\s/.test(src.charAt(q))) q++;
+            var a0 = q;
+            while (q < n && isIdentChar(src.charAt(q))) q++;
+            if (q === a0) { q = save; break; }
+            var attr = src.slice(a0, q);
+            while (q < n && /\s/.test(src.charAt(q))) q++;
+            if (src.charAt(q) !== "=") { q = save; break; }
+            q++;
+            while (q < n && /\s/.test(src.charAt(q))) q++;
+            if (src.charAt(q) === '"') {
+              var val = "", r = q + 1;
+              while (r < n && src.charAt(r) !== '"') {
+                if (src.charAt(r) === "\\" && r + 1 < n) {
+                  r++;
+                  val += src.charAt(r) === "n" ? "\n" : src.charAt(r);
+                } else val += src.charAt(r);
+                r++;
+              }
+              props[attr] = val;
+              q = r + 1;
+            } else {
+              var b0 = q;
+              while (q < n && isIdentChar(src.charAt(q))) q++;
+              if (q === b0) { q = save; break; }
+              var bare = src.slice(b0, q);
+              if (/^-?\d+$/.test(bare)) props[attr] = Number(bare);
+              else if (bare === "true") props[attr] = true;
+              else if (bare === "false") props[attr] = false;
+              else props[attr] = bare;
+            }
+          }
+          if (props.key == null && props.id != null)
+            props.key = props.id;
+          delete props.id;
+          if (props.key == null)
+            props.key = "__embed" + occurrence + "_" +
+                        basenameOf(stripComponentExt(path));
+          occurrence++;
+          out += embedInstance(ctx, path, props).render();
+          i = q;
+          continue;
+        }
+      }
+      out += ch;
+      i++;
+    }
+    return out;
+  }
+
   // ---- per-component context ----
-  function makeCtx(name) {
+  function makeCtx(name, opts) {
+    opts = opts || {};
     var ctx = {
       name: name,
-      handlers: {},      // "id:event" -> [fn]
+      handlers: {},      // "id:event" -> [fn] (raw, unnamespaced ids)
       eventHandlers: {}, // services event name -> [fn]
       texts: {},         // ui.setText overrides, read via ui.text
       template: null,    // fn() -> .tui source
       inputHandlers: [], // ui.onInput fns: fn(text)
       keyHandlers: [],   // ui.onKey fns: fn(key)
-      stateHandlers: []  // shell.onState fns: fn(state)
+      stateHandlers: [], // shell.onState fns: fn(state)
+      // Embedded-instance state (ui.embed); top-level ctxs have
+      // parent null and are their own root.
+      parent: opts.parent || null,
+      root: null,        // top-level ctx (set below)
+      baseDir: opts.baseDir || "", // dir imports resolve against
+      compPath: opts.compPath || "", // canonical path, no extension
+      stack: opts.stack || [], // import chain, for cycle detection
+      props: opts.props || {},
+      key: opts.key || "",
+      prefix: opts.prefix || "", // id namespace ("" at top level)
+      staticTui: null,   // .tui structure when no .js template
+      error: null,       // visible embed error, if any
+      instances: {},     // key -> embedded instance object
+      instanceSeq: 0,
+      rendering: false,
+      renderAgain: false
     };
+    ctx.root = ctx.parent ? ctx.parent.root : ctx;
 
+    // An embedded instance has no frame of its own: its
+    // update re-renders the root, whose template splices in
+    // instance.render(). The rendering guard turns update()
+    // calls made during a render (e.g. a child registering
+    // its template mid-expansion) into one follow-up render
+    // instead of unbounded recursion.
     function rerender() {
+      if (ctx.root !== ctx) { ctx.root.rerender(); return; }
       if (!ctx.template) return;
-      var src;
+      if (ctx.rendering) { ctx.renderAgain = true; return; }
+      ctx.rendering = true;
       try {
-        src = String(ctx.template());
-      } catch (e) {
-        // Keep the last frame: queue nothing for a bad template.
-        console.error("render " + name + ": " + errText(e));
-        return;
+        do {
+          ctx.renderAgain = false;
+          var src;
+          try {
+            src = String(ctx.template());
+          } catch (e) {
+            // Keep the last frame: queue nothing for a bad template.
+            console.error("render " + name + ": " + errText(e));
+            break;
+          }
+          host(2001, 0, name + "\n" + expandEmbeds(src, ctx), "");
+        } while (ctx.renderAgain);
+      } finally {
+        ctx.rendering = false;
       }
-      host(2001, 0, name + "\n" + src, "");
     }
+    ctx.rerender = rerender;
 
     var services = {
       // services.call("files.list", {path: ui.root()}) -> Promise
@@ -246,6 +561,23 @@
 
     var ui = {
       name: name,
+      // Props passed by the embedding parent ({} at top level).
+      // Parent-owned: setProps/embed replace them; callbacks in
+      // props are the child->parent channel (ui.props.onSave()).
+      props: ctx.props,
+      key: ctx.key,
+      path: ctx.compPath,
+      // ui.embed("counter.tui", {key:"a", label:"Apples"}) ->
+      // instance {key, path, props, idPrefix, error, render(),
+      // setProps(p)}. Path resolves against this component's
+      // directory; the sibling .js (if any) is the logic, the
+      // .tui the structure/fragment. Same key on the same
+      // parent returns the same instance (props replaced), so
+      // embed-in-template is safe; without a key every call is
+      // a fresh instance (setup-time use). See README.
+      embed: function (path, props) {
+        return embedInstance(ctx, path, props || {});
+      },
       // ui.on("run-btn", "click", function (event) {...})
       // event is the dispatch payload object ({} if none).
       on: function (id, event, fn) {
@@ -261,8 +593,18 @@
       template: function (fn) { ctx.template = fn; rerender(); },
       update: function () { rerender(); },
       // Render a .tui source string directly (no template).
+      // In an embedded instance this replaces its fragment
+      // and re-renders the root.
       render: function (tui) {
-        return host(2001, 0, name + "\n" + String(tui), "");
+        if (ctx.parent) {
+          ctx.template = null;
+          ctx.staticTui = String(tui);
+          ctx.error = null;
+          rerender();
+          return 0;
+        }
+        return host(2001, 0,
+                    name + "\n" + expandEmbeds(String(tui), ctx), "");
       },
       // ui.setText("status", "done") + read it back in the template
       // with ui.text("status", "loading"). Triggers a re-render.
@@ -283,7 +625,8 @@
           return String(v == null ? "" : v)
             .replace(/[\t\n\r]/g, " ");
         };
-        return host(2004, 0, name + "\t" + clean(id) + "\t" +
+        return host(2004, 0, ctx.root.name + "\t" +
+          clean(ctx.prefix + id) + "\t" +
           clean(opts.label || id) + "\t" +
           clean(opts.kind || "button") + "\t" +
           (opts.kind === "secret" || opts.secret ? "1" : "0"), "");
@@ -302,7 +645,7 @@
     };
 
     function shellAction(action, target) {
-      return host(2002, 0, name + "\t" + action,
+      return host(2002, 0, ctx.root.name + "\t" + action,
                   target == null ? "" : String(target));
     }
     var shell = {
@@ -357,9 +700,157 @@
     return ctxs[name];
   }
 
-  // Host entry point: per-component context, created on first use.
+  // Host entry point: per-component context, created on first
+  // use. jsPath (the component's .js file) sets the directory
+  // ui.embed resolves against and seeds the import chain with
+  // this component, so embedding itself is a detected cycle.
   // Returns the same {name, services, ui, shell} object every time.
-  globalThis.__rtCtx = function (name) { return getCtx(name).pub; };
+  globalThis.__rtCtx = function (name, jsPath) {
+    var ctx = getCtx(name);
+    if (jsPath) {
+      var base = stripComponentExt(canonicalPath(String(jsPath)));
+      ctx.baseDir = dirnameOf(base);
+      ctx.compPath = base;
+      ctx.stack = [base];
+      ctx.pub.ui.path = base;
+    }
+    return ctx.pub;
+  };
+
+  // Render one embedded instance to .tui source: its template
+  // (or static .tui with {{prop}} substitution), declarative
+  // embeds expanded against the instance, ids namespaced.
+  function renderInstance(ctx) {
+    // Padded with spaces so splicing into a parent template
+    // can never glue tokens ("bold" + "panel" -> "boldpanel").
+    if (ctx.error) return " " + errorPanel(ctx.error) + " ";
+    var src;
+    if (ctx.template) {
+      try {
+        src = String(ctx.template());
+      } catch (e) {
+        console.error("render " + ctx.name + ": " + errText(e));
+        return " " + errorPanel("component " + ctx.compPath +
+                          " render failed: " + errText(e)) + " ";
+      }
+    } else {
+      src = substituteProps(ctx.staticTui || "", ctx.props);
+    }
+    return " " + namespaceIds(expandEmbeds(src, ctx), ctx.prefix) +
+           " ";
+  }
+
+  // Instantiate the component file at `path` (relative to the
+  // embedding component's directory, or absolute) as a child
+  // of parentCtx. Never throws: cycle / missing / bad logic
+  // yield an instance whose render() is a visible error panel.
+  function embedInstance(parentCtx, path, props) {
+    var key = props.key != null ? String(props.key) : null;
+    var cleanProps = {};
+    for (var pk in props) if (pk !== "key") cleanProps[pk] = props[pk];
+    var base = stripComponentExt(
+      resolvePath(parentCtx.baseDir, path));
+    if (key != null && parentCtx.instances[key]) {
+      var existing = parentCtx.instances[key];
+      if (existing.path !== base)
+        console.error("embed " + parentCtx.name + ": key \"" + key +
+          "\" already used for " + existing.path +
+          ", ignoring " + base);
+      else replaceProps(existing, cleanProps);
+      return existing;
+    }
+    if (key == null) {
+      if (parentCtx.root.rendering)
+        console.error("embed " + parentCtx.name + ": " + path +
+          " embedded during render without a key; state will " +
+          "not survive re-renders (pass {key: ...})");
+      key = basenameOf(base) + "-" + (++parentCtx.instanceSeq);
+    }
+    var prefix = (parentCtx.parent ? parentCtx.prefix
+                    : sanitizeKey(parentCtx.root.name) + "--") +
+                 sanitizeKey(key) + "--";
+    var ctx = makeCtx(parentCtx.name + "/" + key, {
+      parent: parentCtx,
+      baseDir: dirnameOf(base),
+      compPath: base,
+      stack: parentCtx.stack.concat([base]),
+      props: cleanProps,
+      key: key,
+      prefix: prefix
+    });
+    var inst = {
+      key: key,
+      path: base,
+      props: ctx.props,
+      idPrefix: prefix,
+      error: null,
+      render: function () { return renderInstance(ctx); },
+      // Merge new props and re-render the root; child state
+      // (closures in its .js) is untouched.
+      setProps: function (p) {
+        for (var k in (p || {})) ctx.props[k] = p[k];
+        ctx.rerender();
+        return inst;
+      }
+    };
+    ctx.instance = inst;
+    parentCtx.instances[key] = inst;
+    instanceByPrefix[prefix] = ctx;
+    // Registered like a top-level ctx so services.on and
+    // shell.onState broadcasts reach embedded logic too.
+    ctxs[ctx.name] = ctx;
+    ctxOrder.push(ctx.name);
+
+    function fail(msg) {
+      ctx.error = msg;
+      inst.error = msg;
+      console.error("embed " + parentCtx.name + ": " + msg);
+      return inst;
+    }
+    // Error panels show basenames: full paths ellipsize into
+    // unreadability in a label. Full paths stay in inst.path
+    // and the console log line for a failed .js below.
+    for (var s = 0; s < parentCtx.stack.length; s++) {
+      if (parentCtx.stack[s] === base) {
+        var chain = parentCtx.stack.concat([base]);
+        for (var c = 0; c < chain.length; c++)
+          chain[c] = basenameOf(chain[c]);
+        return fail("component cycle: " + chain.join(" -> "));
+      }
+    }
+    if (parentCtx.stack.length >= MAX_EMBED_DEPTH)
+      return fail("component embed too deep (>" + MAX_EMBED_DEPTH +
+                  "): " + basenameOf(base));
+    var tuiSrc = readComponentFile(base + ".tui");
+    var jsSrc = readComponentFile(base + ".js");
+    if (tuiSrc == null && jsSrc == null)
+      return fail("component not found: " + path + " (looked for " +
+                  basenameOf(base) + ".tui and " +
+                  basenameOf(base) + ".js)");
+    ctx.staticTui = tuiSrc;
+    if (jsSrc != null && jsSrc !== "") {
+      try {
+        // Function constructor: global scope plus exactly
+        // (services, ui, shell) -- the prelude's closure (and
+        // the host bridge in it) is not reachable from child
+        // code, same isolation as a top-level component.
+        var fn = new Function("services", "ui", "shell", jsSrc);
+        fn(ctx.pub.services, ctx.pub.ui, ctx.pub.shell);
+      } catch (e) {
+        console.error("embed " + ctx.name + " (" + base +
+                      ".js): " + errText(e));
+        if (!ctx.template)
+          return fail("component " + basenameOf(base) + " failed: " +
+                      errText(e));
+        inst.error = errText(e); // template kept, like top level
+      }
+    }
+    if (!ctx.template && (ctx.staticTui == null ||
+                           ctx.staticTui === ""))
+      return fail("component " + basenameOf(base) +
+                  " has no template or .tui structure");
+    return inst;
+  }
 
   // ---- host entry points (called by runtime.tok via jsEval) ----
   globalThis.__rtConfig = function (obj) {
@@ -439,6 +930,22 @@
   }
 
   function dispatchTo(ctx, id, event, payload) {
+    // Embedded instances: a namespaced id ("main--a--inc",
+    // nested prefixes included) routes to the owning instance
+    // with its raw id. Longest prefix wins; the prefix space
+    // is reserved -- a top-level id starting with an instance
+    // prefix would route there too.
+    if (id) {
+      var best = null;
+      for (var p in instanceByPrefix) {
+        if (id.indexOf(p) === 0 &&
+            (!best || p.length > best.length)) best = p;
+      }
+      if (best && instanceByPrefix[best] !== ctx &&
+          instanceByPrefix[best].root === ctx.root)
+        return dispatchTo(instanceByPrefix[best],
+                          id.slice(best.length), event, payload);
+    }
     var count = 0;
     var hs = ctx.handlers[id + ":" + event] || [];
     for (var i = 0; i < hs.length; i++) {

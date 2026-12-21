@@ -1,0 +1,7 @@
+// Embed demo initial structure, shown before the JS logic
+// first renders (frame 0; embeds expand in JS templates).
+window "Embed demo" {
+  col pad=4 gap=3 {
+    label "loading embeds"
+  }
+}

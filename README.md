@@ -1,6 +1,6 @@
 # ● tok-ui
 
-Version **0.3.0** — reusable library packaging: CLI,
+Version **0.4.0** — reusable library packaging: CLI,
 `libtokui` (C ABI), Tok module, safe Rust crate
 (`crates/tokui`), install layout + source tarball.
 
@@ -48,9 +48,10 @@ window "rustos" {
 }
 ```
 
-30 primitives (row/col/grid/stack, panel/card/window/dock/menu/
+34 primitives (row/col/grid/stack, panel/card/window/dock/menu/
 dialog/tabs, button/label/input/toggle/slider/progress/badge/
-icon/image, list/item, heading/avatar/spinner/toast), a 4px
+icon/image/checkbox/radio/select/textarea, list/item,
+heading/avatar/spinner/toast), a 4px
 spacing scale, vibrant identity tokens, Tok Mono type (our own
 font, from RustyIDE; HTML names it first in the mono stack, no
 webfont yet — it is stroke data + bitmaps, not a TTF) so text
@@ -61,7 +62,7 @@ measures the same in both outputs. Full design in
 
 ```sh
 bash build.sh install          # -> ~/.local (or: install PREFIX)
-~/.local/bin/tokui --version   # tokui 0.3.0
+~/.local/bin/tokui --version   # tokui 0.4.0
 ~/.local/bin/tokui examples/hello.tui --html hello.html --ppm hello.ppm --w 480 --h 320
 cc examples/hello.c -o hello \
   $(PKG_CONFIG_PATH=~/.local/lib/pkgconfig pkg-config --cflags --libs tokui)
@@ -83,6 +84,15 @@ python3 tests/run_tests.py
 `tokui FILE.tui [--html OUT] [--scene OUT] [--ppm OUT]
 [--w N] [--h N] [--check]` — compile errors are
 `tokui: FILE: line N: MESSAGE`, exit 1.
+
+Form widgets: `checkbox "Label" on`, `radio "Label" sel
+name=group`, `select "Label" { item "Dark" sel item "Light" }`,
+`textarea "Placeholder" rows=4 value="..."`, plus `disabled`
+on any control and `name=`/`value=`/`placeholder=` props.
+HTML emits real labelled form elements (`:checked`-driven
+boxes, `<select>`/`<option>`, switch toggle); native paints
+the same states (greyed outline unchecked, Vibrant Indigo
+checked, dim disabled). See `examples/form.tui`.
 
 Text: `label`/`heading` wrap by default (`wrap`/`nowrap`
 flags override), controls ellipsize with a visible `...`,
@@ -177,13 +187,22 @@ SPEC.md "Library" section has the model, buffer ownership,
 caps and error model. Tok hosts `use "tokui.tok"` and call
 the public `tu_*` API; Rust hosts use `crates/tokui`
 (safe wrapper, `Tokui::compile/paint/composite`).
+Interaction: `tu_hit_test(x, y)` / `tokui_hit_test` /
+`Tokui::hit_test` reports the topmost `id=` node under a
+point (kind, box, depth, window title controls included)
+on the last compiled component, and `tu_focus_count` /
+`tu_focus_id(i)` gives the focus order — hosts no longer
+scan scene JSON themselves to dispatch clicks.
 
 Erinsahootie/tok-ui. MIT, like the rest of the Tok family.
 
 ## Platform hosts
 
 Native windows for the same .tui app: Linux/Wayland, Windows
-(Win32) and macOS (Cocoa) hosts behind one small contract
-(`hosts/tokui_host.h`), with a shared demo (`hosts/host_demo.c`).
-Android and iPhone/iPadOS are the next stages. See
+(Win32), macOS (Cocoa), Android (NDK NativeActivity) and
+iPhone/iPadOS (UIKit) hosts behind one small contract
+(`hosts/tokui_host.h`), with a shared demo
+(`hosts/host_demo.c`). Android proof so far is a fake-NDK
+sandbox harness and iOS proof a stub-header syntax check —
+neither is a device yet, see
 [hosts/README.md](hosts/README.md).

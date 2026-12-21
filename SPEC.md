@@ -1,8 +1,8 @@
-# ● tok-ui — SPEC (Stages 1–4 + library, v0.3.0)
+# ● tok-ui — SPEC (Stages 1–4 + library, v0.4.0)
 
 A small, opinionated UI framework written in Tok, for the web AND
 for rustos. Grid/flex/Tailwind/Bootstrap-style, but ours: fast,
-simple, token-lean. Not a Tailwind copy — a fixed kit of ~30
+simple, token-lean. Not a Tailwind copy — a fixed kit of 34
 primitives with opinionated defaults, so a screen reads in a
 handful of lines and an AI (or a human) spends few tokens writing
 it.
@@ -104,14 +104,49 @@ flag  ::= IDENT                      (from the flag set below)
 | `src` | string | image file (PPM/PAM), relative to the .tui file |
 | `alt` | string | image alt text (or positional string with `src=`) |
 | `fit` | `contain cover fill` | image fit in its box (default contain) |
+| `name` | ident/string | form field name (checkbox/radio/select/textarea/input/toggle) |
+| `value` | string/ident/int | field value: textarea/input content, checkbox/radio submitted value, select's chosen option value, an option's submitted value |
+| `placeholder` | string | placeholder text (input/textarea/select); overrides the positional string |
+| `rows` | 1–32 | textarea visible rows (default 4) |
 
 ### Flags
 
 `primary` `ghost` `danger` (button variants), `sel` (selected
-item/tab), `on` (toggle), `dim` (muted text), `bold`, `wrap` /
-`nowrap` (text wrapping override, see Layout).
+item/tab/radio/option), `on` (toggle/checkbox/radio; `checked`
+is an alias), `disabled` (any control: greyed paint, HTML
+`disabled`/`aria-disabled`), `dim` (muted text), `bold`,
+`wrap` / `nowrap` (text wrapping override, see Layout).
 
-## Primitives (30)
+Form syntax (the positional string is the label, except
+input/textarea where it is the placeholder, as `input` has
+always read it; select's positional is its accessible label):
+
+```
+checkbox "Wi-Fi on boot" on name=boot id=boot-wifi
+checkbox "Locked" on disabled
+radio "Dark" sel name=theme value=dark
+radio "Light" name=theme value=light
+select "Theme" name=theme {
+  item "Dark" value=dark
+  item "Light" value=light sel
+  item "Solarized" disabled
+}
+select "Pick one" placeholder="Choose..." { item "One" item "Two" }
+input placeholder="Name" value="Erin" name=who
+textarea "Notes..." rows=3 name=notes value="line one\nline two"
+```
+
+`select` children must be `item`s (at least one, at most one
+`sel`/`on`); `value=` on the select picks the option whose
+`value=` (or text) matches, and must agree with a `sel`
+option. With neither, a `placeholder=` shows dimmed (HTML: a
+disabled selected placeholder option), else the first option
+shows, like a browser. A named radio group may have at most
+one checked. All of these are line-numbered compile errors.
+The closed select paints the chosen option + a muted-turquoise
+chevron; the option popup is the host's, not paint.
+
+## Primitives (34)
 
 Every primitive compiles in both outputs.
 
@@ -119,7 +154,7 @@ Every primitive compiles in both outputs.
 |---|---|
 | Layout (7) | `row` `col` `grid` `stack` `spacer` `divider` `scroll` |
 | Surfaces (8) | `panel` `card` `window` `dock` `menu` `dialog` `tabs` `tab` |
-| Controls (9) | `button` `label` `input` `toggle` `slider` `progress` `badge` `icon` `image` |
+| Controls (13) | `button` `label` `input` `toggle` `slider` `progress` `badge` `icon` `image` `checkbox` `radio` `select` `textarea` |
 | Collections (2) | `list` `item` |
 | Extras (4) | `heading` `avatar` `spinner` `toast` |
 
@@ -139,6 +174,18 @@ Defaults that carry the opinion:
 - `button` is 36px tall; default is the hover-grey surface,
   `primary` is accent blue, `ghost` is transparent until hover
   (web) / flat (native), `danger` is red.
+- Form controls follow the state rule: unchecked
+  checkbox/radio is a greyed outline with no fill, checked is
+  Vibrant Indigo fill with a white check/dot, disabled is
+  surface/hover fill with dim mark and label (button/input/
+  toggle/slider/tab/item grey the same way). `checkbox`/
+  `radio` are 28px rows (20px box/disc + label, ellipsized);
+  `select` is a 36px field at least 180px wide, sized to its
+  widest option; `textarea` is 280px × `rows*18+16`px, wraps
+  its value (explicit `\n` honoured, overflow ellipsizes the
+  last visible line natively and scrolls in HTML), placeholder
+  dimmed when the value is empty. `input` likewise paints
+  `value=` in text colour over its dim placeholder.
 - `spacer` grows by default — `button … spacer label` pins the
   label to the far end with no other props.
 - `image "photo.ppm"` (or `image "alt" src="photo.ppm"
@@ -261,7 +308,9 @@ A small flex/grid engine in Tok, run once at compile time for
 the native scene (the browser runs the same rules as CSS):
 
 - **Intrinsic size** per primitive (button = text + padding,
-  input = 180×36, toggle = label + 48, …); containers measure
+  input = 180×36, toggle = label + 48, checkbox/radio =
+  label + 28, select = widest option + 44 (min 180×36),
+  textarea = 280×(rows*18+16), …); containers measure
   from children + padding + gaps.
 - **Row/col**: children get intrinsic (or `w`/`h`) size on the
   main axis; leftover space is shared by `grow` weights, else
@@ -309,7 +358,21 @@ properties plus one class per primitive, then semantic HTML
 (`button`, `input`, `ul`/`li`, `h2`, …) with inline styles only
 where a prop deviates from the primitive default. Icons are
 inline SVG (stroke `currentColor`). `id=` and `data-kind`
-attributes are emitted for later tok-js binding.
+attributes are emitted for later tok-js binding. Form controls
+are real form elements: checkbox/radio/toggle are a `<label>`
+wrapping a visually-hidden native `<input>` (`type=checkbox`,
+`role=switch` + `aria-checked` for toggle; `for`/`id` when
+`id=` is given, `name`/`value`/`checked`/`disabled` carried),
+with the visible box/track driven by `:checked` and a
+turquoise `:focus-visible` ring, so clicking and keyboard
+work in a browser with no JS. `select` is `<select>` +
+`<option value selected disabled>` with `aria-label` from its
+positional label; `textarea`/`input` carry `name`, `rows`,
+`placeholder`, `aria-label` (from the placeholder) and value
+content, escaped so a value cannot break out of the element.
+Slider/progress carry `role=slider`/`progressbar` +
+`aria-valuenow`; disabled items/tabs carry `aria-disabled` /
+`disabled`.
 
 ### Native scene (JSON display list)
 
@@ -503,8 +566,11 @@ snap ghost, so chrome needs no extra component compiles.
 - No responsive breakpoints: the native scene is resolved for
   one viewport; the web page uses the same flex/grid rules and
   reflows, but there is no breakpoint syntax.
-- Accessibility is partial: semantic tags on the web side, no
-  ARIA roles beyond what the tags imply, nothing native-side.
+- Accessibility is partial: semantic tags + form/ARIA
+  attributes on the web side (above), nothing native-side
+  (the scene/draw list is paint; hosts own roles/focus). No
+  caret/text-editing, select popup, or form submission in the
+  compiler — reactivity and input live in the runtime/host.
 - No wgpu/GPU painter yet; the CPU rasterizer is the only
   reference painter. No sub-pixel positioning: ops are integer
   pixels, coverage is the only anti-aliasing.
@@ -535,7 +601,15 @@ frame (`--shellout` keeps the old path as fallback).
 Scripted
 `--click`/`--event click:COMP:ID|type:COMP:TEXT|key:COMP:KEY`
 injection is the input seam; real seat input feeds the same
-`__rtDispatch`. Shell v1 (`--shell DIR`, 960×640): taskbar
+`__rtDispatch`. Component imports: `ui.embed("counter.tui",
+{key, ...props})` (or a declarative `embed "counter.tui"
+key=a label="Apples"` node in template source) instantiates
+another component file (.tui + optional sibling .js, fresh
+logic scope and state per instance, props via `ui.props`,
+`{{prop}}` substitution for logic-free .tui); instance ids
+are namespaced (`main--a--inc`) and clicks route to the
+owning instance; cycles/missing files render a visible
+error panel. See runtime/README.md "Component imports". Shell v1 (`--shell DIR`, 960×640): taskbar
 (clock, app indicators, system summary), launcher
 (search/filter, icons, image thumb), terminal (real PTY /bin/sh: process.input keystrokes,
 ANSI/CR rendering, process.resize on geometry change,
@@ -604,8 +678,8 @@ visible; authority is the session principal until A3.
 
 ## Library: tokui in-process (for the rustos host)
 
-Version: `tu_version()` / `tokui_version()` report 0.3.0
-(packed 300 = major*10000+minor*100+patch); `VERSION` is
+Version: `tu_version()` / `tokui_version()` report 0.4.0
+(packed 400 = major*10000+minor*100+patch); `VERSION` is
 the source of truth. Public API: every `tu_*` function in
 tokui.tok; all other symbols are private. Packaging
 (install layout, pkg-config, Rust crate, dist tarball):
@@ -652,6 +726,50 @@ ptr+len, outputs as length + `tokui_out_addr()`):
   atlas_glyphs/images/viewport_w/h/tdl_version()`.
 - `tu_parse_tdl(data) -> bool` loads a v1/v2 draw list as
   current; `tu_paint()` rasterises the current list.
+- Hit-testing: `tu_hit_test(x, y) -> bool` on the component
+  from the last successful `tu_compile` (scene/draw/paint
+  calls do not disturb it). On true, `tu_hit_id/kind()`,
+  `tu_hit_node/control/x/y/w/h/depth()` describe the
+  winner until the next hit-test or compile; the id slice
+  points into the node pool (not the out buffer, which
+  hit-testing never touches), valid until the next compile.
+  A miss is false with node -1 and empty id/kind — not an
+  error, `tu_error()` untouched. After `tu_parse_tdl` or a
+  successful `tu_comp_finish` there is no node tree (a
+  `.tdl` carries no ids/kinds), so every point misses.
+  Semantics exactly: candidates are nodes with a non-empty
+  `id=` whose laid-out box contains the point (half-open
+  `[x, x+w) × [y, y+h)`, rounded corners ignored) and
+  which survive the effective clip — viewport intersected
+  with every clipping ancestor (`scroll` always clips its
+  children; any other container only when its content
+  overflows its box, the same rule paint uses). Current
+  layout shrinks boxes inside their ancestors, so the clip
+  term rarely bites today; it is there so a future scroll
+  offset cannot make clipped-away nodes hittable. The
+  winner is the last candidate in paint order (depth-first:
+  parent before children, siblings in source order), so
+  the deepest node wins in normal nesting, a later `stack`
+  child covers an earlier one, and a later sibling subtree
+  wins an overlap even if shallower — that is what is on
+  top. Nodes without `id=` never block. Window/dialog
+  title controls are synthetic candidates at their window's
+  place in paint order: centres `x+w-60/-40/-20`, `y+20`,
+  hit box `|dx| ≤ 10`, `|dy| ≤ 11` (the runtime host's
+  geometry); `tu_hit_control()` is 1 minimize / 2 maximize
+  / 3 close (0 = not a control), reporting the window node
+  and id (possibly empty), kind `window`/`dialog`, and the
+  control hit box as x/y/w/h. C ABI mirrors as
+  `tokui_hit_test` + `tokui_hit_*_addr/len` etc.; Rust as
+  `Tokui::hit_test -> Option<Hit>`.
+- Focus order: `tu_focus_count()`, `tu_focus_id/kind/
+  node(i)` (out of range: `""` / -1) — focusable kinds
+  (button, input, toggle, slider, tab, item) with an `id=`
+  and a non-empty visible box (box ∩ effective clip), in
+  source order. Each call is one O(nodes) walk, allocates
+  nothing. The host owns the current-focus index: next is
+  `(cur+1) % count`. C: `tokui_focus_*`; Rust:
+  `Tokui::focusables -> Vec<FocusTarget>`.
 - In-memory composite: `tu_comp_begin(w,h)`, then items in
   paint order — `tu_comp_region(x,y,w,h)` sets the pending
   region, `tu_comp_layer(label, data)` copies layer bytes
@@ -685,7 +803,7 @@ host side; live mode proven vs its mock scanout), Pluto
 host, component imports/reuse, wgpu painter, cursor
 sprite (host composites it), alternate-screen terminal.
 
-## Platform hosts (stage 1: Linux, Windows, macOS)
+## Platform hosts (stage 1: Linux, Windows, macOS, Android, iOS)
 
 `hosts/tokui_host.h` is the host contract: the host owns the
 window and event loop, the app paints RGBA8 frames on demand
@@ -698,7 +816,18 @@ Hosts: Linux/Wayland (`hosts/linux_wayland.c`, wl_shm,
 generalised from gist-browser's proven shim; clipboard/cursor/
 scale/key-repeat stage 2), Windows (`hosts/windows_win32.c`,
 StretchDIBits, CF_UNICODETEXT), macOS (`hosts/macos_cocoa.m`,
-CGImage/NSView, NSPasteboard, Retina scale). `hosts/host_demo.c`
+CGImage/NSView, NSPasteboard, Retina scale), Android
+(`hosts/android_ndk.c`, pure-C NativeActivity, ANativeWindow
+RGBA_8888 blit, multi-touch, hardware keys BACK=Escape,
+clipboard via JNI; soft-keyboard text/cursor stage 2),
+iPhone/iPadOS (`hosts/ios_uikit.m`, UIKit, CGImage/UIView
+blit, touch/Pencil + iPad indirect pointer, hardware keys
+via UIPress HID usages, committed text via UIKeyInput,
+safe-area/keyboard insets, UIPasteboard; cursor/scroll/
+UIScene stage 2; host provides `main()`, app provides
+`tokui_ios_entry()`, `tokui_host_run` returns and quit only
+delivers the QUIT event).
+`hosts/host_demo.c`
 is the same .tui app on every host. Key translation tables are
 pure header functions, unit-tested
 (`hosts/tests/host_contract_test.c`).
@@ -706,6 +835,9 @@ pure header functions, unit-tested
 `tokui_i64` is `int64_t` (Windows LLP64 `long` is 32-bit;
 addresses cross the ABI). Windows/macOS compile proof is CI
 (`hosts/ci/hosts.yml.draft`, workflow files need a web-UI or
-proper-git install). Android (NDK surface/touch/IME) and
-iPhone/iPadOS (UIKit, signing, arm64 execution proof) are the
-next stages. Full detail: `hosts/README.md`.
+proper-git install). Android proof so far is a fake-NDK
+sandbox harness (`hosts/tests/run_android_fake.sh`), not a
+real NDK compile or device run. iOS proof so far is a
+stub-UIKit-header syntax check
+(`hosts/tests/run_ios_fake.sh`), not an Xcode compile,
+signing, or device run. Full detail: `hosts/README.md`.

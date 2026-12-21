@@ -2,7 +2,10 @@
 # Install as .github/workflows/hosts.yml via web UI or a proper
 # git push (the Muse GitHub App cannot push workflow files).
 # Proves: contract tests everywhere, Linux host compile,
-# Windows host compile (MSVC), macOS host compile (clang+Cocoa).
+# Windows host compile (MSVC), macOS host compile (clang+Cocoa),
+# Android host compile (NDK, host library only), iOS host
+# compile (Xcode SDK, compile only -- signing/device proof
+# stays manual) plus the stub-header syntax harness.
 # Full demo link needs tokui_lib.s per target from tok-lang;
 # wire TOKC checkout once tok-lang is a pinned dependency.
 name: hosts
@@ -52,3 +55,38 @@ jobs:
           cd hosts
           clang -O2 -Wall -Wextra -c macos_cocoa.m
           clang -O2 -Wall -Wextra -c host_demo.c
+  android-host:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fake-NDK harness (sandbox logic proof)
+        run: sh hosts/tests/run_android_fake.sh
+      - name: Compile Android host with real NDK
+        run: |
+          cmake -S hosts/android -B build-android \
+            -DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake \
+            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-24
+          cmake --build build-android
+  ios-host:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile UIKit host (iPhone SDK, arm64)
+        run: |
+          cd hosts
+          xcrun --sdk iphoneos clang -arch arm64 -O2 -Wall -Wextra \
+            -fobjc-arc -c ios_uikit.m
+          xcrun --sdk iphoneos clang -arch arm64 -O2 -Wall -Wextra \
+            -c host_demo.c
+      - name: Compile UIKit host (simulator SDK)
+        run: |
+          cd hosts
+          xcrun --sdk iphonesimulator clang -arch arm64 -O2 \
+            -Wall -Wextra -fobjc-arc -c ios_uikit.m
+  ios-fake:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y clang
+      - name: Stub-header syntax harness (not the iOS SDK)
+        run: sh hosts/tests/run_ios_fake.sh

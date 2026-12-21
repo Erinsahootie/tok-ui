@@ -1,6 +1,6 @@
 # ● tok-ui examples — embedding by audience
 
-Version 0.3.0. Install first (`bash build.sh install`, default
+Version 0.4.0. Install first (`bash build.sh install`, default
 `~/.local`), or work from the source tree. Full contract:
 `../SPEC.md`; packaging: `../PACKAGING.md`.
 
@@ -8,6 +8,8 @@ Version 0.3.0. Install first (`bash build.sh install`, default
 
 - `hello.tui` — static component:
   `tokui hello.tui --html hello.html --ppm hello.ppm --w 480 --h 320`
+- `form.tui` — checkbox/radio/select/textarea + disabled:
+  `tokui form.tui --html form.html --ppm form.ppm --w 640 --h 700`
 - `counter.tui` + `counter.js` — state, template, actions.
   Logic sees `services` / `ui` / `shell`; the capability
   token never enters JS, denial is a visible rejection.

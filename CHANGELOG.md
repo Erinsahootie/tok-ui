@@ -7,10 +7,88 @@ of truth; CLI `--version`, `tu_version()` /
 `tokui_version()`, the Rust crate and pkg-config are checked
 against it in tests. The Tok family is at 0.3.0
 (2026-12-21; patch = small bugfixes, minor = bigger
-features); tok-ui 0.3.0 is its own minor (library + shell +
-agentic A1/A2), already at the family number.
+features); tok-ui moves ahead to 0.4.0 for this
+bigger-feature round (like tok-tools on 0.4.0).
 
-## Unreleased
+## 0.4.0 — form widgets, hit-test/focus, iOS + Android hosts, imports (2026-12-21)
+
+- **Form widgets** (34 primitives): `checkbox`, `radio`,
+  `select` (item children, `value=`/placeholder selection),
+  `textarea` (`rows=`, wrapped value/placeholder), plus
+  `disabled` on any control and `name=`/`value=`/
+  `placeholder=` props (`checked` aliases `on`). HTML is real
+  form elements — label-wrapped native inputs driven by
+  `:checked`, `<select>`/`<option>`, switch-role toggle,
+  slider/progress ARIA — native paint follows the identity
+  state rule (greyed outline, Vibrant Indigo checked, dim
+  disabled, turquoise select chevron). Select/radio-group
+  mistakes are line-numbered compile errors. Also fixed: a
+  leaf with `w=` but no `h=` collapsed to height −1
+  (button/input/select/textarea); intrinsic height now stands.
+  Example: `examples/form.tui`.
+
+- **Hit-testing + focus order** (library API): native
+  `tu_hit_test(x, y)` on the last compiled component —
+  last `id=` candidate in paint order wins (deepest/
+  topmost, later `stack` child covers earlier), half-open
+  box, effective clip (viewport + scroll/overflow-clipping
+  ancestors, the paint rule), unnamed nodes never block,
+  window/dialog title controls synthetic at the runtime
+  host's geometry (`tu_hit_control` 1/2/3 = minimize/
+  maximize/close, id may be empty). Result via
+  `tu_hit_id/kind/node/control/x/y/w/h/depth`; miss is a
+  value, not an error; after `tu_parse_tdl`/composite
+  (no node tree) every point misses. Focus order from the
+  same walk: `tu_focus_count`, `tu_focus_id/kind/node(i)`
+  for button/input/toggle/slider/tab/item/checkbox/radio/select/textarea with `id=`.
+  Mirrored in the C ABI (`tokui_hit_*`, `tokui_focus_*` in
+  tokui.h) and the Rust crate (`Tokui::hit_test ->
+  Option<Hit>`, `Tokui::focusables`). Hosts (runtime, gist
+  wrapper, Pluto chrome later) no longer scan scene JSON
+  to dispatch clicks. Semantics in SPEC.md "Library".
+
+- **iPhone/iPadOS host stage 1** (`hosts/ios_uikit.m`):
+  UIKit host — UIWindow/UIView CGImage blit, touch/Pencil
+  with stable ids, iPad indirect pointer, hardware keys
+  (UIPress HID usages) + software-keyboard committed text
+  (UIKeyInput), rotation/split-view/scale RESIZE, safe-area
+  and keyboard-height insets, UIPasteboard clipboard,
+  `ios/Info.plist` template. Host provides `main()`, app
+  provides `tokui_ios_entry()`; `tokui_host_run` returns
+  (UIKit owns the loop) and quit only delivers the QUIT
+  event. Cursor/scroll/UIScene are stage 2. Proof:
+  stub-UIKit-header syntax harness
+  (`hosts/tests/run_ios_fake.sh`) + contract-test key
+  checks; Xcode compile, signing and device run still owed.
+  Demo `.app` waits on a Tok arm64-ios target.
+
+- **Component imports / embed** (runtime): a component can
+  embed another component file by path —
+  `ui.embed("counter.tui", {key:"a", label:"Apples"})` in
+  logic, or a declarative `embed "counter.tui" key=a
+  label="Apples"` node in template source. Multiple
+  instances with independent state (sibling `.js` evaluated
+  fresh per instance), props via `ui.props` / `setProps` /
+  `{{prop}}` substitution for logic-free `.tui`, ids
+  namespaced per instance (`main--a--inc`) with click
+  routing to the owning instance, visible error panels for
+  import cycles and missing files. Demo in
+  `runtime/demo/embed-demo.*`; tests in
+  `runtime/tests/test_imports.py` + `run_tests.py`. Also
+  fixes the runtime build against current tok-js/tokc
+  (missing `tok_wasm_*`/`tok_jit_supported` host symbols,
+  duplicate `tok_init` between host and `--lib` objects).
+
+- **Android host stage 1** (`hosts/android_ndk.c`): pure-C
+  NativeActivity host — RGBA_8888 surface blit (565 converts),
+  resize + density scale, multi-touch, mouse/wheel, hardware
+  keys (BACK = Escape) with synthesised text, clipboard via
+  JNI ClipboardManager, manifest + CMake in `hosts/android/`.
+  Soft-keyboard committed text and cursor are stage 2 (IME
+  InputConnection shim / PointerIcon). Proof: fake-NDK
+  sandbox harness, 84 checks (`hosts/tests/run_android_fake.sh`);
+  real-NDK compile and device run still owed. Demo `.so`
+  waits on a Tok aarch64-linux target.
 
 - **Window control colours** (Erin, 2026-12-19): minimize
   vibrant blue line, maximize/unmaximize violet square

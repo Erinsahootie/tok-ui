@@ -53,7 +53,7 @@ void tok_init(void);
 tokui_i64 tokui_init(void);
 
 /* Library version: packed major*10000+minor*100+patch
- * (300 = 0.3.0); string form (not NUL-terminated) at
+ * (400 = 0.4.0); string form (not NUL-terminated) at
  * tokui_version_addr()/tokui_version_len(). */
 tokui_i64 tokui_version(void);
 tokui_i64 tokui_version_addr(void);
@@ -87,6 +87,51 @@ tokui_i64 tokui_paint(void);
  * out-buffer fit); returns byte length. Stream a full frame
  * as row chunks -- 1920x1200 RGBA exceeds the out buffer. */
 tokui_i64 tokui_rgba_rows(tokui_i64 y0, tokui_i64 rows);
+
+/* Hit-test the component from the last successful
+ * tokui_compile (scene/draw/paint calls do not disturb it):
+ * 1 hit, 0 miss (not an error; tokui_error_* untouched).
+ * Winner is the last candidate in paint order (parent
+ * before children, siblings in source order, so deepest /
+ * topmost wins) among nodes with a non-empty id= whose box
+ * contains the point (half-open, rounded corners ignored)
+ * and which survive the effective clip (viewport and
+ * clipping ancestors: scroll always, other containers only
+ * on content overflow -- the paint rule). Nodes without
+ * id= never block. Window/dialog title controls are
+ * synthetic candidates (centres x+w-60/-40/-20, y+20,
+ * |dx|<=10, |dy|<=11): tokui_hit_control 1 minimize /
+ * 2 maximize / 3 close (0 = not a control), reporting the
+ * window node/id (id may be empty) and the control hit
+ * box. After tokui_parse_tdl / tokui_comp_finish there is
+ * no node tree (.tdl has no ids), so every point misses.
+ * Result id/kind at tokui_hit_id/kind_addr+len (not
+ * NUL-terminated; id points into the node pool, valid
+ * until the next tokui_compile; hit-testing never touches
+ * the out buffer). tokui_hit_node is the node index (-1 on
+ * miss), x/y/w/h the winner box, depth its tree depth
+ * (root = 0). Focus order: focusable kinds (button, input,
+ * toggle, slider, tab, item) with id= and a visible box,
+ * in source order; tokui_focus_id/kind_addr+len(i) and
+ * tokui_focus_node(i), out of range = empty / -1. */
+tokui_i64 tokui_hit_test(tokui_i64 x, tokui_i64 y);
+tokui_i64 tokui_hit_id_addr(void);
+tokui_i64 tokui_hit_id_len(void);
+tokui_i64 tokui_hit_kind_addr(void);
+tokui_i64 tokui_hit_kind_len(void);
+tokui_i64 tokui_hit_node(void);
+tokui_i64 tokui_hit_control(void);
+tokui_i64 tokui_hit_x(void);
+tokui_i64 tokui_hit_y(void);
+tokui_i64 tokui_hit_w(void);
+tokui_i64 tokui_hit_h(void);
+tokui_i64 tokui_hit_depth(void);
+tokui_i64 tokui_focus_count(void);
+tokui_i64 tokui_focus_node(tokui_i64 i);
+tokui_i64 tokui_focus_id_addr(tokui_i64 i);
+tokui_i64 tokui_focus_id_len(tokui_i64 i);
+tokui_i64 tokui_focus_kind_addr(tokui_i64 i);
+tokui_i64 tokui_focus_kind_len(tokui_i64 i);
 
 tokui_i64 tokui_error_addr(void);
 tokui_i64 tokui_error_len(void);
