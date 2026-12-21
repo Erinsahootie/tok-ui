@@ -1,6 +1,6 @@
 # ● tok-ui
 
-Version **0.4.0** — reusable library packaging: CLI,
+Version **0.5.0** — reusable library packaging: CLI,
 `libtokui` (C ABI), Tok module, safe Rust crate
 (`crates/tokui`), install layout + source tarball.
 
@@ -48,10 +48,11 @@ window "rustos" {
 }
 ```
 
-34 primitives (row/col/grid/stack, panel/card/window/dock/menu/
+41 primitives (row/col/grid/stack, panel/card/window/dock/menu/
 dialog/tabs, button/label/input/toggle/slider/progress/badge/
 icon/image/checkbox/radio/select/textarea, list/item,
-heading/avatar/spinner/toast), a 4px
+heading/avatar/spinner/toast, table/cell/tree/tnode/tooltip/
+contextmenu/sep), a 4px
 spacing scale, vibrant identity tokens, Tok Mono type (our own
 font, from RustyIDE; HTML names it first in the mono stack, no
 webfont yet — it is stroke data + bitmaps, not a TTF) so text
@@ -62,7 +63,7 @@ measures the same in both outputs. Full design in
 
 ```sh
 bash build.sh install          # -> ~/.local (or: install PREFIX)
-~/.local/bin/tokui --version   # tokui 0.4.0
+~/.local/bin/tokui --version   # tokui 0.5.0
 ~/.local/bin/tokui examples/hello.tui --html hello.html --ppm hello.ppm --w 480 --h 320
 cc examples/hello.c -o hello \
   $(PKG_CONFIG_PATH=~/.local/lib/pkgconfig pkg-config --cflags --libs tokui)
@@ -110,6 +111,30 @@ Bench (sandbox): 1,102-component tree compiles to a scene in
 ~6.3 ms average (20 runs, startup included); demo paint
 ~7.5 ms/frame at 960×640.
 
+Round 2 (0.5.0): `table { row head { cell } row
+{ cell } }` (semantic HTML table, Indigo header, zebra),
+`tree { tnode "src" open { tnode "main.tok" sel } }`
+(closed hides subtree everywhere), `tooltip "hint" { button }`
+(HTML hover/focus bubble; native bubble always painted above,
+space reserved), `contextmenu { item sep item disabled }`.
+Accessibility: roles/aria across HTML, `aria=`/`role=` props,
+roving tab tabindex, `focused` flag paints the native
+turquoise focus ring, `tu_focus_next/prev/index_of_id`
+(Tok/C/Rust). Responsive/colour: `hide-under=600`/
+`hide-over=900`, `fg=#RRGGBB`/`bg=#RRGGBB`. Animation:
+`tu_set_time(ms)` clock (CLI `--time MS`) drives the native
+spinner (800ms/turn, `phase=` offset) and indeterminate
+`progress` (bare progress now slides; determinate unchanged);
+`hover`/`pressed` flags paint Violet/Vibrant Indigo native +
+HTML classes, 120ms CSS transitions, reduced-motion media
+query. Scroll: `scroll h=200 y=60 id=feed { ... }` with native
+scrollbar + clip-correct hit-test/focus, `vlist h=250
+row-h=25 y=12500 { item ... }` virtualised (1000 items ->
+13 scene ops; HTML spacer rows), `tu_scroll_max/y/content/to`
+(Tok/C/Rust). Examples: `examples/round2.tui` (all of it,
+`round2.png`), `data.tui`, `a11y.tui`, `states.tui`,
+`scroll.tui`.
+
 ## Honest limits
 
 - The compiler alone has no reactivity; the runtime (below)
@@ -119,7 +144,9 @@ Bench (sandbox): 1,102-component tree compiles to a scene in
   `image` with no source is still a placeholder box.
 - HTML line breaks match native at the compiled viewport
   (pre-broken lines); other sizes reflow best-effort.
-- Native scene is resolved for one viewport; no breakpoints.
+- Native scene is resolved for one viewport; `hide-under=`/
+  `hide-over=` are the breakpoint mechanism (compile-width
+  native, media-query HTML), not full reflow breakpoints.
 - Caps: 8,192 components, 32,768 scene ops, 131,072 draw ops,
   512 atlas glyphs, 256 KiB of text, viewport up to 1920×1200.
 - Blending is true SWAR (R/B in 32-bit lanes of one i64, G

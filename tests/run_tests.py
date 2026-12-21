@@ -5,7 +5,8 @@ Run: python3 tests/run_tests.py  (builds ./tokui first)"""
 import base64, json, math, os, re, shutil, struct, subprocess, sys, tempfile, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-TOKC = os.path.join(ROOT, "..", "tok-lang", "tokc.py")
+TOKC = os.path.join(os.environ.get("TOK_LANG",
+                    os.path.join(ROOT, "..", "tok-lang")), "tokc.py")
 BIN = os.path.join(ROOT, "tokui")
 TMP = tempfile.mkdtemp(prefix="tokui-test-")
 passed = failed = 0
@@ -28,10 +29,13 @@ def build():
     subprocess.run([sys.executable, os.path.join(ROOT, "make_demo_image.py")],
                    check=True, capture_output=True)
 
-def run(src, w=400, h=300, extra=("--scene", "--html", "--ppm")):
+def run(src, w=400, h=300, extra=("--scene", "--html", "--ppm"),
+        tms=None):
     inp = os.path.join(TMP, "in.tui")
     open(inp, "w").write(src)
     args = [BIN, inp, "--w", str(w), "--h", str(h)]
+    if tms is not None:
+        args += ["--time", str(tms)]
     outs = {}
     for flag in extra:
         p = os.path.join(TMP, "out" + flag.replace("--", "."))
@@ -187,9 +191,10 @@ def main():
           px(20, 20) == (0x4B, 0x00, 0x82)
           or px(20, 20)[0] > 200, str(px(20, 20)))
     check("controls/html-right-order",
-          't-ctl min" title="minimize"' in html
-          and 't-ctl max" title="maximize"' in html
-          and 't-ctl close" title="close"></span>' in html
+          't-ctl min" title="minimize" aria-hidden="true"' in html
+          and 't-ctl max" title="maximize" aria-hidden="true"' in html
+          and 't-ctl close" title="close" aria-hidden="true"></span>'
+              in html
           and '.t-ctl.min{margin-left:auto;color:#0339F8}' in html
           and '.t-ctl.max{color:var(--purple)}' in html
           and '.t-ctl.close{background:transparent;'
@@ -1047,6 +1052,299 @@ console.log(JSON.stringify(calls));
         w=300, h=160)
     check("form/radio-groups-ok", r.returncode == 0, r.stderr.strip())
 
+    # ---- Lane A (Round 2): table/tree/tooltip/contextmenu ----
+    tbl_src = ('table { row head { cell "Name" w=180 cell "Age" w=70 } '
+               'row { cell "Erin" cell "42" } '
+               'row { cell "Joel" cell "43" } '
+               'row { cell "Dr" cell "-" } }')
+    r, scene, html, ppm = run(tbl_src, w=400, h=200)
+    check("laneA/table-html-semantic",
+          r.returncode == 0 and '<table class="t-table"' in html
+          and "<thead>" in html and 'scope="col">Name</th>' in html
+          and "<tbody>" in html and ">Erin</td>" in html
+          and 'data-kind="cell"' in html, html[-400:])
+    check("laneA/table-header-indigo",
+          len(ops(scene, "rect", color="#4B0082")) >= 1
+          and ops(scene, "text", text="Name")[0]["color"] == "#FFFFFF",
+          str(ops(scene, "rect", color="#4B0082")))
+    zebra = [o["color"] for o in ops(scene, "rect")
+             if o["h"] == 36 and o["w"] > 300]
+    check("laneA/table-zebra", zebra[:4] == ["#4B0082", "#2E2E38",
+          "#23232C", "#2E2E38"], str(zebra))
+    name_x = ops(scene, "text", text="Name")[0]["x"]
+    erin_x = ops(scene, "text", text="Erin")[0]["x"]
+    age_x = ops(scene, "text", text="Age")[0]["x"]
+    n42_x = ops(scene, "text", text="42")[0]["x"]
+    check("laneA/table-fixed-cols-align",
+          name_x == erin_x and age_x == n42_x
+          and age_x - name_x == 180, f"{name_x} {age_x}")
+    r, scene, html, _ = run(
+        'table { row { cell "A" cell "B" } row { cell "C" cell "D" } }',
+        w=400, h=120)
+    ax = ops(scene, "text", text="A")[0]["x"]
+    bx = ops(scene, "text", text="B")[0]["x"]
+    check("laneA/table-equal-share", bx - ax == 199, f"{ax} {bx}")
+    check("laneA/table-css", ".t-table thead th{background:var(--depth)"
+          in html and "tbody tr:nth-child(even)" in html
+          and "tbody tr:hover td{background:var(--purple)" in html)
+
+    tree_src = ('tree { tnode "src" open { tnode "main.tok" sel '
+                'tnode "ui" open { tnode "deep.tok" } '
+                'tnode "secret" { tnode "hidden.tok" } } '
+                'tnode "README" }')
+    r, scene, html, ppm = run(tree_src, w=400, h=300)
+    check("laneA/tree-html-roles",
+          'role="tree"' in html and 'role="treeitem"' in html
+          and 'aria-expanded="true"' in html
+          and 'aria-expanded="false"' in html
+          and 'aria-selected="true"' in html
+          and 'role="group"' in html, html[-500:])
+    check("laneA/tree-closed-hides",
+          "hidden.tok" not in html
+          and not ops(scene, "text", text="hidden.tok")
+          and bool(ops(scene, "text", text="deep.tok")))
+    src_x = ops(scene, "text", text="src")[0]["x"]
+    main_x = ops(scene, "text", text="main.tok")[0]["x"]
+    deep_x = ops(scene, "text", text="deep.tok")[0]["x"]
+    check("laneA/tree-indent", main_x - src_x == 20
+          and deep_x - main_x == 20, f"{src_x} {main_x} {deep_x}")
+    check("laneA/tree-sel-accent",
+          len(ops(scene, "rect", color="#3C40C6")) >= 1
+          and ".t-tnode.sel>.t-tlabel{background:var(--accent)" in html
+          and ".t-tlabel:hover{background:var(--purple)" in html)
+    check("laneA/tree-chevron-lines",
+          len(ops(scene, "line", color="#2EB8A8")) >= 4,
+          str(ops(scene, "line")))
+
+    r, scene, html, ppm = run(
+        'tooltip "Save file" { button "Save" primary }',
+        w=300, h=160)
+    check("laneA/tooltip-html",
+          'data-tip="Save file"' in html
+          and ".t-tooltip:hover::after" in html
+          and ".t-tooltip:focus-within::after" in html
+          and "content:attr(data-tip)" in html, html[-300:])
+    tip_y = ops(scene, "text", text="Save file")[0]["y"]
+    btn_y = ops(scene, "text", text="Save")[0]["y"]
+    check("laneA/tooltip-native-bubble-above",
+          tip_y < btn_y and btn_y - tip_y >= 30
+          and len(ops(scene, "rect", color="#3C40C6")) >= 2,
+          f"{tip_y} {btn_y}")
+
+    ctx_src = ('contextmenu { item "Copy" item "Paste" sep '
+               'item "Rename" disabled item "-" item "Delete" }')
+    r, scene, html, ppm = run(ctx_src, w=400, h=320)
+    check("laneA/contextmenu-html-roles",
+          'role="menu"' in html and html.count('role="menuitem"') == 4
+          and html.count('role="separator"') == 2
+          and 'aria-disabled="true"' in html, html[-500:])
+    check("laneA/contextmenu-css",
+          ".t-contextmenu .t-item:hover{background:var(--purple)" in html
+          and "box-shadow:4px 4px 0 var(--deep)" in html)
+    shadow = [o for o in ops(scene, "rect", color="#101014")
+              if o["w"] >= 200]
+    check("laneA/contextmenu-shadow", len(shadow) == 1
+          and shadow[0]["x"] == 4 and shadow[0]["y"] == 4,
+          str(shadow))
+    seps = [o for o in ops(scene, "rect", color="#3D3D4A")
+            if o["h"] == 1 and o["w"] > 100]
+    check("laneA/contextmenu-separators", len(seps) == 2, str(seps))
+    check("laneA/contextmenu-disabled-dim",
+          ops(scene, "text", text="Rename")[0]["color"] == "#BEBEC9")
+    check("laneA/contextmenu-no-dash-text",
+          not ops(scene, "text", text="-"))
+
+    # PPM pixels: header indigo + tooltip bubble accent painted
+    r, scene, html, ppm = run(
+        'col { table { row head { cell "H" } } '
+        'tooltip "hint" { button "Go" } }', w=300, h=200)
+    parts = ppm.split(b"\n", 3)
+    pix = parts[3]
+    def px2(x, y):
+        i = (y * 300 + x) * 3
+        return tuple(pix[i:i+3])
+    hdr = ops(scene, "rect", color="#4B0082")[0]
+    check("laneA/ppm-header-pixel",
+          px2(hdr["x"] + hdr["w"] - 4, hdr["y"] + 4) == (0x4B, 0x00, 0x82),
+          str(px2(hdr["x"] + hdr["w"] - 4, hdr["y"] + 4)))
+    bub = [o for o in ops(scene, "rect", color="#3C40C6")
+           if o["h"] == 28][0]
+    check("laneA/ppm-bubble-pixel",
+          px2(bub["x"] + 10, bub["y"] + 10) == (0x3C, 0x40, 0xC6)
+          and px2(bub["x"] + 1, bub["y"] + 1) != (0x3C, 0x40, 0xC6),
+          str(px2(bub["x"] + 10, bub["y"] + 10)))
+
+    laneA_errs = [
+        ("cell-outside", 'col { cell "x" }', 1,
+         "cell must be inside a row in a table"),
+        ("table-non-row", 'table { label "x" }', 1,
+         "table children must be row"),
+        ("row-non-cell", 'table { row { label "x" } }', 1,
+         "table row children must be cell"),
+        ("tnode-outside", 'col { tnode "x" }', 1,
+         "tnode must be inside tree or tnode"),
+        ("tree-non-tnode", 'tree { label "x" }', 1,
+         "tree children must be tnode"),
+        ("tooltip-no-text", 'tooltip { button "x" }', 1,
+         "tooltip needs text"),
+        ("tooltip-no-child", 'tooltip "hint"', 1,
+         "tooltip needs a child"),
+        ("contextmenu-non-item", 'contextmenu { label "x" }', 1,
+         "contextmenu children must be item or sep"),
+        ("sep-outside", 'col { sep }', 1,
+         "sep must be inside contextmenu or menu"),
+        ("head-misuse", 'row head { label "x" }', 1,
+         "head is only for a row in a table"),
+        ("open-misuse", 'panel open { label "x" }', 1,
+         "open is only for tnode"),
+    ]
+    for name, src, line, frag in laneA_errs:
+        r, *_ = run(src)
+        check(f"laneA/error-{name}",
+              r.returncode == 1 and f"line {line}:" in r.stderr
+              and frag in r.stderr,
+              f"rc={r.returncode} err={r.stderr.strip()}")
+
+    # ---- Lane C: animation clock + hover/pressed states ----
+    # spinner: pure function of ms, 800ms/turn, t=0 = old arc
+    spin_src = 'col pad=0 gap=0 { spinner w=48 h=48 }'
+    _, sc0, _, ppm0 = run(spin_src, w=100, h=100, tms=0)
+    _, sc2, _, ppm2 = run(spin_src, w=100, h=100, tms=200)
+    _, _, _, ppm2b = run(spin_src, w=100, h=100, tms=200)
+    _, _, _, ppm8 = run(spin_src, w=100, h=100, tms=800)
+    ring0 = [o for o in sc0["ops"] if o["op"] == "ring"][0]
+    ring2 = [o for o in sc2["ops"] if o["op"] == "ring"][0]
+    check("anim/spinner-start-degrees",
+          ring0["partial"] == 1 and ring0["start"] == 90
+          and ring2["start"] == 180, f"{ring0} {ring2}")
+    # SW quadrant missing at t=0, painted at t=200 (NW gone)
+    check("anim/spinner-pixels-rotate",
+          ppm_px(ppm0, 100, 8, 40) == (0x23, 0x23, 0x2C)
+          and ppm_px(ppm2, 100, 8, 40) == (0x40, 0xE0, 0xD0)
+          and ppm_px(ppm2, 100, 8, 8) == (0x23, 0x23, 0x2C)
+          and ppm_px(ppm0, 100, 24, 1) == (0x40, 0xE0, 0xD0),
+          f"{ppm_px(ppm0,100,8,40)} {ppm_px(ppm2,100,8,40)} "
+          f"{ppm_px(ppm2,100,8,8)}")
+    check("anim/spinner-deterministic",
+          ppm2 == ppm2b and ppm0 == ppm8 and ppm0 != ppm2)
+    _, _, html_ph, ppm_ph = run(
+        'col pad=0 gap=0 { spinner w=48 h=48 phase=180 }',
+        w=100, h=100, tms=0)
+    _, _, _, ppm_t4 = run(spin_src, w=100, h=100, tms=400)
+    check("anim/spinner-phase-prop",
+          ppm_ph == ppm_t4
+          and "animation-delay:-400ms" in html_ph, html_ph[-300:])
+    for name, src, frag in (
+            ("phase-range", 'spinner phase=400', "phase must be"),
+            ("phase-kind", 'button "x" phase=90',
+             "phase= is for spinner")):
+        r, *_ = run(src)
+        check(f"anim/error-{name}",
+              r.returncode == 1 and frag in r.stderr,
+              f"rc={r.returncode} err={r.stderr.strip()}")
+    # indeterminate progress: bare progress slides, 1200ms
+    # each way; determinate progress is time-invariant
+    ind_src = 'col pad=0 gap=0 { progress w=300 }'
+    _, sci0, html_i, ppmi0 = run(ind_src, w=320, h=60, tms=0)
+    _, sci6, _, ppmi6 = run(ind_src, w=320, h=60, tms=600)
+    _, _, _, ppmi12 = run(ind_src, w=320, h=60, tms=1200)
+    _, _, _, ppmi24 = run(ind_src, w=320, h=60, tms=2400)
+    seg = lambda sc: [o for o in sc["ops"]
+                      if o.get("color") == "#3C40C6"][0]
+    check("anim/progress-indeterminate-slide",
+          seg(sci0)["x"] == 0 and seg(sci6)["x"] == 100
+          and ppm_px(ppmi0, 320, 10, 5) == (0x3C, 0x40, 0xC6)
+          and ppm_px(ppmi0, 320, 290, 5) == (0x3D, 0x3D, 0x4A)
+          and ppm_px(ppmi12, 320, 290, 5) == (0x3C, 0x40, 0xC6)
+          and ppmi0 == ppmi24 and ppmi0 != ppmi6,
+          f"{seg(sci0)} {seg(sci6)}")
+    check("anim/progress-indeterminate-html",
+          'class="t-progress indeterminate"' in html_i
+          and ".t-progress.indeterminate .t-fill{width:33%;"
+              "animation:t-slide 1.2s" in html_i, html_i[-400:])
+    _, _, _, ppmd0 = run('col pad=0 gap=0 { progress 62 w=300 }',
+                         w=320, h=60, tms=0)
+    _, _, _, ppmd6 = run('col pad=0 gap=0 { progress 62 w=300 }',
+                         w=320, h=60, tms=600)
+    check("anim/progress-determinate-static", ppmd0 == ppmd6)
+    # hover/pressed native paint: Violet / Vibrant Indigo,
+    # pressed beats hover, disabled beats both
+    btn_src = ('col pad=0 gap=0 { button "A" w=120 h=36 '
+               'button "B" hover w=120 h=36 '
+               'button "C" pressed w=120 h=36 '
+               'button "D" hover disabled w=120 h=36 '
+               'button "E" hover pressed w=120 h=36 }')
+    _, _, html_b, ppm_b = run(btn_src, w=200, h=220)
+    check("state/button-pixels",
+          ppm_px(ppm_b, 200, 4, 18) == (0x3D, 0x3D, 0x4A)
+          and ppm_px(ppm_b, 200, 4, 54) == (0x8F, 0x00, 0xFF)
+          and ppm_px(ppm_b, 200, 4, 90) == (0x3C, 0x40, 0xC6)
+          and ppm_px(ppm_b, 200, 4, 126) == (0x2E, 0x2E, 0x38)
+          and ppm_px(ppm_b, 200, 4, 162) == (0x3C, 0x40, 0xC6),
+          " ".join(str(ppm_px(ppm_b, 200, 4, y))
+                   for y in (18, 54, 90, 126, 162)))
+    check("state/button-html-classes",
+          'class="t-button hover nowrap"' in html_b
+          and 'class="t-button pressed nowrap"' in html_b
+          and 'class="t-button disabled hover nowrap"' in html_b,
+          html_b[-500:])
+    ctl_src = ('col pad=0 gap=0 { item "I" hover w=160 h=36 '
+               'item "J" pressed w=160 h=36 '
+               'tab "T" hover w=160 h=36 '
+               'toggle "G" hover w=160 h=28 '
+               'toggle "H" pressed w=160 h=28 '
+               'checkbox "C" hover w=160 h=28 '
+               'checkbox "D" pressed w=160 h=28 '
+               'radio "R" hover w=160 h=28 '
+               'radio "S" pressed w=160 h=28 }')
+    _, _, html_c, ppm_c = run(ctl_src, w=220, h=320)
+    # rows: item36 item36 tab36 toggle28 toggle28 check28
+    # check28 radio28 radio28; sample left edge of each
+    check("state/item-tab-pixels",
+          ppm_px(ppm_c, 220, 4, 18) == (0x8F, 0x00, 0xFF)
+          and ppm_px(ppm_c, 220, 4, 54) == (0x3C, 0x40, 0xC6)
+          and ppm_px(ppm_c, 220, 4, 90) == (0x8F, 0x00, 0xFF),
+          " ".join(str(ppm_px(ppm_c, 220, 4, y))
+                   for y in (18, 54, 90)))
+    check("state/toggle-pixels",
+          ppm_px(ppm_c, 220, 36, 122) == (0x8F, 0x00, 0xFF)
+          and ppm_px(ppm_c, 220, 36, 150) == (0x3C, 0x40, 0xC6),
+          f"{ppm_px(ppm_c,220,36,122)} {ppm_px(ppm_c,220,36,150)}")
+    check("state/checkbox-radio-pixels",
+          ppm_px(ppm_c, 220, 1, 178) == (0x8F, 0x00, 0xFF)
+          and ppm_px(ppm_c, 220, 4, 206) == (0x3C, 0x40, 0xC6)
+          and ppm_px(ppm_c, 220, 1, 234) == (0x8F, 0x00, 0xFF)
+          and ppm_px(ppm_c, 220, 4, 262) == (0x3C, 0x40, 0xC6),
+          " ".join(str(ppm_px(ppm_c, 220, x, y)) for x, y in
+                   ((1, 178), (4, 206), (1, 234), (4, 262))))
+    check("state/html-classes",
+          'class="t-item hover nowrap"' in html_c
+          and 'class="t-tab hover nowrap"' in html_c
+          and 'class="t-toggle hover nowrap"' in html_c
+          and 'class="t-checkbox pressed nowrap"' in html_c
+          and 'class="t-radio hover nowrap"' in html_c,
+          html_c[-600:])
+    # HTML live states + transitions + reduced motion
+    check("state/css-hover-pressed",
+          ".t-button.hover:not(:disabled),"
+          ".t-button:not(:disabled):hover" in html_b
+          and "background:var(--hover-purple)" in html_b
+          and ".t-item.pressed:not(.disabled),"
+          ".t-item:not(.disabled):active" in html_b
+          and ".t-toggle.hover:not(.disabled) .t-track" in html_b
+          and ".t-checkbox.pressed:not(.disabled) .t-box"
+              in html_b, html_b[:400])
+    check("state/css-transition",
+          "transition:background-color 120ms ease,"
+          "border-color 120ms ease" in html_b, html_b[:400])
+    check("state/css-reduced-motion",
+          "@media (prefers-reduced-motion: reduce)"
+          "{.t-spinner,.t-progress.indeterminate .t-fill"
+          "{animation:none}" in html_b
+          and "transition:none}}" in html_b, html_b[:400])
+    check("state/css-spinner-sync",
+          "animation:t-spin 0.8s linear infinite" in html_b)
+
     # ---- composite rect/ring chrome items ----
     comp_tdl = os.path.join(TMP, "chrome.tdl")
     comp_json = os.path.join(TMP, "chrome.json")
@@ -1133,6 +1431,212 @@ console.log(JSON.stringify(calls));
     print(f"bench: 1102 components, scene compile avg {avg:.1f} ms "
           f"(min {min(times):.1f}, max {max(times):.1f}, 20 runs)")
 
+    # ---- Lane B: accessibility + keyboard + responsive/colour ----
+    r, scene, html, _ = run(
+        'col { tabs aria="Sections" { tab "One" sel id=t1 '
+        'tab "Two" id=t2 tab "Three" disabled } }')
+    check("laneB/html-tabs",
+          'role="tablist" aria-label="Sections"' in html
+          and 'role="tab" aria-selected="true" tabindex="0"' in html
+          and 'role="tab" aria-selected="false" tabindex="-1"' in html
+          and 'aria-disabled="true"' in html, html[-600:])
+    r, scene, html, _ = run(
+        'col { tabs { tab "A" tab "B" } }')
+    check("laneB/html-tab-first-stop",
+          html.count('tabindex="0"') == 1
+          and html.count('tabindex="-1"') == 1, html[-400:])
+    r, scene, html, _ = run(
+        'col { dialog "Sure?" { label "Really?" } '
+        'menu aria="File" { item "Open" sel item "Quit" disabled } '
+        'list { item "Alpha" sel item "Beta" } }', h=500)
+    check("laneB/html-dialog-menu-list",
+          'role="dialog" aria-label="Sure?"' in html
+          and 'role="menu" aria-label="File"' in html
+          and 'role="menuitem" aria-current="true" tabindex="-1"' in html
+          and 'role="menuitem" tabindex="-1" aria-disabled="true"' in html
+          and 'role="list"' in html
+          and 'role="listitem" aria-current="true"' in html,
+          html[-900:])
+    r, scene, html, _ = run(
+        'col { slider 40 id=vol aria="Volume" slider 10 disabled '
+        'progress 62 aria="Upload" progress 5 }')
+    check("laneB/html-slider-progress",
+          'role="slider" aria-label="Volume" aria-valuemin="0" '
+          'aria-valuemax="100" aria-valuenow="40" tabindex="0"' in html
+          and 'aria-valuenow="10" tabindex="-1" aria-disabled="true"'
+              in html
+          and 'role="progressbar" aria-label="Upload" '
+              'aria-valuemin="0" aria-valuemax="100" '
+              'aria-valuenow="62"' in html
+          and 'aria-label="Progress"' in html, html[-700:])
+    r, scene, html, _ = run(
+        'col { toggle "Wi-Fi" on id=wifi '
+        'checkbox "Telemetry" on aria="Send telemetry" '
+        'radio "Dark" sel name=theme }')
+    check("laneB/html-toggle-checkbox-radio",
+          'role="switch" aria-checked="true" checked id="wifi"' in html
+          and '<input type="checkbox" checked '
+              'aria-label="Send telemetry"' in html
+          and '<input type="radio" checked' in html, html[-600:])
+    r, scene, html, _ = run(
+        'row { button icon=gear id=g aria="Open settings" '
+        'button icon=trash id=d icon star icon bell aria="Alerts" }')
+    check("laneB/html-icon-names",
+          'aria-label="Open settings"' in html
+          and 'aria-label="trash"' in html
+          and 'data-kind="icon" aria-hidden="true"' in html
+          and 'data-kind="icon" role="img" aria-label="Alerts"' in html,
+          html[-700:])
+    r, scene, html, _ = run(
+        'row { avatar "EJ" avatar spinner '
+        'spinner aria="Working" divider '
+        'toast { label "Saved" } }')
+    check("laneB/html-status-img-separator",
+          'role="img" aria-label="EJ"' in html
+          and 'role="img" aria-label="Avatar"' in html
+          and 'role="status" aria-label="Loading"' in html
+          and 'role="status" aria-label="Working"' in html
+          and 'role="separator"' in html
+          and 'role="status"' in html, html[-700:])
+    r, scene, html, _ = run(
+        'col { button "Off" disabled input "Name" disabled '
+        'item "No" disabled }')
+    check("laneB/html-disabled",
+          html.count('aria-disabled="true"') == 3
+          and " disabled>Off</button>" in html
+          and 'disabled placeholder="Name"' in html, html[-600:])
+    r, scene, html, _ = run(
+        'col { label "Custom" role="note" aria="A note" '
+        'panel aria="Details" { label "in" } '
+        'input "Search" aria="Site search" '
+        'select "Theme" aria="Colour theme" { item "Dark" sel } }',
+        h=400)
+    check("laneB/html-aria-role-props",
+          'role="note" aria-label="A note"' in html
+          and 'role="region" aria-label="Details"' in html
+          and html.count('aria-label="Site search"') == 1
+          and 'aria-label="Search"' not in html
+          and 'aria-label="Colour theme"' in html, html[-800:])
+    # no tag carries the same attribute twice (invalid HTML)
+    r, scene, html, _ = run(open(os.path.join(
+        ROOT, "examples", "a11y.tui")).read(), w=800, h=700)
+    dup = []
+    for tag in re.findall(r"<[a-zA-Z][^>]*>", html or ""):
+        attrs = re.findall(r"\s([a-zA-Z-]+)=", tag)
+        dup += [a for a in set(attrs) if attrs.count(a) > 1]
+    check("laneB/html-no-dup-attrs",
+          r.returncode == 0 and not dup, str(dup))
+    check("laneB/example-a11y",
+          'role="tablist" aria-label="Settings sections"' in html
+          and 'class="t-button primary focused nowrap"' in html
+          and "@media (max-width:599px){.t-hu-600" in html
+          and "@media (min-width:901px){.t-ho-900" in html,
+          html[-400:])
+    # focused: scene ring op + PPM pixel + HTML class/CSS
+    r, scene, html, ppm = run(
+        'col pad=2 gap=0 { button "Go" id=go focused w=100 }',
+        w=200, h=100)
+    ring = [o for o in ops(scene, "border", color="#2EB8A8")]
+    parts = ppm.split(b"\n", 3)
+    pix = parts[3]
+    i = (25 * 200 + 6) * 3
+    check("laneB/focused-ring",
+          ring and ring[0]["x"] == 6 and ring[0]["y"] == 6
+          and ring[0]["w"] == 104 and ring[0]["h"] == 40
+          and ring[0]["width"] == 2
+          and ring[0].get("id") == "go"
+          and tuple(pix[i:i + 3]) == (0x2E, 0xB8, 0xA8)
+          and 'class="t-button focused nowrap"' in html
+          and ".focused{outline:2px solid var(--secondary)" in html
+          and ".t-slider:focus-visible" in html,
+          f"ring={ring} px={tuple(pix[i:i+3])}")
+    # slightly rounded corners by default (Erin, 2026-12-21):
+    # radius scale 6/8/12/16 native scene + HTML CSS alike
+    r, scene, html, _ = run(
+        'window "T" { col { panel { button "Go" input "Name" } '
+        'table { row head { cell "A" w=80 } '
+        'row { cell "x" sel } } } }', w=500, h=500)
+    radii = {o.get("r") for o in scene["ops"]
+             if o["op"] in ("rect", "border")}
+    check("radius/default-scale",
+          r.returncode == 0 and {6, 8, 10, 12, 16} <= radii
+          and ".t-panel,.t-card{" in html
+          and "border-radius:12px" in html
+          and "border-radius:8px" in html
+          and "border-radius:16px" in html,
+          f"radii={sorted(x for x in radii if x is not None)}")
+    # hide-under: omitted from native layout (no gap left),
+    # present in HTML behind a media-query class
+    hide_src = ('col pad=0 gap=0 { label "Top" '
+                'label "WideOnly" hide-under=600 label "Bottom" }')
+    r, scene, html, _ = run(hide_src, w=400, h=200)
+    texts400 = [o["text"] for o in ops(scene, "text")]
+    bot = ops(scene, "text", text="Bottom")
+    check("laneB/hide-under-narrow",
+          texts400 == ["Top", "Bottom"] and bot
+          and bot[0]["y"] < 40
+          and "t-hu-600" in html and "WideOnly" in html
+          and "@media (max-width:599px){.t-hu-600"
+              "{display:none!important}}" in html,
+          f"texts={texts400} bot={bot}")
+    r, scene, html, _ = run(hide_src, w=800, h=200)
+    check("laneB/hide-under-wide",
+          [o["text"] for o in ops(scene, "text")]
+          == ["Top", "WideOnly", "Bottom"], str(texts(scene)))
+    r, scene, html, _ = run(
+        'col pad=0 gap=0 { label "NarrowOnly" hide-over=900 '
+        'label "Always" }', w=1000, h=200)
+    check("laneB/hide-over-wide",
+          [o["text"] for o in ops(scene, "text")] == ["Always"]
+          and "t-ho-900" in html and "NarrowOnly" in html
+          and "@media (min-width:901px){.t-ho-900"
+              "{display:none!important}}" in html,
+          str(texts(scene)))
+    r, scene, html, _ = run(
+        'col pad=0 gap=0 { panel hide-under=600 { '
+        'label "SecretChild" } label "Shown" }', w=400, h=200)
+    check("laneB/hide-subtree",
+          [o["text"] for o in ops(scene, "text")] == ["Shown"]
+          and "SecretChild" in html, str(texts(scene)))
+    # fg/bg: native scene colours + HTML inline style
+    r, scene, html, _ = run(
+        'col { label "Mint" fg=#40E0D0 '
+        'button "Go" fg=#FF0000 bg=#00FF00 '
+        'panel bg=#4B0082 { label "In" fg=#FFFFFF } }', h=400)
+    check("laneB/fg-bg-scene",
+          ops(scene, "text", text="Mint")[0]["color"] == "#40E0D0"
+          and ops(scene, "text", text="Go")[0]["color"] == "#FF0000"
+          and ops(scene, "rect", color="#00FF00")
+          and [o for o in ops(scene, "border")
+               if o.get("fill") == "#4B0082"]
+          and ops(scene, "text", text="In")[0]["color"] == "#FFFFFF",
+          str(scene["ops"])[:400])
+    check("laneB/fg-bg-html",
+          "color:#40E0D0;" in html
+          and "color:#FF0000;background-color:#00FF00;" in html
+          and "background-color:#4B0082;" in html, html[-700:])
+    r, scene, html, _ = run(
+        'col { slider 50 fg=#40E0D0 bg=#101014 '
+        'progress 50 fg=#FF0000 bg=#101014 }')
+    check("laneB/fg-bg-slider-progress",
+          ops(scene, "rect", color="#40E0D0")
+          and ops(scene, "rect", color="#FF0000")
+          and len(ops(scene, "rect", color="#101014")) == 2
+          and "--t-track:#101014;" in html
+          and "background-color:#40E0D0;" in html, html[-500:])
+    for name, src, frag in [
+            ("bad-fg", 'label "x" fg=#ZZZ', "fg must be #RRGGBB"),
+            ("bad-bg", 'panel bg=red { label "x" }',
+             "bg must be #RRGGBB"),
+            ("short-fg", 'label "x" fg=#FFF', "fg must be #RRGGBB"),
+            ("hide-zero", 'label "x" hide-under=0',
+             "hide-under must be positive")]:
+        r, *_ = run(src)
+        check(f"laneB/error-{name}",
+              r.returncode == 1 and "line 1:" in r.stderr
+              and frag in r.stderr,
+              f"rc={r.returncode} err={r.stderr.strip()}")
+
     # ---- library API (Tok use + C ABI) + long session ----
     r = subprocess.run([sys.executable, TOKC,
                         os.path.join(ROOT, "tests", "lib_test.tok"),
@@ -1179,6 +1683,168 @@ console.log(JSON.stringify(calls));
                   r.stdout[-500:] + r.stderr[-500:])
             if m:
                 passed += int(m.group(1))
+
+    # ---- Lane D: scroll offset + scrollbar + virtual list ----
+    def thumb(scene):
+        t = [o for o in ops(scene, "rect", color="#3C40C6")
+             if o["w"] == 8]
+        return t[0] if t else None
+    def track(scene):
+        t = [o for o in ops(scene, "rect", color="#3D3D4A")
+             if o["w"] == 8]
+        return t[0] if t else None
+    def texts(scene):
+        return [(o["text"], o["y"]) for o in ops(scene, "text")]
+    rows8 = " ".join(f'label "r{i}" h=26' for i in range(8))
+    def scroll_src(y, rows=rows8, h=100):
+        return (f'col pad=0 gap=0 {{ scroll h={h} y={y} id=feed '
+                f'{{ col pad=0 gap=0 {{ {rows} }} }} }}')
+    # offset: content 8*26=208, viewport 100, max 108
+    r, scene, html, _ = run(scroll_src(52), w=400, h=300)
+    check("laneD/scroll-offset",
+          r.returncode == 0 and ("r2", 3) in texts(scene)
+          and ("r0", -49) in texts(scene), str(texts(scene)))
+    check("laneD/scrollbar-geometry",
+          thumb(scene) == {"op": "rect", "x": 390, "y": 26, "w": 8,
+                           "h": 46, "r": 4, "color": "#3C40C6",
+                           "id": "feed"}
+          and track(scene)["y"] == 2 and track(scene)["h"] == 96,
+          str([thumb(scene), track(scene)]))
+    r, scene0, _, _ = run(scroll_src(0), w=400, h=300)
+    check("laneD/thumb-at-top", thumb(scene0)["y"] == 2
+          and ("r0", 3) in texts(scene0), str(thumb(scene0)))
+    r, scenem, _, _ = run(scroll_src(9999), w=400, h=300)
+    check("laneD/clamp-max-thumb-at-bottom",
+          thumb(scenem)["y"] + thumb(scenem)["h"] == 98
+          and ("r7", 77) in texts(scenem), str(texts(scenem)))
+    r, scenen, _, _ = run(scroll_src(-50), w=400, h=300)
+    check("laneD/clamp-negative",
+          thumb(scenen)["y"] == 2 and ("r0", 3) in texts(scenen),
+          str(texts(scenen)))
+    # thumb shrinks as content grows: 12 rows -> 96*100/312=30
+    rows12 = " ".join(f'label "r{i}" h=26' for i in range(12))
+    r, scene12, _, _ = run(scroll_src(0, rows12), w=400, h=300)
+    check("laneD/thumb-proportional", thumb(scene12)["h"] == 30,
+          str(thumb(scene12)))
+    # partial row at the top edge, clipped not squashed
+    r, scenep, _, _ = run(scroll_src(13), w=400, h=300)
+    r0 = [o for o in ops(scenep, "text", text="r0")][0]
+    check("laneD/partial-row", r0["y"] == -10 and "clip" in r0,
+          str(r0))
+    # no overflow -> no scrollbar, normal column layout
+    r, scene, html, _ = run(
+        'col pad=0 gap=0 { scroll h=100 { col { label "a" '
+        'label "b" } } }', w=400, h=300)
+    check("laneD/no-overflow-no-scrollbar",
+          thumb(scene) is None and track(scene) is None
+          and "data-scroll-y=\"0\"" in html, str(scene["ops"]))
+    # clipped content does not paint below the scroll box;
+    # scrolling swaps which button is under the same pixel
+    def ppm_px(ppm, w, x, y):
+        pix = ppm.split(b"\n", 3)[3]
+        i = (y * w + x) * 3
+        return tuple(pix[i:i + 3])
+    btns = ('col pad=0 gap=0 { scroll h=60 y=%d { col pad=0 '
+            'gap=0 { button "A" primary h=60 '
+            'button "B" danger h=60 } } }')
+    r, scene, html, ppm = run(btns % 0, w=200, h=120)
+    check("laneD/clipped-not-painted",
+          ppm_px(ppm, 200, 10, 30) == (0x3C, 0x40, 0xC6)
+          and ppm_px(ppm, 200, 10, 90) == (0x23, 0x23, 0x2C),
+          str([ppm_px(ppm, 200, 10, 30), ppm_px(ppm, 200, 10, 90)]))
+    # scrollbar thumb pixel: accent at top of the gutter
+    check("laneD/thumb-pixel",
+          ppm_px(ppm, 200, 194, 10) == (0x3C, 0x40, 0xC6)
+          and ppm_px(ppm, 200, 194, 55) == (0x3D, 0x3D, 0x4A),
+          str([ppm_px(ppm, 200, 194, 10), ppm_px(ppm, 200, 194, 55)]))
+    r, scene, html, ppm = run(btns % 60, w=200, h=120)
+    check("laneD/scrolled-pixel",
+          ppm_px(ppm, 200, 10, 30) == (0xE5, 0x48, 0x4D),
+          str(ppm_px(ppm, 200, 10, 30)))
+    # draw list carries the clip for scrolled content
+    r, outd = run_draw(scroll_src(52), w=400, h=300, tag="laneD")
+    dk = [o["op"] for o in outd["draw"]["ops"]]
+    check("laneD/draw-clip", "clip_push" in dk and "clip_pop" in dk,
+          str(set(dk)))
+    # HTML: overflow + styled scrollbar + initial offset
+    r, scene, html, _ = run(scroll_src(52), w=400, h=300)
+    check("laneD/html-scroll",
+          'data-scroll-y="52"' in html
+          and "overflow-y:auto" in html
+          and "scrollbar-color:#3C40C6 #3D3D4A" in html
+          and "scrollbar-thumb:hover{background:#8F00FF}" in html
+          and "e.scrollTop=+e.dataset.scrollY" in html,
+          html[-400:])
+    # virtual list: only viewport rows emit
+    items10 = " ".join(f'item "i{i}"' for i in range(10))
+    r, scene, html, _ = run(
+        f'col pad=0 gap=0 {{ vlist h=100 row-h=25 y=50 id=vl '
+        f'{{ {items10} }} }}', w=400, h=300)
+    check("laneD/vlist-visible-only",
+          [t for t, _ in texts(scene)] == ["i2", "i3", "i4", "i5"],
+          str(texts(scene)))
+    check("laneD/vlist-html-spacers",
+          'class="t-list t-vlist"' in html
+          and 'style="height:50px"' in html
+          and 'style="height:100px"' in html
+          and ">i2<" in html and ">i9<" not in html
+          and 'data-scroll-y="50"' in html, html[-500:])
+    # list virtual spelling, default row-h=36
+    r, scene, _, _ = run(
+        f'col pad=0 gap=0 {{ list virtual h=72 {{ {items10} }} }}',
+        w=400, h=300)
+    check("laneD/list-virtual-default-rowh",
+          [t for t, _ in texts(scene)] == ["i0", "i1"],
+          str(texts(scene)))
+    # plain list with y= scrolls (not virtualised)
+    r, scene, _, _ = run(
+        f'col pad=0 gap=0 {{ list h=72 y=36 {{ {items10} }} }}',
+        w=400, h=300)
+    check("laneD/list-y-scrolls",
+          ("i1", 8) in texts(scene) and thumb(scene) is not None,
+          str(texts(scene)))
+    # 1000 items: scene/draw op count stays viewport-sized,
+    # correct window of items, HTML spacers stand in for rest
+    items1000 = " ".join(f'item "item-{i}"' for i in range(1000))
+    vsrc = (f'col pad=0 gap=0 {{ vlist h=250 row-h=25 y=12500 '
+            f'id=big {{ {items1000} }} }}')
+    r, outv = run_draw(vsrc, w=400, h=300, tag="laneDbig")
+    vscene = outv["scene"]
+    check("laneD/vlist-1000-ops-bound",
+          r.returncode == 0 and len(vscene["ops"]) <= 16
+          and len(outv["draw"]["ops"]) <= 90,
+          f"scene={len(vscene['ops'])} draw={len(outv['draw']['ops'])}")
+    check("laneD/vlist-1000-window",
+          [t for t, _ in texts(vscene)] ==
+          [f"item-{i}" for i in range(500, 510)],
+          str(texts(vscene)))
+    r, scene, html, _ = run(vsrc, w=400, h=300)
+    check("laneD/vlist-1000-html",
+          'style="height:12500px"' in html
+          and ">item-500<" in html and ">item-999<" not in html
+          and html.count('class="t-item') == 10,
+          f"items in html={html.count(chr(34)+'t-item')}")
+    # vlist clamp to the last row
+    r, scene, _, _ = run(
+        f'col pad=0 gap=0 {{ vlist h=100 row-h=25 y=999999 '
+        f'{{ {items10} }} }}', w=400, h=300)
+    check("laneD/vlist-clamp-max",
+          [t for t, _ in texts(scene)] == ["i6", "i7", "i8", "i9"]
+          and thumb(scene)["y"] + thumb(scene)["h"] == 98,
+          str(texts(scene)))
+    # errors are values with messages
+    for name, src, frag in [
+            ("y-on-button", 'button "x" y=3', "scroll offset"),
+            ("virtual-on-col", 'col virtual { label "x" }',
+             "virtual is for list"),
+            ("vlist-non-item", 'vlist h=50 { label "x" }',
+             "vlist children must be item"),
+            ("rowh-range", 'vlist h=50 row-h=2 { item "x" }',
+             "row-h must be 8..256")]:
+        r, *_ = run(src)
+        check(f"laneD/error-{name}",
+              r.returncode == 1 and frag in r.stderr,
+              f"rc={r.returncode} err={r.stderr.strip()}")
 
     # ---- packaging: version is one truth everywhere ----
     ver = open(os.path.join(ROOT, "VERSION")).read().strip()

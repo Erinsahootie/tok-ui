@@ -231,6 +231,40 @@ fn main() -> i64 !io {
            eq(tu_focus_id(3), "tog") &&
            eq(tu_focus_id(4), "sld") &&
            eq(tu_focus_kind(2), "item"))
+  // Lane B keyboard nav: wrapping next/prev + index_of_id
+  // (focus order here is t1 t2 i1 tog sld, count 5)
+  lt_check("focus-next-wrap",
+           tu_focus_next(0 - 1) == 0 && tu_focus_next(0) == 1 &&
+           tu_focus_next(4) == 0 && tu_focus_next(99) == 0)
+  lt_check("focus-prev-wrap",
+           tu_focus_prev(0 - 1) == 4 && tu_focus_prev(0) == 4 &&
+           tu_focus_prev(4) == 3 && tu_focus_prev(99) == 4)
+  lt_check("focus-index-of-id",
+           tu_focus_index_of_id("t1") == 0 &&
+           tu_focus_index_of_id("sld") == 4 &&
+           tu_focus_index_of_id("nope") == -1 &&
+           tu_focus_index_of_id("") == -1 &&
+           tu_focus_index_of_id("lab2") == -1)
+  // hidden at the compiled width: not focusable/hittable
+  st = tu_compile("col pad=0 gap=0 { button \"A\" id=a w=100 h=40 button \"B\" id=b w=100 h=40 hide-under=600 button \"C\" id=c w=100 h=40 hide-over=900 }",
+                  "hit.tui", 400, 200)
+  lt_check("focus-hidden-narrow",
+           st == 0 && tu_focus_count() == 2 &&
+           eq(tu_focus_id(1), "c") &&
+           tu_focus_index_of_id("b") == -1 &&
+           tu_hit_test(50, 60) && eq(tu_hit_id(), "c"))
+  st = tu_compile("col pad=0 gap=0 { button \"A\" id=a w=100 h=40 button \"B\" id=b w=100 h=40 hide-under=600 button \"C\" id=c w=100 h=40 hide-over=900 }",
+                  "hit.tui", 1000, 200)
+  lt_check("focus-hidden-wide",
+           st == 0 && tu_focus_count() == 2 &&
+           eq(tu_focus_id(1), "b") &&
+           tu_focus_index_of_id("c") == -1)
+  st = tu_compile("col { label \"x\" }", "hit.tui", 200, 100)
+  lt_check("focus-none-next-prev",
+           st == 0 && tu_focus_count() == 0 &&
+           tu_focus_next(0 - 1) == -1 &&
+           tu_focus_prev(0 - 1) == -1 &&
+           tu_focus_index_of_id("a") == -1)
   // .tdl / composite have no node tree: every point misses,
   // and a fresh compile restores hit-testing
   st = tu_compile(hit_src, "hit.tui", 320, 200)
@@ -248,6 +282,92 @@ fn main() -> i64 !io {
   st = tu_compile(hit_src, "hit.tui", 320, 200)
   lt_check("hit-restored", st == 0 && tu_hit_test(50, 20) &&
            eq(tu_hit_id(), "go"))
+
+  // animation clock: compile once, set_time per frame
+  // patches in place; same ms => same pixels, +800ms = t0
+  st = tu_compile("col pad=0 gap=0 { spinner w=48 h=48 progress w=200 }",
+                  "anim.tui", 240, 120)
+  lt_check("anim-compile", st == 0 && tu_time() == 0)
+  tu_paint()
+  ppm_t0 := lt_copy(tu_ppm())
+  sum0 := 0
+  for i in 0..len(ppm_t0) { sum0 += i64(ppm_t0[i]) * (i % 251 + 1) }
+  tu_set_time(200)
+  lt_check("anim-time", tu_time() == 200)
+  tu_paint()
+  ppm_t2 := tu_ppm()
+  sum2 := 0
+  for i in 0..len(ppm_t2) { sum2 += i64(ppm_t2[i]) * (i % 251 + 1) }
+  tu_set_time(200)
+  tu_paint()
+  ppm_t2b := tu_ppm()
+  sum2b := 0
+  for i in 0..len(ppm_t2b) {
+    sum2b += i64(ppm_t2b[i]) * (i % 251 + 1)
+  }
+  lt_check("anim-deterministic", sum2b == sum2)
+  tu_set_time(800)
+  tu_paint()
+  ppm_t8 := tu_ppm()
+  sum8 := 0
+  for i in 0..len(ppm_t8) { sum8 += i64(ppm_t8[i]) * (i % 251 + 1) }
+  // spinner back to t0 at +800; progress segment moved
+  // (1200ms ping-pong), so frame differs from both
+  lt_check("anim-rotates", sum2 != sum0 && sum8 != sum0 &&
+           sum8 != sum2)
+  tu_set_time(2400)
+  tu_paint()
+  lt_check("anim-full-cycle", eq(tu_ppm(), ppm_t0))
+  tu_set_time(0)
+
+  // Lane D scroll: offset boxes + clip decide hit/focus;
+  // tu_scroll_* reads/clamps/re-lays-out without re-parse
+  scroll_src := "col pad=0 gap=0 { scroll h=100 y=52 id=feed { col pad=0 gap=0 { button \"r0\" id=b0 h=26 button \"r1\" id=b1 h=26 button \"r2\" id=b2 h=26 button \"r3\" id=b3 h=26 button \"r4\" id=b4 h=26 button \"r5\" id=b5 h=26 button \"r6\" id=b6 h=26 button \"r7\" id=b7 h=26 } } }"
+  st = tu_compile(scroll_src, "scroll.tui", 400, 300)
+  lt_check("scroll-compile", st == 0)
+  lt_check("scroll-state", tu_scroll_max("feed") == 108 &&
+           tu_scroll_y("feed") == 52 &&
+           tu_scroll_content("feed") == 208 &&
+           tu_scroll_max("nope") == -1 &&
+           tu_scroll_y("nope") == -1)
+  // visible rows hit at their offset position; rows
+  // scrolled above/below the clip hit nowhere
+  lt_check("scroll-hit-visible", tu_hit_test(50, 10) &&
+           eq(tu_hit_id(), "b2") && tu_hit_y() == 0 &&
+           tu_hit_test(50, 90) && eq(tu_hit_id(), "b5"))
+  lt_check("scroll-hit-clipped-miss", !tu_hit_test(50, 110) &&
+           !tu_hit_test(50, 150))
+  lt_check("scroll-focus-visible-only",
+           tu_focus_count() == 4 &&
+           eq(tu_focus_id(0), "b2") &&
+           eq(tu_focus_id(3), "b5"))
+  lt_check("scroll-to-top", tu_scroll_to("feed", 0) &&
+           tu_scroll_y("feed") == 0 &&
+           tu_hit_test(50, 10) && eq(tu_hit_id(), "b0") &&
+           tu_focus_count() == 4 &&
+           eq(tu_focus_id(0), "b0"))
+  lt_check("scroll-to-clamps", tu_scroll_to("feed", 9999) &&
+           tu_scroll_y("feed") == 108 &&
+           tu_hit_test(50, 90) && eq(tu_hit_id(), "b7") &&
+           tu_scroll_to("feed", 0 - 20) &&
+           tu_scroll_y("feed") == 0 &&
+           !tu_scroll_to("nope", 10))
+  // virtual list: invisible rows are not hit/focus targets
+  vl_src := "col pad=0 gap=0 { vlist h=100 row-h=25 y=50 id=vl { item \"i0\" id=i0 item \"i1\" id=i1 item \"i2\" id=i2 item \"i3\" id=i3 item \"i4\" id=i4 item \"i5\" id=i5 item \"i6\" id=i6 item \"i7\" id=i7 item \"i8\" id=i8 item \"i9\" id=i9 } }"
+  st = tu_compile(vl_src, "vl.tui", 400, 300)
+  lt_check("vlist-state", st == 0 &&
+           tu_scroll_max("vl") == 150 &&
+           tu_scroll_content("vl") == 250 &&
+           tu_scroll_y("vl") == 50)
+  lt_check("vlist-hit-focus-visible",
+           tu_hit_test(50, 10) && eq(tu_hit_id(), "i2") &&
+           !tu_hit_test(50, 110) &&
+           tu_focus_count() == 4 &&
+           eq(tu_focus_id(0), "i2") &&
+           eq(tu_focus_id(3), "i5"))
+  lt_check("vlist-scroll-to", tu_scroll_to("vl", 125) &&
+           tu_hit_test(50, 10) && eq(tu_hit_id(), "i5") &&
+           eq(tu_focus_id(0), "i5"))
 
   // long session: 600 renders, alternating sources/sizes,
   // image compile every 10th, composite + paint each time.

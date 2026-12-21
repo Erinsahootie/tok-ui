@@ -7,8 +7,35 @@ of truth; CLI `--version`, `tu_version()` /
 `tokui_version()`, the Rust crate and pkg-config are checked
 against it in tests. The Tok family is at 0.3.0
 (2026-12-21; patch = small bugfixes, minor = bigger
-features); tok-ui moves ahead to 0.4.0 for this
-bigger-feature round (like tok-tools on 0.4.0).
+features); tok-ui moved ahead to 0.4.0 for Round 1
+and 0.5.0 for Round 2 (bigger-feature rounds, like
+tok-tools on 0.4.0).
+
+## 0.5.0 — Round 2: data/a11y/animation/scroll widgets + rounded corners (2026-12-21)
+
+- **Slightly rounded corners by default** (Erin, 2026-12-21):
+  radius scale 6/8/12/16px (small/controls/panels/windows)
+  native + HTML; table rows/selected cells inset rounded.
+
+- **Data widgets** (41 primitives): `table`/`cell` (row head,
+  semantic HTML, zebra), `tree`/`tnode` (open/sel, closed
+  hides), `tooltip`, `contextmenu`/`sep`. Example
+  `examples/data.tui`.
+- **Accessibility + keyboard**: HTML roles/aria, `aria=`/
+  `role=` props, roving tabindex, native `focused` ring,
+  `tu_focus_next/prev/index_of_id` (Tok/C/Rust),
+  `hide-under=`/`hide-over=`, `fg=`/`bg=#RRGGBB`.
+  Example `examples/a11y.tui`.
+- **Animation + states**: `tu_set_time(ms)`/`--time` clock,
+  time-driven spinner + `phase=`, indeterminate bare
+  `progress`, `hover`/`pressed` native+HTML, transitions,
+  reduced-motion. Example `examples/states.tui`.
+- **Scroll + virtual list**: `scroll y=` native scrollbar,
+  clip-correct hit/focus, `vlist`/`list virtual` spacer
+  HTML, `tu_scroll_*` (Tok/C/Rust). Example
+  `examples/scroll.tui`. Combined: `examples/round2.tui`.
+- Core tests 280 -> 411; runtime 174, imports 15, host
+  contract 96 unchanged/green.
 
 ## 0.4.0 — form widgets, hit-test/focus, iOS + Android hosts, imports (2026-12-21)
 

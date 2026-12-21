@@ -1,0 +1,41 @@
+// tok-ui accessibility + responsive + colour props (Lane B):
+// aria=/role= overrides, `focused` ring, hide-under/hide-over,
+// fg=/bg= per-node colours. Same source -> semantic HTML
+// (roles, aria-*, media-query hide classes, :focus-visible)
+// and native scene/draw list (hidden nodes omitted at the
+// compiled width, 2px #2EB8A8 focus ring).
+//   tokui examples/a11y.tui --html a11y.html --ppm a11y.ppm \
+//     --w 800 --h 700
+window "Settings" {
+  col pad=3 gap=3 grow=1 {
+    heading "Accessibility"
+    tabs aria="Settings sections" {
+      tab "General" sel id=tab-general
+      tab "Display" id=tab-display
+      tab "Advanced" disabled
+    }
+    row gap=2 {
+      button icon=gear id=settings aria="Open settings"
+      button "Save" primary focused id=save
+      button "Delete" danger disabled
+    }
+    slider 40 id=volume aria="Volume" fg=#40E0D0
+    progress 62 aria="Upload progress"
+    toggle "Wi-Fi" on id=wifi
+    checkbox "Telemetry" aria="Send anonymous telemetry"
+    label "Wide screens only" hide-under=600 fg=#40E0D0
+    label "Narrow screens only" hide-over=900 dim
+    panel bg=#4B0082 aria="Details" {
+      label "Indigo panel, white text" fg=#FFFFFF
+    }
+    row gap=2 {
+      avatar "EJ" aria="Erin"
+      spinner aria="Loading settings"
+      icon bell aria="Notifications"
+    }
+    menu aria="File" {
+      item "Open" sel
+      item "Quit" disabled
+    }
+  }
+}

@@ -1,0 +1,97 @@
+window "tok-ui Round 2" {
+  col gap=3 pad=4 {
+    row gap=3 {
+      panel grow=1 {
+        col gap=2 {
+          heading "Data"
+          table {
+            row head { cell "Name" w=150 cell "Role" w=110 cell "Age" w=60 }
+            row { cell "Erin" cell "boss" cell "42" }
+            row { cell "Joel" cell "kernel" cell "44" }
+            row { cell "Hootie" cell "agent" cell "1" }
+          }
+          tree {
+            tnode "src" open icon=folder {
+              tnode "main.tok" sel id=main
+              tnode "ui.tok"
+            }
+            tnode "README.md"
+            tnode "secret" { tnode "hidden" }
+          }
+        }
+      }
+      col gap=3 w=360 {
+        panel {
+          col gap=2 {
+            heading "States"
+            row gap=2 {
+              button "Normal"
+              button "Hover" hover
+              button "Pressed" pressed
+            }
+            row gap=2 {
+              button "Focused" focused
+              button "Off" disabled
+              spinner phase=90
+            }
+            progress w=200
+            checkbox "Checked" on
+            toggle "Wi-Fi" on hover
+            label "Custom colour" fg=#40E0D0
+          }
+        }
+        contextmenu {
+          item "Copy"
+          item "Paste"
+          sep
+          item "Rename" disabled
+          item "Delete"
+        }
+      }
+    }
+    row gap=3 {
+      panel grow=1 {
+        col gap=2 {
+          heading "Scroll feed (y=52)"
+          scroll h=110 y=52 id=feed {
+            col gap=2 pad=0 {
+              label "card one" h=34
+              label "card two" h=34
+              label "card three" h=34
+              label "card four" h=34
+              label "card five" h=34
+              label "card six" h=34
+            }
+          }
+        }
+      }
+      panel grow=1 {
+        col gap=2 {
+          heading "Virtual list (60 rows)"
+          vlist h=110 row-h=22 y=220 id=big {
+            item "row 00" item "row 01" item "row 02" item "row 03"
+            item "row 04" item "row 05" item "row 06" item "row 07"
+            item "row 08" item "row 09" item "row 10" item "row 11"
+            item "row 12" item "row 13" item "row 14" item "row 15"
+            item "row 16" item "row 17" item "row 18" item "row 19"
+            item "row 20" item "row 21" item "row 22" item "row 23"
+            item "row 24" item "row 25" item "row 26" item "row 27"
+            item "row 28" item "row 29" item "row 30" item "row 31"
+            item "row 32" item "row 33" item "row 34" item "row 35"
+            item "row 36" item "row 37" item "row 38" item "row 39"
+            item "row 40" item "row 41" item "row 42" item "row 43"
+            item "row 44" item "row 45" item "row 46" item "row 47"
+            item "row 48" item "row 49" item "row 50" item "row 51"
+            item "row 52" item "row 53" item "row 54" item "row 55"
+            item "row 56" item "row 57" item "row 58" item "row 59"
+          }
+        }
+      }
+      col gap=2 w=220 {
+        tooltip "Save the file" { button "Save" primary }
+        label "hide-under=700 hides" hide-under=700
+        label "wide only" hide-under=900
+      }
+    }
+  }
+}

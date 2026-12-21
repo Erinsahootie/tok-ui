@@ -43,6 +43,8 @@ mod ffi {
         pub fn tokui_html() -> I64;
         pub fn tokui_canvas() -> I64;
         pub fn tokui_parse_tdl(data: *const u8, len: I64) -> I64;
+        pub fn tokui_set_time(ms: I64) -> I64;
+        pub fn tokui_time() -> I64;
         pub fn tokui_paint() -> I64;
         pub fn tokui_ppm() -> I64;
         pub fn tokui_rgba_rows(y0: I64, rows: I64) -> I64;
@@ -62,8 +64,17 @@ mod ffi {
         pub fn tokui_focus_node(i: I64) -> I64;
         pub fn tokui_focus_id_addr(i: I64) -> I64;
         pub fn tokui_focus_id_len(i: I64) -> I64;
+        pub fn tokui_scroll_max(id: *const u8, id_len: I64) -> I64;
+        pub fn tokui_scroll_y(id: *const u8, id_len: I64) -> I64;
+        pub fn tokui_scroll_content(id: *const u8, id_len: I64) -> I64;
+        pub fn tokui_scroll_to(id: *const u8, id_len: I64, y: I64) -> I64;
         pub fn tokui_focus_kind_addr(i: I64) -> I64;
         pub fn tokui_focus_kind_len(i: I64) -> I64;
+        pub fn tokui_focus_next(cur: I64) -> I64;
+        pub fn tokui_focus_prev(cur: I64) -> I64;
+        pub fn tokui_focus_index_of_id(
+            id: *const u8, id_len: I64,
+        ) -> I64;
         pub fn tokui_out_addr() -> I64;
         pub fn tokui_error_addr() -> I64;
         pub fn tokui_error_len() -> I64;
@@ -95,7 +106,7 @@ mod ffi {
 
 static LOCK: Mutex<()> = Mutex::new(());
 
-/// Library version string, e.g. `"0.4.0"`.
+/// Library version string, e.g. `"0.5.0"`.
 pub fn version() -> String {
     // SAFETY: static string in the library object, never freed.
     unsafe {
@@ -283,6 +294,19 @@ impl Tokui {
         }
     }
 
+    /// Set the animation clock (host milliseconds, a pure
+    /// function of time; default 0 = static). Compile once,
+    /// then `set_time(ms)` per frame: spinner arcs
+    /// (800ms/turn) and indeterminate-progress segments
+    /// patch in place, no recompile. Same ms => same pixels.
+    pub fn set_time(&mut self, ms: i64) {
+        unsafe { ffi::tokui_set_time(ms) };
+    }
+    /// Current animation clock in milliseconds.
+    pub fn time(&self) -> i64 {
+        unsafe { ffi::tokui_time() }
+    }
+
     /// Rasterise the current draw list into the framebuffer.
     pub fn paint(&mut self) {
         unsafe { ffi::tokui_paint() };
@@ -342,9 +366,10 @@ impl Tokui {
     }
 
     /// Focusable nodes (button, input, toggle, slider, tab,
-    /// item) with an `id=` and a visible box, in source
-    /// order. The host owns the current-focus index: next
-    /// is `(cur + 1) % len`.
+    /// item, checkbox, radio, select, textarea) with an
+    /// `id=` and a visible box, in source order. The host
+    /// owns the current-focus index; move it with
+    /// [`Tokui::focus_next`] / [`Tokui::focus_prev`].
     pub fn focusables(&mut self) -> Vec<FocusTarget> {
         let n = unsafe { ffi::tokui_focus_count() };
         (0..n)
@@ -360,6 +385,67 @@ impl Tokui {
                 node: unsafe { ffi::tokui_focus_node(i) },
             })
             .collect()
+    }
+
+    /// Next focus index after `cur`, wrapping last -> 0.
+    /// `cur = -1` (nothing focused) enters at 0; no
+    /// focusables -> -1.
+    pub fn focus_next(&mut self, cur: i64) -> i64 {
+        unsafe { ffi::tokui_focus_next(cur) }
+    }
+
+    /// Previous focus index before `cur`, wrapping 0 ->
+    /// last. `cur = -1` enters at the last; no focusables
+    /// -> -1.
+    pub fn focus_prev(&mut self, cur: i64) -> i64 {
+        unsafe { ffi::tokui_focus_prev(cur) }
+    }
+
+    /// Focus index of the focusable with this `id=`, or
+    /// -1 (unknown, empty, disabled, or hidden at the
+    /// compiled width).
+    pub fn focus_index_of_id(&mut self, id: &str) -> i64 {
+        unsafe {
+            ffi::tokui_focus_index_of_id(
+                id.as_ptr(), id.len() as i64,
+            )
+        }
+    }
+
+    /// Max scroll offset (px) of the scrollable node with
+    /// this `id=` (`scroll`, `vlist`/`list virtual`, or
+    /// `list` with `y=`); `None` if there is no such node
+    /// in the last successful compile.
+    pub fn scroll_max(&mut self, id: &str) -> Option<i64> {
+        let v = unsafe {
+            ffi::tokui_scroll_max(id.as_ptr(), id.len() as i64)
+        };
+        if v < 0 { None } else { Some(v) }
+    }
+    /// Current (clamped) scroll offset in px; see
+    /// [`Tokui::scroll_max`].
+    pub fn scroll_y(&mut self, id: &str) -> Option<i64> {
+        let v = unsafe {
+            ffi::tokui_scroll_y(id.as_ptr(), id.len() as i64)
+        };
+        if v < 0 { None } else { Some(v) }
+    }
+    /// Full content height in px (viewport + max offset
+    /// when overflowing); see [`Tokui::scroll_max`].
+    pub fn scroll_content(&mut self, id: &str) -> Option<i64> {
+        let v = unsafe {
+            ffi::tokui_scroll_content(id.as_ptr(), id.len() as i64)
+        };
+        if v < 0 { None } else { Some(v) }
+    }
+    /// Set the scroll offset (clamped to `[0, scroll_max]`)
+    /// and re-run layout + scene + draw on the current
+    /// tree, no re-parse. `false` if `id` names no
+    /// scrollable node. The host owns wheel/touch input.
+    pub fn scroll_to(&mut self, id: &str, y: i64) -> bool {
+        (unsafe {
+            ffi::tokui_scroll_to(id.as_ptr(), id.len() as i64, y)
+        }) == 1
     }
 
     pub fn nodes(&self) -> i64 { unsafe { ffi::tokui_nodes() } }
@@ -453,7 +539,7 @@ mod tests {
     // One test fn: the library is single-instance by design.
     #[test]
     fn compile_paint_composite() {
-        assert_eq!(version(), "0.4.0");
+        assert_eq!(version(), "0.5.0");
         assert_eq!(version_packed(), 400);
         let mut ui = Tokui::new().unwrap();
         assert!(matches!(Tokui::new(), Err(Error::Busy)));
@@ -491,11 +577,22 @@ mod tests {
         let foc: Vec<String> =
             ui.focusables().into_iter().map(|f| f.id).collect();
         assert_eq!(foc, ["go", "name"]);
+        assert_eq!(ui.focus_next(-1), 0);
+        assert_eq!(ui.focus_next(0), 1);
+        assert_eq!(ui.focus_next(1), 0);
+        assert_eq!(ui.focus_prev(-1), 1);
+        assert_eq!(ui.focus_prev(0), 1);
+        assert_eq!(ui.focus_prev(1), 0);
+        assert_eq!(ui.focus_index_of_id("name"), 1);
+        assert_eq!(ui.focus_index_of_id("nope"), -1);
+        assert_eq!(ui.focus_index_of_id(""), -1);
         // a .tdl has no node tree: every point misses
         let tdl2 = ui.draw_bin();
         ui.parse_tdl(&tdl2).unwrap();
         assert!(ui.hit_test(20, 70).is_none());
         assert!(ui.focusables().is_empty());
+        assert_eq!(ui.focus_next(-1), -1);
+        assert_eq!(ui.focus_prev(-1), -1);
         // error is a value with a line number
         let e = ui.compile("window {", "bad.tui", 320, 200).unwrap_err();
         assert!(matches!(e, Error::Compile { .. }));

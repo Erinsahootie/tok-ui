@@ -1,4 +1,4 @@
-# ● tok-ui — SPEC (Stages 1–4 + library, v0.4.0)
+# ● tok-ui — SPEC (Stages 1–4 + library, v0.5.0)
 
 A small, opinionated UI framework written in Tok, for the web AND
 for rustos. Grid/flex/Tailwind/Bootstrap-style, but ours: fast,
@@ -267,8 +267,12 @@ set: see PLUTO-PALETTE.md (note only; Pluto tree untouched
 until Erin says).
 
 - Spacing: 4px scale — `gap=3` is 12px, `pad=4` is 16px.
-- Radius: 6 / 10 / 14px (controls / panels / windows+dock);
-  pills and avatars are fully round.
+- Radius: slightly rounded by default (Erin, 2026-12-21) —
+  6 / 8 / 12 / 16px (small / controls / panels+menus /
+  windows+dock), one scale (`R_SMALL`/`R_CONTROL`/`R_PANEL`/
+  `R_WINDOW`) in native paint and HTML CSS alike; table rows
+  and selected cells inset so no square corner pokes past a
+  rounded border. Pills and avatars are fully round.
 - Type: **Tok Mono** (Erin, 2026-12-16: "use our font
   everywhere"), designed in RustyIDE (`docs/TOK-FONT.md`,
   pushed c2360ec): stroke polylines on a 10×20 cell, every
@@ -678,8 +682,8 @@ visible; authority is the session principal until A3.
 
 ## Library: tokui in-process (for the rustos host)
 
-Version: `tu_version()` / `tokui_version()` report 0.4.0
-(packed 400 = major*10000+minor*100+patch); `VERSION` is
+Version: `tu_version()` / `tokui_version()` report 0.5.0
+(packed 500 = major*10000+minor*100+patch); `VERSION` is
 the source of truth. Public API: every `tu_*` function in
 tokui.tok; all other symbols are private. Packaging
 (install layout, pkg-config, Rust crate, dist tarball):
@@ -841,3 +845,28 @@ real NDK compile or device run. iOS proof so far is a
 stub-UIKit-header syntax check
 (`hosts/tests/run_ios_fake.sh`), not an Xcode compile,
 signing, or device run. Full detail: `hosts/README.md`.
+
+## Round 2 additions (0.5.0)
+
+- Kinds 35-41: table, cell, tree, tnode, tooltip,
+  contextmenu, sep (41 primitives). Flags: open/head
+  (table/tree), hover/pressed/focused. Flag bits:
+  open 1024, head 2048, hover 4096, pressed 8192,
+  focused 16384.
+- Props: aria=/role= (HTML semantics override),
+  hide-under=/hide-over= (px breakpoints), fg=/bg=#RRGGBB,
+  phase= (spinner degrees), y= (scroll offset px),
+  row-h= (vlist row height 8..256).
+- Animation is a pure function of host ms: tu_set_time(ms)
+  patches spinner/indeterminate-progress ops in place, no
+  re-parse. Spinner 800ms/turn; draw-list partial=1000+deg
+  (legacy partial=1 still paints). Bare progress is
+  indeterminate (1200ms ping-pong segment, aux marker 777);
+  progress with a value is determinate and time-invariant.
+- Scroll: scroll/list-virtual/list-with-y clamp y to
+  [0, content-viewport], 12px gutter, proportional thumb;
+  vlist arranges/emits only viewport rows (parse still sees
+  all, cap 8192 nodes), HTML uses spacer rows.
+  tu_scroll_to re-runs layout+scene+draw without re-parse.
+- CPU raster remains the reference painter (honest
+  fallback); a GPU host paints the same draw ops.

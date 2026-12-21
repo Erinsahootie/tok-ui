@@ -48,10 +48,20 @@ K_CHECKBOX := 31
 K_RADIO := 32
 K_SELECT := 33
 K_TEXTAREA := 34
+K_TABLE := 35
+K_CELL := 36
+K_TREE := 37
+K_TNODE := 38
+K_TOOLTIP := 39
+K_CONTEXTMENU := 40
+K_SEP := 41
 
 F_PRIMARY := 1
 F_GHOST := 2
 F_DANGER := 4
+F_HOVER := 4096
+F_PRESSED := 8192
+F_FOCUSED := 16384
 F_SEL := 8
 F_ON := 16
 F_DIM := 32
@@ -59,6 +69,8 @@ F_BOLD := 64
 F_WRAP := 128
 F_NOWRAP := 256
 F_DISABLED := 512
+F_OPEN := 1024
+F_HEAD := 2048
 
 // Identity colours: Erin's vibrant set (Bright & Cool,
 // tok-ui-identity Space, adopted 2026-12-18). Three layers:
@@ -126,6 +138,13 @@ C_WHITE := 0xFFFFFF
 C_DEEP := 0x101014
 C_OUTLINE := 0x737382
 C_HOVER_PURPLE := 0x8F00FF
+
+// Slightly rounded corners by default (Erin, 2026-12-21):
+// one radius scale everywhere, native paint + HTML CSS.
+R_SMALL := 6
+R_CONTROL := 8
+R_PANEL := 12
+R_WINDOW := 16
 C_ON_HOVER := 0xFFFFFF
 // Legacy Pluto palette (pre-2026-12-18), documented only:
 // bg 2E2E2E surface 383838 hover 434343 border 4A4A4A
@@ -152,6 +171,17 @@ n_nlen := alloc(i64, 8192)
 n_poff := alloc(i64, 8192)
 n_plen := alloc(i64, 8192)
 n_rows := alloc(i64, 8192)
+// Lane B: aria=/role= pool slices (alen/rlen -1 = unset),
+// fg=/bg= 0xRRGGBB (-1 = unset), hide-under/hide-over
+// viewport widths (-1 = unset)
+n_aoff := alloc(i64, 8192)
+n_alen := alloc(i64, 8192)
+n_roff := alloc(i64, 8192)
+n_rlen := alloc(i64, 8192)
+n_fg := alloc(i64, 8192)
+n_bg := alloc(i64, 8192)
+n_hu := alloc(i64, 8192)
+n_ho := alloc(i64, 8192)
 n_gap := alloc(i64, 8192)
 n_pad := alloc(i64, 8192)
 n_w := alloc(i64, 8192)
@@ -164,6 +194,17 @@ n_shrink := alloc(i64, 8192)
 n_fit := alloc(i64, 8192)
 n_img := alloc(i64, 8192)
 n_clip := alloc(i64, 8192)
+// Lane D scroll state: requested y= (-1000000000 unset, so
+// a negative y= still counts as set and clamps to 0), effective
+// (clamped) offset, max offset, content height, virtual
+// list row height (-1 = item default 36) + virtual flag.
+// Effective/max/content are written by arrange() each layout.
+n_sy := alloc(i64, 8192)
+n_sy_eff := alloc(i64, 8192)
+n_smax := alloc(i64, 8192)
+n_content := alloc(i64, 8192)
+n_rowh := alloc(i64, 8192)
+n_virtual := alloc(i64, 8192)
 plan_w := alloc(i64, 8192)
 plan_h := alloc(i64, 8192)
 n_flags := alloc(i64, 8192)
@@ -221,6 +262,15 @@ g_out := alloc(u8, 8388608)
 g_outn := 0
 g_vw := 960
 g_vh := 640
+// Animation clock (Lane C): a pure function of host-supplied
+// milliseconds -- no threads/timers in the library. Default
+// 0 renders exactly as before animation existed. Hosts call
+// tu_set_time(ms) then repaint (CPU raster here; a GPU host
+// paints the same draw ops). g_scene_live: scene ops belong
+// to the last tu_compile (not a .tdl/composite), so
+// tu_set_time may patch them in place.
+g_time_ms := 0
+g_scene_live := 0
 
 fn fail(msg:[]u8) {
   if !g_failed {
@@ -253,6 +303,32 @@ fn pool_add(s:[]u8) -> i64 {
     if g_pooln < 262144 { g_pool[g_pooln] = s[i]; g_pooln += 1 }
   }
   ret off
+}
+// Lane B helpers: responsive hiding is decided against the
+// compiled viewport width (g_vw); HTML keeps the node and
+// hides it with a media-query class instead (html_attrs).
+fn node_hidden(node:i64) -> bool {
+  if n_hu[node] >= 0 && g_vw < n_hu[node] { ret true }
+  if n_ho[node] >= 0 && g_vw > n_ho[node] { ret true }
+  ret false
+}
+// self or any ancestor hidden at the compiled width: HTML
+// text must not ellipsize against the zero native box
+fn html_hidden(node:i64) -> bool {
+  n := node
+  for n >= 0 {
+    if node_hidden(n) { ret true }
+    n = n_parent[n]
+  }
+  ret false
+}
+fn fg_or(node:i64, dflt:i64) -> i64 {
+  if n_fg[node] >= 0 { ret n_fg[node] }
+  ret dflt
+}
+fn bg_or(node:i64, dflt:i64) -> i64 {
+  if n_bg[node] >= 0 { ret n_bg[node] }
+  ret dflt
 }
 fn has_flag(node:i64, bit:i64) -> bool {
   ret (n_flags[node] / bit) % 2 == 1
@@ -342,6 +418,9 @@ fn kind_of(name:[]u8) -> i64 {
   if eq(name, "icon") { ret K_ICON }
   if eq(name, "image") { ret K_IMAGE }
   if eq(name, "list") { ret K_LIST }
+  // vlist is list+virtual (same kind, no new primitive):
+  // parse_node sets n_virtual for this spelling.
+  if eq(name, "vlist") { ret K_LIST }
   if eq(name, "item") { ret K_ITEM }
   if eq(name, "heading") { ret K_HEADING }
   if eq(name, "avatar") { ret K_AVATAR }
@@ -351,6 +430,13 @@ fn kind_of(name:[]u8) -> i64 {
   if eq(name, "radio") { ret K_RADIO }
   if eq(name, "select") { ret K_SELECT }
   if eq(name, "textarea") { ret K_TEXTAREA }
+  if eq(name, "table") { ret K_TABLE }
+  if eq(name, "cell") { ret K_CELL }
+  if eq(name, "tree") { ret K_TREE }
+  if eq(name, "tnode") { ret K_TNODE }
+  if eq(name, "tooltip") { ret K_TOOLTIP }
+  if eq(name, "contextmenu") { ret K_CONTEXTMENU }
+  if eq(name, "sep") { ret K_SEP }
   ret 0
 }
 fn kind_name(k:i64) -> []u8 {
@@ -388,13 +474,45 @@ fn kind_name(k:i64) -> []u8 {
   if k == K_RADIO { ret "radio" }
   if k == K_SELECT { ret "select" }
   if k == K_TEXTAREA { ret "textarea" }
+  if k == K_TABLE { ret "table" }
+  if k == K_CELL { ret "cell" }
+  if k == K_TREE { ret "tree" }
+  if k == K_TNODE { ret "tnode" }
+  if k == K_TOOLTIP { ret "tooltip" }
+  if k == K_CONTEXTMENU { ret "contextmenu" }
+  if k == K_SEP { ret "sep" }
   ret "?"
 }
 fn is_container(k:i64) -> bool {
   ret k == K_ROW || k == K_COL || k == K_GRID || k == K_STACK ||
     k == K_SCROLL || k == K_PANEL || k == K_CARD || k == K_WINDOW ||
     k == K_DOCK || k == K_MENU || k == K_DIALOG || k == K_TABS ||
-    k == K_LIST || k == K_TOAST
+    k == K_LIST || k == K_TOAST || k == K_TABLE || k == K_TREE ||
+    k == K_TNODE || k == K_TOOLTIP || k == K_CONTEXTMENU
+}
+// Scrollable: `scroll` always; `list` when virtual (vlist /
+// `list virtual`) or given an explicit y= offset. Plain
+// list stays a tight non-scrolling column.
+fn is_scrollable(node:i64) -> bool {
+  ret n_kind[node] == K_SCROLL ||
+    (n_kind[node] == K_LIST &&
+     (n_virtual[node] == 1 || n_sy[node] > -1000000000))
+}
+fn row_h_of(node:i64) -> i64 {
+  if n_rowh[node] > 0 { ret n_rowh[node] }
+  ret 36
+}
+// Virtual-list content height from count x row-h (+ gaps);
+// def_gap is layout-section, so gap is read raw here the
+// same way: explicit gap= is 4px steps, list default 0.
+fn vlist_content(node:i64) -> i64 {
+  cnt := 0
+  c := n_first[node]
+  for c >= 0 { cnt += 1; c = n_next[c] }
+  if cnt == 0 { ret 0 }
+  g := 0
+  if n_gap[node] >= 0 { g = n_gap[node] * 4 }
+  ret cnt * row_h_of(node) + (cnt - 1) * g
 }
 fn flag_of(name:[]u8) -> i64 {
   if eq(name, "primary") { ret F_PRIMARY }
@@ -407,7 +525,12 @@ fn flag_of(name:[]u8) -> i64 {
   if eq(name, "wrap") { ret F_WRAP }
   if eq(name, "nowrap") { ret F_NOWRAP }
   if eq(name, "disabled") { ret F_DISABLED }
+  if eq(name, "hover") { ret F_HOVER }
+  if eq(name, "pressed") { ret F_PRESSED }
   if eq(name, "checked") { ret F_ON }
+  if eq(name, "open") { ret F_OPEN }
+  if eq(name, "head") || eq(name, "header") { ret F_HEAD }
+  if eq(name, "focused") { ret F_FOCUSED }
   ret 0
 }
 fn icon_ok(name:[]u8) -> bool {
@@ -432,6 +555,49 @@ fn text_w(ln:i64, scale:i64) -> i64 { ret ln * 6 * scale }
 // has always read it).
 fn checked(node:i64) -> bool {
   ret has_flag(node, F_ON) || has_flag(node, F_SEL)
+}
+// ---- data primitives (table/tree/tooltip/contextmenu) ----
+// table { row head { cell "Name" } row { cell "Erin" } }
+// tree { tnode "src" open { tnode "main.tok" sel } }
+// tooltip "Save file" { button "Save" }
+// contextmenu { item "Copy" sep item "Delete" disabled }
+// A closed tnode (children, no `open`) hides its subtree in
+// layout, paint, HTML, hit-test and focus. The tooltip
+// bubble is hover/focus-only in HTML; the static native
+// render always paints it above the child (honest static
+// form, and it reserves its layout space so nothing clips).
+fn parent_kind(node:i64) -> i64 {
+  if n_parent[node] < 0 { ret 0 }
+  ret n_kind[n_parent[node]]
+}
+fn is_table_row(node:i64) -> bool {
+  ret n_kind[node] == K_ROW && parent_kind(node) == K_TABLE
+}
+fn tnode_open(node:i64) -> bool {
+  ret has_flag(node, F_OPEN)
+}
+fn sibling_index(node:i64) -> i64 {
+  idx := 0
+  if n_parent[node] < 0 { ret 0 }
+  c := n_first[n_parent[node]]
+  for c >= 0 && c != node { idx += 1; c = n_next[c] }
+  ret idx
+}
+// data-row parity for zebra striping (head rows excluded)
+fn data_row_index(node:i64) -> i64 {
+  idx := 0
+  c := n_first[n_parent[node]]
+  for c >= 0 && c != node {
+    if !has_flag(c, F_HEAD) { idx += 1 }
+    c = n_next[c]
+  }
+  ret idx
+}
+fn item_is_sep(node:i64) -> bool {
+  ret n_kind[node] == K_ITEM && n_tlen[node] == 1 &&
+    g_pool[n_toff[node]] == '-' &&
+    (parent_kind(node) == K_CONTEXTMENU ||
+     parent_kind(node) == K_MENU)
 }
 fn rows_of(node:i64) -> i64 {
   if n_rows[node] >= 1 { ret n_rows[node] }
@@ -525,6 +691,12 @@ fn text_avail(node:i64, w:i64) -> i64 {
   else if k == K_SELECT { a = w - 44 }
   else if k == K_TEXTAREA { a = w - 24 }
   else if k == K_WINDOW || k == K_DIALOG { a = w - 92 }
+  else if k == K_CELL { a = w - 24 }
+  else if k == K_TNODE {
+    a = w - 36
+    if n_ilen[node] > 0 { a -= 28 }
+  }
+  else if k == K_TOOLTIP { a = w - 20 }
   if a < 0 { a = 0 }
   ret a
 }
@@ -739,6 +911,14 @@ fn new_node(kind:i64, parent:i64, line:i64) -> i64 {
   n_poff[i] = 0
   n_plen[i] = -1
   n_rows[i] = -1
+  n_aoff[i] = 0
+  n_alen[i] = -1
+  n_roff[i] = 0
+  n_rlen[i] = -1
+  n_fg[i] = -1
+  n_bg[i] = -1
+  n_hu[i] = -1
+  n_ho[i] = -1
   n_gap[i] = -1
   n_pad[i] = -1
   n_w[i] = -1
@@ -751,6 +931,12 @@ fn new_node(kind:i64, parent:i64, line:i64) -> i64 {
   n_fit[i] = 0
   n_img[i] = -1
   n_clip[i] = 0
+  n_sy[i] = -1000000000
+  n_sy_eff[i] = 0
+  n_smax[i] = 0
+  n_content[i] = 0
+  n_rowh[i] = -1
+  n_virtual[i] = 0
   n_flags[i] = 0
   n_val[i] = -1
   n_line[i] = line
@@ -771,7 +957,10 @@ fn is_prop(name:[]u8) -> bool {
     eq(name, "id") || eq(name, "fit") || eq(name, "src") ||
     eq(name, "alt") || eq(name, "shrink") || eq(name, "name") ||
     eq(name, "value") || eq(name, "placeholder") ||
-    eq(name, "rows")
+    eq(name, "rows") || eq(name, "aria") ||
+    eq(name, "role") || eq(name, "fg") || eq(name, "bg") ||
+    eq(name, "hide-under") || eq(name, "hide-over") ||
+    eq(name, "phase") || eq(name, "y") || eq(name, "row-h")
 }
 fn align_of(name:[]u8) -> i64 {
   if eq(name, "start") { ret 0 }
@@ -795,7 +984,8 @@ fn apply_prop(node:i64, name:[]u8) {
   g_pos += 1
   skip_ws()
   if eq(name, "name") || eq(name, "value") ||
-     eq(name, "placeholder") {
+     eq(name, "placeholder") || eq(name, "aria") ||
+     eq(name, "role") {
     off := 0
     ln := 0
     if peek() == '"' {
@@ -811,11 +1001,13 @@ fn apply_prop(node:i64, name:[]u8) {
       out_i(read_int())
       off = pool_add(out_slice()); ln = g_outn
     } else {
-      fail("name/value/placeholder need a quoted string or a name")
+      fail("name/value/placeholder/aria/role need a quoted string or a name")
       ret
     }
     if eq(name, "name") { n_noff[node] = off; n_nlen[node] = ln }
     else if eq(name, "value") { n_voff[node] = off; n_vlen[node] = ln }
+    else if eq(name, "aria") { n_aoff[node] = off; n_alen[node] = ln }
+    else if eq(name, "role") { n_roff[node] = off; n_rlen[node] = ln }
     else { n_poff[node] = off; n_plen[node] = ln }
     ret
   }
@@ -845,6 +1037,8 @@ fn apply_prop(node:i64, name:[]u8) {
       }
       ret
     }
+  }
+  if eq(name, "icon") || eq(name, "id") {
     if !is_ident_start(peek()) { fail("expected a name as prop value"); ret }
     v := read_ident()
     off := pool_add(v)
@@ -879,6 +1073,48 @@ fn apply_prop(node:i64, name:[]u8) {
     }
     ret
   }
+  if eq(name, "fg") || eq(name, "bg") {
+    // fg=#RRGGBB (or quoted "#RRGGBB"); anything else is a
+    // line-numbered error, never a silent default colour
+    off := 0
+    ln := 0
+    if peek() == '"' {
+      read_string()
+      if g_failed { ret }
+      off = g_str_off; ln = g_str_len
+    } else {
+      off = g_pooln
+      for !at_eof() && (is_ident(peek()) || peek() == '#') {
+        if g_pooln < 262144 {
+          g_pool[g_pooln] = peek(); g_pooln += 1; ln += 1
+        }
+        g_pos += 1
+      }
+    }
+    col := 0
+    ok := ln == 7 && g_pool[off] == '#'
+    if ok {
+      for i in 1..7 {
+        c := g_pool[off + i]
+        d := -1
+        if c >= '0' && c <= '9' { d = i64(c - '0') }
+        else if c >= 'a' && c <= 'f' { d = i64(c - 'a') + 10 }
+        else if c >= 'A' && c <= 'F' { d = i64(c - 'A') + 10 }
+        if d < 0 { ok = false } else { col = col * 16 + d }
+      }
+    }
+    if !ok {
+      if eq(name, "fg") {
+        fail_at("fg must be #RRGGBB", n_line[node])
+      } else {
+        fail_at("bg must be #RRGGBB", n_line[node])
+      }
+      ret
+    }
+    if eq(name, "fg") { n_fg[node] = col }
+    else { n_bg[node] = col }
+    ret
+  }
   // numeric props
   if !(peek() >= '0' && peek() <= '9') && peek() != '-' {
     fail("expected a number as prop value")
@@ -909,6 +1145,28 @@ fn apply_prop(node:i64, name:[]u8) {
   } else if eq(name, "rows") {
     if v < 1 || v > 32 { fail("rows must be 1..32"); ret }
     n_rows[node] = v
+  } else if eq(name, "hide-under") {
+    if v < 1 { fail("hide-under must be positive"); ret }
+    n_hu[node] = v
+  } else if eq(name, "hide-over") {
+    if v < 1 { fail("hide-over must be positive"); ret }
+    n_ho[node] = v
+  } else if eq(name, "phase") {
+    // spinner rotation offset in degrees (rides in n_val,
+    // which a spinner otherwise does not use)
+    if n_kind[node] != K_SPINNER {
+      fail("phase= is for spinner"); ret
+    }
+    if v < 0 || v > 359 { fail("phase must be 0..359"); ret }
+    n_val[node] = v
+  } else if eq(name, "y") {
+    // scroll offset in px; clamped to [0, content-viewport]
+    // at layout, so out-of-range values are not an error.
+    // Kind check (scroll/list only) is in validate_tree.
+    n_sy[node] = v
+  } else if eq(name, "row-h") {
+    if v < 8 || v > 256 { fail("row-h must be 8..256"); ret }
+    n_rowh[node] = v
   }
 }
 
@@ -936,6 +1194,7 @@ fn parse_node(parent:i64, depth:i64) -> i64 {
   }
   node := new_node(kind, parent, line)
   if node < 0 { ret -1 }
+  if eq(name, "vlist") { n_virtual[node] = 1 }
   // positional argument: "text", a value, or an icon name
   skip_ws()
   if peek() == '"' {
@@ -981,6 +1240,9 @@ fn parse_node(parent:i64, depth:i64) -> i64 {
     if is_prop(pname) && icon_is_prop {
       read_ident()
       apply_prop(node, pname)
+    } else if eq(pname, "virtual") {
+      read_ident()
+      n_virtual[node] = 1
     } else if flag_of(pname) != 0 {
       read_ident()
       bit := flag_of(pname)
@@ -1040,6 +1302,30 @@ fn parse_node(parent:i64, depth:i64) -> i64 {
 fn validate_tree(node:i64) {
   if g_failed { ret }
   k := n_kind[node]
+  // Lane D scroll props only mean something on scroll/list
+  if n_sy[node] > -1000000000 && k != K_SCROLL && k != K_LIST {
+    fail_at("y= is a scroll offset (scroll/list only)",
+      n_line[node])
+    ret
+  }
+  if n_virtual[node] == 1 && k != K_LIST {
+    fail_at("virtual is for list (or vlist)", n_line[node])
+    ret
+  }
+  if n_rowh[node] >= 0 && k != K_LIST {
+    fail_at("row-h= is for list/vlist", n_line[node])
+    ret
+  }
+  if k == K_LIST && n_virtual[node] == 1 {
+    c := n_first[node]
+    for c >= 0 {
+      if n_kind[c] != K_ITEM {
+        fail_at("vlist children must be item", n_line[c])
+        ret
+      }
+      c = n_next[c]
+    }
+  }
   if k == K_SELECT {
     cnt := 0
     selcnt := 0
@@ -1077,6 +1363,84 @@ fn validate_tree(node:i64) {
         ret
       }
     }
+  }
+  if k == K_CELL && !is_table_row(n_parent[node]) {
+    fail_at("cell must be inside a row in a table", n_line[node])
+    ret
+  }
+  if k == K_TABLE {
+    c := n_first[node]
+    for c >= 0 {
+      if n_kind[c] != K_ROW {
+        fail_at("table children must be row", n_line[c])
+        ret
+      }
+      c = n_next[c]
+    }
+  }
+  if is_table_row(node) {
+    c := n_first[node]
+    for c >= 0 {
+      if n_kind[c] != K_CELL {
+        fail_at("table row children must be cell", n_line[c])
+        ret
+      }
+      c = n_next[c]
+    }
+  }
+  if has_flag(node, F_HEAD) && !is_table_row(node) {
+    fail_at("head is only for a row in a table", n_line[node])
+    ret
+  }
+  if has_flag(node, F_OPEN) && k != K_TNODE {
+    fail_at("open is only for tnode", n_line[node])
+    ret
+  }
+  if k == K_TREE || k == K_TNODE {
+    if k == K_TNODE && parent_kind(node) != K_TREE &&
+       parent_kind(node) != K_TNODE {
+      fail_at("tnode must be inside tree or tnode", n_line[node])
+      ret
+    }
+    c := n_first[node]
+    for c >= 0 {
+      if n_kind[c] != K_TNODE {
+        fail_at("tree children must be tnode", n_line[c])
+        ret
+      }
+      c = n_next[c]
+    }
+  }
+  if k == K_TOOLTIP {
+    if n_tlen[node] == 0 {
+      fail_at("tooltip needs text: tooltip \"hint\" { ... }",
+        n_line[node])
+      ret
+    }
+    if n_first[node] < 0 {
+      fail_at("tooltip needs a child to label", n_line[node])
+      ret
+    }
+  }
+  if k == K_CONTEXTMENU {
+    if n_first[node] < 0 {
+      fail_at("contextmenu needs at least one item", n_line[node])
+      ret
+    }
+    c := n_first[node]
+    for c >= 0 {
+      if n_kind[c] != K_ITEM && n_kind[c] != K_SEP {
+        fail_at("contextmenu children must be item or sep",
+          n_line[c])
+        ret
+      }
+      c = n_next[c]
+    }
+  }
+  if k == K_SEP && parent_kind(node) != K_CONTEXTMENU &&
+     parent_kind(node) != K_MENU {
+    fail_at("sep must be inside contextmenu or menu", n_line[node])
+    ret
   }
   if k == K_RADIO && checked(node) && n_nlen[node] > 0 {
     for i in 0..node {
@@ -1340,6 +1704,10 @@ fn def_gap(node:i64) -> i64 {
   if n_gap[node] >= 0 { ret n_gap[node] * 4 }
   k := n_kind[node]
   if k == K_LIST || k == K_MENU { ret 0 }
+  if k == K_TABLE || k == K_TREE || k == K_TNODE ||
+     k == K_CONTEXTMENU { ret 0 }
+  if is_table_row(node) { ret 0 }
+  if k == K_TOOLTIP { ret 6 }
   if k == K_TABS { ret 4 }
   ret 8
 }
@@ -1350,7 +1718,8 @@ fn def_pad(node:i64) -> i64 {
     ret 16
   }
   if k == K_DOCK { ret 8 }
-  if k == K_MENU { ret 4 }
+  if k == K_MENU || k == K_CONTEXTMENU { ret 4 }
+  if k == K_TABLE { ret 1 }
   if k == K_TOAST { ret 12 }
   ret 0
 }
@@ -1379,7 +1748,10 @@ fn grow_of(node:i64) -> i64 {
 fn child_count(node:i64) -> i64 {
   n := 0
   c := n_first[node]
-  for c >= 0 { n += 1; c = n_next[c] }
+  for c >= 0 {
+    if !node_hidden(c) { n += 1 }
+    c = n_next[c]
+  }
   ret n
 }
 
@@ -1392,6 +1764,7 @@ fn child_count(node:i64) -> i64 {
 // If even minimums do not fit, everything shrinks to zero and
 // clips -- overflow never paints outside its box.
 fn shrink_w(node:i64) -> i64 {
+  if node_hidden(node) { ret 0 }
   if n_shrink[node] >= 0 { ret n_shrink[node] }
   k := n_kind[node]
   // wrap text reflows for free, so it absorbs shrink first;
@@ -1412,6 +1785,7 @@ fn shrink_w(node:i64) -> i64 {
   ret 1
 }
 fn min_w(node:i64) -> i64 {
+  if node_hidden(node) { ret 0 }
   k := n_kind[node]
   if !is_container(k) {
     if k == K_LABEL {
@@ -1452,12 +1826,32 @@ fn min_w(node:i64) -> i64 {
     if k == K_ICON { ret 20 }
     if k == K_AVATAR { ret 20 }
     if k == K_SPINNER { ret 12 }
+    if k == K_CELL { ret 24 + imin(36, text_w(n_tlen[node], 2)) }
+    if k == K_SEP { ret 1 }
     ret 0
   }
   pp := def_pad(node)
   g := def_gap(node)
+  // a scrollable box clips its content, so it can shrink
+  // far below content height (that is the point of it)
+  if is_scrollable(node) { ret pp * 2 + 18 }
   dir := dir_of(node)
   cnt := child_count(node)
+  if k == K_TNODE {
+    best := 36 + imin(36, text_w(n_tlen[node], 2))
+    if n_ilen[node] > 0 { best += 28 }
+    if tnode_open(node) {
+      c := n_first[node]
+      for c >= 0 { best = imax(best, min_w(c) + 20); c = n_next[c] }
+    }
+    ret best
+  }
+  if k == K_TOOLTIP {
+    best := 20 + imin(48, text_w(n_tlen[node], 2))
+    c := n_first[node]
+    for c >= 0 { best = imax(best, min_w(c)); c = n_next[c] }
+    ret best
+  }
   if dir == 1 {
     total := pp * 2
     c := n_first[node]
@@ -1476,6 +1870,7 @@ fn min_w(node:i64) -> i64 {
   ret best + pp * 2
 }
 fn min_h(node:i64) -> i64 {
+  if node_hidden(node) { ret 0 }
   k := n_kind[node]
   if !is_container(k) {
     if k == K_LABEL { ret 18 }
@@ -1489,6 +1884,9 @@ fn min_h(node:i64) -> i64 {
     if k == K_ICON || k == K_AVATAR { ret 20 }
     if k == K_SPINNER { ret 12 }
     if k == K_DIVIDER { ret 1 }
+    if k == K_SEP { ret 9 }
+    if k == K_CELL { ret 36 }
+    if item_is_sep(node) { ret 9 }
     if k == K_SPACER { ret 0 }
     ret 36
   }
@@ -1496,6 +1894,21 @@ fn min_h(node:i64) -> i64 {
   g := def_gap(node)
   dir := dir_of(node)
   cnt := child_count(node)
+  if k == K_TNODE {
+    total := 32
+    if tnode_open(node) {
+      c := n_first[node]
+      for c >= 0 { total += min_h(c); c = n_next[c] }
+    }
+    ret total
+  }
+  if k == K_TOOLTIP {
+    total := 34
+    c := n_first[node]
+    for c >= 0 { total += min_h(c); c = n_next[c] }
+    if cnt > 1 { total += 6 * (cnt - 1) }
+    ret total
+  }
   if dir == 1 || dir == 3 {
     best := 0
     c := n_first[node]
@@ -1511,9 +1924,11 @@ fn min_h(node:i64) -> i64 {
     rows := 0
     c := n_first[node]
     for c >= 0 {
-      rowh = imax(rowh, min_h(c))
-      idx += 1
-      if idx % cols == 0 { total += rowh; rows += 1; rowh = 0 }
+      if !node_hidden(c) {
+        rowh = imax(rowh, min_h(c))
+        idx += 1
+        if idx % cols == 0 { total += rowh; rows += 1; rowh = 0 }
+      }
       c = n_next[c]
     }
     if idx % cols != 0 { total += rowh; rows += 1 }
@@ -1605,9 +2020,11 @@ fn distribute_row(node:i64, cw:i64) {
   tgrow := 0
   c := n_first[node]
   for c >= 0 {
-    plan_w[c] = n_mw[c]
-    total += n_mw[c]
-    tgrow += grow_of(c)
+    if node_hidden(c) { plan_w[c] = 0 } else {
+      plan_w[c] = n_mw[c]
+      total += n_mw[c]
+      tgrow += grow_of(c)
+    }
     c = n_next[c]
   }
   gaps := 0
@@ -1619,6 +2036,7 @@ fn distribute_row(node:i64, cw:i64) {
     c = n_first[node]
     for c >= 0 {
       gr := grow_of(c)
+      if node_hidden(c) { gr = 0 }
       if gr > 0 {
         seen += gr
         share := leftover * seen / tgrow - given
@@ -1638,8 +2056,10 @@ fn distribute_col_h(node:i64, ch:i64) {
   tgrow := 0
   c := n_first[node]
   for c >= 0 {
-    total += plan_h[c]
-    tgrow += grow_of(c)
+    if node_hidden(c) { plan_h[c] = 0 } else {
+      total += plan_h[c]
+      tgrow += grow_of(c)
+    }
     c = n_next[c]
   }
   gaps := 0
@@ -1651,6 +2071,7 @@ fn distribute_col_h(node:i64, ch:i64) {
     c = n_first[node]
     for c >= 0 {
       gr := grow_of(c)
+      if node_hidden(c) { gr = 0 }
       if gr > 0 {
         seen += gr
         share := leftover * seen / tgrow - given
@@ -1672,6 +2093,7 @@ fn col_child_w(parent:i64, c:i64, cw:i64) -> i64 {
 // Natural height of a node laid out at width w (wrap-aware).
 // Children must be measured first.
 fn height_at(node:i64, w:i64) -> i64 {
+  if node_hidden(node) { ret 0 }
   if n_h[node] >= 0 { ret n_h[node] }
   k := n_kind[node]
   if !is_container(k) {
@@ -1694,8 +2116,32 @@ fn height_at(node:i64, w:i64) -> i64 {
   g := def_gap(node)
   cw := w - pp * 2
   if cw < 0 { cw = 0 }
+  if k == K_LIST && n_virtual[node] == 1 {
+    ret vlist_content(node) + pp * 2
+  }
   dir := dir_of(node)
   cnt := child_count(node)
+  if k == K_TNODE {
+    total := 32
+    if tnode_open(node) {
+      c := n_first[node]
+      for c >= 0 {
+        total += height_at(c, imax(w - 20, 0))
+        c = n_next[c]
+      }
+    }
+    ret total
+  }
+  if k == K_TOOLTIP {
+    total := 34
+    c := n_first[node]
+    for c >= 0 {
+      total += height_at(c, col_child_w(node, c, cw))
+      c = n_next[c]
+    }
+    if cnt > 1 { total += 6 * (cnt - 1) }
+    ret total
+  }
   if dir == 1 {
     distribute_row(node, cw)
     best := 0
@@ -1719,11 +2165,13 @@ fn height_at(node:i64, w:i64) -> i64 {
     rows := 0
     c := n_first[node]
     for c >= 0 {
-      bw := track
-      if n_w[c] >= 0 && n_w[c] < track { bw = n_w[c] }
-      rowh = imax(rowh, height_at(c, bw))
-      idx += 1
-      if idx % cols == 0 { total += rowh; rows += 1; rowh = 0 }
+      if !node_hidden(c) {
+        bw := track
+        if n_w[c] >= 0 && n_w[c] < track { bw = n_w[c] }
+        rowh = imax(rowh, height_at(c, bw))
+        idx += 1
+        if idx % cols == 0 { total += rowh; rows += 1; rowh = 0 }
+      }
       c = n_next[c]
     }
     if idx % cols != 0 { total += rowh; rows += 1 }
@@ -1753,6 +2201,7 @@ fn height_at(node:i64, w:i64) -> i64 {
 }
 
 fn measure(node:i64) {
+  if node_hidden(node) { n_mw[node] = 0; n_mh[node] = 0; ret }
   if n_mw[node] >= 0 { ret }
   k := n_kind[node]
   w := 0
@@ -1773,6 +2222,7 @@ fn measure(node:i64) {
       w = text_w(n_tlen[node], 2) + 24
       if n_ilen[node] > 0 { w += 28 }
       h = 36
+      if item_is_sep(node) { w = 24; h = 9 }
     } else if k == K_INPUT { w = 180; h = 36 }
     else if k == K_TOGGLE { w = text_w(n_tlen[node], 2) + 52; h = 28 }
     else if k == K_CHECKBOX || k == K_RADIO {
@@ -1807,6 +2257,8 @@ fn measure(node:i64) {
     }
     else if k == K_AVATAR { w = 36; h = 36 }
     else if k == K_SPINNER { w = 24; h = 24 }
+    else if k == K_CELL { w = text_w(n_tlen[node], 2) + 24; h = 36 }
+    else if k == K_SEP { w = 24; h = 9 }
     else if k == K_DIVIDER { w = 1; h = 1 }
     else { w = 0; h = 0 }
   } else {
@@ -1814,7 +2266,31 @@ fn measure(node:i64) {
     g := def_gap(node)
     dir := dir_of(node)
     cnt := child_count(node)
-    if dir == 1 {
+    if k == K_TNODE {
+      w = text_w(n_tlen[node], 2) + 36
+      if n_ilen[node] > 0 { w += 28 }
+      h = 32
+      c := n_first[node]
+      for c >= 0 {
+        measure(c)
+        if tnode_open(node) {
+          w = imax(w, n_mw[c] + 20)
+          h += n_mh[c]
+        }
+        c = n_next[c]
+      }
+    } else if k == K_TOOLTIP {
+      w = text_w(n_tlen[node], 2) + 20
+      h = 34
+      c := n_first[node]
+      for c >= 0 {
+        measure(c)
+        w = imax(w, n_mw[c])
+        h += n_mh[c]
+        c = n_next[c]
+      }
+      if cnt > 1 { h += 6 * (cnt - 1) }
+    } else if dir == 1 {
       c := n_first[node]
       for c >= 0 {
         measure(c)
@@ -1839,12 +2315,15 @@ fn measure(node:i64) {
       rows := 0
       c = n_first[node]
       for c >= 0 {
-        rowh = imax(rowh, n_mh[c])
-        idx += 1
-        if idx % cols == 0 {
-          h += rowh
-          rows += 1
-          rowh = 0
+        if !node_hidden(c) {
+          measure(c)
+          rowh = imax(rowh, n_mh[c])
+          idx += 1
+          if idx % cols == 0 {
+            h += rowh
+            rows += 1
+            rowh = 0
+          }
         }
         c = n_next[c]
       }
@@ -1874,8 +2353,14 @@ fn measure(node:i64) {
       h += p * 2
       if k == K_WINDOW || k == K_DIALOG { h += 40 }
       if k == K_MENU { w = imax(w, 180) }
+      if k == K_CONTEXTMENU { w = imax(w, 200) }
       if k == K_TOAST { w = imax(w, 240) }
     }
+  }
+  if k == K_LIST && n_virtual[node] == 1 {
+    // natural height is count x row-h, not the sum of
+    // measured item heights (rows are uniform by contract)
+    h = vlist_content(node) + def_pad(node) * 2
   }
   // publish intrinsic size first: height_at reads n_mh for
   // leaves, so a leaf with w= but no h= used to collapse
@@ -1891,12 +2376,45 @@ fn measure(node:i64) {
   n_mh[node] = h
 }
 
+fn zero_subtree(node:i64) {
+  n_x[node] = 0
+  n_y[node] = 0
+  n_rw[node] = 0
+  n_rh[node] = 0
+  c := n_first[node]
+  for c >= 0 { zero_subtree(c); c = n_next[c] }
+}
+// Fixed width for table column idx: the head/first row's
+// cell w= wins so every row's columns line up, else the
+// cell's own w=, else -1 (equal share of what is left).
+fn col_fixed(row:i64, idx:i64) -> i64 {
+  tbl := n_parent[row]
+  first := n_first[tbl]
+  c := n_first[first]
+  i := 0
+  for c >= 0 {
+    if i == idx && n_w[c] >= 0 { ret n_w[c] }
+    i += 1
+    c = n_next[c]
+  }
+  c = n_first[row]
+  i = 0
+  for c >= 0 {
+    if i == idx { ret n_w[c] }
+    i += 1
+    c = n_next[c]
+  }
+  ret -1
+}
 fn arrange(node:i64, x:i64, y:i64, w:i64, h:i64) {
   n_x[node] = x
   n_y[node] = y
   n_rw[node] = w
   n_rh[node] = h
   n_clip[node] = 0
+  n_sy_eff[node] = 0
+  n_smax[node] = 0
+  n_content[node] = 0
   if !is_container(n_kind[node]) { ret }
   if w < n_mw[node] || h < n_mh[node] { n_clip[node] = 1 }
   p := def_pad(node)
@@ -1914,9 +2432,80 @@ fn arrange(node:i64, x:i64, y:i64, w:i64, h:i64) {
   dir := dir_of(node)
   cnt := child_count(node)
   if cnt == 0 { ret }
+  if is_table_row(node) {
+    // equal-share columns; w= cells (or head-row w=) fixed
+    fixed := 0
+    nfree := 0
+    idx := 0
+    c := n_first[node]
+    for c >= 0 {
+      fw := col_fixed(node, idx)
+      if fw >= 0 { fixed += fw } else { nfree += 1 }
+      idx += 1
+      c = n_next[c]
+    }
+    share := 0
+    if nfree > 0 { share = imax(cw - fixed, 0) / nfree }
+    xx := cx
+    idx = 0
+    seen_free := 0
+    c = n_first[node]
+    for c >= 0 {
+      fw := col_fixed(node, idx)
+      bw := fw
+      if bw < 0 {
+        seen_free += 1
+        bw = share
+        if seen_free == nfree {
+          // last free column takes the rounding remainder,
+          // but fixed columns after it keep their width
+          bw = imax(cw - fixed - share * (nfree - 1), 0)
+        }
+      }
+      arrange(c, xx, cy, bw, ch)
+      xx += bw
+      idx += 1
+      c = n_next[c]
+    }
+    ret
+  }
+  if n_kind[node] == K_TNODE {
+    c := n_first[node]
+    if !tnode_open(node) {
+      for c >= 0 { zero_subtree(c); c = n_next[c] }
+      ret
+    }
+    yy := y + 32
+    for c >= 0 {
+      bw := imax(w - 20, 0)
+      if n_w[c] >= 0 { bw = imin(n_w[c], bw) }
+      bh := height_at(c, bw)
+      arrange(c, x + 20, yy, bw, bh)
+      yy += bh
+      c = n_next[c]
+    }
+    ret
+  }
+  if n_kind[node] == K_TOOLTIP {
+    yy := y + 34
+    c := n_first[node]
+    for c >= 0 {
+      bw := col_child_w(node, c, cw)
+      bh := height_at(c, bw)
+      arrange(c, cx, yy, bw, bh)
+      yy += bh + 6
+      c = n_next[c]
+    }
+    ret
+  }
   if dir == 3 {
     c := n_first[node]
     for c >= 0 {
+      if node_hidden(c) {
+        n_x[c] = cx; n_y[c] = cy; n_rw[c] = 0; n_rh[c] = 0
+        c = n_next[c]
+        continue
+      }
       bw := cw
       bh := ch
       if n_w[c] >= 0 { bw = imin(n_w[c], cw) }
@@ -1936,6 +2525,11 @@ fn arrange(node:i64, x:i64, y:i64, w:i64, h:i64) {
     idx := 0
     c := n_first[node]
     for c >= 0 {
+      if node_hidden(c) {
+        plan_w[c] = 0; plan_h[c] = 0
+        c = n_next[c]
+        continue
+      }
       bw := track
       if n_w[c] >= 0 && n_w[c] < track { bw = n_w[c] }
       plan_w[c] = bw
@@ -1950,8 +2544,10 @@ fn arrange(node:i64, x:i64, y:i64, w:i64, h:i64) {
       idx = 0
       c = n_first[node]
       for c >= 0 {
-        if idx / cols == r { rh = imax(rh, plan_h[c]) }
-        idx += 1
+        if !node_hidden(c) {
+          if idx / cols == r { rh = imax(rh, plan_h[c]) }
+          idx += 1
+        }
         c = n_next[c]
       }
       grid_rh[r] = rh
@@ -1981,6 +2577,11 @@ fn arrange(node:i64, x:i64, y:i64, w:i64, h:i64) {
     yy := cy
     c = n_first[node]
     for c >= 0 {
+      if node_hidden(c) {
+        n_x[c] = cx; n_y[c] = yy; n_rw[c] = 0; n_rh[c] = 0
+        c = n_next[c]
+        continue
+      }
       col := idx % cols
       if col == 0 && idx > 0 { yy += grid_rh[idx / cols - 1] + g }
       bh := imin(plan_h[c], grid_rh[idx / cols])
@@ -1997,8 +2598,10 @@ fn arrange(node:i64, x:i64, y:i64, w:i64, h:i64) {
     tgrow := 0
     c := n_first[node]
     for c >= 0 {
-      total += n_mw[c]
-      tgrow += grow_of(c)
+      if !node_hidden(c) {
+        total += n_mw[c]
+        tgrow += grow_of(c)
+      }
       c = n_next[c]
     }
     gaps := 0
@@ -2015,6 +2618,11 @@ fn arrange(node:i64, x:i64, y:i64, w:i64, h:i64) {
     xx := cx + off
     c = n_first[node]
     for c >= 0 {
+      if node_hidden(c) {
+        n_x[c] = xx; n_y[c] = cy; n_rw[c] = 0; n_rh[c] = 0
+        c = n_next[c]
+        continue
+      }
       bw := plan_w[c]
       bh := height_at(c, bw)
       by := cy
@@ -2031,10 +2639,109 @@ fn arrange(node:i64, x:i64, y:i64, w:i64, h:i64) {
     ret
   }
   // column
+  if is_scrollable(node) {
+    // Lane D scroll: children keep natural height (no
+    // shrink-to-fit squash), laid out from cy-offset and
+    // clipped to this box by emit/hit-test. Offset clamps
+    // to [0, content-viewport]. When content overflows a
+    // 12px right gutter is reserved for the scrollbar, so
+    // content never paints under the thumb; wrap heights
+    // are recomputed at the narrower width. justify/grow
+    // are ignored while overflowing (content is taller
+    // than the box by definition); with no overflow the
+    // normal column path below runs unchanged.
+    sc_cw := cw
+    sc_content := 0
+    if n_virtual[node] == 1 {
+      sc_content = vlist_content(node)
+    } else {
+      sc_c := n_first[node]
+      for sc_c >= 0 {
+        plan_w[sc_c] = col_child_w(node, sc_c, sc_cw)
+        plan_h[sc_c] = height_at(sc_c, plan_w[sc_c])
+        sc_content += plan_h[sc_c]
+        sc_c = n_next[sc_c]
+      }
+      if cnt > 1 { sc_content += g * (cnt - 1) }
+    }
+    if sc_content > ch && sc_cw > 32 {
+      sc_cw -= 12
+      if n_virtual[node] != 1 {
+        sc_content = 0
+        sc_c2 := n_first[node]
+        for sc_c2 >= 0 {
+          plan_w[sc_c2] = col_child_w(node, sc_c2, sc_cw)
+          plan_h[sc_c2] = height_at(sc_c2, plan_w[sc_c2])
+          sc_content += plan_h[sc_c2]
+          sc_c2 = n_next[sc_c2]
+        }
+        if cnt > 1 { sc_content += g * (cnt - 1) }
+      }
+    }
+    n_content[node] = sc_content
+    sc_max := sc_content - ch
+    if sc_max < 0 { sc_max = 0 }
+    n_smax[node] = sc_max
+    sc_off := n_sy[node]
+    if sc_off < 0 { sc_off = 0 }
+    if sc_off > sc_max { sc_off = sc_max }
+    n_sy_eff[node] = sc_off
+    if n_virtual[node] == 1 {
+      // Virtualised: only rows intersecting the viewport
+      // are arranged (recursively); the rest get a zero
+      // box at their would-be position, so emit skips
+      // them and hit-test/focus cannot see them. Parse +
+      // measure still see every item (honest limit).
+      sc_rh := row_h_of(node)
+      sc_stride := sc_rh + g
+      sc_idx := 0
+      sc_vc := n_first[node]
+      for sc_vc >= 0 {
+        sc_y := cy + sc_idx * sc_stride - sc_off
+        if sc_y + sc_rh > cy && sc_y < cy + ch {
+          sc_bw := col_child_w(node, sc_vc, sc_cw)
+          sc_bx := cx
+          sc_a := align_of_node(node)
+          if sc_a == 1 { sc_bx = cx + (sc_cw - sc_bw) / 2 }
+          else if sc_a == 2 { sc_bx = cx + sc_cw - sc_bw }
+          if sc_bx < cx { sc_bx = cx }
+          arrange(sc_vc, sc_bx, sc_y, sc_bw, sc_rh)
+        } else {
+          n_x[sc_vc] = cx
+          n_y[sc_vc] = sc_y
+          n_rw[sc_vc] = 0
+          n_rh[sc_vc] = 0
+          n_clip[sc_vc] = 0
+        }
+        sc_idx += 1
+        sc_vc = n_next[sc_vc]
+      }
+      ret
+    }
+    if sc_max > 0 {
+      sc_yy := cy - sc_off
+      sc_oc := n_first[node]
+      for sc_oc >= 0 {
+        sc_bw2 := plan_w[sc_oc]
+        sc_bx2 := cx
+        sc_a2 := align_of_node(node)
+        if sc_a2 == 1 { sc_bx2 = cx + (sc_cw - sc_bw2) / 2 }
+        else if sc_a2 == 2 { sc_bx2 = cx + sc_cw - sc_bw2 }
+        if sc_bx2 < cx { sc_bx2 = cx }
+        arrange(sc_oc, sc_bx2, sc_yy, sc_bw2, plan_h[sc_oc])
+        sc_yy += plan_h[sc_oc] + g
+        sc_oc = n_next[sc_oc]
+      }
+      ret
+    }
+    // no overflow: fall through to the normal column path
+  }
   c := n_first[node]
   for c >= 0 {
-    plan_w[c] = col_child_w(node, c, cw)
-    plan_h[c] = height_at(c, plan_w[c])
+    if node_hidden(c) { plan_w[c] = 0; plan_h[c] = 0 } else {
+      plan_w[c] = col_child_w(node, c, cw)
+      plan_h[c] = height_at(c, plan_w[c])
+    }
     c = n_next[c]
   }
   distribute_col_h(node, ch)
@@ -2042,8 +2749,10 @@ fn arrange(node:i64, x:i64, y:i64, w:i64, h:i64) {
   tgrow := 0
   c = n_first[node]
   for c >= 0 {
-    total += height_at(c, plan_w[c])
-    tgrow += grow_of(c)
+    if !node_hidden(c) {
+      total += height_at(c, plan_w[c])
+      tgrow += grow_of(c)
+    }
     c = n_next[c]
   }
   gaps := 0
@@ -2060,6 +2769,11 @@ fn arrange(node:i64, x:i64, y:i64, w:i64, h:i64) {
   yy := cy + off
   c = n_first[node]
   for c >= 0 {
+    if node_hidden(c) {
+      n_x[c] = cx; n_y[c] = yy; n_rw[c] = 0; n_rh[c] = 0
+      c = n_next[c]
+      continue
+    }
     bh := plan_h[c]
     bw := plan_w[c]
     bx := cx
@@ -2188,7 +2902,7 @@ fn op_image(node:i64, x:i64, y:i64, w:i64, h:i64) {
   i := add_op(7, x, y, w, h, 0)
   if i >= 0 {
     o_aux[i] = n_img[node]
-    o_r[i] = 8
+    o_r[i] = 10
     o_scale[i] = n_fit[node]
     o_ioff[i] = n_ioff[node]
     o_ilen[i] = n_ilen[node]
@@ -2231,11 +2945,46 @@ fn text_y(node:i64, scale:i64) -> i64 {
   ret n_y[node] + (n_rh[node] - 10 * scale) / 2
 }
 fn label_col(node:i64) -> i64 {
+  if n_fg[node] >= 0 { ret n_fg[node] }
   if has_flag(node, F_DIM) { ret C_DIM }
   ret C_TEXT
 }
+// ---- animation: pure functions of g_time_ms (Lane C) ----
+// Spinner: one full turn per 800ms, matching the HTML
+// t-spin 0.8s. The arc is 270 degrees; the missing quadrant
+// starts at 90 degrees (south, y-down clockwise from +x)
+// at t=0 -- exactly the old static arc -- and rotates
+// clockwise. phase= adds a per-spinner degree offset.
+// Indeterminate progress (bare `progress`, no value): a
+// one-third segment ping-pongs across the track, 1200ms
+// each way (HTML t-slide alternate), at the left at t=0.
+fn anim_mod(a:i64, b:i64) -> i64 {
+  r := a % b
+  if r < 0 { r += b }
+  ret r
+}
+fn spin_start(phase:i64) -> i64 {
+  deg := anim_mod(g_time_ms, 800) * 360 / 800
+  ret anim_mod(90 + deg + phase, 360)
+}
+fn indet_offset(track_w:i64, seg_w:i64) -> i64 {
+  span := track_w - seg_w
+  if span <= 0 { ret 0 }
+  t := anim_mod(g_time_ms, 2400)
+  if t > 1200 { t = 2400 - t }
+  ret span * t / 1200
+}
+// hover/pressed state for a control: pressed wins over
+// hover, disabled wins over both (0 none, 1 hover, 2 pressed)
+fn state_of(node:i64) -> i64 {
+  if has_flag(node, F_DISABLED) { ret 0 }
+  if has_flag(node, F_PRESSED) { ret 2 }
+  if has_flag(node, F_HOVER) { ret 1 }
+  ret 0
+}
 
 fn emit_node(node:i64) {
+  if node_hidden(node) { ret }
   k := n_kind[node]
   x := n_x[node]
   y := n_y[node]
@@ -2259,16 +3008,81 @@ fn emit_node(node:i64) {
     g_clipw = imax(nx2 - nx, 0)
     g_cliph = imax(ny2 - ny, 0)
   }
-  if k == K_PANEL || k == K_CARD || k == K_MENU || k == K_TOAST {
-    r := 10
-    if k == K_TOAST { r = 12 }
-    op_border(x, y, w, h, C_SURFACE, r)
-    if k == K_TOAST { op_rect(x, y + 8, 4, h - 16, C_HIGHLIGHT, 2) }
+  if is_table_row(node) {
+    bg := C_SURFACE
+    if has_flag(node, F_HEAD) { bg = C_DEPTH }
+    else if data_row_index(node) % 2 == 1 { bg = C_BG }
+    op_rect(x + 2, y, w - 4, h, bg, R_SMALL)
+  } else if k == K_TABLE {
+    op_border(x, y, w, h, C_SURFACE, 10)
+  } else if k == K_CONTEXTMENU {
+    // overlay panel: hard shadow offset, then surface+border
+    op_rect(x + 4, y + 4, w, h, C_DEEP, R_PANEL)
+    op_border(x, y, w, h, C_SURFACE, R_PANEL)
+  } else if k == K_TNODE {
+    if has_flag(node, F_SEL) {
+      op_rect(x, y, w, imin(h, 32), C_ACCENT, R_CONTROL)
+    }
+    fg := C_TEXT
+    if has_flag(node, F_SEL) { fg = C_WHITE }
+    if has_flag(node, F_DISABLED) { fg = C_DIM }
+    if n_first[node] >= 0 {
+      chev := C_SECOND
+      if has_flag(node, F_SEL) { chev = C_WHITE }
+      if tnode_open(node) {
+        op_line(x + 8, y + 13, x + 14, y + 19, chev)
+        op_line(x + 14, y + 19, x + 20, y + 13, chev)
+      } else {
+        op_line(x + 11, y + 10, x + 17, y + 16, chev)
+        op_line(x + 17, y + 16, x + 11, y + 22, chev)
+      }
+    } else {
+      op_circle(x + 14, y + 16, 2, C_DIM)
+    }
+    sx := x + 28
+    if n_ilen[node] > 0 {
+      op_icon(sx, y + 6, 20, n_ioff[node], n_ilen[node], fg)
+      sx += 28
+    }
+    emit_text(node, sx, y + 6, text_avail(node, w), fg, 0)
+  } else if k == K_TOOLTIP {
+    // static native form: bubble always painted above child
+    ellipsize(node, text_avail(node, w))
+    bw := imin(w, text_w(g_ell_len, 2) + 20)
+    op_rect(x, y, bw, 28, C_ACCENT, R_CONTROL)
+    op_rect(x + 14, y + 28, 12, 2, C_ACCENT, 0)
+    op_rect(x + 16, y + 30, 8, 2, C_ACCENT, 0)
+    op_rect(x + 18, y + 32, 4, 2, C_ACCENT, 0)
+    op_text_slice(x + 10, y + 4, g_ell_off, g_ell_len,
+      C_WHITE, 2)
+  } else if k == K_CELL {
+    fg := C_TEXT
+    if has_flag(n_parent[node], F_HEAD) { fg = C_WHITE }
+    if has_flag(node, F_DIM) { fg = C_DIM }
+    if has_flag(node, F_DISABLED) { fg = C_DIM }
+    if has_flag(node, F_SEL) {
+      op_rect(x + 2, y + 2, w - 4, h - 4, C_ACCENT, R_SMALL)
+      fg = C_WHITE
+    }
+    emit_text(node, x + 12, text_y(node, 2),
+      text_avail(node, w), fg, 0)
+    // grid lines: right + bottom divider
+    op_rect(x + w - 1, y, 1, h, C_DIVIDER, 0)
+    op_rect(x, y + h - 1, w, 1, C_DIVIDER, 0)
+  } else if k == K_SEP {
+    op_rect(x + 8, y + h / 2, imax(w - 16, 0), 1, C_DIVIDER, 0)
+  } else if k == K_PANEL || k == K_CARD || k == K_MENU || k == K_TOAST {
+    r := R_PANEL
+    if k == K_TOAST { r = 14 }
+    op_border(x, y, w, h, bg_or(node, C_SURFACE), r)
+    if k == K_TOAST {
+      op_rect(x, y + 8, 4, h - 16, fg_or(node, C_HIGHLIGHT), 2)
+    }
   } else if k == K_DOCK {
-    op_border(x, y, w, h, C_SURFACE, 14)
+    op_border(x, y, w, h, bg_or(node, C_SURFACE), R_WINDOW)
   } else if k == K_WINDOW || k == K_DIALOG {
-    op_border(x, y, w, h, C_BG, 14)
-    op_rect(x + 1, y + 1, w - 2, 39, C_DEPTH, 13)
+    op_border(x, y, w, h, bg_or(node, C_BG), R_WINDOW)
+    op_rect(x + 1, y + 1, w - 2, 39, C_DEPTH, 15)
     op_rect(x + 1, y + 28, w - 2, 12, C_DEPTH, 0)
     // title controls on the RIGHT, Windows order (Erin,
     // 2026-12-16; colours Erin 2026-12-19): vibrant blue
@@ -2281,15 +3095,25 @@ fn emit_node(node:i64) {
     op_rect(x + w - 66, y + 19, 12, 3, P_VIBRANT_BLUE, 0)
     op_outline(x + w - 46, y + 14, 12, 12, C_PURPLE, 2)
     op_ring(x + w - 20, y + 20, 6, C_DANGER, 2)
-    emit_text(node, x + 14, y + 10, text_avail(node, w), C_TEXT, 0)
+    emit_text(node, x + 14, y + 10, text_avail(node, w),
+      fg_or(node, C_TEXT), 0)
   } else if k == K_BUTTON {
     bg := C_HOVER
     fg := C_TEXT
     if has_flag(node, F_PRIMARY) { bg = C_ACCENT; fg = C_WHITE }
     if has_flag(node, F_DANGER) { bg = C_DANGER; fg = C_ON_LIGHT }
     if has_flag(node, F_GHOST) { bg = C_BG }
+    bg = bg_or(node, bg)
+    fg = fg_or(node, fg)
+    // hover = Violet fill, pressed = Vibrant Indigo fill
+    // with content shifted 1px down (inset feel)
+    st := state_of(node)
+    if st == 1 { bg = C_PURPLE; fg = C_WHITE }
+    if st == 2 { bg = C_ACCENT; fg = C_WHITE }
     if has_flag(node, F_DISABLED) { bg = C_SURFACE; fg = C_DIM }
-    op_rect(x, y, w, h, bg, 6)
+    op_rect(x, y, w, h, bg, R_CONTROL)
+    dy := 0
+    if st == 2 { dy = 1 }
     avail := text_avail(node, w)
     ellipsize(node, avail)
     content := text_w(g_ell_len, 2)
@@ -2297,11 +3121,13 @@ fn emit_node(node:i64) {
     sx := x + (w - content) / 2
     if sx < x { sx = x }
     if n_ilen[node] > 0 {
-      op_icon(sx, y + (h - 20) / 2, 20, n_ioff[node], n_ilen[node], fg)
+      op_icon(sx, y + (h - 20) / 2 + dy, 20, n_ioff[node],
+        n_ilen[node], fg)
       sx += 26
     }
-    emit_text(node, sx, text_y(node, 2), avail, fg, 0)
+    emit_text(node, sx, text_y(node, 2) + dy, avail, fg, 0)
   } else if k == K_LABEL {
+    if n_bg[node] >= 0 { op_rect(x, y, w, h, n_bg[node], R_SMALL) }
     sx := x
     avail := text_avail(node, w)
     lines := compute_lines(node, avail)
@@ -2315,36 +3141,58 @@ fn emit_node(node:i64) {
     if lines > 1 { ty = y - 1 }
     emit_text(node, sx, ty, avail, label_col(node), -1)
   } else if k == K_HEADING {
+    if n_bg[node] >= 0 { op_rect(x, y, w, h, n_bg[node], R_SMALL) }
     avail := text_avail(node, w)
     lines := compute_lines(node, avail)
     ty := text_y(node, 3)
     if lines > 1 { ty = y }
-    emit_text(node, x, ty, avail, C_TEXT, -1)
+    emit_text(node, x, ty, avail, fg_or(node, C_TEXT), -1)
   } else if k == K_BADGE {
     bg := C_ACCENT
     fg := C_WHITE
     if has_flag(node, F_DANGER) { bg = C_DANGER; fg = C_ON_LIGHT }
     if has_flag(node, F_DIM) { bg = C_HOVER }
+    bg = bg_or(node, bg)
+    fg = fg_or(node, fg)
     op_rect(x, y, w, h, bg, h / 2)
     emit_text(node, x + 8, text_y(node, 2), text_avail(node, w),
       fg, 1)
+  } else if k == K_ITEM && item_is_sep(node) {
+    op_rect(x + 8, y + h / 2, imax(w - 16, 0), 1, C_DIVIDER, 0)
   } else if k == K_ITEM {
     fg := C_TEXT
     if has_flag(node, F_SEL) {
-      op_rect(x, y, w, h, C_ACCENT, 6)
+      op_rect(x, y, w, h, bg_or(node, C_ACCENT), R_CONTROL)
       fg = C_WHITE
+    } else if n_bg[node] >= 0 {
+      op_rect(x, y, w, h, n_bg[node], R_CONTROL)
     }
+    fg = fg_or(node, fg)
+    st := state_of(node)
+    if st == 1 { op_rect(x, y, w, h, C_PURPLE, R_CONTROL); fg = C_WHITE }
+    if st == 2 { op_rect(x, y, w, h, C_ACCENT, R_CONTROL); fg = C_WHITE }
     if has_flag(node, F_DISABLED) { fg = C_DIM }
+    dy := 0
+    if st == 2 { dy = 1 }
     sx := x + 12
     if n_ilen[node] > 0 {
-      op_icon(sx, y + (h - 20) / 2, 20, n_ioff[node], n_ilen[node], fg)
+      op_icon(sx, y + (h - 20) / 2 + dy, 20, n_ioff[node],
+        n_ilen[node], fg)
       sx += 28
     }
-    emit_text(node, sx, text_y(node, 2), text_avail(node, w), fg, 0)
+    emit_text(node, sx, text_y(node, 2) + dy,
+      text_avail(node, w), fg, 0)
   } else if k == K_TAB {
     fg := C_DIM
     if has_flag(node, F_SEL) { fg = C_TEXT }
+    fg = fg_or(node, fg)
+    if n_bg[node] >= 0 { op_rect(x, y, w, h, n_bg[node], R_CONTROL) }
+    st := state_of(node)
+    if st == 1 { op_rect(x, y, w, h, C_PURPLE, R_CONTROL); fg = C_WHITE }
+    if st == 2 { op_rect(x, y, w, h, C_ACCENT, R_CONTROL); fg = C_WHITE }
     if has_flag(node, F_DISABLED) { fg = C_DIVIDER }
+    dy := 0
+    if st == 2 { dy = 1 }
     avail := text_avail(node, w)
     ellipsize(node, avail)
     content := text_w(g_ell_len, 2)
@@ -2352,29 +3200,35 @@ fn emit_node(node:i64) {
     sx := x + (w - content) / 2
     if sx < x { sx = x }
     if n_ilen[node] > 0 {
-      op_icon(sx, y + (h - 20) / 2, 20, n_ioff[node], n_ilen[node], fg)
+      op_icon(sx, y + (h - 20) / 2 + dy, 20, n_ioff[node],
+        n_ilen[node], fg)
       sx += 26
     }
-    emit_text(node, sx, text_y(node, 2), avail, fg, 0)
-    if has_flag(node, F_SEL) { op_rect(x + 8, y + h - 3, w - 16, 3, C_SECOND, 1) }
+    emit_text(node, sx, text_y(node, 2) + dy, avail, fg, 0)
+    if has_flag(node, F_SEL) {
+      op_rect(x + 8, y + h - 3, w - 16, 3, C_SECOND, 1)
+    }
   } else if k == K_INPUT {
     dis := has_flag(node, F_DISABLED)
-    fill := C_DEEP
+    fill := bg_or(node, C_DEEP)
     bord := C_BORDER
-    fg := C_DIM
-    if n_vlen[node] > 0 { fg = C_TEXT }
+    fg := fg_or(node, C_DIM)
+    if n_vlen[node] > 0 && n_fg[node] < 0 { fg = C_TEXT }
     if dis { fill = C_SURFACE; bord = C_DIVIDER; fg = C_DIM }
     g_op_bord = bord
-    op_border(x, y, w, h, fill, 6)
+    op_border(x, y, w, h, fill, R_CONTROL)
     emit_text(node, x + 12, text_y(node, 2), text_avail(node, w),
       fg, 0)
   } else if k == K_TOGGLE {
     on := has_flag(node, F_ON)
     dis := has_flag(node, F_DISABLED)
-    track := C_HOVER
-    if on { track = C_ACCENT }
+    st := state_of(node)
+    track := bg_or(node, C_HOVER)
+    if on && n_bg[node] < 0 { track = C_ACCENT }
+    if st == 1 { track = C_PURPLE }
+    if st == 2 { track = C_ACCENT }
     knob := C_WHITE
-    fg := C_TEXT
+    fg := fg_or(node, C_TEXT)
     if dis { track = C_SURFACE; knob = C_DIM; fg = C_DIM }
     op_rect(x, y + (h - 22) / 2, 40, 22, track, 11)
     kx := x + 11
@@ -2389,47 +3243,75 @@ fn emit_node(node:i64) {
     th := 4
     if k == K_PROGRESS { th = h }
     ty := y + (h - th) / 2
-    op_rect(x, ty, w, th, C_HOVER, th / 2)
-    fw := w * v / 100
-    fc := C_ACCENT
-    if k == K_PROGRESS && v >= 100 { fc = C_OK }
-    knob := C_WHITE
-    if k == K_SLIDER && has_flag(node, F_DISABLED) {
-      fc = C_DIVIDER; knob = C_DIM
+    op_rect(x, ty, w, th, bg_or(node, C_HOVER), th / 2)
+    if k == K_PROGRESS && n_val[node] < 0 {
+      // indeterminate: sliding segment, patched in place by
+      // tu_set_time. Scene marker o_aux=777, track x/w in
+      // o_toff/o_scale (unused on a rect scene op).
+      seg := w / 3
+      if seg < 8 { seg = imin(w, 8) }
+      before := g_nops
+      op_rect(x + indet_offset(w, seg), ty, seg, th,
+        fg_or(node, C_ACCENT), th / 2)
+      if g_nops > before {
+        o_aux[g_nops - 1] = 777
+        o_toff[g_nops - 1] = x
+        o_scale[g_nops - 1] = w
+      }
+    } else {
+      fw := w * v / 100
+      fc := fg_or(node, C_ACCENT)
+      if k == K_PROGRESS && v >= 100 && n_fg[node] < 0 {
+        fc = C_OK
+      }
+      knob := C_WHITE
+      if k == K_SLIDER && has_flag(node, F_DISABLED) {
+        fc = C_DIVIDER; knob = C_DIM
+      }
+      if fw > 0 { op_rect(x, ty, fw, th, fc, th / 2) }
+      if k == K_SLIDER { op_circle(x + fw, y + h / 2, 9, knob) }
     }
-    if fw > 0 { op_rect(x, ty, fw, th, fc, th / 2) }
-    if k == K_SLIDER { op_circle(x + fw, y + h / 2, 9, knob) }
   } else if k == K_CHECKBOX || k == K_RADIO {
     // identity state rule: unchecked = greyed outline, no
     // fill; checked = Vibrant Indigo fill, white mark;
     // disabled = surface/hover fill, dim mark + label
     on := checked(node)
     dis := has_flag(node, F_DISABLED)
+    // hover = Violet border (unchecked) / fill (checked);
+    // pressed = Vibrant Indigo fill, mark only if checked
+    st := state_of(node)
     by := y + (h - 20) / 2
-    fg := C_TEXT
+    fg := fg_or(node, C_TEXT)
     if dis { fg = C_DIM }
     if k == K_CHECKBOX {
-      if on {
-        fill := C_ACCENT
+      if on || st == 2 {
+        fill := bg_or(node, C_ACCENT)
         mark := C_WHITE
+        if st == 1 { fill = C_PURPLE }
         if dis { fill = C_HOVER; mark = C_DIM }
-        op_rect(x, by, 20, 20, fill, 5)
-        op_line(x + 5, by + 10, x + 9, by + 14, mark)
-        op_line(x + 9, by + 14, x + 15, by + 6, mark)
+        op_rect(x, by, 20, 20, fill, R_SMALL)
+        if on {
+          op_line(x + 5, by + 10, x + 9, by + 14, mark)
+          op_line(x + 9, by + 14, x + 15, by + 6, mark)
+        }
       } else {
         bord := C_OUTLINE
+        if st == 1 { bord = C_PURPLE }
         if dis { bord = C_DIVIDER }
+        g_op_r = R_SMALL
         op_outline(x, by, 20, 20, bord, 2)
       }
     } else {
-      if on {
-        fill := C_ACCENT
+      if on || st == 2 {
+        fill := bg_or(node, C_ACCENT)
         mark := C_WHITE
+        if st == 1 { fill = C_PURPLE }
         if dis { fill = C_HOVER; mark = C_DIM }
         op_circle(x + 10, y + h / 2, 10, fill)
-        op_circle(x + 10, y + h / 2, 4, mark)
+        if on { op_circle(x + 10, y + h / 2, 4, mark) }
       } else {
         bord := C_OUTLINE
+        if st == 1 { bord = C_PURPLE }
         if dis { bord = C_DIVIDER }
         op_ring(x + 10, y + h / 2, 9, bord, 2)
       }
@@ -2441,16 +3323,16 @@ fn emit_node(node:i64) {
     // or first option like a browser) + turquoise chevron.
     // The option list itself is the host's popup, not paint.
     dis := has_flag(node, F_DISABLED)
-    fill := C_DEEP
+    fill := bg_or(node, C_DEEP)
     bord := C_BORDER
-    fg := C_TEXT
+    fg := fg_or(node, C_TEXT)
     chev := C_SECOND
     if dis {
       fill = C_SURFACE; bord = C_DIVIDER; fg = C_DIM
       chev = C_DIVIDER
     }
     g_op_bord = bord
-    op_border(x, y, w, h, fill, 6)
+    op_border(x, y, w, h, fill, R_CONTROL)
     s := sel_item(node)
     if s >= 0 {
       // paint the option text through this node's clip/id
@@ -2475,42 +3357,48 @@ fn emit_node(node:i64) {
     op_line(x + w - 14, cy + 3, x + w - 8, cy - 3, chev)
   } else if k == K_TEXTAREA {
     dis := has_flag(node, F_DISABLED)
-    fill := C_DEEP
+    fill := bg_or(node, C_DEEP)
     bord := C_BORDER
-    fg := C_DIM
-    if n_vlen[node] > 0 { fg = C_TEXT }
+    fg := fg_or(node, C_DIM)
+    if n_vlen[node] > 0 && n_fg[node] < 0 { fg = C_TEXT }
     if dis { fill = C_SURFACE; bord = C_DIVIDER; fg = C_DIM }
     g_op_bord = bord
-    op_border(x, y, w, h, fill, 6)
+    op_border(x, y, w, h, fill, R_CONTROL)
     emit_text(node, x + 12, y + 6, text_avail(node, w), fg, 0)
   } else if k == K_DIVIDER {
-    op_rect(x, y, w, h, C_DIVIDER, 0)
+    op_rect(x, y, w, h, bg_or(node, fg_or(node, C_DIVIDER)), 0)
   } else if k == K_ICON {
     op_icon(x, y, imin(w, h), n_ioff[node], n_ilen[node], label_col(node))
   } else if k == K_IMAGE {
     if n_img[node] >= 0 {
-      if n_fit[node] == 0 { op_rect(x, y, w, h, C_SURFACE, 8) }
+      if n_fit[node] == 0 { op_rect(x, y, w, h, C_SURFACE, 10) }
       op_image(node, x, y, w, h)
-      op_border_clear(x, y, w, h, 8)
+      op_border_clear(x, y, w, h, 10)
     } else {
-      op_border(x, y, w, h, C_SURFACE, 8)
+      op_border(x, y, w, h, C_SURFACE, 10)
       op_line(x + 2, y + h - 2, x + w - 2, y + 2, C_BORDER)
       op_line(x + 2, y + 2, x + w - 2, y + h - 2, C_BORDER)
     }
   } else if k == K_AVATAR {
-    op_circle(x + w / 2, y + h / 2, imin(w, h) / 2, C_PURPLE)
+    op_circle(x + w / 2, y + h / 2, imin(w, h) / 2,
+      bg_or(node, C_PURPLE))
     emit_text(node, x, text_y(node, 2), text_avail(node, w),
-      C_WHITE, 1)
+      fg_or(node, C_WHITE), 1)
   } else if k == K_SPINNER {
-    add_op(5, x, y, w, h, C_HIGHLIGHT)
+    // o_scale carries phase= degrees (0 when unset); the
+    // missing-quadrant start angle is derived from the
+    // animation clock at lower/scene-json time
+    i := add_op(5, x, y, w, h, C_HIGHLIGHT)
+    if i >= 0 { o_scale[i] = imax(n_val[node], 0) }
   }
   g_clipx = svx
   g_clipy = svy
   g_clipw = svw
   g_cliph = svh
-  // children: clipped by scroll, or by any box they overflow
-  if is_container(k) {
-    if k == K_SCROLL || n_clip[node] == 1 {
+  // children: clipped by scroll, or by any box they overflow;
+  // a closed tnode paints no subtree at all
+  if is_container(k) && !(k == K_TNODE && !tnode_open(node)) {
+    if is_scrollable(node) || n_clip[node] == 1 {
       nx := imax(g_clipx, x)
       ny := imax(g_clipy, y)
       nx2 := imin(g_clipx + g_clipw, x + w)
@@ -2521,11 +3409,52 @@ fn emit_node(node:i64) {
       g_cliph = imax(ny2 - ny, 0)
     }
     c := n_first[node]
-    for c >= 0 { emit_node(c); c = n_next[c] }
+    for c >= 0 {
+      // virtual rows outside the viewport were given a
+      // zero box by arrange: they emit nothing at all
+      if n_virtual[node] != 1 || n_rh[c] > 0 {
+        emit_node(c)
+      }
+      c = n_next[c]
+    }
     g_clipx = svx
     g_clipy = svy
     g_clipw = svw
     g_cliph = svh
+    // Lane D native scrollbar, painted over the clip edge
+    // in the reserved gutter: cool-grey track, Vibrant
+    // Indigo thumb; thumb height/pos proportional to
+    // viewport/content and offset/max (min thumb 24px).
+    // No overflow -> no scrollbar (native auto behaviour).
+    if is_scrollable(node) && n_smax[node] > 0 && w > 16 &&
+       h > 8 {
+      g_cur_doff = n_doff[node]
+      g_cur_dlen = n_dlen[node]
+      sb_track_h := h - 4
+      sb_view := h - def_pad(node) * 2
+      if sb_view < 1 { sb_view = 1 }
+      sb_thumb_h := sb_track_h * sb_view / n_content[node]
+      if sb_thumb_h < 24 { sb_thumb_h = 24 }
+      if sb_thumb_h > sb_track_h { sb_thumb_h = sb_track_h }
+      sb_thumb_y := y + 2 +
+        (sb_track_h - sb_thumb_h) * n_sy_eff[node] /
+        n_smax[node]
+      op_rect(x + w - 10, y + 2, 8, sb_track_h, C_HOVER, 4)
+      op_rect(x + w - 10, sb_thumb_y, 8, sb_thumb_h,
+        C_ACCENT, 4)
+    }
+  }
+  // `focused` flag: 2px muted-turquoise ring offset 2px
+  // outside the border, painted last (on top of children);
+  // the parent clip still applies, so a ring at the viewport
+  // edge can clip. Hosts that own focus state recompile with
+  // the flag on the current node (or draw their own ring via
+  // the composite rect API).
+  if has_flag(node, F_FOCUSED) && w > 0 && h > 0 {
+    g_cur_doff = n_doff[node]
+    g_cur_dlen = n_dlen[node]
+    g_op_r = R_CONTROL + 2
+    op_outline(x - 2, y - 2, w + 4, h + 4, C_SECOND, 2)
   }
 }
 
@@ -2602,6 +3531,12 @@ fn scene_json() {
       if o_aux[i] == 1 { out_i(o_scale[i]) } else { out_i(3) }
       out_s(",\"partial\":")
       if o_aux[i] == 1 { out_i(0) } else { out_i(1) }
+      if o_aux[i] != 1 {
+        // spinner: missing-quadrant start, degrees clockwise
+        // from +x (y down), at the current animation time
+        out_s(",\"start\":")
+        out_i(spin_start(o_scale[i]))
+      }
     }
     if k == 6 {
       out_s(",\"width\":"); out_i(o_scale[i])
@@ -2669,6 +3604,13 @@ fn scene_json() {
 //  5 line        x1 y1 x2 y2 (in x y w h) width(aux) color+alpha
 //  6 fill_circle cx cy (x y) r color+alpha
 //  7 ring        cx cy (x y) r width(aux) partial(ax) color+alpha
+//                partial 0 = full ring, 1 = legacy arc (missing
+//                SW quadrant), 1000+deg = spinner arc whose
+//                missing quadrant starts at deg (clockwise from
+//                +x, y down); ay = phase= degrees. A fill_rect
+//                with aux=-777 is an indeterminate-progress
+//                segment (ax/ay = track x/w); tu_set_time
+//                patches both in place, hosts just paint.
 //  8 image_blit  dst x y w h r, src rect sx sy sw sh, img index;
 //                RGBA pixels travel in the images table (v2)
 // Colours are 0xRRGGBB plus a separate alpha byte. Paint order is
@@ -3016,9 +3958,14 @@ fn lower_scene() {
   lc_h := g_vh
   depth := 0
   for i in 0..g_nops {
-    // skip clip changes the op does not need: if it paints
-    // fully inside the current clip, the current clip stands
-    if !op_inside(i, lc_x, lc_y, lc_w, lc_h) &&
+    // Skip clip changes the op does not need: the current
+    // clip may stand only when the op paints fully inside
+    // BOTH it and its own clip. (Inside-current alone is
+    // not enough: scrolled content sits inside the
+    // viewport but outside its scroll clip, and painting
+    // it under the viewport clip leaks it over the page.)
+    if !(op_inside(i, lc_x, lc_y, lc_w, lc_h) &&
+         op_inside(i, o_cx[i], o_cy[i], o_cw[i], o_ch[i])) &&
        (o_cx[i] != lc_x || o_cy[i] != lc_y || o_cw[i] != lc_w ||
         o_ch[i] != lc_h) {
       if depth > 0 { add_draw(1, 0, 0, 0, 0, 0); depth = 0 }
@@ -3034,6 +3981,14 @@ fn lower_scene() {
     }
     k := o_kind[i]
     if k == 0 {
+      if o_aux[i] == 777 && o_toff[i] >= 0 {
+        // indeterminate progress segment: marker + track
+        // geometry ride in aux/ax/ay so tu_set_time can
+        // patch x in place (hosts ignore them on fill_rect)
+        g_d_aux = -777
+        g_d_ax = o_toff[i]
+        g_d_ay = o_scale[i]
+      }
       d_fill(o_x[i], o_y[i], o_w[i], o_h[i], o_col[i], o_r[i])
     } else if k == 6 {
       // border: o_col = border colour, o_aux = fill (-1 =
@@ -3082,14 +4037,20 @@ fn lower_scene() {
       d_circle(o_x[i], o_y[i], o_w[i], o_col[i])
     } else if k == 5 {
       // o_aux=1: full ring at o_scale width (close glyph);
-      // otherwise the spinner's partial arc, width 3.
+      // otherwise the spinner's 270-degree arc, width 3.
+      // Draw partial encodes the missing quadrant:
+      // 1000+start_deg (start at the animation clock +
+      // phase=, which rides in ay for tu_set_time patching).
+      // Legacy partial=1 (old .tdl, wifi icon) = start 90.
       if o_aux[i] == 1 {
         d_ring(o_x[i] + o_w[i] / 2, o_y[i] + o_h[i] / 2,
           imin(o_w[i], o_h[i]) / 2 - 1, o_col[i],
           o_scale[i], 0)
       } else {
+        g_d_ay = o_scale[i]
         d_ring(o_x[i] + o_w[i] / 2, o_y[i] + o_h[i] / 2,
-          imin(o_w[i], o_h[i]) / 2 - 1, o_col[i], 3, 1)
+          imin(o_w[i], o_h[i]) / 2 - 1, o_col[i], 3,
+          1000 + spin_start(o_scale[i]))
       }
     } else if k == 7 {
       // image: resolve fit to a dst rect + src rect here, so
@@ -3138,6 +4099,28 @@ fn lower_scene() {
     }
   }
   if depth > 0 { add_draw(1, 0, 0, 0, 0, 0) }
+}
+
+// Patch animated ops (spinner arcs, indeterminate progress
+// segments) to g_time_ms, in place: no re-parse, no
+// re-layout, no allocation. Scene ops patch too when they
+// belong to the last compile. Everything else is untouched,
+// so same ms => same draw list => same pixels.
+fn anim_patch() {
+  for i in 0..g_ndraw {
+    if opkind(i) == 7 && opax(i) >= 1000 {
+      d_put_u16(i, 20, 1000 + spin_start(opay(i)))
+    } else if opkind(i) == 2 && opaux(i) == -777 {
+      d_put_i16(i, 4, opax(i) + indet_offset(opay(i), opw(i)))
+    }
+  }
+  if g_scene_live == 1 {
+    for i in 0..g_nops {
+      if o_kind[i] == 0 && o_aux[i] == 777 {
+        o_x[i] = o_toff[i] + indet_offset(o_scale[i], o_w[i])
+      }
+    }
+  }
 }
 
 // ---- draw list JSON encoding ----
@@ -3463,7 +4446,7 @@ fn icon_inner(off:i64, ln:i64) -> []u8 {
 }
 fn out_icon_svg(off:i64, ln:i64) {
   if ln == 0 { ret }
-  out_s("<span class=\"t-ic\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\">")
+  out_s("<span class=\"t-ic\" aria-hidden=\"true\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\" focusable=\"false\">")
   out_s(icon_inner(off, ln))
   out_s("</svg></span>")
 }
@@ -3510,10 +4493,29 @@ fn html_style(node:i64, is_root:bool) {
   if grow_of(node) > 0 && !is_root {
     out_s("flex-grow:"); out_i(grow_of(node)); out_c(';')
   }
+  if !is_root && n_kind[node] == K_SPINNER && n_val[node] > 0 {
+    // phase= degrees as a negative animation delay, so the
+    // CSS t-spin (0.8s) starts rotated like the native arc
+    out_s("animation-delay:-")
+    out_i(n_val[node] * 800 / 360)
+    out_s("ms;")
+  }
   if n_shrink[node] >= 0 && !is_root {
     out_s("flex-shrink:"); out_i(n_shrink[node]); out_c(';')
   }
-  if !is_root && n_kind[node] == K_IMAGE && n_img[node] >= 0 {
+  if n_fg[node] >= 0 {
+    out_s("color:"); out_col(n_fg[node]); out_c(';')
+  }
+  if n_bg[node] >= 0 {
+    if n_kind[node] == K_SLIDER || n_kind[node] == K_PROGRESS {
+      // bg= is the track colour for these two (CSS var)
+      out_s("--t-track:"); out_col(n_bg[node]); out_c(';')
+    } else {
+      out_s("background-color:"); out_col(n_bg[node]); out_c(';')
+    }
+  }
+  if !is_root && n_kind[node] == K_IMAGE && n_img[node] >= 0 &&
+     !html_hidden(node) {
     if n_w[node] < 0 {
       out_s("width:"); out_i(n_rw[node]); out_s("px;")
     }
@@ -3525,12 +4527,13 @@ fn html_style(node:i64, is_root:bool) {
     else if n_fit[node] == 2 { out_s("fill;") }
     else { out_s("contain;") }
   }
-  if !is_root && n_tlen[node] > 0 &&
+  if !is_root && !html_hidden(node) && n_tlen[node] > 0 &&
      (n_kind[node] == K_LABEL || n_kind[node] == K_HEADING ||
       n_kind[node] == K_BUTTON || n_kind[node] == K_TAB ||
       n_kind[node] == K_ITEM || n_kind[node] == K_BADGE ||
       n_kind[node] == K_TOGGLE || n_kind[node] == K_CHECKBOX ||
-      n_kind[node] == K_RADIO) {
+      n_kind[node] == K_RADIO || n_kind[node] == K_CELL ||
+      n_kind[node] == K_TNODE) {
     avail := text_avail(node, n_rw[node])
     if wraps(node) {
       if compute_lines(node, avail) > 1 {
@@ -3543,7 +4546,181 @@ fn html_style(node:i64, is_root:bool) {
       }
     }
   }
+  // Lane D: scrollable list scrolls like scroll; virtual
+  // rows are uniform height (gap rides as item margin so
+  // spacer heights stay exact -- see html_node vlist)
+  if is_scrollable(node) && n_kind[node] == K_LIST {
+    out_s("overflow-y:auto;overflow-x:hidden;")
+  }
+  if n_virtual[node] == 1 { out_s("gap:0px;") }
+  if n_parent[node] >= 0 && n_virtual[n_parent[node]] == 1 {
+    out_s("height:")
+    out_i(row_h_of(n_parent[node]))
+    out_s("px;flex:none;margin-bottom:")
+    out_i(def_gap(n_parent[node]))
+    out_s("px;")
+  }
   out_c('"')
+}
+// ---- HTML accessibility (Lane B) ----
+// Default ARIA role per kind; kinds with native semantics
+// (button, input, select, textarea, heading, checkbox/
+// radio/toggle inner <input>, img alt) get no role unless
+// role="..." overrides. aria="..." overrides the label;
+// otherwise the label comes from text/placeholder/icon
+// name where the element would otherwise be unnamed.
+fn html_default_role(node:i64) -> []u8 {
+  k := n_kind[node]
+  if k == K_DIALOG { ret "dialog" }
+  if k == K_WINDOW { ret "region" }
+  if k == K_TABS { ret "tablist" }
+  if k == K_TAB { ret "tab" }
+  if k == K_MENU { ret "menu" }
+  if k == K_LIST { ret "list" }
+  if k == K_ITEM {
+    if n_parent[node] >= 0 &&
+       (n_kind[n_parent[node]] == K_MENU ||
+        n_kind[n_parent[node]] == K_CONTEXTMENU) {
+      ret "menuitem"
+    }
+    ret "listitem"
+  }
+  if k == K_CONTEXTMENU { ret "menu" }
+  if k == K_SLIDER { ret "slider" }
+  if k == K_PROGRESS { ret "progressbar" }
+  if k == K_SPINNER || k == K_TOAST { ret "status" }
+  if k == K_DIVIDER { ret "separator" }
+  if k == K_AVATAR { ret "img" }
+  if k == K_ICON && n_alen[node] >= 0 { ret "img" }
+  if n_alen[node] >= 0 && is_container(k) { ret "region" }
+  ret ""
+}
+fn out_aria_label(off:i64, ln:i64) {
+  out_s(" aria-label=\"")
+  out_esc_html(off, ln)
+  out_c('"')
+}
+// aria= wins, else the fallback slice when non-empty.
+// Used at the exact spot input/select/textarea have always
+// emitted aria-label (after name/placeholder).
+fn html_aria_label_or(node:i64, off:i64, ln:i64) {
+  if n_alen[node] >= 0 { out_aria_label(n_aoff[node], n_alen[node]) }
+  else if ln > 0 { out_aria_label(off, ln) }
+}
+// roving tabindex for tabs: selected tab is the tab stop,
+// else the first tab; the rest are arrow-key reachable
+fn tab_is_stop(node:i64) -> bool {
+  if checked(node) { ret true }
+  par := n_parent[node]
+  if par < 0 { ret true }
+  c := n_first[par]
+  for c >= 0 {
+    if n_kind[c] == K_TAB && checked(c) { ret false }
+    c = n_next[c]
+  }
+  c = n_first[par]
+  for c >= 0 {
+    if n_kind[c] == K_TAB { ret c == node }
+    c = n_next[c]
+  }
+  ret true
+}
+fn html_a11y(node:i64) {
+  k := n_kind[node]
+  // label-wrapped controls: semantics live on the inner
+  // <input> (see K_TOGGLE/K_CHECKBOX/K_RADIO in html_node)
+  if k == K_TOGGLE || k == K_CHECKBOX || k == K_RADIO { ret }
+  if n_rlen[node] >= 0 {
+    out_s(" role=\"")
+    out_esc_html(n_roff[node], n_rlen[node])
+    out_c('"')
+  } else {
+    r := html_default_role(node)
+    if len(r) > 0 {
+      out_s(" role=\"")
+      out_s(r)
+      out_c('"')
+    }
+  }
+  // aria-label: input/select/textarea emit theirs later
+  // (html_aria_label_or, historical attr order)
+  if k != K_INPUT && k != K_SELECT && k != K_TEXTAREA {
+    if n_alen[node] >= 0 {
+      out_aria_label(n_aoff[node], n_alen[node])
+    } else if k == K_DIALOG || k == K_WINDOW ||
+        k == K_TABS || k == K_MENU || k == K_LIST ||
+        k == K_TOAST {
+      if n_tlen[node] > 0 {
+        out_aria_label(n_toff[node], n_tlen[node])
+      }
+    } else if k == K_BUTTON || k == K_TAB || k == K_ITEM {
+      // icon-only control: the icon name is the label
+      if n_tlen[node] == 0 && n_ilen[node] > 0 {
+        out_aria_label(n_ioff[node], n_ilen[node])
+      }
+    } else if k == K_SLIDER {
+      if n_tlen[node] > 0 {
+        out_aria_label(n_toff[node], n_tlen[node])
+      } else { out_s(" aria-label=\"Slider\"") }
+    } else if k == K_PROGRESS {
+      if n_tlen[node] > 0 {
+        out_aria_label(n_toff[node], n_tlen[node])
+      } else { out_s(" aria-label=\"Progress\"") }
+    } else if k == K_SPINNER {
+      if n_tlen[node] > 0 {
+        out_aria_label(n_toff[node], n_tlen[node])
+      } else { out_s(" aria-label=\"Loading\"") }
+    } else if k == K_AVATAR {
+      if n_tlen[node] > 0 {
+        out_aria_label(n_toff[node], n_tlen[node])
+      } else { out_s(" aria-label=\"Avatar\"") }
+    } else if k == K_ICON {
+      // unlabelled icon is decorative
+      out_s(" aria-hidden=\"true\"")
+    }
+  }
+  if k == K_TAB {
+    out_s(" aria-selected=\"")
+    if checked(node) { out_s("true\" tabindex=\"0\"") }
+    else if tab_is_stop(node) {
+      out_s("false\" tabindex=\"0\"")
+    } else { out_s("false\" tabindex=\"-1\"") }
+  }
+  if k == K_ITEM {
+    if has_flag(node, F_SEL) { out_s(" aria-current=\"true\"") }
+    if n_parent[node] >= 0 &&
+       n_kind[n_parent[node]] == K_MENU {
+      out_s(" tabindex=\"-1\"")
+    }
+    if n_parent[node] >= 0 &&
+       n_kind[n_parent[node]] == K_CONTEXTMENU {
+      if has_flag(node, F_DISABLED) {
+        out_s(" tabindex=\"-1\"")
+      } else { out_s(" tabindex=\"0\"") }
+    }
+  }
+  if k == K_SLIDER || k == K_PROGRESS {
+    v := n_val[node]
+    if v < 0 { v = 0 }
+    if v > 100 { v = 100 }
+    out_s(" aria-valuemin=\"0\" aria-valuemax=\"100\"")
+    if k != K_PROGRESS || n_val[node] >= 0 {
+      out_s(" aria-valuenow=\"")
+      out_i(v)
+      out_c('"')
+    }
+    if k == K_SLIDER {
+      if has_flag(node, F_DISABLED) {
+        out_s(" tabindex=\"-1\"")
+      } else { out_s(" tabindex=\"0\"") }
+    }
+  }
+  if has_flag(node, F_DISABLED) &&
+     (k == K_BUTTON || k == K_TAB || k == K_ITEM ||
+      k == K_SLIDER || k == K_INPUT || k == K_SELECT ||
+      k == K_TEXTAREA) {
+    out_s(" aria-disabled=\"true\"")
+  }
 }
 fn html_attrs(node:i64, is_root:bool) {
   out_s(" class=\"t-")
@@ -3556,11 +4733,29 @@ fn html_attrs(node:i64, is_root:bool) {
   if has_flag(node, F_DIM) { out_s(" dim") }
   if has_flag(node, F_BOLD) { out_s(" bold") }
   if has_flag(node, F_DISABLED) { out_s(" disabled") }
+  if has_flag(node, F_FOCUSED) { out_s(" focused") }
+  if n_hu[node] >= 0 {
+    out_s(" t-hu-")
+    out_i(n_hu[node])
+  }
+  if n_ho[node] >= 0 {
+    out_s(" t-ho-")
+    out_i(n_ho[node])
+  }
+  if has_flag(node, F_HEAD) { out_s(" head") }
+  if has_flag(node, F_OPEN) { out_s(" open") }
+  if has_flag(node, F_HOVER) { out_s(" hover") }
+  if has_flag(node, F_PRESSED) { out_s(" pressed") }
+  if n_kind[node] == K_PROGRESS && n_val[node] < 0 {
+    out_s(" indeterminate")
+  }
+  if n_virtual[node] == 1 { out_s(" t-vlist") }
   if n_kind[node] == K_LABEL || n_kind[node] == K_HEADING ||
      n_kind[node] == K_BUTTON || n_kind[node] == K_TAB ||
      n_kind[node] == K_ITEM || n_kind[node] == K_BADGE ||
      n_kind[node] == K_TOGGLE || n_kind[node] == K_CHECKBOX ||
-     n_kind[node] == K_RADIO {
+     n_kind[node] == K_RADIO || n_kind[node] == K_CELL ||
+     n_kind[node] == K_TNODE {
     if wraps(node) { out_s(" wrap") } else { out_s(" nowrap") }
   }
   out_c('"')
@@ -3571,6 +4766,14 @@ fn html_attrs(node:i64, is_root:bool) {
      n_kind[node] != K_RADIO && n_kind[node] != K_TOGGLE {
     out_s(" id=\"")
     out_esc_html(n_doff[node], n_dlen[node])
+    out_c('"')
+  }
+  html_a11y(node)
+  if is_scrollable(node) {
+    // initial offset; html_page emits a tiny script that
+    // applies it as scrollTop (CSS cannot)
+    out_s(" data-scroll-y=\"")
+    out_i(n_sy_eff[node])
     out_c('"')
   }
   html_style(node, is_root)
@@ -3584,6 +4787,12 @@ fn html_text(node:i64) { out_esc_html(n_toff[node], n_tlen[node]) }
 // native layout computed (monospace measure), one block span
 // per line; nowrap text is emitted already ellipsized.
 fn html_lines(node:i64, avail:i64) {
+  if html_hidden(node) {
+    // native box is zero at this width; HTML hides via
+    // media query, so keep the full text for other widths
+    out_esc_html(disp_off(node), disp_len(node))
+    ret
+  }
   if !wraps(node) {
     ellipsize(node, avail)
     out_esc_html(g_ell_off, g_ell_len)
@@ -3682,7 +4891,9 @@ fn html_form_attrs(node:i64) {
     out_esc_html(n_noff[node], n_nlen[node])
     out_c('"')
   }
-  if has_flag(node, F_DISABLED) { out_s(" disabled") }
+  if has_flag(node, F_DISABLED) {
+    out_s(" disabled aria-disabled=\"true\"")
+  }
 }
 fn html_name_attr(node:i64) {
   if n_nlen[node] > 0 {
@@ -3709,7 +4920,7 @@ fn html_node(node:i64, is_root:bool) {
     html_attrs(node, is_root)
     out_s("><div class=\"t-titlebar\"><span class=\"t-title\">")
     html_text(node)
-    out_s("</span><span class=\"t-ctl min\" title=\"minimize\">–</span><span class=\"t-ctl max\" title=\"maximize\">□</span><span class=\"t-ctl close\" title=\"close\"></span></div><div class=\"t-winbody\" style=\"gap:")
+    out_s("</span><span class=\"t-ctl min\" title=\"minimize\" aria-hidden=\"true\">–</span><span class=\"t-ctl max\" title=\"maximize\" aria-hidden=\"true\">□</span><span class=\"t-ctl close\" title=\"close\" aria-hidden=\"true\"></span></div><div class=\"t-winbody\" style=\"gap:")
     out_i(def_gap(node))
     out_s("px;padding:")
     out_i(def_pad(node))
@@ -3743,6 +4954,52 @@ fn html_node(node:i64, is_root:bool) {
     out_s("</span>")
     ret
   }
+  if k == K_LIST && n_virtual[node] == 1 {
+    // Spacer virtualisation: only the rows native layout
+    // arranged are in the DOM, between two spacer <li>s
+    // whose heights stand in for the skipped rows, so the
+    // browser scrollbar reflects the full count and
+    // scrollTop=data-scroll-y lands on the same row.
+    // (Rows beyond the initial viewport are not in the
+    // HTML at all -- a host that scrolls further must
+    // re-render with a new y= / tu_scroll_to.)
+    out_s("<ul")
+    html_attrs(node, is_root)
+    out_c('>')
+    vl_stride := row_h_of(node) + def_gap(node)
+    vl_first := -1
+    vl_vis := 0
+    vl_idx := 0
+    vl_c := n_first[node]
+    for vl_c >= 0 {
+      if n_rh[vl_c] > 0 {
+        if vl_first < 0 { vl_first = vl_idx }
+        vl_vis += 1
+      }
+      vl_idx += 1
+      vl_c = n_next[vl_c]
+    }
+    if vl_first < 0 { vl_first = 0 }
+    vl_top := vl_first * vl_stride
+    if vl_top > 0 {
+      out_s("<li class=\"t-vspacer\" aria-hidden=\"true\" style=\"height:")
+      out_i(vl_top)
+      out_s("px\"></li>")
+    }
+    vl_c2 := n_first[node]
+    for vl_c2 >= 0 {
+      if n_rh[vl_c2] > 0 { html_node(vl_c2, false) }
+      vl_c2 = n_next[vl_c2]
+    }
+    vl_bot := n_content[node] - vl_top - vl_vis * vl_stride
+    if vl_bot > 0 {
+      out_s("<li class=\"t-vspacer\" aria-hidden=\"true\" style=\"height:")
+      out_i(vl_bot)
+      out_s("px\"></li>")
+    }
+    out_s("</ul>")
+    ret
+  }
   if k == K_HEADING {
     out_s("<h2")
     html_attrs(node, is_root)
@@ -3763,20 +5020,17 @@ fn html_node(node:i64, is_root:bool) {
     out_s(" placeholder=\"")
     out_esc_html(ph_off(node), ph_len(node))
     out_c('"')
-    if ph_len(node) > 0 {
-      out_s(" aria-label=\"")
-      out_esc_html(ph_off(node), ph_len(node))
-      out_c('"')
-    }
+    html_aria_label_or(node, ph_off(node), ph_len(node))
     out_c('>')
+    ret
+  }
+  if k == K_ITEM && item_is_sep(node) {
+    out_s("<li class=\"t-sep\" data-kind=\"item\" role=\"separator\"></li>")
     ret
   }
   if k == K_ITEM {
     out_s("<li")
     html_attrs(node, is_root)
-    if has_flag(node, F_DISABLED) {
-      out_s(" aria-disabled=\"true\"")
-    }
     out_c('>')
     out_icon_svg(n_ioff[node], n_ilen[node])
     html_lines(node, text_avail(node, n_rw[node]))
@@ -3791,10 +5045,17 @@ fn html_node(node:i64, is_root:bool) {
       out_esc_html(n_doff[node], n_dlen[node])
       out_c('"')
     }
-    out_s("><input type=\"checkbox\" role=\"switch\" aria-checked=\"")
+    out_s("><input type=\"checkbox\" role=\"")
+    if n_rlen[node] >= 0 {
+      out_esc_html(n_roff[node], n_rlen[node])
+    } else { out_s("switch") }
+    out_s("\" aria-checked=\"")
     if has_flag(node, F_ON) { out_s("true\" checked") }
     else { out_s("false\"") }
     html_form_attrs(node)
+    if n_alen[node] >= 0 {
+      out_aria_label(n_aoff[node], n_alen[node])
+    }
     if n_vlen[node] >= 0 {
       out_s(" value=\"")
       out_esc_html(n_voff[node], n_vlen[node])
@@ -3821,6 +5082,14 @@ fn html_node(node:i64, is_root:bool) {
     else { out_s("radio\"") }
     if checked(node) { out_s(" checked") }
     html_form_attrs(node)
+    if n_rlen[node] >= 0 {
+      out_s(" role=\"")
+      out_esc_html(n_roff[node], n_rlen[node])
+      out_c('"')
+    }
+    if n_alen[node] >= 0 {
+      out_aria_label(n_aoff[node], n_alen[node])
+    }
     out_s(" value=\"")
     if n_vlen[node] >= 0 {
       out_esc_html(n_voff[node], n_vlen[node])
@@ -3836,11 +5105,7 @@ fn html_node(node:i64, is_root:bool) {
     out_s("<select")
     html_attrs(node, is_root)
     html_name_attr(node)
-    if n_tlen[node] > 0 {
-      out_s(" aria-label=\"")
-      out_esc_html(n_toff[node], n_tlen[node])
-      out_c('"')
-    }
+    html_aria_label_or(node, n_toff[node], n_tlen[node])
     out_c('>')
     chosen := sel_item(node)
     if n_plen[node] >= 0 {
@@ -3874,11 +5139,7 @@ fn html_node(node:i64, is_root:bool) {
     out_s("\" placeholder=\"")
     out_esc_html(ph_off(node), ph_len(node))
     out_c('"')
-    if ph_len(node) > 0 {
-      out_s(" aria-label=\"")
-      out_esc_html(ph_off(node), ph_len(node))
-      out_c('"')
-    }
+    html_aria_label_or(node, ph_off(node), ph_len(node))
     out_c('>')
     if n_vlen[node] > 0 {
       out_esc_html(n_voff[node], n_vlen[node])
@@ -3892,19 +5153,27 @@ fn html_node(node:i64, is_root:bool) {
     if v > 100 { v = 100 }
     out_s("<div")
     html_attrs(node, is_root)
-    if k == K_SLIDER {
-      out_s(" role=\"slider\" aria-valuemin=\"0\" aria-valuemax=\"100\" aria-valuenow=\"")
+    if k == K_PROGRESS && n_val[node] < 0 {
+      // indeterminate: CSS t-slide moves the segment; no
+      // inline width to fight the stylesheet
+      out_s("><div class=\"t-fill\"")
+      if n_fg[node] >= 0 {
+        out_s(" style=\"background-color:")
+        out_col(n_fg[node])
+        out_s(";\"")
+      }
+      out_s(">")
     } else {
-      out_s(" role=\"progressbar\" aria-valuemin=\"0\" aria-valuemax=\"100\" aria-valuenow=\"")
+      out_s("><div class=\"t-fill\" style=\"width:")
+      out_i(v)
+      out_s("%;")
+      if n_fg[node] >= 0 {
+        out_s("background-color:")
+        out_col(n_fg[node])
+        out_c(';')
+      }
+      out_s("\">")
     }
-    out_i(v)
-    out_c('"')
-    if has_flag(node, F_DISABLED) {
-      out_s(" aria-disabled=\"true\"")
-    }
-    out_s("><div class=\"t-fill\" style=\"width:")
-    out_i(v)
-    out_s("%\">")
     if k == K_SLIDER { out_s("<span class=\"t-knob\"></span>") }
     out_s("</div></div>")
     ret
@@ -3917,9 +5186,109 @@ fn html_node(node:i64, is_root:bool) {
     out_s("</span>")
     ret
   }
-  if k == K_LIST || k == K_MENU {
+  if k == K_TABLE {
+    out_s("<table")
+    html_attrs(node, is_root)
+    out_c('>')
+    // head rows in <thead> as <th scope=col>, rest <tbody>/<td>
+    for pass in 0..2 {
+      any := false
+      c := n_first[node]
+      for c >= 0 {
+        if (pass == 0) == has_flag(c, F_HEAD) { any = true }
+        c = n_next[c]
+      }
+      if any {
+        if pass == 0 { out_s("<thead>") } else { out_s("<tbody>") }
+        c = n_first[node]
+        for c >= 0 {
+          if (pass == 0) == has_flag(c, F_HEAD) {
+            out_s("<tr class=\"t-row")
+            if has_flag(c, F_HEAD) { out_s(" head") }
+            out_s("\" data-kind=\"row\">")
+            cell := n_first[c]
+            for cell >= 0 {
+              if pass == 0 { out_s("<th") } else { out_s("<td") }
+              html_attrs(cell, false)
+              if pass == 0 { out_s(" scope=\"col\"") }
+              out_c('>')
+              html_lines(cell, text_avail(cell, n_rw[cell]))
+              if pass == 0 { out_s("</th>") }
+              else { out_s("</td>") }
+              cell = n_next[cell]
+            }
+            out_s("</tr>")
+          }
+          c = n_next[c]
+        }
+        if pass == 0 { out_s("</thead>") } else { out_s("</tbody>") }
+      }
+    }
+    out_s("</table>")
+    ret
+  }
+  if k == K_TNODE {
+    out_s("<li")
+    html_attrs(node, is_root)
+    out_s(" role=\"treeitem\" aria-selected=\"")
+    if has_flag(node, F_SEL) { out_s("true\"") }
+    else { out_s("false\"") }
+    if n_first[node] >= 0 {
+      out_s(" aria-expanded=\"")
+      if tnode_open(node) { out_s("true\"") }
+      else { out_s("false\"") }
+    }
+    if has_flag(node, F_DISABLED) {
+      out_s(" aria-disabled=\"true\" tabindex=\"-1\"")
+    } else {
+      out_s(" tabindex=\"0\"")
+    }
+    out_s("><span class=\"t-tlabel\"><span class=\"t-chev\" aria-hidden=\"true\">")
+    if n_first[node] >= 0 {
+      if tnode_open(node) { out_s("▾") } else { out_s("▸") }
+    }
+    out_s("</span>")
+    out_icon_svg(n_ioff[node], n_ilen[node])
+    html_lines(node, text_avail(node, n_rw[node]))
+    out_s("</span>")
+    if tnode_open(node) && n_first[node] >= 0 {
+      out_s("<ul role=\"group\">")
+      html_children(node)
+      out_s("</ul>")
+    }
+    out_s("</li>")
+    ret
+  }
+  if k == K_TOOLTIP {
+    out_s("<span")
+    html_attrs(node, is_root)
+    out_s(" data-tip=\"")
+    out_esc_html(n_toff[node], n_tlen[node])
+    out_s("\">")
+    html_children(node)
+    out_s("</span>")
+    ret
+  }
+  if k == K_CELL {
+    out_s("<span")
+    html_attrs(node, is_root)
+    out_c('>')
+    html_lines(node, text_avail(node, n_rw[node]))
+    out_s("</span>")
+    ret
+  }
+  if k == K_SEP {
+    out_s("<li")
+    html_attrs(node, is_root)
+    out_s(" role=\"separator\"></li>")
+    ret
+  }
+  if k == K_LIST || k == K_MENU || k == K_TREE ||
+     k == K_CONTEXTMENU {
     out_s("<ul")
     html_attrs(node, is_root)
+    if k == K_TREE { out_s(" role=\"tree\"") }
+    if k == K_CONTEXTMENU { out_s(" role=\"menu\"") }
     out_c('>')
     html_children(node)
     out_s("</ul>")
@@ -3955,40 +5324,45 @@ fn html_page() {
   out_s("@media (prefers-color-scheme:light){:root{--bg:#F4F4F8;--surface:#E8E8EE;--hover:#D6D6DE;--border:#737382;--divider:#D6D6DE;--text:#23232C;--dim:#555562;--accent:#3C40C6;--secondary:#0E7C72;--purple:#8F00FF;--depth:#4B0082;--highlight:#0339F8;--link:#0E7C72;--deep:#FFFFFF;--outline:#737382;--hover-purple:#8F00FF;--on-hover:#FFFFFF;--on-light:#101014}}\n")
   out_s("*{box-sizing:border-box}html,body{margin:0;height:100%}body{background:var(--bg);color:var(--text);font:14px/1.4 \"Tok Mono\",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}\n")
   out_s(".t-row,.t-dock,.t-tabs{display:flex;flex-direction:row}.t-col,.t-panel,.t-card,.t-menu,.t-list,.t-scroll,.t-toast,.t-winbody{display:flex;flex-direction:column}\n")
-  out_s(".t-grid{display:grid}.t-stack{position:relative}.t-stack>*{position:absolute;inset:0}.t-scroll{overflow:auto}\n")
-  out_s(".t-panel,.t-card{background:var(--surface);border:1px solid var(--border);border-radius:10px}\n")
-  out_s(".t-dock{background:var(--surface);border:1px solid var(--border);border-radius:14px;min-height:56px}\n")
-  out_s(".t-menu,.t-list{list-style:none;margin:0}.t-menu{background:var(--surface);border:1px solid var(--border);border-radius:10px;min-width:180px}\n")
-  out_s(".t-window,.t-dialog{background:var(--bg);border:1px solid var(--border);border-radius:14px;display:flex;flex-direction:column;overflow:hidden}\n")
+  out_s(".t-grid{display:grid}.t-stack{position:relative}.t-stack>*{position:absolute;inset:0}.t-scroll{overflow-y:auto;overflow-x:hidden}\n")
+  // Lane D scrollbar: cool-grey track, Vibrant Indigo
+  // thumb, Violet on hover (Bright & Cool); scroll
+  // children keep natural height instead of flex-shrinking
+  out_s(".t-scroll,.t-vlist{scrollbar-width:thin;scrollbar-color:#3C40C6 #3D3D4A}.t-scroll::-webkit-scrollbar,.t-vlist::-webkit-scrollbar{width:10px}.t-scroll::-webkit-scrollbar-track,.t-vlist::-webkit-scrollbar-track{background:#3D3D4A;border-radius:6px}.t-scroll::-webkit-scrollbar-thumb,.t-vlist::-webkit-scrollbar-thumb{background:#3C40C6;border-radius:6px}.t-scroll::-webkit-scrollbar-thumb:hover,.t-vlist::-webkit-scrollbar-thumb:hover{background:#8F00FF}\n")
+  out_s(".t-scroll>*,.t-vlist>*{flex:none}.t-vspacer{list-style:none;padding:0}\n")
+  out_s(".t-panel,.t-card{background:var(--surface);border:1px solid var(--border);border-radius:12px}\n")
+  out_s(".t-dock{background:var(--surface);border:1px solid var(--border);border-radius:16px;min-height:56px}\n")
+  out_s(".t-menu,.t-list{list-style:none;margin:0}.t-menu{background:var(--surface);border:1px solid var(--border);border-radius:12px;min-width:180px}\n")
+  out_s(".t-window,.t-dialog{background:var(--bg);border:1px solid var(--border);border-radius:16px;display:flex;flex-direction:column;overflow:hidden}\n")
   out_s(".t-titlebar{height:40px;background:var(--depth);color:#fff;display:flex;align-items:center;gap:8px;padding:0 14px;flex:none}\n")
   out_s(".t-title{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.t-ctl{width:14px;height:14px;line-height:12px;text-align:center;font-size:14px;flex:none}.t-ctl.min{margin-left:auto;color:#0339F8}.t-ctl.max{color:var(--purple)}.t-ctl.close{background:transparent;border:2px solid var(--danger);border-radius:50%}\n")
   out_s(".t-winbody{flex:1;min-height:0}\n")
-  out_s(".t-button{height:36px;padding:0 14px;border:0;border-radius:6px;background:var(--hover);color:var(--text);font:inherit;display:inline-flex;align-items:center;justify-content:center;gap:6px;cursor:pointer}\n")
+  out_s(".t-button{height:36px;padding:0 14px;border:0;border-radius:8px;background:var(--hover);color:var(--text);font:inherit;display:inline-flex;align-items:center;justify-content:center;gap:6px;cursor:pointer}\n")
   out_s(".t-button{border:1px solid var(--outline)}.t-button:hover{background:var(--hover-purple);color:var(--on-hover)}.t-button.primary{background:var(--accent);color:#fff}.t-button.danger{background:var(--danger);color:var(--on-light)}.t-button.ghost{background:transparent}\n")
   out_s(".t-tab{height:36px;padding:0 12px;border:0;background:transparent;color:var(--dim);font:inherit;display:inline-flex;align-items:center;gap:6px;cursor:pointer;border-bottom:3px solid transparent}\n")
   out_s(".t-tab.sel{color:var(--text);border-bottom-color:var(--secondary)}\n")
   out_s(".t-label{display:inline-flex;align-items:center;gap:6px;min-height:18px}.t-label.dim,.dim{color:var(--dim)}.bold{font-weight:700}\n")
   out_s(".t-heading{font-size:20px;margin:0;font-weight:700}\n")
-  out_s(".t-input{height:36px;width:180px;background:var(--deep);border:1px solid var(--border);border-radius:6px;color:var(--text);font:inherit;padding:0 12px}\n")
-  out_s(".t-item{height:36px;padding:0 12px;display:flex;align-items:center;gap:8px;border-radius:6px;cursor:pointer}.t-item:hover{background:var(--hover)}.t-item.sel{background:var(--accent);color:#fff}\n")
+  out_s(".t-input{height:36px;width:180px;background:var(--deep);border:1px solid var(--border);border-radius:8px;color:var(--text);font:inherit;padding:0 12px}\n")
+  out_s(".t-item{height:36px;padding:0 12px;display:flex;align-items:center;gap:8px;border-radius:8px;cursor:pointer}.t-item:hover{background:var(--hover)}.t-item.sel{background:var(--accent);color:#fff}\n")
   out_s(".t-toggle{display:inline-flex;align-items:center;gap:8px;min-height:28px;cursor:pointer}.t-track{width:40px;height:22px;border-radius:11px;background:var(--hover);position:relative;flex:none}\n")
   out_s(".t-toggle .t-knob{position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:#fff}.t-toggle.on .t-track{background:var(--accent)}.t-toggle.on .t-knob{left:21px}\n")
-  out_s(".t-slider{height:28px;width:160px;background:transparent;position:relative;display:flex;align-items:center}.t-slider::before{content:'';position:absolute;left:0;right:0;height:4px;border-radius:2px;background:var(--hover)}\n")
+  out_s(".t-slider{height:28px;width:160px;background:transparent;position:relative;display:flex;align-items:center}.t-slider::before{content:'';position:absolute;left:0;right:0;height:4px;border-radius:2px;background:var(--t-track,var(--hover))}\n")
   out_s(".t-slider .t-fill{height:4px;border-radius:2px;background:var(--accent);position:relative}.t-slider .t-knob{position:absolute;right:-9px;top:50%;transform:translateY(-50%);width:18px;height:18px;border-radius:50%;background:#fff}\n")
-  out_s(".t-progress{height:10px;width:160px;background:var(--hover);border-radius:5px;overflow:hidden}.t-progress .t-fill{height:100%;background:var(--accent)}\n")
-  out_s(".t-badge{display:inline-flex;align-items:center;justify-content:center;height:20px;padding:0 8px;border-radius:10px;background:var(--accent);color:#fff}.t-badge.danger{background:var(--danger);color:var(--on-light)}.t-badge.dim{background:var(--hover);color:var(--text)}\n")
+  out_s(".t-progress{height:10px;width:160px;background:var(--t-track,var(--hover));border-radius:6px;overflow:hidden}.t-progress .t-fill{height:100%;background:var(--accent)}\n")
+  out_s(".t-badge{display:inline-flex;align-items:center;justify-content:center;height:20px;padding:0 8px;border-radius:12px;background:var(--accent);color:#fff}.t-badge.danger{background:var(--danger);color:var(--on-light)}.t-badge.dim{background:var(--hover);color:var(--text)}\n")
   out_s(".t-icon{display:inline-flex}.t-ic{display:inline-flex}.t-ic svg{width:20px;height:20px}\n")
-  out_s(".t-image{width:160px;height:100px;background:linear-gradient(to top right,transparent calc(50% - 1px),var(--border) 50%,transparent calc(50% + 1px)),linear-gradient(to bottom right,transparent calc(50% - 1px),var(--border) 50%,transparent calc(50% + 1px)),var(--surface);border:1px solid var(--border);border-radius:8px}\n")
+  out_s(".t-image{width:160px;height:100px;background:linear-gradient(to top right,transparent calc(50% - 1px),var(--border) 50%,transparent calc(50% + 1px)),linear-gradient(to bottom right,transparent calc(50% - 1px),var(--border) 50%,transparent calc(50% + 1px)),var(--surface);border:1px solid var(--border);border-radius:10px}\n")
   out_s(".t-avatar{width:36px;height:36px;border-radius:50%;background:var(--purple);color:#fff;display:inline-flex;align-items:center;justify-content:center}\n")
   out_s(".t-spinner{width:24px;height:24px;border-radius:50%;border:3px solid var(--hover);border-top-color:var(--highlight);animation:t-spin 0.8s linear infinite}@keyframes t-spin{to{transform:rotate(360deg)}}\n")
-  out_s(".t-toast{background:var(--surface);border:1px solid var(--border);border-left:4px solid var(--highlight);border-radius:12px;min-width:240px}\n")
+  out_s(".t-toast{background:var(--surface);border:1px solid var(--border);border-left:4px solid var(--highlight);border-radius:14px;min-width:240px}\n")
   out_s(".t-divider{background:var(--border);min-width:1px;min-height:1px}.t-spacer{flex-grow:1}\n")
   out_s(".t-row>*,.t-dock>*,.t-tabs>*{min-width:0}.t-col>*,.t-panel>*,.t-card>*,.t-winbody>*{min-height:0}\n")
   out_s(".nowrap{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.t-line{display:block}.t-lines{display:block;min-width:0}\n")
-  out_s("img.t-image{background:var(--surface);border:1px solid var(--border);border-radius:8px}\n")
+  out_s("img.t-image{background:var(--surface);border:1px solid var(--border);border-radius:10px}\n")
   out_s(".t-checkbox,.t-radio{display:inline-flex;align-items:center;gap:8px;min-height:28px;cursor:pointer;position:relative}\n")
   out_s(".t-checkbox input,.t-radio input,.t-toggle input{position:absolute;opacity:0;width:20px;height:20px;margin:0;cursor:pointer}\n")
-  out_s(".t-box{width:20px;height:20px;border:2px solid var(--outline);border-radius:5px;flex:none;position:relative;background:transparent}\n")
+  out_s(".t-box{width:20px;height:20px;border:2px solid var(--outline);border-radius:6px;flex:none;position:relative;background:transparent}\n")
   out_s(".t-radio .t-box{border-radius:50%}.t-checkbox:hover .t-box,.t-radio:hover .t-box{border-color:var(--purple)}\n")
   out_s(".t-checkbox input:checked+.t-box,.t-radio input:checked+.t-box{background:var(--accent);border-color:var(--accent)}\n")
   out_s(".t-checkbox .t-box::after{content:'';position:absolute;left:6px;top:2px;width:5px;height:10px;border:solid #fff;border-width:0 2px 2px 0;transform:rotate(45deg);opacity:0}\n")
@@ -3996,17 +5370,87 @@ fn html_page() {
   out_s(".t-checkbox input:checked+.t-box::after,.t-radio input:checked+.t-box::after{opacity:1}\n")
   out_s(".t-checkbox input:focus-visible+.t-box,.t-radio input:focus-visible+.t-box,.t-toggle input:focus-visible+.t-track{outline:2px solid var(--secondary);outline-offset:2px}\n")
   out_s(".t-toggle{position:relative}.t-toggle input:checked+.t-track{background:var(--accent)}.t-toggle input:checked+.t-track .t-knob{left:21px}\n")
-  out_s(".t-select{height:36px;min-width:180px;background:var(--deep);border:1px solid var(--border);border-radius:6px;color:var(--text);font:inherit;padding:0 32px 0 12px;appearance:none;background-image:url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%232EB8A8' stroke-width='2'/%3E%3C/svg%3E\");background-repeat:no-repeat;background-position:right 10px center;cursor:pointer}\n")
-  out_s(".t-textarea{width:280px;background:var(--deep);border:1px solid var(--border);border-radius:6px;color:var(--text);font:inherit;padding:8px 12px;resize:vertical;line-height:18px}\n")
+  out_s(".t-select{height:36px;min-width:180px;background:var(--deep);border:1px solid var(--border);border-radius:8px;color:var(--text);font:inherit;padding:0 32px 0 12px;appearance:none;background-image:url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%232EB8A8' stroke-width='2'/%3E%3C/svg%3E\");background-repeat:no-repeat;background-position:right 10px center;cursor:pointer}\n")
+  out_s(".t-textarea{width:280px;background:var(--deep);border:1px solid var(--border);border-radius:8px;color:var(--text);font:inherit;padding:8px 12px;resize:vertical;line-height:18px}\n")
   out_s(".t-input:not(:disabled):hover,.t-select:not(:disabled):hover,.t-textarea:not(:disabled):hover{border-color:var(--purple)}\n")
   out_s(".disabled{color:var(--dim);cursor:not-allowed}.t-button:disabled,.t-tab:disabled{background:var(--surface);color:var(--dim);cursor:not-allowed}\n")
   out_s(".t-input:disabled,.t-select:disabled,.t-textarea:disabled{background:var(--surface);color:var(--dim);cursor:not-allowed}\n")
   out_s(".t-checkbox input:disabled+.t-box,.t-radio input:disabled+.t-box{border-color:var(--divider);background:var(--surface);cursor:not-allowed}\n")
   out_s(".t-checkbox input:disabled:checked+.t-box,.t-radio input:disabled:checked+.t-box{background:var(--hover)}\n")
   out_s(".t-toggle.disabled .t-track{background:var(--surface)}.t-toggle.disabled .t-knob{background:var(--dim)}\n")
+  out_s(".t-table{border-collapse:collapse;background:var(--surface);border:1px solid var(--border);border-radius:10px;overflow:hidden}\n")
+  out_s(".t-table th,.t-table td{padding:8px 12px;height:36px;text-align:left;border-bottom:1px solid var(--divider);border-right:1px solid var(--divider);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\n")
+  out_s(".t-table thead th{background:var(--depth);color:#fff}\n")
+  out_s(".t-table tbody tr:nth-child(even) td{background:var(--bg)}\n")
+  out_s(".t-table tbody tr:hover td{background:var(--purple);color:#fff}\n")
+  out_s(".t-tree,.t-tree ul{list-style:none;margin:0;padding:0}.t-tnode>ul{margin-left:20px}\n")
+  out_s(".t-tlabel{display:flex;align-items:center;gap:6px;height:32px;padding:0 8px;border-radius:8px;cursor:pointer;white-space:nowrap;overflow:hidden}\n")
+  out_s(".t-tlabel:hover{background:var(--purple);color:#fff}.t-tnode.sel>.t-tlabel{background:var(--accent);color:#fff}\n")
+  out_s(".t-chev{width:14px;flex:none;color:var(--secondary);text-align:center}.t-tnode.sel .t-chev{color:#fff}\n")
+  out_s(".t-tooltip{position:relative;display:inline-flex}\n")
+  out_s(".t-tooltip::after{content:attr(data-tip);position:absolute;left:0;bottom:calc(100% + 6px);background:var(--accent);color:#fff;padding:4px 10px;border-radius:8px;white-space:nowrap;opacity:0;pointer-events:none;z-index:10}\n")
+  out_s(".t-tooltip:hover::after,.t-tooltip:focus-within::after{opacity:1}\n")
+  out_s(".t-contextmenu{list-style:none;margin:0;background:var(--surface);border:1px solid var(--border);border-radius:12px;min-width:200px;box-shadow:4px 4px 0 var(--deep);display:flex;flex-direction:column}\n")
+  out_s(".t-contextmenu .t-item:hover{background:var(--purple);color:#fff}.t-contextmenu .t-item.disabled:hover{background:transparent;color:var(--dim)}\n")
+  out_s(".t-sep{height:9px;margin:0 8px;border-top:1px solid var(--divider);list-style:none}\n")
   out_s(":focus-visible{outline:2px solid var(--secondary);outline-offset:1px}\n")
+  out_s(".t-button:focus-visible,.t-tab:focus-visible,.t-item:focus-visible,.t-slider:focus-visible,.t-input:focus-visible,.t-select:focus-visible,.t-textarea:focus-visible{outline:2px solid var(--secondary);outline-offset:2px}\n")
+  // Lane C: transitions + hover/pressed states. The flag
+  // form (hover/pressed in .tui) emits .hover/.pressed so
+  // static HTML shows the state; :hover/:active match the
+  // same colours live. Violet hover, Vibrant Indigo
+  // pressed, disabled overrides both -- same as native.
+  out_s(".t-button,.t-tab,.t-item,.t-input,.t-select,.t-textarea,.t-toggle .t-track,.t-toggle .t-knob,.t-checkbox .t-box,.t-radio .t-box{transition:background-color 120ms ease,border-color 120ms ease,color 120ms ease,transform 120ms ease,left 120ms ease}\n")
+  out_s(".t-button.hover:not(:disabled),.t-button:not(:disabled):hover,.t-tab.hover:not(:disabled),.t-tab:not(:disabled):hover,.t-item.hover:not(.disabled),.t-item:not(.disabled):hover{background:var(--hover-purple);color:var(--on-hover)}\n")
+  out_s(".t-button.pressed:not(:disabled),.t-button:not(:disabled):active,.t-tab.pressed:not(:disabled),.t-tab:not(:disabled):active,.t-item.pressed:not(.disabled),.t-item:not(.disabled):active{background:var(--accent);color:#fff;transform:translateY(1px)}\n")
+  out_s(".t-toggle.hover:not(.disabled) .t-track,.t-toggle:not(.disabled):hover .t-track{background:var(--purple)}\n")
+  out_s(".t-toggle.pressed:not(.disabled) .t-track,.t-toggle:not(.disabled):active .t-track{background:var(--accent)}\n")
+  out_s(".t-checkbox.hover:not(.disabled) .t-box,.t-radio.hover:not(.disabled) .t-box{border-color:var(--purple)}\n")
+  out_s(".t-checkbox.hover:not(.disabled) input:checked+.t-box,.t-radio.hover:not(.disabled) input:checked+.t-box{background:var(--purple);border-color:var(--purple)}\n")
+  out_s(".t-checkbox.pressed:not(.disabled) .t-box,.t-radio.pressed:not(.disabled) .t-box,.t-checkbox:not(.disabled):active .t-box,.t-radio:not(.disabled):active .t-box{background:var(--accent);border-color:var(--accent)}\n")
+  out_s(".t-progress.indeterminate .t-fill{width:33%;animation:t-slide 1.2s ease-in-out infinite alternate}@keyframes t-slide{from{transform:translateX(0)}to{transform:translateX(203%)}}\n")
+  out_s("@media (prefers-reduced-motion: reduce){.t-spinner,.t-progress.indeterminate .t-fill{animation:none}.t-button,.t-tab,.t-item,.t-input,.t-select,.t-textarea,.t-toggle .t-track,.t-toggle .t-knob,.t-checkbox .t-box,.t-radio .t-box{transition:none}}\n")
+  out_s(".focused{outline:2px solid var(--secondary);outline-offset:2px}\n")
+  // responsive hide classes: one media rule per distinct
+  // breakpoint used in the tree (deduped against earlier nodes)
+  for i in 0..g_nnodes {
+    if n_hu[i] >= 0 {
+      seen := false
+      for j in 0..i {
+        if n_hu[j] == n_hu[i] { seen = true }
+      }
+      if !seen {
+        out_s("@media (max-width:")
+        out_i(n_hu[i] - 1)
+        out_s("px){.t-hu-")
+        out_i(n_hu[i])
+        out_s("{display:none!important}}\n")
+      }
+    }
+    if n_ho[i] >= 0 {
+      seen2 := false
+      for j in 0..i {
+        if n_ho[j] == n_ho[i] { seen2 = true }
+      }
+      if !seen2 {
+        out_s("@media (min-width:")
+        out_i(n_ho[i] + 1)
+        out_s("px){.t-ho-")
+        out_i(n_ho[i])
+        out_s("{display:none!important}}\n")
+      }
+    }
+  }
   out_s("</style></head><body>")
   html_node(g_root, true)
+  // apply initial scroll offsets, only when one is set
+  sc_any := false
+  for i in 0..g_nnodes {
+    if is_scrollable(i) && n_sy_eff[i] > 0 { sc_any = true }
+  }
+  if sc_any {
+    out_s("<script>document.querySelectorAll('[data-scroll-y]').forEach(function(e){e.scrollTop=+e.dataset.scrollY})</script>")
+  }
   out_s("</body></html>\n")
 }
 
@@ -4366,6 +5810,29 @@ fn circle_draw(i:i64) {
     }
   }
 }
+// cos(deg)*256, deg any integer, 15-degree table with
+// linear interpolation -- enough to place a quadrant edge.
+fn cos15(i:i64) -> i64 {
+  if i == 0 { ret 256 }
+  if i == 1 { ret 247 }
+  if i == 2 { ret 222 }
+  if i == 3 { ret 181 }
+  if i == 4 { ret 128 }
+  if i == 5 { ret 66 }
+  ret 0
+}
+fn cos256(deg:i64) -> i64 {
+  d := anim_mod(deg, 360)
+  sign := 1
+  if d > 180 { d = 360 - d }
+  if d > 90 { d = 180 - d; sign = -1 }
+  i := d / 15
+  r := d % 15
+  a := cos15(i)
+  b := cos15(i + 1)
+  ret sign * (a + (b - a) * r / 15)
+}
+fn sin256(deg:i64) -> i64 { ret cos256(90 - deg) }
 fn ring_draw(i:i64) {
   cx := opx(i)
   cy := opy(i)
@@ -4377,9 +5844,23 @@ fn ring_draw(i:i64) {
   ccy := (2 * cy + 1) * 128
   pad := r + wd / 2 + 1
   partial := opax(i)
+  // missing-quadrant wedge [start, start+90] clockwise
+  // (y down); boundary pixels stay painted, so start=90
+  // is pixel-identical to the old xx<cx && yy>cy skip
+  start := 90
+  if partial >= 1000 { start = partial - 1000 }
+  ax := cos256(start)
+  ay := sin256(start)
+  bx := 0 - ay
+  by := ax
   for yy in cy - pad..cy + pad + 1 {
     for xx in cx - pad..cx + pad + 1 {
-      if partial == 1 && xx < cx && yy > cy { continue }
+      if partial != 0 {
+        vx := xx - cx
+        vy := yy - cy
+        if ax * vy - ay * vx > 0 &&
+           bx * vy - by * vx < 0 { continue }
+      }
       ddx := (2 * xx + 1) * 128 - ccx
       ddy := (2 * yy + 1) * 128 - ccy
       dist := isqrt(ddx * ddx + ddy * ddy)
@@ -4590,7 +6071,9 @@ fn canvas_page() {
   out_s("ctx.drawImage(images[o.img],o.sx,o.sy,o.sw,o.sh,o.x,o.y,o.w,o.h);")
   out_s("ctx.restore()}\n")
   out_s("else if(o.op==='ring'){ctx.beginPath();")
-  out_s("if(o.partial)ctx.arc(o.cx+0.5,o.cy+0.5,o.r,Math.PI,Math.PI/2);")
+  out_s("if(o.partial>=1000){const s=(o.partial-1000)*Math.PI/180;")
+  out_s("ctx.arc(o.cx+0.5,o.cy+0.5,o.r,s+Math.PI/2,s)}")
+  out_s("else if(o.partial)ctx.arc(o.cx+0.5,o.cy+0.5,o.r,Math.PI,Math.PI/2);")
   out_s("else ctx.arc(o.cx+0.5,o.cy+0.5,o.r,0,Math.PI*2);")
   out_s("ctx.lineWidth=o.width;ctx.strokeStyle=rgba(o.color);")
   out_s("ctx.stroke()}\n")
@@ -4641,9 +6124,9 @@ g_foc_seen := 0
 g_foc_node := -1
 // Library version (semver; VERSION file is source of truth,
 // checked by tests/run_tests.py packaging checks).
-fn tu_version() -> []u8 { ret "0.4.0" }
+fn tu_version() -> []u8 { ret "0.5.0" }
 // Packed: major*10000 + minor*100 + patch.
-fn tu_version_packed() -> i64 { ret 400 }
+fn tu_version_packed() -> i64 { ret 500 }
 fn tu_init() { font_init() }
 fn tu_error() -> []u8 { ret g_tu_err }
 fn tu_error_line() -> i64 { ret g_tu_err_line }
@@ -4658,6 +6141,7 @@ fn tu_tdl_version() -> i64 { ret g_tdl_version }
 fn tu_out() -> []u8 { ret out_slice() }
 fn tu_reset() {
   g_tu_hit_valid = 0
+  g_scene_live = 0
   g_hit_node = -1
   g_hit_control = 0
   g_nnodes = 0
@@ -4744,8 +6228,26 @@ fn tu_compile(src:[]u8, label:[]u8, w:i64, h:i64) -> i64 !io {
   }
   g_tdl_version = 2
   g_tu_hit_valid = 1
+  g_scene_live = 1
   ret 0
 }
+// Animation clock: host-supplied milliseconds, a pure
+// function of time (no threads/timers in the library).
+// Default 0 = the old static rendering. The clock persists
+// across compiles: set it before tu_compile, or compile
+// once and call tu_set_time(ms) per frame -- it patches
+// spinner/indeterminate-progress ops in place (no re-parse
+// or re-layout), then tu_paint/tu_draw_* read the new
+// frame. Same ms => same pixels. Spinner turn = 800ms
+// (HTML t-spin 0.8s); bare `progress` segment ping-pongs
+// 1200ms each way (HTML t-slide). A .tdl compiled with
+// animation markers animates the same way after
+// tu_parse_tdl; a legacy .tdl (partial=1) stays static.
+fn tu_set_time(ms:i64) {
+  g_time_ms = ms
+  anim_patch()
+}
+fn tu_time() -> i64 { ret g_time_ms }
 fn tu_scene_json() -> []u8 { scene_json(); ret out_slice() }
 fn tu_draw_json() -> []u8 { draw_json(); ret out_slice() }
 fn tu_draw_bin() -> []u8 { draw_bin(); ret out_slice() }
@@ -4755,6 +6257,7 @@ fn tu_canvas() -> []u8 { canvas_page(); ret out_slice() }
 fn tu_parse_tdl(data:[]u8) -> bool {
   tu_init()
   g_tu_hit_valid = 0
+  g_scene_live = 0
   g_hit_node = -1
   g_hit_control = 0
   g_tu_err = ""
@@ -4845,7 +6348,12 @@ fn tu_rgba_rows(y0:i64, rows:i64) -> []u8 {
 // clip), in paint/source order. tu_focus_count() and
 // tu_focus_id/kind/node(i) (i out of range: "" / -1); each
 // call is one O(nodes) walk, allocates nothing. The host
-// owns the current-focus index: next is (cur+1) % count.
+// owns the current-focus index and moves it with
+// tu_focus_next/prev (wrapping; cur=-1 or out of range
+// enters at an end; count 0 -> -1), or finds it with
+// tu_focus_index_of_id. Nodes hidden by hide-under/
+// hide-over at the compiled width are not focusable and
+// not hittable (whole subtree pruned).
 fn hit_record(node:i64, control:i64, x:i64, y:i64,
               w:i64, h:i64) {
   g_hit_node = node
@@ -4860,7 +6368,7 @@ fn hit_record(node:i64, control:i64, x:i64, y:i64,
 // (scroll, or content overflow), then intersect its box.
 fn hit_child_clip(node:i64, cx:i64, cy:i64, cw:i64,
                   ch:i64, which:i64) -> i64 {
-  if n_kind[node] != K_SCROLL && n_clip[node] != 1 {
+  if !is_scrollable(node) && n_clip[node] != 1 {
     if which == 0 { ret cx }
     if which == 1 { ret cy }
     if which == 2 { ret cw }
@@ -4876,6 +6384,7 @@ fn hit_child_clip(node:i64, cx:i64, cy:i64, cw:i64,
   ret imax(ny2 - ny, 0)
 }
 fn hit_walk(node:i64, cx:i64, cy:i64, cw:i64, ch:i64) {
+  if node_hidden(node) { ret }
   px := g_hit_px
   py := g_hit_py
   x := n_x[node]
@@ -4901,8 +6410,10 @@ fn hit_walk(node:i64, cx:i64, cy:i64, cw:i64, ch:i64) {
     }
   }
   // Children may paint (and hit) outside this box when
-  // this node does not clip, so always walk them.
-  if is_container(n_kind[node]) {
+  // this node does not clip, so always walk them. A closed
+  // tnode's subtree is hidden: never hit.
+  if is_container(n_kind[node]) &&
+     !(n_kind[node] == K_TNODE && !tnode_open(node)) {
     ncx := hit_child_clip(node, cx, cy, cw, ch, 0)
     ncy := hit_child_clip(node, cx, cy, cw, ch, 1)
     ncw := hit_child_clip(node, cx, cy, cw, ch, 2)
@@ -4952,9 +6463,10 @@ fn foc_kind(k:i64) -> bool {
   ret k == K_BUTTON || k == K_INPUT || k == K_TOGGLE ||
     k == K_SLIDER || k == K_TAB || k == K_ITEM ||
     k == K_CHECKBOX || k == K_RADIO || k == K_SELECT ||
-    k == K_TEXTAREA
+    k == K_TEXTAREA || k == K_TNODE
 }
 fn foc_walk(node:i64, cx:i64, cy:i64, cw:i64, ch:i64) {
+  if node_hidden(node) { ret }
   x := n_x[node]
   y := n_y[node]
   w := n_rw[node]
@@ -4969,7 +6481,8 @@ fn foc_walk(node:i64, cx:i64, cy:i64, cw:i64, ch:i64) {
     if g_foc_seen == g_foc_want { g_foc_node = node }
     g_foc_seen += 1
   }
-  if is_container(n_kind[node]) {
+  if is_container(n_kind[node]) &&
+     !(n_kind[node] == K_TNODE && !tnode_open(node)) {
     ncx := hit_child_clip(node, cx, cy, cw, ch, 0)
     ncy := hit_child_clip(node, cx, cy, cw, ch, 1)
     ncw := hit_child_clip(node, cx, cy, cw, ch, 2)
@@ -5007,6 +6520,79 @@ fn tu_focus_kind(i:i64) -> []u8 {
   node := tu_focus_node(i)
   if node < 0 { ret "" }
   ret kind_name(n_kind[node])
+}
+// Keyboard navigation over the focus order: next wraps
+// last -> 0, prev wraps 0 -> last. cur=-1 (nothing
+// focused) enters at 0 for next, at the last for prev;
+// cur past the end behaves the same way. No focusables
+// (or no compiled tree) -> -1.
+fn tu_focus_next(cur:i64) -> i64 {
+  n := tu_focus_count()
+  if n == 0 { ret -1 }
+  if cur < 0 || cur >= n - 1 { ret 0 }
+  ret cur + 1
+}
+fn tu_focus_prev(cur:i64) -> i64 {
+  n := tu_focus_count()
+  if n == 0 { ret -1 }
+  if cur <= 0 || cur >= n { ret n - 1 }
+  ret cur - 1
+}
+// Focus index of the focusable with this id=, else -1
+// (unknown id, empty id, or not focusable/hidden/disabled).
+fn tu_focus_index_of_id(id:[]u8) -> i64 {
+  if len(id) == 0 { ret -1 }
+  n := tu_focus_count()
+  for i in 0..n {
+    if eq(tu_focus_id(i), id) { ret i }
+  }
+  ret -1
+}
+
+// ---- scroll state (Lane D) ----
+// scroll / list-virtual / list-with-y= nodes carry a
+// vertical offset: source y=, clamped at layout to
+// [0, tu_scroll_max]. tu_scroll_to(id, y) sets it and
+// re-runs layout+scene+draw on the current tree (no
+// re-parse; hit-test/focus then see the new positions),
+// returning false when id names no scrollable node in
+// the last successful compile. tu_scroll_y/max/content
+// return -1 for an unknown/non-scrollable id. The host
+// owns wheel/touch input and calls tu_scroll_to with the
+// new offset; there is no momentum/animation here.
+fn scroll_find(id:[]u8) -> i64 {
+  if g_tu_hit_valid != 1 || g_root < 0 { ret -1 }
+  for i in 0..g_nnodes {
+    if is_scrollable(i) && n_dlen[i] > 0 &&
+       pool_eq(n_doff[i], n_dlen[i], id) {
+      ret i
+    }
+  }
+  ret -1
+}
+fn tu_scroll_max(id:[]u8) -> i64 {
+  node := scroll_find(id)
+  if node < 0 { ret -1 }
+  ret n_smax[node]
+}
+fn tu_scroll_y(id:[]u8) -> i64 {
+  node := scroll_find(id)
+  if node < 0 { ret -1 }
+  ret n_sy_eff[node]
+}
+fn tu_scroll_content(id:[]u8) -> i64 {
+  node := scroll_find(id)
+  if node < 0 { ret -1 }
+  ret n_content[node]
+}
+fn tu_scroll_to(id:[]u8, y:i64) -> bool {
+  node := scroll_find(id)
+  if node < 0 { ret false }
+  n_sy[node] = y
+  arrange(g_root, 0, 0, g_vw, g_vh)
+  build_scene()
+  lower_scene()
+  ret true
 }
 
 // ---- draw list compositing ----
@@ -5558,6 +7144,14 @@ fn tu_comp_finish() -> bool {
         cp_put_i16_at(start + 18,
           cp_i16(li, o + 18) + cp_img_base[li])
       }
+      if kind == 2 && cp_i16(li, o + 18) == -777 {
+        // indeterminate segment: track x (ax) offsets with
+        // the layer; off-canvas track => drop the marker
+        // (segment stays where it was compiled)
+        tx := cp_u16(li, o + 20) + cp_x[li]
+        if tx < 0 { cp_put_i16_at(start + 18, 0) }
+        else { cp_put_u16_at(start + 20, tx) }
+      }
       if kind != 8 {
         for j in 25..29 { g_out[start + j] = u8(0) }
       }
@@ -5583,6 +7177,7 @@ fn tu_comp_finish() -> bool {
   g_vw = vw
   g_vh = vh
   g_tu_hit_valid = 0
+  g_scene_live = 0
   g_hit_node = -1
   g_hit_control = 0
   ret true

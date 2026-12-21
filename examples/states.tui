@@ -1,0 +1,66 @@
+// tok-ui interaction states + animation (Lane C):
+// hover = Violet, pressed = Vibrant Indigo, disabled wins
+// over both. Spinners rotate with the host clock
+// (tu_set_time / --time MS, 800ms per turn, phase= offset
+// in degrees); bare progress is indeterminate and slides.
+//   tokui examples/states.tui --ppm states.ppm --w 640 --h 820
+//   tokui examples/states.tui --ppm states.ppm --w 640 --h 820 --time 200
+window "States" {
+  col pad=4 gap=3 grow=1 {
+    heading "Hover / pressed"
+    row gap=2 {
+      button "Normal" w=124
+      button "Hover" hover w=124
+      button "Pressed" pressed w=124
+      button "Disabled" hover disabled w=124
+    }
+    row gap=2 {
+      button "Primary" primary w=124
+      button "Primary" primary hover w=124
+      button "Primary" primary pressed w=124
+    }
+    tabs {
+      tab "One" sel
+      tab "Hover" hover
+      tab "Pressed" pressed
+      tab "Off" disabled
+    }
+    row gap=4 {
+      list {
+        item "Item"
+        item "Hover" hover
+        item "Pressed" pressed
+        item "Selected" sel
+      }
+      col gap=2 {
+        toggle "Toggle off"
+        toggle "Hover" hover
+        toggle "Pressed" pressed
+        toggle "On" on
+        toggle "On hover" on hover
+      }
+      col gap=2 {
+        checkbox "Check"
+        checkbox "Hover" hover
+        checkbox "Pressed" pressed
+        checkbox "Checked" on
+        checkbox "Checked hover" on hover
+        radio "Radio"
+        radio "Radio hover" hover
+        radio "Radio pressed" pressed
+        radio "Radio on" sel
+      }
+    }
+    heading "Animation"
+    row gap=4 h=44 {
+      spinner w=36 h=36
+      spinner w=36 h=36 phase=90
+      spinner w=36 h=36 phase=180
+      spinner w=36 h=36 phase=270
+      label "phase 0 / 90 / 180 / 270" dim
+    }
+    progress w=320
+    progress 62 w=320
+    label "indeterminate (bare) / determinate 62" dim
+  }
+}

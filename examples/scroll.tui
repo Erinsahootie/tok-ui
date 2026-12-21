@@ -1,0 +1,99 @@
+// tok-ui scroll + virtual list (Lane D):
+// tokui examples/scroll.tui --html scroll.html --ppm scroll.ppm --w 960 --h 640
+// Left: `scroll` with a y= offset -- children keep natural
+// height, paint clipped, native scrollbar in the gutter.
+// Right: `vlist` -- only the rows in the viewport are laid
+// out/painted; the scrollbar still reflects all 60 rows.
+window "Scroll" {
+  col pad=4 gap=3 grow=1 {
+    heading "Scroll + virtual list"
+    label "Grey track, Vibrant Indigo thumb. Offset clamps to the content." dim
+    row gap=3 grow=1 {
+      panel w=442 grow=1 {
+        label "Feed (scroll y=180)" bold
+        scroll h=340 y=180 id=feed {
+          col gap=2 pad=0 {
+          card { label "Feed card 1" bold label "Scrolled into view with y=, clipped at the panel edge." dim }
+          card { label "Feed card 2" bold label "Scrolled into view with y=, clipped at the panel edge." dim }
+          card { label "Feed card 3" bold label "Scrolled into view with y=, clipped at the panel edge." dim }
+          card { label "Feed card 4" bold label "Scrolled into view with y=, clipped at the panel edge." dim }
+          card { label "Feed card 5" bold label "Scrolled into view with y=, clipped at the panel edge." dim }
+          card { label "Feed card 6" bold label "Scrolled into view with y=, clipped at the panel edge." dim }
+          card { label "Feed card 7" bold label "Scrolled into view with y=, clipped at the panel edge." dim }
+          card { label "Feed card 8" bold label "Scrolled into view with y=, clipped at the panel edge." dim }
+          }
+        }
+      }
+      panel w=442 grow=1 {
+        label "Rows (vlist row-h=32 y=320)" bold
+        vlist h=340 row-h=32 y=320 id=rows {
+          item "row-000  virtual item"
+          item "row-001  virtual item"
+          item "row-002  virtual item"
+          item "row-003  virtual item"
+          item "row-004  virtual item"
+          item "row-005  virtual item"
+          item "row-006  virtual item"
+          item "row-007  virtual item"
+          item "row-008  virtual item"
+          item "row-009  virtual item"
+          item "row-010  virtual item"
+          item "row-011  virtual item"
+          item "row-012  virtual item"
+          item "row-013  virtual item"
+          item "row-014  virtual item" sel
+          item "row-015  virtual item"
+          item "row-016  virtual item"
+          item "row-017  virtual item"
+          item "row-018  virtual item"
+          item "row-019  virtual item"
+          item "row-020  virtual item"
+          item "row-021  virtual item"
+          item "row-022  virtual item"
+          item "row-023  virtual item"
+          item "row-024  virtual item"
+          item "row-025  virtual item"
+          item "row-026  virtual item"
+          item "row-027  virtual item"
+          item "row-028  virtual item"
+          item "row-029  virtual item"
+          item "row-030  virtual item"
+          item "row-031  virtual item"
+          item "row-032  virtual item"
+          item "row-033  virtual item"
+          item "row-034  virtual item"
+          item "row-035  virtual item"
+          item "row-036  virtual item"
+          item "row-037  virtual item"
+          item "row-038  virtual item"
+          item "row-039  virtual item"
+          item "row-040  virtual item"
+          item "row-041  virtual item"
+          item "row-042  virtual item"
+          item "row-043  virtual item"
+          item "row-044  virtual item"
+          item "row-045  virtual item"
+          item "row-046  virtual item"
+          item "row-047  virtual item"
+          item "row-048  virtual item"
+          item "row-049  virtual item"
+          item "row-050  virtual item"
+          item "row-051  virtual item"
+          item "row-052  virtual item"
+          item "row-053  virtual item"
+          item "row-054  virtual item"
+          item "row-055  virtual item"
+          item "row-056  virtual item"
+          item "row-057  virtual item"
+          item "row-058  virtual item"
+          item "row-059  virtual item"
+        }
+      }
+    }
+  }
+  dock {
+    button "Top" id=top-btn
+    spacer
+    label "60 rows, ~12 painted" dim
+  }
+}

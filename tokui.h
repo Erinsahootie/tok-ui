@@ -53,7 +53,7 @@ void tok_init(void);
 tokui_i64 tokui_init(void);
 
 /* Library version: packed major*10000+minor*100+patch
- * (400 = 0.4.0); string form (not NUL-terminated) at
+ * (500 = 0.5.0); string form (not NUL-terminated) at
  * tokui_version_addr()/tokui_version_len(). */
 tokui_i64 tokui_version(void);
 tokui_i64 tokui_version_addr(void);
@@ -81,6 +81,17 @@ tokui_i64 tokui_out_addr(void);
  * 0 error (tokui_error_*). tokui_paint rasterises the current
  * list into the framebuffer; tokui_ppm then emits it. */
 tokui_i64 tokui_parse_tdl(const char *data, tokui_i64 len);
+/* Animation clock: host-supplied milliseconds, a pure
+ * function of time (no threads/timers in the library).
+ * Default 0 = static rendering. Set before compile, or
+ * compile once and call tokui_set_time(ms) per frame: it
+ * patches spinner arcs (800ms/turn, HTML t-spin) and
+ * indeterminate-progress segments (bare `progress`,
+ * 1200ms ping-pong) in place, then tokui_paint/draw_*
+ * read the new frame. Same ms => same pixels. The clock
+ * persists across compiles. */
+tokui_i64 tokui_set_time(tokui_i64 ms);
+tokui_i64 tokui_time(void);
 tokui_i64 tokui_paint(void);
 /* RGBA8 rows y0..y0+rows of the painted frame into the out
  * buffer (4 bytes/px, no padding, clamped to viewport and
@@ -113,7 +124,14 @@ tokui_i64 tokui_rgba_rows(tokui_i64 y0, tokui_i64 rows);
  * (root = 0). Focus order: focusable kinds (button, input,
  * toggle, slider, tab, item) with id= and a visible box,
  * in source order; tokui_focus_id/kind_addr+len(i) and
- * tokui_focus_node(i), out of range = empty / -1. */
+ * tokui_focus_node(i), out of range = empty / -1.
+ * Keyboard navigation: tokui_focus_next/prev(cur) wrap
+ * over the focus order (cur=-1 enters at 0 / last, cur
+ * past the end likewise, no focusables = -1);
+ * tokui_focus_index_of_id(id, len) is the focus index of
+ * that id= or -1. Nodes hidden by hide-under/hide-over
+ * at the compiled width are neither focusable nor
+ * hittable. */
 tokui_i64 tokui_hit_test(tokui_i64 x, tokui_i64 y);
 tokui_i64 tokui_hit_id_addr(void);
 tokui_i64 tokui_hit_id_len(void);
@@ -132,6 +150,26 @@ tokui_i64 tokui_focus_id_addr(tokui_i64 i);
 tokui_i64 tokui_focus_id_len(tokui_i64 i);
 tokui_i64 tokui_focus_kind_addr(tokui_i64 i);
 tokui_i64 tokui_focus_kind_len(tokui_i64 i);
+tokui_i64 tokui_focus_next(tokui_i64 cur);
+tokui_i64 tokui_focus_prev(tokui_i64 cur);
+tokui_i64 tokui_focus_index_of_id(const char *id,
+                                  tokui_i64 id_len);
+
+/* Scroll state: scroll / vlist (list virtual) / list with
+ * y= nodes carry a vertical offset, clamped at layout to
+ * [0, tokui_scroll_max]. id is (ptr, len), not
+ * NUL-terminated. max/y/content return -1 when id names
+ * no scrollable node in the last successful compile.
+ * tokui_scroll_to sets the offset and re-runs layout +
+ * scene + draw on the current tree (no re-parse;
+ * hit-test/focus see the new positions): 1 ok, 0 no such
+ * node. The host owns wheel/touch input. */
+tokui_i64 tokui_scroll_max(const char *id, tokui_i64 id_len);
+tokui_i64 tokui_scroll_y(const char *id, tokui_i64 id_len);
+tokui_i64 tokui_scroll_content(const char *id,
+                               tokui_i64 id_len);
+tokui_i64 tokui_scroll_to(const char *id, tokui_i64 id_len,
+                          tokui_i64 y);
 
 tokui_i64 tokui_error_addr(void);
 tokui_i64 tokui_error_len(void);

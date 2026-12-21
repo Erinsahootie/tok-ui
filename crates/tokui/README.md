@@ -3,7 +3,7 @@
 Safe Rust wrapper over the tok-ui library (written in Tok).
 Identity colours: Erin vibrant set (see ../../SPEC.md
 tokens; active #3C40C6, hover #8F00FF, focus #2EB8A8).
-Version 0.4.0, MIT.
+Version 0.5.0, MIT.
 
 ```rust
 let mut ui = tokui::Tokui::new()?;

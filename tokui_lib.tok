@@ -12,8 +12,8 @@ use "tokui.tok"
 // call. Errors are values: status + tokui_error_*.
 
 export fn tokui_init() -> i64 { tu_init(); ret 0 }
-// Packed version: major*10000 + minor*100 + patch (400 =
-// 0.4.0). String form at tokui_version_addr/len.
+// Packed version: major*10000 + minor*100 + patch (500 =
+// 0.5.0). String form at tokui_version_addr/len.
 export fn tokui_version() -> i64 { ret tu_version_packed() }
 export fn tokui_version_addr() -> i64 { ret addr(tu_version()) }
 export fn tokui_version_len() -> i64 { ret len(tu_version()) }
@@ -39,6 +39,14 @@ export fn tokui_parse_tdl(data:[]u8) -> i64 {
   if tu_parse_tdl(data) { ret 1 }
   ret 0
 }
+// Animation clock (see tu_set_time in tokui.tok): set
+// host milliseconds, then paint/draw again -- animated ops
+// patch in place, no recompile. Default 0 = static.
+export fn tokui_set_time(ms:i64) -> i64 {
+  tu_set_time(ms)
+  ret 0
+}
+export fn tokui_time() -> i64 { ret tu_time() }
 export fn tokui_paint() -> i64 { tu_paint(); ret 0 }
 export fn tokui_ppm() -> i64 { tu_ppm(); ret g_outn }
 // RGBA8 row chunk of the painted frame (see tu_rgba_rows):
@@ -85,6 +93,36 @@ export fn tokui_focus_kind_addr(i:i64) -> i64 {
 }
 export fn tokui_focus_kind_len(i:i64) -> i64 {
   ret len(tu_focus_kind(i))
+}
+// Keyboard navigation: wrapping next/prev over the focus
+// order (cur=-1 enters at 0 / last; no focusables -> -1)
+// and focus index lookup by id= (-1 = not focusable).
+export fn tokui_focus_next(cur:i64) -> i64 {
+  ret tu_focus_next(cur)
+}
+export fn tokui_focus_prev(cur:i64) -> i64 {
+  ret tu_focus_prev(cur)
+}
+export fn tokui_focus_index_of_id(id:[]u8) -> i64 {
+  ret tu_focus_index_of_id(id)
+}
+// Scroll state (see tu_scroll_to in tokui.tok): id is a
+// (ptr, len) slice like tokui_compile's src. max/y/content
+// are -1 for an unknown/non-scrollable id; scroll_to
+// re-lays-out the current tree and returns 1 ok / 0 no
+// such scrollable node.
+export fn tokui_scroll_max(id:[]u8) -> i64 {
+  ret tu_scroll_max(id)
+}
+export fn tokui_scroll_y(id:[]u8) -> i64 {
+  ret tu_scroll_y(id)
+}
+export fn tokui_scroll_content(id:[]u8) -> i64 {
+  ret tu_scroll_content(id)
+}
+export fn tokui_scroll_to(id:[]u8, y:i64) -> i64 {
+  if tu_scroll_to(id, y) { ret 1 }
+  ret 0
 }
 export fn tokui_out_addr() -> i64 { ret addr(g_out) }
 export fn tokui_error_addr() -> i64 { ret addr(g_tu_err) }

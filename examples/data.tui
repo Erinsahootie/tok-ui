@@ -1,0 +1,55 @@
+// tok-ui data primitives: table / tree / tooltip /
+// contextmenu. Same source -> semantic HTML (<table>,
+// role=tree, data-tip bubble, role=menu) and native scene.
+// tokui examples/data.tui --html data.html --ppm data.ppm
+//   --w 820 --h 560
+// Note: the tooltip bubble is hover/focus-only in HTML;
+// the static native render always paints it above the
+// button (and reserves the space, so nothing clips).
+window "Data" {
+  row gap=3 pad=4 grow=1 {
+    panel w=230 shrink=0 {
+      label "Files" dim bold
+      tree {
+        tnode "src" open icon=folder {
+          tnode "main.tok" sel id=main-file
+          tnode "ui" open icon=folder {
+            tnode "table.tok"
+            tnode "tree.tok"
+          }
+          tnode "secret" icon=folder {
+            tnode "hidden.tok"
+          }
+        }
+        tnode "README.md" icon=file
+        tnode "LICENSE" icon=file dim
+      }
+      spacer
+      badge "3 open"
+    }
+    col grow=1 gap=3 {
+      label "People" bold
+      table {
+        row head { cell "Name" w=180 cell "Role" cell "Age" w=70 }
+        row { cell "Erin" cell "builder" cell "42" }
+        row { cell "Joel" cell "kernel" cell "43" }
+        row { cell "Dr Useful" cell "agent" cell "-" dim }
+      }
+      row gap=3 {
+        tooltip "Save file" { button "Save" primary id=save-btn }
+        tooltip "Delete everything" { button "Delete" danger }
+      }
+      panel {
+        label "Right-click menu" dim bold
+        contextmenu w=260 {
+          item "Copy" id=ctx-copy
+          item "Paste"
+          sep
+          item "Rename" disabled
+          item "-"
+          item "Delete" danger
+        }
+      }
+    }
+  }
+}

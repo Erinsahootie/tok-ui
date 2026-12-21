@@ -108,6 +108,72 @@ int main(void) {
           tokui_focus_node(0) > 0 &&
           tokui_focus_node(0) != tokui_focus_node(1) &&
           tokui_focus_node(2) == -1 && tokui_focus_id_len(2) == 0);
+    /* Lane B keyboard navigation through the C ABI */
+    check("focus-next-prev",
+          tokui_focus_next(-1) == 0 && tokui_focus_next(0) == 1 &&
+          tokui_focus_next(1) == 0 && tokui_focus_prev(-1) == 1 &&
+          tokui_focus_prev(0) == 1 && tokui_focus_prev(1) == 0);
+    check("focus-index-of-id",
+          tokui_focus_index_of_id("go", 2) == 0 &&
+          tokui_focus_index_of_id("name", 4) == 1 &&
+          tokui_focus_index_of_id("nope", 4) == -1 &&
+          tokui_focus_index_of_id("", 0) == -1);
+
+    /* animation clock through the C ABI */
+    {
+        const char *anim =
+            "col pad=0 gap=0 { spinner w=48 h=48 progress w=200 }";
+        st = tokui_compile(anim, (long)strlen(anim), "anim.tui",
+                           8, 240, 120);
+        check("anim-compile", st == 0 && tokui_time() == 0);
+        tokui_paint();
+        n = tokui_ppm();
+        long sum0 = 0;
+        const unsigned char *p =
+            (const unsigned char *)tokui_out_addr();
+        for (long i = 0; i < n; i++) sum0 += p[i] * (i % 251 + 1);
+        tokui_set_time(200);
+        check("anim-time", tokui_time() == 200);
+        tokui_paint();
+        n = tokui_ppm();
+        long sum2 = 0;
+        p = (const unsigned char *)tokui_out_addr();
+        for (long i = 0; i < n; i++) sum2 += p[i] * (i % 251 + 1);
+        check("anim-rotates", sum2 != sum0);
+        tokui_set_time(2400);
+        tokui_paint();
+        n = tokui_ppm();
+        long sum24 = 0;
+        p = (const unsigned char *)tokui_out_addr();
+        for (long i = 0; i < n; i++) sum24 += p[i] * (i % 251 + 1);
+        check("anim-full-cycle", sum24 == sum0);
+        tokui_set_time(0);
+    }
+
+    /* Lane D scroll state through the C ABI */
+    const char *scroll_src =
+        "col pad=0 gap=0 { vlist h=100 row-h=25 y=50 id=vl {"
+        " item \"i0\" id=i0 item \"i1\" id=i1 item \"i2\" id=i2"
+        " item \"i3\" id=i3 item \"i4\" id=i4 item \"i5\" id=i5"
+        " item \"i6\" id=i6 item \"i7\" id=i7 item \"i8\" id=i8"
+        " item \"i9\" id=i9 } }";
+    st = tokui_compile(scroll_src, (long)strlen(scroll_src),
+                       "vl.tui", 6, 400, 300);
+    check("scroll-compile", st == 0);
+    check("scroll-state",
+          tokui_scroll_max("vl", 2) == 150 &&
+          tokui_scroll_y("vl", 2) == 50 &&
+          tokui_scroll_content("vl", 2) == 250 &&
+          tokui_scroll_max("nope", 4) == -1);
+    check("scroll-hit-visible",
+          tokui_hit_test(50, 10) == 1 &&
+          tokui_hit_id_len() == 2 &&
+          memcmp((const char *)tokui_hit_id_addr(), "i2", 2) == 0 &&
+          tokui_hit_test(50, 110) == 0);
+    check("scroll-to",
+          tokui_scroll_to("vl", 2, 9999) == 1 &&
+          tokui_scroll_y("vl", 2) == 150 &&
+          tokui_scroll_to("nope", 4, 0) == 0);
 
     /* long session: arena inside the library must not grow */
     long arena0 = 0, renders = 0;
