@@ -5,8 +5,10 @@ convention): patch for fixes, minor for a feature stage,
 major for breaking changes. `VERSION` is the single source
 of truth; CLI `--version`, `tu_version()` /
 `tokui_version()`, the Rust crate and pkg-config are checked
-against it in tests. The Tok family is at 0.2.0; tok-ui
-0.3.0 is its own minor (library + shell + agentic A1/A2).
+against it in tests. The Tok family is at 0.3.0
+(2026-12-21; patch = small bugfixes, minor = bigger
+features); tok-ui 0.3.0 is its own minor (library + shell +
+agentic A1/A2), already at the family number.
 
 ## Unreleased
 
