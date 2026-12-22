@@ -1,6 +1,6 @@
 # ● tok-ui packaging
 
-Version 0.40.0 (see `VERSION`, `CHANGELOG.md`). MIT.
+Version 0.40.1 (see `VERSION`, `CHANGELOG.md`). MIT.
 
 ## Build requirements
 

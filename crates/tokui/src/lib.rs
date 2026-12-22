@@ -250,7 +250,7 @@ mod ffi {
 
 static LOCK: Mutex<()> = Mutex::new(());
 
-/// Library version string, e.g. `"0.40.0"`.
+/// Library version string, e.g. `"0.40.1"`.
 pub fn version() -> String {
     // SAFETY: static string in the library object, never freed.
     unsafe {
@@ -1273,7 +1273,7 @@ mod tests {
     // One test fn: the library is single-instance by design.
     #[test]
     fn compile_paint_composite() {
-        assert_eq!(version(), "0.40.0");
+        assert_eq!(version(), "0.40.1");
         assert_eq!(version_packed(), 4000);
         let mut ui = Tokui::new().unwrap();
         assert!(matches!(Tokui::new(), Err(Error::Busy)));

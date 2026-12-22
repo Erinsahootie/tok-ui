@@ -1,6 +1,6 @@
 # ● tok-ui
 
-> Version 0.40.0 (VERSION file; tokui --version;
+> Version 0.40.1 (VERSION file; tokui --version;
 > tu_version()/tokui_version()). Packaged library:
 > bash build.sh install [PREFIX] -> bin/tokui,
 > lib/libtokui.a+.so, include/tokui.h, share/tok-ui/
@@ -393,7 +393,7 @@ Round 35 (0.39.0): Greek + Cyrillic glyphs native
 Cyrillic lowercase small-cap, tonos/diaeresis/breve
 + combining compose; CJK/Arabic/Hebrew placeholder).
 examples/round35.tui; suite 830, Tok lib 188, C 86.
-Round 36 (0.40.0): OpenType seam (tu_ot_features/
+Round 36 (0.40.1): OpenType seam (tu_ot_features/
 tu_ot_feature_supported/tu_text_kern/tu_text_ot
 JSON shaping plan liga/dlig/kern/frac/smcp/case/
 tnum/onum/zero Tok/C/Rust; ligature glyphs

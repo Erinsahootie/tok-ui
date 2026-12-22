@@ -757,7 +757,7 @@ visible; authority is the session principal until A3.
 
 ## Library: tokui in-process (for the rustos host)
 
-Version: `tu_version()` / `tokui_version()` report 0.40.0
+Version: `tu_version()` / `tokui_version()` report 0.40.1
 (packed 4000 = major*10000+minor*100+patch); `VERSION` is
 the source of truth. Public API: every `tu_*` function in
 tokui.tok; all other symbols are private. Packaging
@@ -1913,7 +1913,7 @@ Example: `examples/round4.tui` (+ html/png).
   Tok lib 186 -> 188, C 85 -> 86. Partial: no
   CJK/Arabic/Hebrew/Armenian/Georgian/polytonic.
 
-## Round 36 additions (0.40.0)
+## Round 36 additions (0.40.1)
 
 - **OpenType seam**: `tu_ot_features()` ->
   `{format:"tok-ui-ot-features",version:1,

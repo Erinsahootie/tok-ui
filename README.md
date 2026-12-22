@@ -1,6 +1,6 @@
 # ● tok-ui
 
-Version **0.40.0** — reusable library packaging: CLI,
+Version **0.40.1** — reusable library packaging: CLI,
 `libtokui` (C ABI), Tok module, safe Rust crate
 (`crates/tokui`), install layout + source tarball.
 
@@ -63,7 +63,7 @@ measures the same in both outputs. Full design in
 
 ```sh
 bash build.sh install          # -> ~/.local (or: install PREFIX)
-~/.local/bin/tokui --version   # tokui 0.40.0
+~/.local/bin/tokui --version   # tokui 0.40.1
 ~/.local/bin/tokui examples/hello.tui --html hello.html --ppm hello.ppm --w 480 --h 320
 cc examples/hello.c -o hello \
   $(PKG_CONFIG_PATH=~/.local/lib/pkgconfig pkg-config --cflags --libs tokui)

@@ -1,0 +1,520 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>tok-ui GPU 3D — draggable window (WebGL preview)</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#101014;
+    font-family:ui-monospace,Menlo,monospace;touch-action:none;
+    -webkit-user-select:none;user-select:none}
+  canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+  #gl{z-index:0} #chrome{z-index:1}
+  #badge{position:absolute;z-index:2;top:8px;left:10px;color:#BEBEC9;
+    font-size:12px;background:rgba(16,16,20,.55);padding:4px 8px;
+    border:1px solid #3C40C6;border-radius:8px;pointer-events:none}
+  #badge b{color:#40E0D0}
+</style></head><body>
+<canvas id="gl"></canvas>
+<canvas id="chrome"></canvas>
+<div id="badge"><b>WebGL preview</b> — browser GPU on this device.
+  The on-box version is tok-ui wgpu:
+  <b>cargo run --release --example drag_window</b></div>
+<script>
+"use strict";
+/* Pure interaction logic — mirrors drag_window.rs State.
+   Exported for the node test (drag-window.test.mjs);
+   browser init only runs when a DOM exists. */
+const TITLE_H = 38, BOTTOM_H = 118;
+function createState(dw, dh) {
+  const w = Math.min(860, Math.max(420, dw * 0.72));
+  const h = Math.min(640, Math.max(360, dh * 0.78));
+  const win = { x: (dw - w) / 2, y: Math.max(16, (dh - h) / 2), w, h };
+  return { win, saved: { ...win }, minimized: false, maximized: false,
+    hidden: false, counter: 0, shape: "TORUS", spin: true, stress: false,
+    yaw: 0.6, pitch: 0.45, zoom: 4.2, drag: null, pressed: null };
+}
+const contains = (r, x, y) => x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
+function viewportOf(st) {
+  if (st.hidden || st.minimized) return null;
+  const v = { x: st.win.x + 12, y: st.win.y + TITLE_H + 10,
+    w: st.win.w - 24, h: st.win.h - TITLE_H - 10 - BOTTOM_H };
+  return v.w > 40 && v.h > 40 ? v : null;
+}
+function controlOf(st, i) {
+  return { x: st.win.x + st.win.w - 44 - (2 - i) * 42,
+    y: st.win.y + 3, w: 36, h: TITLE_H - 6 };
+}
+const reopenOf = (dh) => ({ x: 18, y: dh - 58, w: 196, h: 40 });
+function buttonsOf(st) {
+  const y = st.win.y + st.win.h - BOTTOM_H + 8;
+  const defs = [["MINUS",44,"-"],["PLUS",44,"+"],["SHAPE",118,"SHAPE"],
+    ["SPIN",104,"SPIN"],["STRESS",118,"STRESS"]];
+  let x = st.win.x + 12;
+  return defs.map(([hit, w, label]) => {
+    const r = { hit, x, y, w, h: 36, label }; x += w + 8; return r;
+  });
+}
+function hitTest(st, x, y, dh) {
+  if (st.hidden) return contains(reopenOf(dh), x, y) ? "REOPEN" : "DESKTOP";
+  const names = ["MIN", "MAX", "CLOSE"];
+  for (let i = 0; i < 3; i++)
+    if (contains(controlOf(st, i), x, y)) return names[i];
+  if (!st.minimized) {
+    for (const b of buttonsOf(st)) if (contains(b, x, y)) return b.hit;
+    const v = viewportOf(st);
+    if (v && contains(v, x, y)) return "VIEWPORT";
+  }
+  if (y >= st.win.y && y < st.win.y + TITLE_H &&
+      x >= st.win.x && x < st.win.x + st.win.w) return "TITLE";
+  return "DESKTOP";
+}
+function clampWin(st, dw, dh) {
+  st.win.x = Math.min(Math.max(st.win.x, -st.win.w + 90), Math.max(0, dw - 90));
+  st.win.y = Math.min(Math.max(st.win.y, 0), Math.max(0, dh - TITLE_H));
+}
+const SHAPES = ["TORUS", "CUBE", "PARTICLES"];
+function activate(st, hit, dw, dh) {
+  switch (hit) {
+    case "MIN": st.minimized = !st.minimized; return true;
+    case "MAX":
+      if (st.maximized) { st.win = { ...st.saved }; st.maximized = false; }
+      else { st.saved = { ...st.win };
+        st.win = { x: 10, y: 10, w: dw - 20, h: dh - 20 };
+        st.maximized = true; st.minimized = false; }
+      clampWin(st, dw, dh); return true;
+    case "CLOSE": st.hidden = true; return true;
+    case "REOPEN": st.hidden = false; return true;
+    case "MINUS": st.counter--; return true;
+    case "PLUS": st.counter++; return true;
+    case "SHAPE":
+      st.shape = SHAPES[(SHAPES.indexOf(st.shape) + 1) % 3]; return true;
+    case "SPIN": st.spin = !st.spin; return true;
+    case "STRESS": st.stress = !st.stress; return true;
+    default: return false;
+  }
+}
+function pointerDown(st, x, y, dw, dh) {
+  const hit = hitTest(st, x, y, dh);
+  st.pressed = hit;
+  if (hit === "TITLE" && !st.maximized)
+    st.drag = { kind: "window", dx: x - st.win.x, dy: y - st.win.y };
+  else if (hit === "VIEWPORT") st.drag = { kind: "orbit", lx: x, ly: y };
+}
+function pointerMove(st, x, y, dw, dh) {
+  if (!st.drag) return;
+  if (st.drag.kind === "window") {
+    st.win.x = x - st.drag.dx; st.win.y = y - st.drag.dy;
+    clampWin(st, dw, dh);
+  } else {
+    st.yaw += (x - st.drag.lx) * 0.01;
+    st.pitch = Math.min(1.45, Math.max(-1.45, st.pitch + (y - st.drag.ly) * 0.01));
+    st.drag.lx = x; st.drag.ly = y;
+  }
+}
+function pointerUp(st, x, y, dw, dh) {
+  const wasDrag = st.drag; st.drag = null;
+  if (!wasDrag && st.pressed && hitTest(st, x, y, dh) === st.pressed)
+    activate(st, st.pressed, dw, dh);
+  st.pressed = null;
+}
+function wheel(st, delta) {
+  st.zoom = Math.min(8, Math.max(2.2, st.zoom - delta * 0.35));
+}
+if (typeof module !== "undefined" && module.exports) {
+  module.exports = { createState, hitTest, viewportOf, controlOf,
+    reopenOf, buttonsOf, pointerDown, pointerMove, pointerUp, wheel,
+    TITLE_H };
+}
+
+/* ---------- browser: WebGL scene + 2D chrome ---------- */
+if (typeof document !== "undefined") {
+const C = { violet:"#8F00FF", deepIndigo:"#4B0082", turq:"#40E0D0",
+  blue:"#0339F8", indigo:"#3C40C6", deep:"#101014", base:"#23232C",
+  raised:"#2E2E38", grey:"#737382", dim:"#BEBEC9", white:"#fff",
+  red:"#E5484D" };
+const glC = document.getElementById("gl");
+const chC = document.getElementById("chrome");
+const ctx = chC.getContext("2d");
+const gl = glC.getContext("webgl", { antialias: true }) ||
+           glC.getContext("experimental-webgl");
+let adapter = "WebGL unavailable";
+if (gl) {
+  const ext = gl.getExtension("WEBGL_debug_renderer_info");
+  adapter = ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)
+                : gl.getParameter(gl.RENDERER);
+}
+let W = 0, H = 0, DPR = 1;
+let st = createState(innerWidth, innerHeight);
+function resize() {
+  DPR = Math.min(2, devicePixelRatio || 1);
+  W = innerWidth; H = innerHeight;
+  for (const c of [glC, chC]) { c.width = W * DPR; c.height = H * DPR; }
+  if (st.maximized) st.win = { x: 10, y: 10, w: W - 20, h: H - 20 };
+  clampWin(st, W, H);
+}
+addEventListener("resize", resize); resize();
+
+/* matrices (column-major, same as the Rust example) */
+const mul = (a, b) => { const o = new Float32Array(16);
+  for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) {
+    let s = 0; for (let k = 0; k < 4; k++) s += a[k*4+r] * b[c*4+k];
+    o[c*4+r] = s; } return o; };
+const persp = (fovy, asp, n, f) => { const m = new Float32Array(16);
+  const t = 1 / Math.tan(fovy / 2);
+  m[0] = t / asp; m[5] = t; m[10] = f / (n - f); m[11] = -1;
+  m[14] = f * n / (n - f); return m; };
+const trans = (x, y, z) => { const m = new Float32Array(16);
+  m[0] = m[5] = m[10] = m[15] = 1; m[12] = x; m[13] = y; m[14] = z; return m; };
+const rotX = a => { const m = trans(0,0,0), s = Math.sin(a), c = Math.cos(a);
+  m[5] = c; m[6] = s; m[9] = -s; m[10] = c; return m; };
+const rotY = a => { const m = trans(0,0,0), s = Math.sin(a), c = Math.cos(a);
+  m[0] = c; m[2] = -s; m[8] = s; m[10] = c; return m; };
+const rgb = h => [1,3,5].map(i => parseInt(h.slice(i, i+2), 16) / 255);
+const mix3 = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
+
+function torusMesh() {
+  const R = 1.05, r = 0.42, SU = 96, SV = 48, verts = [], idx = [];
+  for (let i = 0; i <= SU; i++) {
+    const u = i / SU * Math.PI * 2;
+    for (let j = 0; j <= SV; j++) {
+      const v = j / SV * Math.PI * 2;
+      const ringR = R + r * Math.cos(v);
+      const col = mix3(rgb(C.violet), rgb(C.turq),
+        0.5 + 0.5 * Math.sin(u * 3 + v));
+      verts.push(ringR * Math.cos(u), r * Math.sin(v), ringR * Math.sin(u),
+        Math.cos(v) * Math.cos(u), Math.sin(v), Math.cos(v) * Math.sin(u),
+        ...col);
+    }
+  }
+  for (let i = 0; i < SU; i++) for (let j = 0; j < SV; j++) {
+    const a = i * (SV + 1) + j, b = (i + 1) * (SV + 1) + j;
+    idx.push(a, b, a + 1, b, b + 1, a + 1);
+  }
+  return { verts: new Float32Array(verts), idx: new Uint32Array(idx) };
+}
+function cubeMesh() {
+  const faces = [[[0,0,1],C.violet],[[0,0,-1],C.indigo],[[1,0,0],C.turq],
+    [[-1,0,0],C.blue],[[0,1,0],"#2EB8A8"],[[0,-1,0],C.deepIndigo]];
+  const s = 0.92, verts = [], idx = [];
+  faces.forEach(([n, col], fi) => {
+    const up = Math.abs(n[1]) > 0.9 ? [0,0,1] : [0,1,0];
+    const right = [up[1]*n[2]-up[2]*n[1], up[2]*n[0]-up[0]*n[2],
+      up[0]*n[1]-up[1]*n[0]];
+    const up2 = [n[1]*right[2]-n[2]*right[1], n[2]*right[0]-n[0]*right[2],
+      n[0]*right[1]-n[1]*right[0]];
+    for (const [a, b] of [[-1,-1],[1,-1],[1,1],[-1,1]]) {
+      for (let k = 0; k < 3; k++)
+        verts.push((n[k] + right[k]*a + up2[k]*b) * s);
+      verts.push(...n, ...rgb(col));
+    }
+    const base = fi * 4;
+    idx.push(base, base+1, base+2, base, base+2, base+3);
+  });
+  return { verts: new Float32Array(verts), idx: new Uint32Array(idx) };
+}
+function particleData() {
+  let seed = 0x12345678;
+  const rnd = () => { seed ^= seed << 13; seed ^= seed >>> 17;
+    seed ^= seed << 5; seed >>>= 0; return (seed % 10000) / 10000; };
+  const out = [];
+  for (let i = 0; i < 6000; i++) {
+    const t = i / 6000, ang = t * Math.PI * 2 * 14 + rnd() * 0.5;
+    const rad = 0.25 + 1.45 * Math.sqrt(t);
+    out.push(rad * Math.cos(ang), (rnd() - 0.5) * 0.34 * (1.6 - rad),
+      rad * Math.sin(ang),
+      ...mix3(rgb(C.violet), rgb(C.turq), t), 0.010 + rnd() * 0.016);
+  }
+  return new Float32Array(out);
+}
+
+let progMesh, progPart, torus, cube, partBuf, uniLoc = {};
+function shader(type, src) {
+  const s = gl.createShader(type); gl.shaderSource(s, src);
+  gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS))
+    console.error(gl.getShaderInfoLog(s));
+  return s;
+}
+function program(vs, fs) {
+  const p = gl.createProgram();
+  gl.attachShader(p, shader(gl.VERTEX_SHADER, vs));
+  gl.attachShader(p, shader(gl.FRAGMENT_SHADER, fs));
+  gl.linkProgram(p); return p;
+}
+const VS_HEAD = `attribute vec3 pos; attribute vec3 normal;
+  attribute vec3 color; uniform mat4 mvp; uniform mat4 model;
+  varying vec3 vN; varying vec3 vC; varying vec3 vW;
+  void main(){ gl_Position = mvp * vec4(pos,1.0);
+    vN = (model * vec4(normal,0.0)).xyz; vC = color;
+    vW = (model * vec4(pos,1.0)).xyz; }`;
+const FS_MESH = `precision mediump float;
+  varying vec3 vN; varying vec3 vC; varying vec3 vW;
+  uniform vec3 lightDir; uniform vec3 camPos;
+  void main(){ vec3 n = normalize(vN); vec3 l = normalize(lightDir);
+    vec3 v = normalize(camPos - vW);
+    float diff = max(dot(n,l),0.0);
+    float spec = pow(max(dot(reflect(-l,n),v),0.0),48.0);
+    float rim = pow(1.0-max(dot(n,v),0.0),3.0);
+    vec3 col = vC*(0.22+0.95*diff) + vec3(0.25,0.9,0.85)*rim*0.55
+      + vec3(1.0)*spec*0.65;
+    gl_FragColor = vec4(col,1.0); }`;
+const VS_PART = `attribute vec3 pos; attribute vec3 color;
+  attribute float size; uniform mat4 mvp; uniform mat4 model;
+  varying vec3 vC;
+  void main(){ gl_Position = mvp * model * vec4(pos,1.0);
+    gl_PointSize = size * 900.0 / max(1.0, gl_Position.w);
+    vC = color; }`;
+const FS_PART = `precision mediump float; varying vec3 vC;
+  void main(){ float d = length(gl_PointCoord - 0.5) * 2.0;
+    float a = smoothstep(1.0, 0.15, d);
+    gl_FragColor = vec4(vC * a, a); }`;
+function uploadMesh(m) {
+  const vb = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, vb);
+  gl.bufferData(gl.ARRAY_BUFFER, m.verts, gl.STATIC_DRAW);
+  const ib = gl.createBuffer();
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib);
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, m.idx, gl.STATIC_DRAW);
+  return { vb, ib, n: m.idx.length };
+}
+if (gl) {
+  gl.getExtension("OES_element_index_uint");
+  progMesh = program(VS_HEAD, FS_MESH);
+  progPart = program(VS_PART, FS_PART);
+  torus = uploadMesh(torusMesh());
+  cube = uploadMesh(cubeMesh());
+  partBuf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, partBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, particleData(), gl.STATIC_DRAW);
+  for (const p of [progMesh, progPart])
+    for (const name of ["mvp","model","lightDir","camPos"])
+      uniLoc[name + (p === progMesh ? "M" : "P")] =
+        gl.getUniformLocation(p, name);
+}
+function drawGL(spinAngle) {
+  if (!gl) return;
+  gl.viewport(0, 0, glC.width, glC.height);
+  gl.clearColor(0.06, 0.06, 0.08, 1);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  const vp = viewportOf(st);
+  if (!vp) return;
+  const vx = vp.x * DPR, vy = glC.height - (vp.y + vp.h) * DPR;
+  gl.enable(gl.SCISSOR_TEST);
+  gl.scissor(vx, vy, vp.w * DPR, vp.h * DPR);
+  gl.viewport(vx, vy, vp.w * DPR, vp.h * DPR);
+  gl.clearColor(0.06, 0.06, 0.08, 1);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.enable(gl.DEPTH_TEST);
+  const model = mul(rotX(st.pitch), mul(rotY(st.yaw + spinAngle), rotX(0.35)));
+  const mvp = mul(persp(0.85, vp.w / vp.h, 0.1, 50),
+    mul(trans(0, 0, -st.zoom), model));
+  if (st.shape === "PARTICLES") {
+    gl.useProgram(progPart);
+    gl.uniformMatrix4fv(uniLoc.mvpP, false, mvp);
+    gl.uniformMatrix4fv(uniLoc.modelP, false, model);
+    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
+    gl.depthMask(false);
+    gl.bindBuffer(gl.ARRAY_BUFFER, partBuf);
+    const stride = 28;
+    const aPos = gl.getAttribLocation(progPart, "pos");
+    const aCol = gl.getAttribLocation(progPart, "color");
+    const aSize = gl.getAttribLocation(progPart, "size");
+    gl.enableVertexAttribArray(aPos);
+    gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, stride, 0);
+    gl.enableVertexAttribArray(aCol);
+    gl.vertexAttribPointer(aCol, 3, gl.FLOAT, false, stride, 12);
+    gl.enableVertexAttribArray(aSize);
+    gl.vertexAttribPointer(aSize, 1, gl.FLOAT, false, stride, 24);
+    gl.drawArrays(gl.POINTS, 0, 6000);
+    gl.depthMask(true); gl.disable(gl.BLEND);
+  } else {
+    gl.useProgram(progMesh);
+    gl.uniformMatrix4fv(uniLoc.mvpM, false, mvp);
+    gl.uniformMatrix4fv(uniLoc.modelM, false, model);
+    gl.uniform3f(uniLoc.lightDirM, 0.55, 0.85, 0.65);
+    gl.uniform3f(uniLoc.camPosM, 0, 0, st.zoom);
+    const mesh = st.shape === "TORUS" ? torus : cube;
+    gl.bindBuffer(gl.ARRAY_BUFFER, mesh.vb);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, mesh.ib);
+    for (const [name, off] of [["pos",0],["normal",12],["color",24]]) {
+      const a = gl.getAttribLocation(progMesh, name);
+      gl.enableVertexAttribArray(a);
+      gl.vertexAttribPointer(a, 3, gl.FLOAT, false, 36, off);
+    }
+    gl.drawElements(gl.TRIANGLES, mesh.n, gl.UNSIGNED_INT, 0);
+  }
+  gl.disable(gl.SCISSOR_TEST);
+}
+
+/* chrome (2D canvas; viewport hole cleared so GL shows) */
+function rr(x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.roundRect ? ctx.roundRect(x, y, w, h, r) : ctx.rect(x, y, w, h);
+}
+function drawChrome(t, fps, ms, quads) {
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  const grad = ctx.createLinearGradient(0, 0, 0, H);
+  grad.addColorStop(0, C.base); grad.addColorStop(0.55, C.deepIndigo);
+  grad.addColorStop(1, "#0E7C72");
+  ctx.fillStyle = grad; ctx.fillRect(0, 0, W, H);
+  for (let i = 0; i < 7; i++) {
+    const cx = W * (0.12 + 0.13 * i) + Math.sin(t * 0.35 + i * 1.7) * 26;
+    const cy = H * 0.30 + Math.cos(t * 0.5 + i * 2.3) * 34;
+    ctx.globalAlpha = 0.16;
+    ctx.fillStyle = i % 2 ? C.turq : C.violet;
+    ctx.beginPath(); ctx.arc(cx, cy, 46, 0, 7); ctx.fill();
+    ctx.globalAlpha = 0.9; ctx.fillStyle = C.turq;
+    ctx.beginPath(); ctx.arc(cx, cy, 5, 0, 7); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  for (let i = 0; i < 48; i++) {
+    const h = 14 + 34 * (0.5 + 0.5 * Math.sin(t * 2.6 + i * 0.55));
+    ctx.globalAlpha = 0.6; ctx.fillStyle = i % 2 ? C.turq : C.indigo;
+    rr(16 + i * ((W - 32) / 48), H - 12 - h, 7, h, 3); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  if (st.stress) {
+    const cols = [C.violet, C.turq, C.indigo, C.blue];
+    for (let i = 0; i < 3000; i++) {
+      const x = ((i * 7919) % 997) / 997 * W + Math.sin(t * 1.8 + i) * 9;
+      const y = ((i * 104729) % 991) / 991 * H + Math.cos(t * 2.2 + i * 0.7) * 9;
+      ctx.globalAlpha = 0.66; ctx.fillStyle = cols[i % 4];
+      ctx.fillRect(x, y, 7, 7);
+    }
+    ctx.globalAlpha = 1;
+  }
+  ctx.font = "600 13px ui-monospace,Menlo,monospace";
+  if (st.hidden) {
+    const r = reopenOf(H);
+    ctx.fillStyle = C.indigo; rr(r.x, r.y, r.w, r.h, 10); ctx.fill();
+    ctx.strokeStyle = C.turq; ctx.lineWidth = 2; ctx.stroke();
+    ctx.fillStyle = C.white; ctx.textAlign = "center";
+    ctx.fillText("REOPEN WINDOW", r.x + r.w / 2, r.y + 25);
+    ctx.textAlign = "left"; ctx.fillStyle = C.dim;
+    ctx.fillText("WINDOW CLOSED — REOPEN BELOW", 18, 52);
+    return;
+  }
+  const f = { ...st.win, h: st.minimized ? TITLE_H : st.win.h };
+  ctx.fillStyle = "rgba(16,16,20,.55)";
+  rr(f.x + 8, f.y + 10, f.w, f.h, 12); ctx.fill();
+  ctx.fillStyle = C.base; rr(f.x, f.y, f.w, f.h, 12); ctx.fill();
+  ctx.strokeStyle = C.turq; ctx.lineWidth = 2; ctx.stroke();
+  ctx.fillStyle = C.deepIndigo;
+  rr(f.x + 2, f.y + 2, f.w - 4, TITLE_H - 2, 10); ctx.fill();
+  ctx.fillRect(f.x + 2, f.y + TITLE_H - 12, f.w - 4, 10);
+  ctx.fillStyle = C.white; ctx.textAlign = "left";
+  ctx.font = "700 14px ui-monospace,Menlo,monospace";
+  ctx.fillText("TOK-UI GPU 3D — DRAG ME", f.x + 16, f.y + 24);
+  // controls: blue line / violet outline / red ring O
+  const centres = [0, 1, 2].map(i => {
+    const r = controlOf(st, i); return [r.x + r.w / 2, r.y + r.h / 2];
+  });
+  ctx.fillStyle = C.dim;
+  ctx.beginPath(); ctx.arc(...centres[0], 13, 0, 7); ctx.fill();
+  ctx.strokeStyle = C.blue; ctx.lineWidth = 4; ctx.lineCap = "round";
+  ctx.beginPath();
+  ctx.moveTo(centres[0][0] - 8, centres[0][1] + 3);
+  ctx.lineTo(centres[0][0] + 8, centres[0][1] + 3); ctx.stroke();
+  ctx.fillStyle = C.dim;
+  ctx.beginPath(); ctx.arc(...centres[1], 13, 0, 7); ctx.fill();
+  ctx.strokeStyle = C.violet; ctx.lineWidth = 3;
+  ctx.strokeRect(centres[1][0] - 8, centres[1][1] - 8, 16, 16);
+  ctx.fillStyle = C.deep;
+  ctx.beginPath(); ctx.arc(...centres[2], 13, 0, 7); ctx.fill();
+  ctx.strokeStyle = C.red; ctx.lineWidth = 4;
+  ctx.beginPath(); ctx.arc(...centres[2], 9, 0, 7); ctx.stroke();
+  if (st.minimized) return;
+  const vp = viewportOf(st);
+  if (vp) {
+    ctx.fillStyle = C.deep; rr(vp.x, vp.y, vp.w, vp.h, 8); ctx.fill();
+    ctx.strokeStyle = C.turq; ctx.lineWidth = 2; ctx.stroke();
+    // punch the hole: WebGL canvas underneath shows through
+    ctx.save(); ctx.beginPath();
+    ctx.rect(vp.x + 2, vp.y + 2, vp.w - 4, vp.h - 4); ctx.clip();
+    ctx.clearRect(vp.x, vp.y, vp.w, vp.h); ctx.restore();
+    ctx.fillStyle = C.dim;
+    ctx.font = "600 11px ui-monospace,Menlo,monospace";
+    ctx.fillText("DRAG TO ORBIT · PINCH/SCROLL ZOOMS", vp.x + 10, vp.y + 18);
+  }
+  ctx.font = "700 13px ui-monospace,Menlo,monospace";
+  for (const b of buttonsOf(st)) {
+    const active = (b.hit === "SPIN" && st.spin) ||
+                   (b.hit === "STRESS" && st.stress);
+    ctx.fillStyle = active ? C.indigo
+      : st.pressed === b.hit ? C.violet : C.raised;
+    rr(b.x, b.y, b.w, b.h, 8); ctx.fill();
+    ctx.strokeStyle = active ? C.turq : C.grey; ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.fillStyle = C.white; ctx.textAlign = "center";
+    ctx.fillText(b.label, b.x + b.w / 2, b.y + 23);
+  }
+  ctx.textAlign = "left"; ctx.fillStyle = C.turq;
+  const last = buttonsOf(st)[4];
+  ctx.fillText("COUNT " + st.counter, last.x + last.w + 16, last.y + 23);
+  const sy = st.win.y + st.win.h - 62;
+  ctx.fillStyle = C.white;
+  ctx.font = "600 13px ui-monospace,Menlo,monospace";
+  ctx.fillText(`FPS ${fps.toFixed(0)}  ${ms.toFixed(1)}MS  ${st.shape}` +
+    `  ${quads} QUADS${st.stress ? "  STRESS ON (2D canvas here; GPU ops natively)" : ""}`,
+    st.win.x + 14, sy + 12);
+  const barW = Math.max(10, st.win.w - 28);
+  ctx.fillStyle = C.raised; rr(st.win.x + 14, sy + 20, barW, 7, 3); ctx.fill();
+  ctx.fillStyle = C.turq;
+  rr(st.win.x + 14, sy + 20, barW * Math.min(1, fps / 120), 7, 3); ctx.fill();
+  ctx.fillStyle = C.dim;
+  ctx.font = "11px ui-monospace,Menlo,monospace";
+  ctx.fillText(("WebGL: " + adapter).slice(0, 92), st.win.x + 14, sy + 44);
+}
+
+/* input: pointer events cover mouse + touch */
+let pinchDist = 0;
+const pointers = new Map();
+chC.addEventListener("pointerdown", e => {
+  chC.setPointerCapture(e.pointerId);
+  pointers.set(e.pointerId, [e.clientX, e.clientY]);
+  if (pointers.size === 2) {
+    const [a, b] = [...pointers.values()];
+    pinchDist = Math.hypot(a[0]-b[0], a[1]-b[1]);
+    st.drag = null;
+  } else pointerDown(st, e.clientX, e.clientY, W, H);
+});
+chC.addEventListener("pointermove", e => {
+  if (!pointers.has(e.pointerId)) return;
+  pointers.set(e.pointerId, [e.clientX, e.clientY]);
+  if (pointers.size === 2) {
+    const [a, b] = [...pointers.values()];
+    const d = Math.hypot(a[0]-b[0], a[1]-b[1]);
+    if (pinchDist > 0) wheel(st, (d - pinchDist) / 18);
+    pinchDist = d;
+  } else pointerMove(st, e.clientX, e.clientY, W, H);
+});
+const endPointer = e => {
+  pointers.delete(e.pointerId);
+  if (pointers.size === 0)
+    pointerUp(st, e.clientX, e.clientY, W, H);
+};
+chC.addEventListener("pointerup", endPointer);
+chC.addEventListener("pointercancel", endPointer);
+addEventListener("wheel", e => wheel(st, -Math.sign(e.deltaY)),
+  { passive: true });
+addEventListener("keydown", e => {
+  if (e.key === "s" || e.key === "S")
+    st.shape = SHAPES[(SHAPES.indexOf(st.shape) + 1) % 3];
+});
+
+let last = performance.now(), fpsEma = 60, msEma = 16.7, spinAngle = 0;
+const t0 = last;
+function frame(now) {
+  const dt = (now - last) / 1000; last = now;
+  if (dt > 0 && dt < 1) {
+    fpsEma = fpsEma * 0.92 + (1 / dt) * 0.08;
+    msEma = msEma * 0.92 + dt * 1000 * 0.08;
+  }
+  if (st.spin) spinAngle += dt * 0.7;
+  drawGL(spinAngle);
+  drawChrome((now - t0) / 1000, fpsEma, msEma,
+    st.stress ? 3600 : 600);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+}
+</script></body></html>

@@ -14120,7 +14120,7 @@ g_foc_seen := 0
 g_foc_node := -1
 // Library version (semver; VERSION file is source of truth,
 // checked by tests/run_tests.py packaging checks).
-fn tu_version() -> []u8 { ret "0.40.0" }
+fn tu_version() -> []u8 { ret "0.40.1" }
 // Packed: major*10000 + minor*100 + patch.
 fn tu_version_packed() -> i64 { ret 4000 }
 fn tu_init() { font_init() }

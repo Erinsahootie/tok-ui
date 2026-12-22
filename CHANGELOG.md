@@ -28,6 +28,15 @@ Round 8, 0.13.0 for Round 9, 0.14.0 for Round 10,
 (bigger-feature rounds,
 like tok-tools on 0.4.0).
 
+## 0.40.1 — Draggable 3D GPU demo (2026-12-22)
+
+- Native `crates/tokui-wgpu/examples/drag_window.rs`: draggable
+  Bright & Cool tok-ui window, lit 3D torus/cube/particles via
+  wgpu, orbit/zoom, SHAPE/SPIN/STRESS, FPS + adapter name shown,
+  loud software/no-adapter labelling. Selftest 29/29.
+- `examples/drag-window.html` WebGL iPad preview (labelled, not
+  tok-ui wgpu) + node test 18/18. On-box HD 4600 proof owed.
+
 ## 0.40.0 — Round 36: OpenType seam (2026-12-22)
 
 - **Shaping plan, not GSUB/GPOS parsing**:

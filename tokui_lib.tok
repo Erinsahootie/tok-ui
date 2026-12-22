@@ -13,7 +13,7 @@ use "tokui.tok"
 
 export fn tokui_init() -> i64 { tu_init(); ret 0 }
 // Packed version: major*10000 + minor*100 + patch (4000 =
-// 0.40.0). String form at tokui_version_addr/len.
+// 0.40.1). String form at tokui_version_addr/len.
 export fn tokui_version() -> i64 { ret tu_version_packed() }
 export fn tokui_version_addr() -> i64 { ret addr(tu_version()) }
 export fn tokui_version_len() -> i64 { ret len(tu_version()) }

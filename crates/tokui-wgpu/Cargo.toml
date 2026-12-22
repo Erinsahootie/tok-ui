@@ -1,6 +1,6 @@
 [package]
 name = "tokui-wgpu"
-version = "0.40.0"
+version = "0.40.1"
 edition = "2021"
 license = "MIT"
 description = "wgpu (GPU) painter for tok-ui draw lists (.tdl); CPU rasterizer in tokui.tok remains the reference/fallback"
@@ -12,3 +12,6 @@ pollster = "0.4"
 
 [dev-dependencies]
 naga = { version = "28", features = ["wgsl-in"] }
+# drag_window example only (window + surface host);
+# 0.30 pairs with wgpu 28 via raw-window-handle 0.6
+winit = "0.30"

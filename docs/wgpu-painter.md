@@ -1,4 +1,4 @@
-# wgpu painter — scope (Rounds 6-9+12+22, 0.13.0+; tok-ui 0.40.0)
+# wgpu painter — scope (Rounds 6-9+12+22, 0.13.0+; tok-ui 0.40.1)
 
 Status: **subset built** in `crates/tokui-wgpu` (separate crate,
 not a feature of `crates/tokui`, so the safe Rust wrapper and
