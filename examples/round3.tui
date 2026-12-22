@@ -1,0 +1,50 @@
+window "tok-ui Round 3" {
+  split ratio=32 id=main-split {
+    panel {
+      col gap=2 {
+        heading "Files"
+        tree {
+          tnode "src" open icon=folder id=src {
+            tnode "main.tok" sel id=main
+            tnode "ui.tok"
+          }
+          tnode "README.md"
+        }
+        button "File menu (right-click)" id=filebtn
+        label "split: drag the handle" dim
+      }
+    }
+    col gap=3 pad=3 {
+      row gap=2 {
+        tooltip "Save the file" delay=600 id=save-tip {
+          button "Save" primary id=save
+        }
+        button "Hover" hover
+        label "tooltip waits 600ms" dim
+      }
+      input value="hello bright world" caret=5 sel-start=0 sel-end=5 focused id=who
+      textarea value="selection paints behind text\ncaret blinks turquoise" rows=3 caret=9 sel-start=0 sel-end=9 id=notes
+      table id=people {
+        row head { cell "Name" w=150 cell "Age" w=70 }
+        row { cell "Erin" cell "42" }
+        row { cell "Joel" cell "44" }
+        row { cell "Hootie" cell "1" }
+      }
+      scroll h=92 y=40 id=feed {
+        col gap=2 pad=0 {
+          label "wheel / touch / page scroll" h=30
+          label "thumb drag maps to offset" h=30
+          label "card three" h=30
+          label "card four" h=30
+          label "card five" h=30
+        }
+      }
+    }
+  }
+  contextmenu id=filemenu for=filebtn {
+    item "Copy" id=copy
+    item "Paste"
+    sep
+    item "Delete" disabled
+  }
+}

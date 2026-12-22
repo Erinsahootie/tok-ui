@@ -1,6 +1,6 @@
 # ● tok-ui
 
-Version **0.5.0** — reusable library packaging: CLI,
+Version **0.6.0** — reusable library packaging: CLI,
 `libtokui` (C ABI), Tok module, safe Rust crate
 (`crates/tokui`), install layout + source tarball.
 
@@ -48,7 +48,7 @@ window "rustos" {
 }
 ```
 
-41 primitives (row/col/grid/stack, panel/card/window/dock/menu/
+42 primitives (row/col/grid/stack/split, panel/card/window/dock/menu/
 dialog/tabs, button/label/input/toggle/slider/progress/badge/
 icon/image/checkbox/radio/select/textarea, list/item,
 heading/avatar/spinner/toast, table/cell/tree/tnode/tooltip/
@@ -63,7 +63,7 @@ measures the same in both outputs. Full design in
 
 ```sh
 bash build.sh install          # -> ~/.local (or: install PREFIX)
-~/.local/bin/tokui --version   # tokui 0.5.0
+~/.local/bin/tokui --version   # tokui 0.6.0
 ~/.local/bin/tokui examples/hello.tui --html hello.html --ppm hello.ppm --w 480 --h 320
 cc examples/hello.c -o hello \
   $(PKG_CONFIG_PATH=~/.local/lib/pkgconfig pkg-config --cflags --libs tokui)
@@ -134,6 +134,15 @@ row-h=25 y=12500 { item ... }` virtualised (1000 items ->
 (Tok/C/Rust). Examples: `examples/round2.tui` (all of it,
 `round2.png`), `data.tui`, `a11y.tui`, `states.tui`,
 `scroll.tui`.
+
+Round 3 (0.6.0): `split ratio=32 dir=row|col { a b }`
+(draggable separator handle), `caret=`/`sel-start=`/
+`sel-end=` on input/textarea (Indigo selection, blinking
+Turquoise caret), `contextmenu for=<id>` (hidden overlay,
+right-click trigger), `tooltip delay=ms` (hover timing),
+wheel/touch/page scroll + thumb-drag APIs, tree toggle,
+split ratio and stable table sort host APIs — all in
+Tok/C/Rust. Example: `examples/round3.tui` (`round3.png`).
 
 ## Honest limits
 

@@ -12,8 +12,8 @@ use "tokui.tok"
 // call. Errors are values: status + tokui_error_*.
 
 export fn tokui_init() -> i64 { tu_init(); ret 0 }
-// Packed version: major*10000 + minor*100 + patch (500 =
-// 0.5.0). String form at tokui_version_addr/len.
+// Packed version: major*10000 + minor*100 + patch (600 =
+// 0.6.0). String form at tokui_version_addr/len.
 export fn tokui_version() -> i64 { ret tu_version_packed() }
 export fn tokui_version_addr() -> i64 { ret addr(tu_version()) }
 export fn tokui_version_len() -> i64 { ret len(tu_version()) }
@@ -122,6 +122,92 @@ export fn tokui_scroll_content(id:[]u8) -> i64 {
 }
 export fn tokui_scroll_to(id:[]u8, y:i64) -> i64 {
   if tu_scroll_to(id, y) { ret 1 }
+  ret 0
+}
+// Round 3 host APIs (see tokui.tok): wheel/touch/page
+// scroll + thumb geometry, caret/selection, context-menu
+// trigger, tooltip hover timing, tree toggle, split
+// ratio, table sort. Unknown/wrong-kind id = -1 / 0.
+export fn tokui_scroll_by(id:[]u8, delta:i64) -> i64 {
+  ret tu_scroll_by(id, delta)
+}
+export fn tokui_scroll_wheel(id:[]u8, notches:i64) -> i64 {
+  ret tu_scroll_wheel(id, notches)
+}
+export fn tokui_scroll_page(id:[]u8, dir:i64) -> i64 {
+  ret tu_scroll_page(id, dir)
+}
+export fn tokui_scroll_drag(id:[]u8, dy:i64) -> i64 {
+  ret tu_scroll_drag(id, dy)
+}
+export fn tokui_scroll_thumb_y(id:[]u8) -> i64 {
+  ret tu_scroll_thumb_y(id)
+}
+export fn tokui_scroll_thumb_h(id:[]u8) -> i64 {
+  ret tu_scroll_thumb_h(id)
+}
+export fn tokui_scroll_to_thumb(id:[]u8, py:i64) -> i64 {
+  ret tu_scroll_to_thumb(id, py)
+}
+export fn tokui_caret_set(id:[]u8, caret:i64, sel0:i64,
+                           sel1:i64) -> i64 {
+  if tu_caret_set(id, caret, sel0, sel1) { ret 1 }
+  ret 0
+}
+export fn tokui_caret(id:[]u8) -> i64 { ret tu_caret(id) }
+export fn tokui_sel_start(id:[]u8) -> i64 {
+  ret tu_sel_start(id)
+}
+export fn tokui_sel_end(id:[]u8) -> i64 { ret tu_sel_end(id) }
+export fn tokui_caret_at(id:[]u8, x:i64, y:i64) -> i64 {
+  ret tu_caret_at(id, x, y)
+}
+export fn tokui_contextmenu_show(id:[]u8, x:i64,
+                                  y:i64) -> i64 {
+  if tu_contextmenu_show(id, x, y) { ret 1 }
+  ret 0
+}
+export fn tokui_contextmenu_hide(id:[]u8) -> i64 {
+  if tu_contextmenu_hide(id) { ret 1 }
+  ret 0
+}
+export fn tokui_contextmenu_open(id:[]u8) -> i64 {
+  ret tu_contextmenu_open(id)
+}
+export fn tokui_hover_begin(id:[]u8) -> i64 {
+  if tu_hover_begin(id) { ret 1 }
+  ret 0
+}
+export fn tokui_hover_end(id:[]u8) -> i64 {
+  if tu_hover_end(id) { ret 1 }
+  ret 0
+}
+export fn tokui_tooltip_visible(id:[]u8) -> i64 {
+  ret tu_tooltip_visible(id)
+}
+export fn tokui_tree_toggle(id:[]u8) -> i64 {
+  ret tu_tree_toggle(id)
+}
+export fn tokui_tree_set(id:[]u8, open:i64) -> i64 {
+  if tu_tree_set(id, open) { ret 1 }
+  ret 0
+}
+export fn tokui_split_ratio(id:[]u8) -> i64 {
+  ret tu_split_ratio(id)
+}
+export fn tokui_split_set(id:[]u8, ratio:i64) -> i64 {
+  if tu_split_set(id, ratio) { ret 1 }
+  ret 0
+}
+export fn tokui_split_dir(id:[]u8) -> i64 {
+  ret tu_split_dir(id)
+}
+export fn tokui_split_handle(id:[]u8) -> i64 {
+  ret tu_split_handle(id)
+}
+export fn tokui_table_sort(id:[]u8, col:i64,
+                            desc:i64) -> i64 {
+  if tu_table_sort(id, col, desc) { ret 1 }
   ret 0
 }
 export fn tokui_out_addr() -> i64 { ret addr(g_out) }

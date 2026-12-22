@@ -53,7 +53,7 @@ void tok_init(void);
 tokui_i64 tokui_init(void);
 
 /* Library version: packed major*10000+minor*100+patch
- * (500 = 0.5.0); string form (not NUL-terminated) at
+ * (600 = 0.6.0); string form (not NUL-terminated) at
  * tokui_version_addr()/tokui_version_len(). */
 tokui_i64 tokui_version(void);
 tokui_i64 tokui_version_addr(void);
@@ -170,6 +170,79 @@ tokui_i64 tokui_scroll_content(const char *id,
                                tokui_i64 id_len);
 tokui_i64 tokui_scroll_to(const char *id, tokui_i64 id_len,
                           tokui_i64 y);
+
+/* Round 3 host APIs. All take an id (ptr, len) naming a
+ * node in the last successful compile; unknown or
+ * wrong-kind id returns -1 (or 0 for the 1/0 calls),
+ * never an error. Mutating calls re-run layout + scene +
+ * draw on the current tree (no re-parse).
+ * Scroll input: by = delta px, wheel = notches (54px
+ * each), page = one viewport less a line in dir's sign,
+ * drag = touch dy (content follows the finger). All
+ * return the new clamped offset. Thumb y/h match the
+ * painted scrollbar exactly (-1 when no overflow);
+ * to_thumb maps a pointer y on the track to an offset.
+ * Caret: set clamps into value= (sel pair ordered,
+ * negative clears), at = click point -> text index.
+ * Context menu: show/hide a for=-triggered menu at a
+ * point (clamped into the viewport); open reads -1/0/1.
+ * Tooltip: hover_begin stamps tokui_set_time's clock; a
+ * delay= bubble appears once the delay elapses.
+ * Tree toggle returns the new open state. Split ratio
+ * clamps 5..95; handle is its coordinate on the split
+ * axis. Table sort is stable, head rows stay, numeric
+ * cells compare numerically; desc != 0 reverses. */
+tokui_i64 tokui_scroll_by(const char *id, tokui_i64 id_len,
+                          tokui_i64 delta);
+tokui_i64 tokui_scroll_wheel(const char *id,
+                             tokui_i64 id_len,
+                             tokui_i64 notches);
+tokui_i64 tokui_scroll_page(const char *id,
+                            tokui_i64 id_len,
+                            tokui_i64 dir);
+tokui_i64 tokui_scroll_drag(const char *id,
+                            tokui_i64 id_len, tokui_i64 dy);
+tokui_i64 tokui_scroll_thumb_y(const char *id,
+                               tokui_i64 id_len);
+tokui_i64 tokui_scroll_thumb_h(const char *id,
+                               tokui_i64 id_len);
+tokui_i64 tokui_scroll_to_thumb(const char *id,
+                                tokui_i64 id_len,
+                                tokui_i64 py);
+tokui_i64 tokui_caret_set(const char *id, tokui_i64 id_len,
+                          tokui_i64 caret, tokui_i64 sel0,
+                          tokui_i64 sel1);
+tokui_i64 tokui_caret(const char *id, tokui_i64 id_len);
+tokui_i64 tokui_sel_start(const char *id, tokui_i64 id_len);
+tokui_i64 tokui_sel_end(const char *id, tokui_i64 id_len);
+tokui_i64 tokui_caret_at(const char *id, tokui_i64 id_len,
+                         tokui_i64 x, tokui_i64 y);
+tokui_i64 tokui_contextmenu_show(const char *id,
+                                 tokui_i64 id_len,
+                                 tokui_i64 x, tokui_i64 y);
+tokui_i64 tokui_contextmenu_hide(const char *id,
+                                 tokui_i64 id_len);
+tokui_i64 tokui_contextmenu_open(const char *id,
+                                 tokui_i64 id_len);
+tokui_i64 tokui_hover_begin(const char *id,
+                            tokui_i64 id_len);
+tokui_i64 tokui_hover_end(const char *id, tokui_i64 id_len);
+tokui_i64 tokui_tooltip_visible(const char *id,
+                                tokui_i64 id_len);
+tokui_i64 tokui_tree_toggle(const char *id,
+                            tokui_i64 id_len);
+tokui_i64 tokui_tree_set(const char *id, tokui_i64 id_len,
+                         tokui_i64 open);
+tokui_i64 tokui_split_ratio(const char *id,
+                            tokui_i64 id_len);
+tokui_i64 tokui_split_set(const char *id, tokui_i64 id_len,
+                          tokui_i64 ratio);
+tokui_i64 tokui_split_dir(const char *id, tokui_i64 id_len);
+tokui_i64 tokui_split_handle(const char *id,
+                             tokui_i64 id_len);
+tokui_i64 tokui_table_sort(const char *id,
+                           tokui_i64 id_len,
+                           tokui_i64 col, tokui_i64 desc);
 
 tokui_i64 tokui_error_addr(void);
 tokui_i64 tokui_error_len(void);

@@ -1,4 +1,4 @@
-# ● tok-ui — SPEC (Stages 1–4 + library, v0.5.0)
+# ● tok-ui — SPEC (Stages 1–4 + library, v0.6.0)
 
 A small, opinionated UI framework written in Tok, for the web AND
 for rustos. Grid/flex/Tailwind/Bootstrap-style, but ours: fast,
@@ -268,11 +268,19 @@ until Erin says).
 
 - Spacing: 4px scale — `gap=3` is 12px, `pad=4` is 16px.
 - Radius: slightly rounded by default (Erin, 2026-12-21) —
-  6 / 8 / 12 / 16px (small / controls / panels+menus /
-  windows+dock), one scale (`R_SMALL`/`R_CONTROL`/`R_PANEL`/
-  `R_WINDOW`) in native paint and HTML CSS alike; table rows
-  and selected cells inset so no square corner pokes past a
-  rounded border. Pills and avatars are fully round.
+  6 / 8 / 12px (small / controls / panels+menus), dock 16px,
+  one scale (`R_SMALL`/`R_CONTROL`/`R_PANEL`/`R_DOCK`) in
+  native paint and HTML CSS alike; table rows and selected
+  cells inset so no square corner pokes past a rounded
+  border. Pills and avatars are fully round. The main
+  window/dialog curve is 12px (`R_WINDOW`), floating or
+  maximized (viewport-filling, HTML class `max`) alike.
+  A maximized window paints inset 2px so the whole
+  outline loop sits inside the frame, and the grey
+  outline is re-stroked after the titlebar and children
+  paint (HTML: 2px margin + inset box-shadow), so
+  neither the viewport edge nor square content clips or
+  overpaints the curve (Erin, 2026-12-21).
 - Type: **Tok Mono** (Erin, 2026-12-16: "use our font
   everywhere"), designed in RustyIDE (`docs/TOK-FONT.md`,
   pushed c2360ec): stroke polylines on a 10×20 cell, every
@@ -682,8 +690,8 @@ visible; authority is the session principal until A3.
 
 ## Library: tokui in-process (for the rustos host)
 
-Version: `tu_version()` / `tokui_version()` report 0.5.0
-(packed 500 = major*10000+minor*100+patch); `VERSION` is
+Version: `tu_version()` / `tokui_version()` report 0.6.0
+(packed 600 = major*10000+minor*100+patch); `VERSION` is
 the source of truth. Public API: every `tu_*` function in
 tokui.tok; all other symbols are private. Packaging
 (install layout, pkg-config, Rust crate, dist tarball):
@@ -870,3 +878,63 @@ signing, or device run. Full detail: `hosts/README.md`.
   tu_scroll_to re-runs layout+scene+draw without re-parse.
 - CPU raster remains the reference painter (honest
   fallback); a GPU host paints the same draw ops.
+
+## Round 3 additions (0.6.0)
+
+- Kind 42: `split` (42 primitives). Exactly two children,
+  `ratio=5..95` (default 50) is the first pane's share of
+  the axis less the 8px handle, `dir=row|col` (default
+  row). Handle: hover-grey track, Turquoise grip dots,
+  Violet hover / Indigo pressed. HTML: flex panes + a
+  `role=separator` handle (aria-valuenow=ratio) with
+  pointer drag and arrow-key resize in the page script.
+  Host: `tu_split_ratio/set/dir/handle(id)`.
+- Caret/selection: `caret=N`, `sel-start=N sel-end=M`
+  (pair, `0 <= start <= end <= len(value)`) on
+  input/textarea only, byte indices into `value=`.
+  Native: Vibrant Indigo selection rect(s) behind the
+  text (per wrapped line in textarea), 2px Turquoise
+  caret blinking 530ms on/off on the animation clock
+  (t=0 visible). HTML: `data-caret/data-sel-*` +
+  `setSelectionRange` (focus only with the `focused`
+  flag), Turquoise `caret-color`, Indigo `::selection`.
+  Host: `tu_caret_set/caret/sel_start/sel_end/caret_at`
+  (click point -> index, 12px glyphs / 18px lines,
+  textarea wrap-aware). No IME/clipboard yet.
+- Triggered context menu: `contextmenu for=<id>` is an
+  overlay — hidden and reserving no layout space until
+  `open` in source or `tu_contextmenu_show(id, x, y)`
+  (natural size, clamped into the viewport, paints/hits/
+  focuses over siblings; `tu_contextmenu_hide/open`).
+  HTML: `hidden` + fixed positioning, right-click on the
+  `for=` target opens at the cursor, click/Escape/item
+  closes, one open at a time. Without `for=` the Round 2
+  static always-visible form is unchanged. `for=` must
+  name an id in the same file (compile error otherwise).
+- Tooltip delay: `tooltip "hint" delay=ms { child }`
+  (0..5000). The bubble waits for hover/focus plus the
+  delay; its layout space stays reserved either way.
+  HTML uses a `--t-tip-delay` transition delay. Native
+  timing is host-driven: `tu_hover_begin(id)` stamps the
+  `tu_set_time` clock, `tu_hover_end(id)` clears,
+  `tu_tooltip_visible(id)` reads -1/0/1; a `hover`/
+  `focused` flag in source asserts already-hovering.
+  Without `delay=` the Round 2 static bubble is unchanged.
+- Scroll input APIs over `tu_scroll_to`:
+  `tu_scroll_by/wheel` (54px/notch)`/page` (viewport less
+  a line)`/drag` (touch dy, content follows finger), all
+  returning the new clamped offset; scrollbar thumb
+  geometry exactly as painted (`tu_scroll_thumb_y/h`,
+  `tu_scroll_to_thumb(id, pointer_y)`). Momentum stays
+  the host's. `tu_set_time` rebuilds scene+draw when a
+  caret or delayed tooltip is present (blink/delay are
+  scene-level); otherwise it keeps the in-place patch.
+- Tree/table host APIs: `tu_tree_toggle(id)` (new state
+  or -1) / `tu_tree_set(id, open)`; `tu_table_sort(id,
+  col, desc)` — stable, head rows stay, plain-integer
+  cells compare numerically, else bytewise, missing cell
+  first. No colspan/rowspan yet.
+- Every Round 3 `tu_*` is mirrored as `tokui_*` in the
+  C ABI (tokui.h) and as a `Tokui::` method in the Rust
+  crate. Unknown/wrong-kind id is -1/false/None, never
+  an error; mutating calls re-layout the current tree.

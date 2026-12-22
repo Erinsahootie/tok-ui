@@ -68,6 +68,31 @@ mod ffi {
         pub fn tokui_scroll_y(id: *const u8, id_len: I64) -> I64;
         pub fn tokui_scroll_content(id: *const u8, id_len: I64) -> I64;
         pub fn tokui_scroll_to(id: *const u8, id_len: I64, y: I64) -> I64;
+        pub fn tokui_scroll_by(id: *const u8, id_len: I64, delta: I64) -> I64;
+        pub fn tokui_scroll_wheel(id: *const u8, id_len: I64, notches: I64) -> I64;
+        pub fn tokui_scroll_page(id: *const u8, id_len: I64, dir: I64) -> I64;
+        pub fn tokui_scroll_drag(id: *const u8, id_len: I64, dy: I64) -> I64;
+        pub fn tokui_scroll_thumb_y(id: *const u8, id_len: I64) -> I64;
+        pub fn tokui_scroll_thumb_h(id: *const u8, id_len: I64) -> I64;
+        pub fn tokui_scroll_to_thumb(id: *const u8, id_len: I64, py: I64) -> I64;
+        pub fn tokui_caret_set(id: *const u8, id_len: I64, caret: I64, sel0: I64, sel1: I64) -> I64;
+        pub fn tokui_caret(id: *const u8, id_len: I64) -> I64;
+        pub fn tokui_sel_start(id: *const u8, id_len: I64) -> I64;
+        pub fn tokui_sel_end(id: *const u8, id_len: I64) -> I64;
+        pub fn tokui_caret_at(id: *const u8, id_len: I64, x: I64, y: I64) -> I64;
+        pub fn tokui_contextmenu_show(id: *const u8, id_len: I64, x: I64, y: I64) -> I64;
+        pub fn tokui_contextmenu_hide(id: *const u8, id_len: I64) -> I64;
+        pub fn tokui_contextmenu_open(id: *const u8, id_len: I64) -> I64;
+        pub fn tokui_hover_begin(id: *const u8, id_len: I64) -> I64;
+        pub fn tokui_hover_end(id: *const u8, id_len: I64) -> I64;
+        pub fn tokui_tooltip_visible(id: *const u8, id_len: I64) -> I64;
+        pub fn tokui_tree_toggle(id: *const u8, id_len: I64) -> I64;
+        pub fn tokui_tree_set(id: *const u8, id_len: I64, open: I64) -> I64;
+        pub fn tokui_split_ratio(id: *const u8, id_len: I64) -> I64;
+        pub fn tokui_split_set(id: *const u8, id_len: I64, ratio: I64) -> I64;
+        pub fn tokui_split_dir(id: *const u8, id_len: I64) -> I64;
+        pub fn tokui_split_handle(id: *const u8, id_len: I64) -> I64;
+        pub fn tokui_table_sort(id: *const u8, id_len: I64, col: I64, desc: I64) -> I64;
         pub fn tokui_focus_kind_addr(i: I64) -> I64;
         pub fn tokui_focus_kind_len(i: I64) -> I64;
         pub fn tokui_focus_next(cur: I64) -> I64;
@@ -106,7 +131,7 @@ mod ffi {
 
 static LOCK: Mutex<()> = Mutex::new(());
 
-/// Library version string, e.g. `"0.5.0"`.
+/// Library version string, e.g. `"0.6.0"`.
 pub fn version() -> String {
     // SAFETY: static string in the library object, never freed.
     unsafe {
@@ -448,6 +473,129 @@ impl Tokui {
         }) == 1
     }
 
+    // ---- Round 3 host APIs ----
+    // Unknown/wrong-kind id is `None`/`false`, never an
+    // error; mutating calls re-layout the current tree.
+    fn id_i64(&mut self, id: &str, f: unsafe extern "C" fn(*const u8, i64) -> i64) -> Option<i64> {
+        let v = unsafe { f(id.as_ptr(), id.len() as i64) };
+        if v < 0 { None } else { Some(v) }
+    }
+    /// Scroll by a raw delta; returns the new offset.
+    pub fn scroll_by(&mut self, id: &str, delta: i64) -> Option<i64> {
+        let v = unsafe { ffi::tokui_scroll_by(id.as_ptr(), id.len() as i64, delta) };
+        if v < 0 { None } else { Some(v) }
+    }
+    /// Wheel notches (54px each); returns the new offset.
+    pub fn scroll_wheel(&mut self, id: &str, notches: i64) -> Option<i64> {
+        let v = unsafe { ffi::tokui_scroll_wheel(id.as_ptr(), id.len() as i64, notches) };
+        if v < 0 { None } else { Some(v) }
+    }
+    /// One page (viewport less a line) in `dir`'s sign.
+    pub fn scroll_page(&mut self, id: &str, dir: i64) -> Option<i64> {
+        let v = unsafe { ffi::tokui_scroll_page(id.as_ptr(), id.len() as i64, dir) };
+        if v < 0 { None } else { Some(v) }
+    }
+    /// Touch drag `dy` (content follows the finger).
+    pub fn scroll_drag(&mut self, id: &str, dy: i64) -> Option<i64> {
+        let v = unsafe { ffi::tokui_scroll_drag(id.as_ptr(), id.len() as i64, dy) };
+        if v < 0 { None } else { Some(v) }
+    }
+    /// Painted scrollbar thumb y/h (`None`: no overflow).
+    pub fn scroll_thumb(&mut self, id: &str) -> Option<(i64, i64)> {
+        let y = self.id_i64(id, ffi::tokui_scroll_thumb_y)?;
+        let h = self.id_i64(id, ffi::tokui_scroll_thumb_h)?;
+        Some((y, h))
+    }
+    /// Map a pointer y on the scrollbar track to an offset.
+    pub fn scroll_to_thumb(&mut self, id: &str, py: i64) -> Option<i64> {
+        let v = unsafe { ffi::tokui_scroll_to_thumb(id.as_ptr(), id.len() as i64, py) };
+        if v < 0 { None } else { Some(v) }
+    }
+    /// Set caret/selection on an input/textarea (clamped
+    /// into `value=`; negative clears that part).
+    pub fn caret_set(&mut self, id: &str, caret: i64, sel: Option<(i64, i64)>) -> bool {
+        let (a, b) = sel.unwrap_or((-1, -1));
+        (unsafe { ffi::tokui_caret_set(id.as_ptr(), id.len() as i64, caret, a, b) }) == 1
+    }
+    /// Current caret index, if one is set.
+    pub fn caret(&mut self, id: &str) -> Option<i64> {
+        self.id_i64(id, ffi::tokui_caret)
+    }
+    /// Current selection range, if one is set.
+    pub fn selection(&mut self, id: &str) -> Option<(i64, i64)> {
+        let a = self.id_i64(id, ffi::tokui_sel_start)?;
+        let b = self.id_i64(id, ffi::tokui_sel_end)?;
+        Some((a, b))
+    }
+    /// Click point -> text index in an input/textarea.
+    pub fn caret_at(&mut self, id: &str, x: i64, y: i64) -> Option<i64> {
+        let v = unsafe { ffi::tokui_caret_at(id.as_ptr(), id.len() as i64, x, y) };
+        if v < 0 { None } else { Some(v) }
+    }
+    /// Show a `for=`-triggered context menu at a point.
+    pub fn contextmenu_show(&mut self, id: &str, x: i64, y: i64) -> bool {
+        (unsafe { ffi::tokui_contextmenu_show(id.as_ptr(), id.len() as i64, x, y) }) == 1
+    }
+    pub fn contextmenu_hide(&mut self, id: &str) -> bool {
+        (unsafe { ffi::tokui_contextmenu_hide(id.as_ptr(), id.len() as i64) }) == 1
+    }
+    /// `Some(true/false)` open state; `None` if not a menu.
+    pub fn contextmenu_open(&mut self, id: &str) -> Option<bool> {
+        match unsafe { ffi::tokui_contextmenu_open(id.as_ptr(), id.len() as i64) } {
+            1 => Some(true),
+            0 => Some(false),
+            _ => None,
+        }
+    }
+    /// Stamp the hover clock for a `delay=` tooltip.
+    pub fn hover_begin(&mut self, id: &str) -> bool {
+        (unsafe { ffi::tokui_hover_begin(id.as_ptr(), id.len() as i64) }) == 1
+    }
+    pub fn hover_end(&mut self, id: &str) -> bool {
+        (unsafe { ffi::tokui_hover_end(id.as_ptr(), id.len() as i64) }) == 1
+    }
+    pub fn tooltip_visible(&mut self, id: &str) -> Option<bool> {
+        match unsafe { ffi::tokui_tooltip_visible(id.as_ptr(), id.len() as i64) } {
+            1 => Some(true),
+            0 => Some(false),
+            _ => None,
+        }
+    }
+    /// Toggle a tnode; returns the new open state.
+    pub fn tree_toggle(&mut self, id: &str) -> Option<bool> {
+        match unsafe { ffi::tokui_tree_toggle(id.as_ptr(), id.len() as i64) } {
+            1 => Some(true),
+            0 => Some(false),
+            _ => None,
+        }
+    }
+    pub fn tree_set(&mut self, id: &str, open: bool) -> bool {
+        (unsafe { ffi::tokui_tree_set(id.as_ptr(), id.len() as i64, open as i64) }) == 1
+    }
+    /// Split ratio percent (5..=95).
+    pub fn split_ratio(&mut self, id: &str) -> Option<i64> {
+        self.id_i64(id, ffi::tokui_split_ratio)
+    }
+    pub fn split_set(&mut self, id: &str, ratio: i64) -> bool {
+        (unsafe { ffi::tokui_split_set(id.as_ptr(), id.len() as i64, ratio) }) == 1
+    }
+    /// Split direction: `Some(false)` row, `Some(true)` col.
+    pub fn split_is_col(&mut self, id: &str) -> Option<bool> {
+        match unsafe { ffi::tokui_split_dir(id.as_ptr(), id.len() as i64) } {
+            1 => Some(true),
+            0 => Some(false),
+            _ => None,
+        }
+    }
+    /// Handle coordinate along the split axis.
+    pub fn split_handle(&mut self, id: &str) -> Option<i64> {
+        self.id_i64(id, ffi::tokui_split_handle)
+    }
+    /// Stable table sort by column; head rows stay put.
+    pub fn table_sort(&mut self, id: &str, col: i64, desc: bool) -> bool {
+        (unsafe { ffi::tokui_table_sort(id.as_ptr(), id.len() as i64, col, desc as i64) }) == 1
+    }
+
     pub fn nodes(&self) -> i64 { unsafe { ffi::tokui_nodes() } }
     pub fn scene_ops(&self) -> i64 { unsafe { ffi::tokui_scene_ops() } }
     pub fn draw_ops(&self) -> i64 { unsafe { ffi::tokui_draw_ops() } }
@@ -539,8 +687,8 @@ mod tests {
     // One test fn: the library is single-instance by design.
     #[test]
     fn compile_paint_composite() {
-        assert_eq!(version(), "0.5.0");
-        assert_eq!(version_packed(), 400);
+        assert_eq!(version(), "0.6.0");
+        assert_eq!(version_packed(), 600);
         let mut ui = Tokui::new().unwrap();
         assert!(matches!(Tokui::new(), Err(Error::Busy)));
         ui.compile(
@@ -610,5 +758,47 @@ mod tests {
         ui.parse_tdl(&merged).unwrap();
         ui.paint();
         assert!(ui.ppm().starts_with(b"P6"));
+        // Round 3 host APIs
+        ui.compile(
+            "col pad=0 gap=0 { button \"File\" id=filebtn \
+             contextmenu id=filemenu for=filebtn { \
+             item \"Copy\" id=copy } \
+             input value=\"hello world\" id=who \
+             split ratio=30 id=sp { panel { label \"a\" } \
+             panel { label \"b\" } } \
+             scroll h=100 y=52 id=feed { col pad=0 gap=0 { \
+             button \"r0\" h=26 button \"r1\" h=26 \
+             button \"r2\" h=26 button \"r3\" h=26 \
+             button \"r4\" h=26 button \"r5\" h=26 \
+             button \"r6\" h=26 button \"r7\" h=26 } } \
+             tree { tnode \"src\" id=src { \
+             tnode \"main\" id=main } } \
+             table id=tbl { row head { cell \"N\" } \
+             row { cell \"b\" } row { cell \"a\" } } }",
+            "r3.tui", 400, 700,
+        )
+        .unwrap();
+        assert_eq!(ui.contextmenu_open("filemenu"), Some(false));
+        assert!(ui.contextmenu_show("filemenu", 40, 60));
+        assert_eq!(ui.contextmenu_open("filemenu"), Some(true));
+        assert!(ui.contextmenu_hide("filemenu"));
+        assert!(ui.caret_set("who", 5, Some((0, 5))));
+        assert_eq!(ui.caret("who"), Some(5));
+        assert_eq!(ui.selection("who"), Some((0, 5)));
+        assert_eq!(ui.caret_at("who", 72, 54), Some(5));
+        assert_eq!(ui.split_ratio("sp"), Some(30));
+        assert_eq!(ui.split_is_col("sp"), Some(false));
+        assert!(ui.split_set("sp", 50));
+        assert_eq!(ui.split_handle("sp"), Some(196));
+        assert_eq!(ui.scroll_wheel("feed", 1), Some(106));
+        assert_eq!(ui.scroll_drag("feed", 54), Some(52));
+        assert_eq!(ui.scroll_page("feed", 1), Some(108));
+        assert_eq!(ui.scroll_thumb("feed").map(|t| t.1), Some(46));
+        assert_eq!(ui.scroll_to_thumb("feed", 0), Some(0));
+        assert_eq!(ui.tree_toggle("src"), Some(true));
+        assert!(ui.tree_set("src", false));
+        assert!(ui.table_sort("tbl", 0, false));
+        assert_eq!(ui.tooltip_visible("who"), None);
+        assert_eq!(ui.scroll_wheel("nope", 1), None);
     }
 }

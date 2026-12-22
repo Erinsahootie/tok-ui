@@ -28,6 +28,16 @@ fn lt_has(hay:[]u8, needle:[]u8) -> bool {
   ret false
 }
 lt_buf := alloc(u8, 262144)
+fn lt_index(hay:[]u8, needle:[]u8) -> i64 {
+  for i in 0..len(hay) - len(needle) + 1 {
+    ok := true
+    for j in 0..len(needle) {
+      if hay[i + j] != needle[j] { ok = false }
+    }
+    if ok { ret i }
+  }
+  ret -1
+}
 fn lt_copy(s:[]u8) -> []u8 {
   for i in 0..len(s) { lt_buf[i] = s[i] }
   ret sub(lt_buf, 0, len(s))
@@ -368,6 +378,103 @@ fn main() -> i64 !io {
   lt_check("vlist-scroll-to", tu_scroll_to("vl", 125) &&
            tu_hit_test(50, 10) && eq(tu_hit_id(), "i5") &&
            eq(tu_focus_id(0), "i5"))
+
+  // Round 3: wheel/touch/page scroll + thumb geometry
+  st = tu_compile(scroll_src, "scroll.tui", 400, 300)
+  lt_check("r3-scroll-compile", st == 0 &&
+           tu_scroll_y("feed") == 52)
+  lt_check("r3-scroll-wheel", tu_scroll_wheel("feed", 1) == 106 &&
+           tu_scroll_wheel("feed", 0 - 1) == 52 &&
+           tu_scroll_wheel("nope", 1) == -1)
+  lt_check("r3-scroll-by-drag-page",
+           tu_scroll_by("feed", 8) == 60 &&
+           tu_scroll_drag("feed", 20) == 40 &&
+           tu_scroll_page("feed", 1) == 108 &&
+           tu_scroll_page("feed", 0 - 1) == 26)
+  // thumb: track 96, content 208, view 100 -> h=46;
+  // y at offset 26: 2 + (96-46)*26/108 = 14
+  lt_check("r3-scroll-thumb",
+           tu_scroll_thumb_h("feed") == 46 &&
+           tu_scroll_thumb_y("feed") == 14 &&
+           tu_scroll_to_thumb("feed", 98) == 108 &&
+           tu_scroll_to_thumb("feed", 2) == 0 &&
+           tu_scroll_thumb_y("nope") == -1)
+  // caret/selection set/read/click
+  caret_src := "col pad=0 gap=0 { input value=\"hello world\" id=who textarea value=\"one\\ntwo three\" rows=3 id=notes }"
+  st = tu_compile(caret_src, "caret.tui", 400, 300)
+  lt_check("r3-caret-set", st == 0 &&
+           tu_caret_set("who", 5, 0, 5) &&
+           tu_caret("who") == 5 && tu_sel_start("who") == 0 &&
+           tu_sel_end("who") == 5 &&
+           tu_caret_set("who", 99, 8, 3) &&
+           tu_caret("who") == 11 && tu_sel_start("who") == 3 &&
+           tu_sel_end("who") == 8 &&
+           !tu_caret_set("nope", 1, -1, -1))
+  lt_check("r3-caret-at", tu_caret_at("who", 72, 18) == 5 &&
+           tu_caret_at("who", 0, 18) == 0 &&
+           tu_caret_at("who", 999, 18) == 11 &&
+           tu_caret_at("notes", 48, 36 + 24) == 7 &&
+           tu_caret_at("nope", 0, 0) == -1)
+  // triggered context menu show/hide + hit follows
+  menu_src := "col pad=0 gap=0 { button \"File\" id=filebtn contextmenu id=filemenu for=filebtn { item \"Copy\" id=copy item \"Paste\" id=paste } label \"after\" }"
+  st = tu_compile(menu_src, "menu.tui", 400, 300)
+  lt_check("r3-menu-hidden", st == 0 &&
+           tu_contextmenu_open("filemenu") == 0 &&
+           tu_contextmenu_open("filebtn") == -1 &&
+           !tu_hit_test(50, 50))
+  lt_check("r3-menu-show", tu_contextmenu_show("filemenu", 40, 60) &&
+           tu_contextmenu_open("filemenu") == 1 &&
+           tu_hit_test(60, 80) && eq(tu_hit_id(), "copy") &&
+           tu_focus_count() == 3)
+  lt_check("r3-menu-clamp-hide",
+           tu_contextmenu_show("filemenu", 9999, 9999) &&
+           tu_hit_test(390, 290) &&
+           tu_contextmenu_hide("filemenu") &&
+           tu_contextmenu_open("filemenu") == 0 &&
+           !tu_contextmenu_show("filebtn", 0, 0))
+  // tooltip delay on the animation clock
+  tip_src := "tooltip \"Save it\" delay=600 id=tip { button \"Save\" id=save }"
+  st = tu_compile(tip_src, "tip.tui", 300, 200)
+  tu_set_time(1000)
+  lt_check("r3-tooltip-delay", st == 0 &&
+           tu_tooltip_visible("tip") == 0 &&
+           tu_hover_begin("tip") &&
+           tu_tooltip_visible("tip") == 0)
+  tu_set_time(1700)
+  lt_check("r3-tooltip-elapsed", tu_tooltip_visible("tip") == 1 &&
+           tu_hover_end("tip") &&
+           tu_tooltip_visible("tip") == 0 &&
+           tu_tooltip_visible("save") == -1)
+  tu_set_time(0)
+  // tree toggle + split ratio/handle
+  tree_src := "tree { tnode \"src\" id=src { tnode \"main.tok\" id=main } }"
+  st = tu_compile(tree_src, "tree.tui", 300, 200)
+  lt_check("r3-tree-toggle", st == 0 &&
+           tu_tree_toggle("src") == 1 &&
+           tu_hit_test(60, 48) && eq(tu_hit_id(), "main") &&
+           tu_tree_toggle("src") == 0 &&
+           tu_tree_set("src", 1) && tu_tree_toggle("nope") == -1)
+  split_src := "split ratio=30 id=sp { panel { label \"a\" } panel { label \"b\" } }"
+  st = tu_compile(split_src, "split.tui", 400, 200)
+  lt_check("r3-split", st == 0 && tu_split_ratio("sp") == 30 &&
+           tu_split_dir("sp") == 0 && tu_split_handle("sp") == 117 &&
+           tu_split_set("sp", 50) && tu_split_handle("sp") == 196 &&
+           tu_split_set("sp", 999) && tu_split_ratio("sp") == 95 &&
+           !tu_split_set("nope", 50))
+  // table sort: numeric, desc, stable, head stays
+  table_src := "table id=tbl { row head { cell \"Name\" cell \"Size\" } row { cell \"bravo\" cell \"10\" } row { cell \"alpha\" cell \"2\" } row { cell \"charlie\" cell \"10\" } }"
+  st = tu_compile(table_src, "tbl.tui", 400, 300)
+  lt_check("r3-table-sort-num", st == 0 &&
+           tu_table_sort("tbl", 1, 0) &&
+           lt_has(tu_html(), "alpha") &&
+           lt_index(tu_html(), "alpha") < lt_index(tu_html(), "bravo") &&
+           lt_index(tu_html(), "bravo") < lt_index(tu_html(), "charlie") &&
+           lt_index(tu_html(), "Name") < lt_index(tu_html(), "alpha"))
+  lt_check("r3-table-sort-desc",
+           tu_table_sort("tbl", 0, 1) &&
+           lt_index(tu_html(), "charlie") < lt_index(tu_html(), "bravo") &&
+           lt_index(tu_html(), "bravo") < lt_index(tu_html(), "alpha") &&
+           !tu_table_sort("nope", 0, 0))
 
   // long session: 600 renders, alternating sources/sizes,
   // image compile every 10th, composite + paint each time.

@@ -175,6 +175,71 @@ int main(void) {
           tokui_scroll_y("vl", 2) == 150 &&
           tokui_scroll_to("nope", 4, 0) == 0);
 
+    /* Round 3 host APIs through the C ABI */
+    const char *r3_src =
+        "col pad=0 gap=0 { button \"File\" id=filebtn"
+        " contextmenu id=filemenu for=filebtn {"
+        " item \"Copy\" id=copy item \"Paste\" id=paste }"
+        " input value=\"hello world\" id=who"
+        " split ratio=30 id=sp { panel { label \"a\" }"
+        " panel { label \"b\" } } }";
+    st = tokui_compile(r3_src, (long)strlen(r3_src),
+                       "r3.tui", 6, 400, 400);
+    check("r3-compile", st == 0);
+    check("r3-menu", tokui_contextmenu_open("filemenu", 8) == 0 &&
+          tokui_contextmenu_show("filemenu", 8, 40, 60) == 1 &&
+          tokui_contextmenu_open("filemenu", 8) == 1 &&
+          tokui_hit_test(60, 80) == 1 &&
+          tokui_contextmenu_hide("filemenu", 8) == 1 &&
+          tokui_contextmenu_open("who", 3) == -1);
+    check("r3-caret", tokui_caret_set("who", 3, 5, 0, 5) == 1 &&
+          tokui_caret("who", 3) == 5 &&
+          tokui_sel_start("who", 3) == 0 &&
+          tokui_sel_end("who", 3) == 5 &&
+          tokui_caret_at("who", 3, 72, 54) == 5);
+    check("r3-split", tokui_split_ratio("sp", 2) == 30 &&
+          tokui_split_dir("sp", 2) == 0 &&
+          tokui_split_set("sp", 2, 50) == 1 &&
+          tokui_split_handle("sp", 2) == 196);
+    const char *r3b_src =
+        "col pad=0 gap=0 { scroll h=100 y=52 id=feed {"
+        " col pad=0 gap=0 { button \"r0\" h=26"
+        " button \"r1\" h=26 button \"r2\" h=26"
+        " button \"r3\" h=26 button \"r4\" h=26"
+        " button \"r5\" h=26 button \"r6\" h=26"
+        " button \"r7\" h=26 } }"
+        " tooltip \"hint\" delay=600 id=tip {"
+        " button \"Save\" id=save }"
+        " tree { tnode \"src\" id=src {"
+        " tnode \"main\" id=main } }"
+        " table id=tbl { row head { cell \"N\" }"
+        " row { cell \"b\" } row { cell \"a\" } } }";
+    st = tokui_compile(r3b_src, (long)strlen(r3b_src),
+                       "r3b.tui", 7, 400, 600);
+    check("r3b-compile", st == 0);
+    check("r3-scroll-input",
+          tokui_scroll_wheel("feed", 4, 1) == 106 &&
+          tokui_scroll_drag("feed", 4, 54) == 52 &&
+          tokui_scroll_by("feed", 4, 8) == 60 &&
+          tokui_scroll_page("feed", 4, 1) == 108 &&
+          tokui_scroll_thumb_h("feed", 4) == 46 &&
+          tokui_scroll_to_thumb("feed", 4, 2) == 0 &&
+          tokui_scroll_wheel("nope", 4, 1) == -1);
+    tokui_set_time(1000);
+    check("r3-tooltip", tokui_tooltip_visible("tip", 3) == 0 &&
+          tokui_hover_begin("tip", 3) == 1 &&
+          tokui_tooltip_visible("tip", 3) == 0);
+    tokui_set_time(1700);
+    check("r3-tooltip-elapsed",
+          tokui_tooltip_visible("tip", 3) == 1 &&
+          tokui_hover_end("tip", 3) == 1 &&
+          tokui_tooltip_visible("tip", 3) == 0);
+    tokui_set_time(0);
+    check("r3-tree-table", tokui_tree_toggle("src", 3) == 1 &&
+          tokui_tree_set("src", 3, 0) == 1 &&
+          tokui_table_sort("tbl", 3, 0, 0) == 1 &&
+          tokui_table_sort("nope", 4, 0, 0) == 0);
+
     /* long session: arena inside the library must not grow */
     long arena0 = 0, renders = 0;
     for (int i = 0; i < 300; i++) {

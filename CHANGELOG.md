@@ -7,9 +7,44 @@ of truth; CLI `--version`, `tu_version()` /
 `tokui_version()`, the Rust crate and pkg-config are checked
 against it in tests. The Tok family is at 0.3.0
 (2026-12-21; patch = small bugfixes, minor = bigger
-features); tok-ui moved ahead to 0.4.0 for Round 1
-and 0.5.0 for Round 2 (bigger-feature rounds, like
-tok-tools on 0.4.0).
+features); tok-ui moved ahead to 0.4.0 for Round 1,
+0.5.0 for Round 2 and 0.6.0 for Round 3
+(bigger-feature rounds, like tok-tools on 0.4.0).
+
+## 0.6.0 — Round 3: split/caret/context-menu/tooltip-delay/scroll-input/tree/table host APIs + 12px window (2026-12-21)
+
+- **Round 3: split pane, caret/selection, triggered
+  context menu, tooltip delay, scroll input, tree/table
+  host APIs** (42 primitives): `split ratio=32 dir=row|col
+  { a b }` (8px handle, Turquoise grips, Violet hover;
+  HTML separator handle with pointer-drag + arrow keys),
+  `caret=`/`sel-start=`/`sel-end=` on input/textarea
+  (Indigo selection, blinking Turquoise caret on the
+  `tu_set_time` clock; HTML `setSelectionRange`),
+  `contextmenu for=<id>` (hidden overlay, no layout space,
+  right-click trigger in HTML, `tu_contextmenu_show/hide`),
+  `tooltip delay=ms` (bubble waits for hover/focus + delay,
+  layout space reserved; `tu_hover_begin/end`), wheel/
+  touch/page scroll + scrollbar-thumb geometry
+  (`tu_scroll_wheel/drag/page/by/thumb_y/thumb_h/
+  to_thumb`), `tu_tree_toggle/set`, `tu_split_ratio/set/
+  dir/handle`, stable numeric-aware `tu_table_sort`, and
+  `tu_caret_set/caret/sel_start/sel_end/caret_at`. All
+  mirrored in the C ABI (`tokui_*`) and Rust crate.
+  Example `examples/round3.tui`. Core tests 413 -> 461,
+  Tok lib 89 -> 104, C lib 36 -> 45. Honest partials:
+  caret indices are byte offsets into `value=` (monospace
+  measure), no IME/clipboard, no momentum scrolling, no
+  colspan/rowspan, HTML split drag does not write back to
+  a host, CPU raster still the reference painter.
+- **Main window 12px + outline clipping fix** (Erin,
+  2026-12-21): window/dialog radius 12px, floating or
+  maximized (HTML `max` class) alike; a maximized
+  window paints inset 2px and the grey outline is
+  re-stroked after the titlebar and children paint
+  (HTML 2px margin + inset box-shadow) so neither the
+  viewport edge nor square content clips the curve. Dock keeps
+  16px (`R_DOCK`).
 
 ## 0.5.0 — Round 2: data/a11y/animation/scroll widgets + rounded corners (2026-12-21)
 

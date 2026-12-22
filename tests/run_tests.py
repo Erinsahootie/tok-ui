@@ -161,7 +161,11 @@ def main():
     def px(x, y):
         i = (y * W + x) * 3
         return tuple(pix[i:i+3])
-    check("raster/bg-corner", px(2, 60) == (0x23, 0x23, 0x2C), str(px(2, 60)))
+    # maximized window paints inset 2px: bg margin at x=0,
+    # grey outline loop at x=2, never clipped by the edge
+    check("raster/bg-corner", px(0, 60) == (0x23, 0x23, 0x2C)
+          and px(2, 60) == (0x73, 0x73, 0x82),
+          f"{px(0, 60)} {px(2, 60)}")
     btn = ops(scene, "rect", color="#3C40C6")[0]
     cx, cy = btn["x"] + 4, btn["y"] + btn["h"] // 2
     check("raster/button-accent", px(cx, cy) == (0x3C, 0x40, 0xC6), str(px(cx, cy)))
@@ -1551,7 +1555,8 @@ console.log(JSON.stringify(calls));
           and ".t-slider:focus-visible" in html,
           f"ring={ring} px={tuple(pix[i:i+3])}")
     # slightly rounded corners by default (Erin, 2026-12-21):
-    # radius scale 6/8/12/16 native scene + HTML CSS alike
+    # radius scale 6/8/12 native scene + HTML CSS alike;
+    # main window 12px, dock 16; outline re-stroked last
     r, scene, html, _ = run(
         'window "T" { col { panel { button "Go" input "Name" } '
         'table { row head { cell "A" w=80 } '
@@ -1559,12 +1564,34 @@ console.log(JSON.stringify(calls));
     radii = {o.get("r") for o in scene["ops"]
              if o["op"] in ("rect", "border")}
     check("radius/default-scale",
-          r.returncode == 0 and {6, 8, 10, 12, 16} <= radii
+          r.returncode == 0 and {6, 8, 10, 12} <= radii
           and ".t-panel,.t-card{" in html
           and "border-radius:12px" in html
           and "border-radius:8px" in html
           and "border-radius:16px" in html,
           f"radii={sorted(x for x in radii if x is not None)}")
+    # maximized (viewport-filling) window: 12px curve, grey
+    # outline inset 2px + re-stroked after titlebar/children
+    # so the viewport never clips it (Erin, 2026-12-21): two border
+    # ops at the window geometry, the re-stroke last of them
+    win = [o for o in ops(scene, "border")
+           if o["x"] == 2 and o["y"] == 2 and o["w"] == 496]
+    check("radius/maximized-window-12px-outline-restroked",
+          len(win) == 2 and all(o.get("r") == 12 for o in win)
+          and 'class="t-window max"' in html
+          and ".t-window.max,.t-dialog.max{border-radius:12px;margin:2px}" in html
+          and "box-shadow:inset 0 0 0 1px var(--border)" in html,
+          f"win={win}")
+    r, scene, html, _ = run(
+        'col pad=4 { window "Float" { label "hi" } }',
+        w=500, h=500)
+    win = [o for o in ops(scene, "border")
+           if o["x"] > 0 and o["w"] > 100]
+    check("radius/floating-window-12px-curve",
+          r.returncode == 0 and len(win) == 2
+          and all(o.get("r") == 12 for o in win)
+          and 'class="t-window max"' not in html,
+          f"win={win}")
     # hide-under: omitted from native layout (no gap left),
     # present in HTML behind a media-query class
     hide_src = ('col pad=0 gap=0 { label "Top" '
@@ -1843,6 +1870,140 @@ console.log(JSON.stringify(calls));
              "row-h must be 8..256")]:
         r, *_ = run(src)
         check(f"laneD/error-{name}",
+              r.returncode == 1 and frag in r.stderr,
+              f"rc={r.returncode} err={r.stderr.strip()}")
+
+    # ---- Round 3: split / caret / triggered menu / tooltip delay ----
+    r, scene, html, _ = run(
+        'split ratio=30 id=sp { panel { label "a" } '
+        'panel { label "b" } }', w=400, h=200)
+    borders = [o for o in ops(scene, "border") if o["h"] == 200]
+    handle = [o for o in ops(scene, "rect", color="#3D3D4A")
+              if o["w"] == 8 and o["h"] == 200]
+    grips = ops(scene, "circle", color="#40E0D0")
+    check("round3/split-geometry",
+          r.returncode == 0 and borders[0]["w"] == 117
+          and borders[1]["x"] == 125 and len(handle) == 1
+          and handle[0]["x"] == 117 and len(grips) == 3,
+          str(scene["ops"]))
+    check("round3/split-html",
+          'class="t-split" data-kind="split" id="sp"' in html
+          and 'role="separator"' in html
+          and 'aria-orientation="vertical"' in html
+          and 'aria-valuenow="30"' in html
+          and "flex:0 0 30%" in html
+          and ".t-split-handle:hover" in html, html[-600:])
+    r, scene, html, _ = run(
+        'split dir=col ratio=25 { panel { label "a" } '
+        'panel { label "b" } }', w=200, h=400)
+    handle = [o for o in ops(scene, "rect", color="#3D3D4A")
+              if o["h"] == 8 and o["w"] == 200]
+    check("round3/split-col",
+          handle and handle[0]["y"] == 98
+          and 'class="t-split col"' in html
+          and 'aria-orientation="horizontal"' in html,
+          str(scene["ops"]))
+    r, scene, html, _ = run(
+        'input value="hello world" caret=5 sel-start=0 '
+        'sel-end=5 focused id=who', w=400, h=100)
+    sel = [o for o in ops(scene, "rect", color="#3C40C6")]
+    caret = [o for o in ops(scene, "rect", color="#40E0D0")
+             if o["w"] == 2]
+    check("round3/caret-selection-scene",
+          sel and sel[0]["x"] == 12 and sel[0]["w"] == 60
+          and caret and caret[0]["x"] == 72, str(scene["ops"]))
+    check("round3/caret-html",
+          'data-caret="5"' in html
+          and 'data-sel-start="0"' in html
+          and 'data-sel-end="5"' in html
+          and "setSelectionRange" in html
+          and "caret-color:var(--highlight)" in html, html[-600:])
+    # caret blinks off in the second half of the 1060ms cycle
+    r, scene, _, _ = run(
+        'input value="hi" caret=2 focused', w=200, h=100,
+        tms=600)
+    caret = [o for o in ops(scene, "rect", color="#40E0D0")
+             if o["w"] == 2]
+    check("round3/caret-blink-off", caret == [], str(scene["ops"]))
+    r, scene, html, _ = run(
+        'textarea value="one\\ntwo three" rows=3 caret=8 '
+        'sel-start=4 sel-end=11', w=400, h=200)
+    sel = [o for o in ops(scene, "rect", color="#3C40C6")]
+    check("round3/textarea-selection-line2",
+          len(sel) == 1 and sel[0]["x"] == 12
+          and sel[0]["w"] == 84 and sel[0]["y"] > 20,
+          str(scene["ops"]))
+    # triggered menu: hidden, no layout space, HTML wiring
+    menu_src = ('col pad=0 gap=0 { button "File" id=filebtn '
+                'contextmenu id=filemenu for=filebtn '
+                '{ item "Copy" item "Paste" } '
+                'label "after" }')
+    r, scene, html, _ = run(menu_src, w=400, h=300)
+    texts_r3 = [o.get("text") for o in ops(scene, "text")]
+    after = ops(scene, "text", text="after")
+    check("round3/menu-hidden-no-space",
+          "Copy" not in texts_r3 and after
+          and after[0]["y"] < 60, str(scene["ops"]))
+    check("round3/menu-html-trigger",
+          'data-for="filebtn"' in html and "hidden" in html
+          and "addEventListener('contextmenu'" in html
+          and "t-contextmenu triggered" in html, html[-800:])
+    r, scene, html, _ = run(menu_src.replace(
+        "for=filebtn", "for=filebtn open"), w=400, h=300)
+    texts_r3 = [o.get("text") for o in ops(scene, "text")]
+    check("round3/menu-open-source",
+          "Copy" in texts_r3 and "Paste" in texts_r3
+          and 'data-for="filebtn" hidden' not in html,
+          str(texts_r3))
+    # delayed tooltip: no bubble until hover; layout reserved
+    tip_src = 'tooltip "Save it" delay=600 { button "Save" }'
+    r, scene, html, _ = run(tip_src, w=300, h=200)
+    bubble = [o for o in ops(scene, "rect", color="#3C40C6")
+              if o["h"] == 28]
+    btn = ops(scene, "text", text="Save")
+    check("round3/tooltip-delay-hidden",
+          bubble == [] and btn and btn[0]["y"] >= 34,
+          str(scene["ops"]))
+    check("round3/tooltip-delay-html",
+          'data-delay="600"' in html
+          and "--t-tip-delay:600ms" in html
+          and "var(--t-tip-delay,0ms)" in html, html[-500:])
+    r, scene, _, _ = run(
+        'tooltip "Save it" delay=600 hover { button "Save" }',
+        w=300, h=200)
+    bubble = [o for o in ops(scene, "rect", color="#3C40C6")
+              if o["h"] == 28]
+    check("round3/tooltip-hover-flag-shows", len(bubble) == 1,
+          str(scene["ops"]))
+    for name, src, frag in [
+            ("split-children", 'split { label "a" }',
+             "split needs exactly two children"),
+            ("ratio-range",
+             'split ratio=99 { label "a" label "b" }',
+             "ratio must be 5..95"),
+            ("ratio-kind", 'label "a" ratio=30',
+             "ratio= is for split"),
+            ("caret-kind", 'label "a" caret=1',
+             "are for input/textarea"),
+            ("caret-past-end", 'input value="hi" caret=9',
+             "caret is past the end"),
+            ("sel-half", 'input value="hi" sel-start=1',
+             "go together"),
+            ("sel-order",
+             'input value="hello" sel-start=4 sel-end=2',
+             "selection must satisfy"),
+            ("delay-kind", 'button "a" delay=5',
+             "delay= is for tooltip"),
+            ("for-kind", 'button "a" for=x',
+             "for= is for contextmenu"),
+            ("for-missing",
+             'contextmenu for=nope { item "x" }',
+             "matches no id"),
+            ("dir-bad",
+             'split dir=diag { label "a" label "b" }',
+             "dir must be row or col")]:
+        r, *_ = run(src)
+        check(f"round3/error-{name}",
               r.returncode == 1 and frag in r.stderr,
               f"rc={r.returncode} err={r.stderr.strip()}")
 
