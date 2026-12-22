@@ -1,6 +1,6 @@
 # ● tok-ui packaging
 
-Version 0.6.0 (see `VERSION`, `CHANGELOG.md`). MIT.
+Version 0.7.0 (see `VERSION`, `CHANGELOG.md`). MIT.
 
 ## Build requirements
 
@@ -23,7 +23,7 @@ bash build.sh                    # CLI + lib + demo
 bash build.sh lib                # libtokui.a + libtokui.so
 bash build.sh install [PREFIX]   # default ~/.local
 bash build.sh uninstall [PREFIX]
-bash build.sh dist               # dist/tok-ui-0.6.0.tar.gz + sha256
+bash build.sh dist               # dist/tok-ui-0.7.0.tar.gz + sha256
 bash build.sh clean
 ```
 

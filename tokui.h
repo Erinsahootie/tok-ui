@@ -244,6 +244,39 @@ tokui_i64 tokui_table_sort(const char *id,
                            tokui_i64 id_len,
                            tokui_i64 col, tokui_i64 desc);
 
+/* Drag-and-drop: draggable/dropzone nodes (drag-type= /
+ * drag-data= payload, accept= filter). Host captures the
+ * pointer: begin (by id or at a point), move (1 = over an
+ * accepting dropzone, 0 = none, -1 = no session), then
+ * drop, cancel, or apply_reorder (moves the source node
+ * in the tree + relayouts). String getters are
+ * (addr, len), valid until the next compile. */
+tokui_i64 tokui_drag_begin(const char *id, tokui_i64 id_len,
+                           tokui_i64 x, tokui_i64 y);
+tokui_i64 tokui_drag_begin_at(tokui_i64 x, tokui_i64 y);
+tokui_i64 tokui_drag_move(tokui_i64 x, tokui_i64 y);
+tokui_i64 tokui_drag_drop(void);
+tokui_i64 tokui_drag_cancel(void);
+tokui_i64 tokui_drag_apply_reorder(void);
+tokui_i64 tokui_drag_active(void);
+tokui_i64 tokui_drag_source_id_addr(void);
+tokui_i64 tokui_drag_source_id_len(void);
+tokui_i64 tokui_drag_target_id_addr(void);
+tokui_i64 tokui_drag_target_id_len(void);
+tokui_i64 tokui_drag_type_addr(void);
+tokui_i64 tokui_drag_type_len(void);
+tokui_i64 tokui_drag_data_addr(void);
+tokui_i64 tokui_drag_data_len(void);
+tokui_i64 tokui_drag_insert_index(void);
+tokui_i64 tokui_drop_source_id_addr(void);
+tokui_i64 tokui_drop_source_id_len(void);
+tokui_i64 tokui_drop_target_id_addr(void);
+tokui_i64 tokui_drop_target_id_len(void);
+tokui_i64 tokui_drop_type_addr(void);
+tokui_i64 tokui_drop_type_len(void);
+tokui_i64 tokui_drop_data_addr(void);
+tokui_i64 tokui_drop_data_len(void);
+
 tokui_i64 tokui_error_addr(void);
 tokui_i64 tokui_error_len(void);
 tokui_i64 tokui_error_line(void);

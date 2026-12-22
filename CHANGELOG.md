@@ -8,8 +8,33 @@ of truth; CLI `--version`, `tu_version()` /
 against it in tests. The Tok family is at 0.3.0
 (2026-12-21; patch = small bugfixes, minor = bigger
 features); tok-ui moved ahead to 0.4.0 for Round 1,
-0.5.0 for Round 2 and 0.6.0 for Round 3
-(bigger-feature rounds, like tok-tools on 0.4.0).
+0.5.0 for Round 2, 0.6.0 for Round 3 and 0.7.0 for
+drag-and-drop (bigger-feature rounds, like tok-tools
+on 0.4.0).
+
+## 0.7.0 — general drag-and-drop (2026-12-21)
+
+- **Drag-and-drop** (Erin: "we should implement that"):
+  `draggable` / `dropzone` flags on any node (both need
+  `id=`, a node may be both for reorderable items),
+  `drag-type=` / `drag-data=` payload, `accept=` type
+  filter, `dragging` / `drop-over` static states.
+  Native: Turquoise grip dots, dropzone outline,
+  drop-over highlight, Violet dragging outline, live
+  ghost panel at the pointer. Host session
+  `tu_drag_begin/begin_at/move/drop/cancel`,
+  source/target/type/data getters, `insert_index`,
+  `apply_reorder` (sibling midpoint insert / container
+  append + relayout), `tu_drop_*` last-drop record —
+  mirrored in C ABI and Rust crate (`DragInfo`).
+  HTML: HTML5 drag + keyboard pick-up/drop, DOM
+  reorder, bubbling `tokui-drop` CustomEvent,
+  aria-grabbed/dropeffect. Draggable/dropzone join
+  focus order. Example `examples/drag.tui` (+ png/html).
+  Tests: core 461 -> 476, Tok lib 104 -> 111, C lib
+  45 -> 46. Honest partials: one payload type per
+  node, no OS file drag-in, no drag auto-scroll,
+  ghost is a labelled panel not a subtree snapshot.
 
 ## 0.6.0 — Round 3: split/caret/context-menu/tooltip-delay/scroll-input/tree/table host APIs + 12px window (2026-12-21)
 

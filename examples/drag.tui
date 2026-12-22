@@ -1,0 +1,25 @@
+window "tok-ui drag and drop" {
+  col gap=3 pad=3 {
+    heading "Drag the cards"
+    row gap=3 {
+      col gap=2 grow=1 {
+        label "To do" bold
+        list id=todo {
+          item "Alpha card" id=alpha draggable dropzone drag-type=card drag-data="alpha-1"
+          item "Beta card" id=beta draggable dropzone drag-type=card drag-data="beta-1"
+          item "Gamma card" id=gamma draggable dropzone drag-type=card drag-data="gamma-1" dragging
+        }
+      }
+      col gap=2 grow=1 {
+        label "Done" bold
+        panel id=done dropzone accept=card drop-over h=116 {
+          col gap=2 pad=2 { label "Drop cards here" dim }
+        }
+        panel id=files dropzone accept=file h=72 {
+          col gap=2 pad=2 { label "Files only" dim }
+        }
+      }
+    }
+    label "grip dots = draggable - turquoise outline = dropzone" dim
+  }
+}

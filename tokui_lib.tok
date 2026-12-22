@@ -12,8 +12,8 @@ use "tokui.tok"
 // call. Errors are values: status + tokui_error_*.
 
 export fn tokui_init() -> i64 { tu_init(); ret 0 }
-// Packed version: major*10000 + minor*100 + patch (600 =
-// 0.6.0). String form at tokui_version_addr/len.
+// Packed version: major*10000 + minor*100 + patch (700 =
+// 0.7.0). String form at tokui_version_addr/len.
 export fn tokui_version() -> i64 { ret tu_version_packed() }
 export fn tokui_version_addr() -> i64 { ret addr(tu_version()) }
 export fn tokui_version_len() -> i64 { ret len(tu_version()) }
@@ -209,6 +209,90 @@ export fn tokui_table_sort(id:[]u8, col:i64,
                             desc:i64) -> i64 {
   if tu_table_sort(id, col, desc) { ret 1 }
   ret 0
+}
+
+// Drag-and-drop session (see tu_drag_begin in tokui.tok):
+// begin/move/drop/cancel/apply_reorder 1/0, move also
+// returns -1 with no session. String getters are
+// (addr, len) into the node pool / literal, valid until
+// the next compile.
+export fn tokui_drag_begin(id:[]u8, x:i64, y:i64) -> i64 {
+  if tu_drag_begin(id, x, y) { ret 1 }
+  ret 0
+}
+export fn tokui_drag_begin_at(x:i64, y:i64) -> i64 {
+  if tu_drag_begin_at(x, y) { ret 1 }
+  ret 0
+}
+export fn tokui_drag_move(x:i64, y:i64) -> i64 {
+  ret tu_drag_move(x, y)
+}
+export fn tokui_drag_drop() -> i64 {
+  if tu_drag_drop() { ret 1 }
+  ret 0
+}
+export fn tokui_drag_cancel() -> i64 {
+  if tu_drag_cancel() { ret 1 }
+  ret 0
+}
+export fn tokui_drag_apply_reorder() -> i64 {
+  if tu_drag_apply_reorder() { ret 1 }
+  ret 0
+}
+export fn tokui_drag_active() -> i64 {
+  if tu_drag_active() { ret 1 }
+  ret 0
+}
+export fn tokui_drag_source_id_addr() -> i64 {
+  ret addr(tu_drag_source_id())
+}
+export fn tokui_drag_source_id_len() -> i64 {
+  ret len(tu_drag_source_id())
+}
+export fn tokui_drag_target_id_addr() -> i64 {
+  ret addr(tu_drag_target_id())
+}
+export fn tokui_drag_target_id_len() -> i64 {
+  ret len(tu_drag_target_id())
+}
+export fn tokui_drag_type_addr() -> i64 {
+  ret addr(tu_drag_type())
+}
+export fn tokui_drag_type_len() -> i64 {
+  ret len(tu_drag_type())
+}
+export fn tokui_drag_data_addr() -> i64 {
+  ret addr(tu_drag_data())
+}
+export fn tokui_drag_data_len() -> i64 {
+  ret len(tu_drag_data())
+}
+export fn tokui_drag_insert_index() -> i64 {
+  ret tu_drag_insert_index()
+}
+export fn tokui_drop_source_id_addr() -> i64 {
+  ret addr(tu_drop_source_id())
+}
+export fn tokui_drop_source_id_len() -> i64 {
+  ret len(tu_drop_source_id())
+}
+export fn tokui_drop_target_id_addr() -> i64 {
+  ret addr(tu_drop_target_id())
+}
+export fn tokui_drop_target_id_len() -> i64 {
+  ret len(tu_drop_target_id())
+}
+export fn tokui_drop_type_addr() -> i64 {
+  ret addr(tu_drop_type())
+}
+export fn tokui_drop_type_len() -> i64 {
+  ret len(tu_drop_type())
+}
+export fn tokui_drop_data_addr() -> i64 {
+  ret addr(tu_drop_data())
+}
+export fn tokui_drop_data_len() -> i64 {
+  ret len(tu_drop_data())
 }
 export fn tokui_out_addr() -> i64 { ret addr(g_out) }
 export fn tokui_error_addr() -> i64 { ret addr(g_tu_err) }

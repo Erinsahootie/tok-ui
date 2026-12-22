@@ -76,6 +76,7 @@ img.t-image{background:var(--surface);border:1px solid var(--border);border-radi
 .t-contextmenu.triggered{position:fixed;z-index:50}.t-contextmenu[hidden]{display:none}
 .t-tooltip::after{transition:opacity 120ms ease var(--t-tip-delay,0ms)}
 .t-input,.t-textarea{caret-color:var(--highlight)}.t-input::selection,.t-textarea::selection{background:var(--accent);color:#fff}
+.draggable{cursor:grab}.draggable:active{cursor:grabbing}.draggable.disabled{cursor:not-allowed}.dragging{opacity:.55;outline:2px solid var(--purple);outline-offset:2px}.dropzone{outline:1px solid var(--secondary);outline-offset:2px}.dropzone.drop-over{outline:2px solid var(--highlight);outline-offset:2px;background:var(--depth)}
 :focus-visible{outline:2px solid var(--secondary);outline-offset:1px}
 .t-button:focus-visible,.t-tab:focus-visible,.t-item:focus-visible,.t-slider:focus-visible,.t-input:focus-visible,.t-select:focus-visible,.t-textarea:focus-visible{outline:2px solid var(--secondary);outline-offset:2px}
 .t-button,.t-tab,.t-item,.t-input,.t-select,.t-textarea,.t-toggle .t-track,.t-toggle .t-knob,.t-checkbox .t-box,.t-radio .t-box{transition:background-color 120ms ease,border-color 120ms ease,color 120ms ease,transform 120ms ease,left 120ms ease}

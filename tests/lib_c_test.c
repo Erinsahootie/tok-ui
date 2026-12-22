@@ -240,6 +240,25 @@ int main(void) {
           tokui_table_sort("tbl", 3, 0, 0) == 1 &&
           tokui_table_sort("nope", 4, 0, 0) == 0);
 
+    /* drag-and-drop session */
+    const char *drag_src =
+        "col pad=0 gap=0 { list id=todo {"
+        " item \"A\" id=a draggable dropzone drag-type=card"
+        " drag-data=a1"
+        " item \"B\" id=b draggable dropzone drag-type=card }"
+        " panel id=bin dropzone accept=card h=80"
+        " { label \"bin\" } }";
+    st = tokui_compile(drag_src, (long)strlen(drag_src),
+                       "drag.tui", 8, 500, 400);
+    check("drag-begin-move-drop", st == 0 &&
+          tokui_drag_begin_at(30, 10) == 1 &&
+          tokui_drag_active() == 1 &&
+          tokui_drag_move(30, 110) == 1 &&
+          tokui_drag_target_id_len() == 3 &&
+          tokui_drag_drop() == 1 &&
+          tokui_drop_data_len() == 2 &&
+          tokui_drag_move(0, 0) == -1);
+
     /* long session: arena inside the library must not grow */
     long arena0 = 0, renders = 0;
     for (int i = 0; i < 300; i++) {

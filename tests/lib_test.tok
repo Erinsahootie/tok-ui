@@ -476,6 +476,48 @@ fn main() -> i64 !io {
            lt_index(tu_html(), "bravo") < lt_index(tu_html(), "alpha") &&
            !tu_table_sort("nope", 0, 0))
 
+  // drag-and-drop session: begin_at, accept filter,
+  // drop record, cancel, sibling reorder, append
+  drag_src := "col pad=0 gap=0 { list id=todo { item \"Alpha\" id=a draggable dropzone drag-type=card drag-data=alpha-1 item \"Beta\" id=b draggable dropzone drag-type=card item \"Gamma\" id=c draggable dropzone drag-type=card } panel id=bin dropzone accept=card h=80 { label \"bin\" } panel id=files dropzone accept=file h=60 { label \"files\" } }"
+  st = tu_compile(drag_src, "drag.tui", 500, 400)
+  lt_check("drag-begin-at", st == 0 && tu_drag_begin_at(30, 10) &&
+           eq(tu_drag_source_id(), "a") &&
+           eq(tu_drag_type(), "card") &&
+           eq(tu_drag_data(), "alpha-1"))
+  lt_check("drag-accept-filter",
+           tu_drag_move(30, 200) == 0 &&
+           eq(tu_drag_target_id(), "") &&
+           tu_drag_move(30, 140) == 1 &&
+           eq(tu_drag_target_id(), "bin"))
+  lt_check("drag-drop-record", tu_drag_drop() &&
+           !tu_drag_active() &&
+           eq(tu_drop_source_id(), "a") &&
+           eq(tu_drop_target_id(), "bin") &&
+           eq(tu_drop_data(), "alpha-1") &&
+           tu_drag_move(0, 0) == -1)
+  lt_check("drag-cancel", tu_drag_begin("b", 30, 50) &&
+           tu_drag_cancel() && !tu_drag_active() &&
+           !tu_drag_begin("bin", 30, 140))
+  // drag Alpha below Beta (midpoint) -> Beta, Alpha, Gamma
+  lt_check("drag-reorder-sibling",
+           tu_drag_begin("a", 30, 10) &&
+           tu_drag_move(30, 62) == 1 &&
+           eq(tu_drag_target_id(), "b") &&
+           tu_drag_insert_index() == 2 &&
+           tu_drag_apply_reorder() &&
+           lt_index(tu_html(), "Beta") <
+             lt_index(tu_html(), "Alpha") &&
+           lt_index(tu_html(), "Alpha") <
+             lt_index(tu_html(), "Gamma"))
+  // drag Gamma into the bin panel (append + relayout)
+  lt_check("drag-reorder-append",
+           tu_drag_begin("c", 30, 90) &&
+           tu_drag_move(30, 160) == 1 &&
+           tu_drag_apply_reorder() &&
+           eq(tu_drop_target_id(), "bin"))
+  lt_check("drag-focusable", tu_focus_index_of_id("a") >= 0 &&
+           tu_focus_index_of_id("bin") >= 0)
+
   // long session: 600 renders, alternating sources/sizes,
   // image compile every 10th, composite + paint each time.
   // Arena must not grow after warm-up.

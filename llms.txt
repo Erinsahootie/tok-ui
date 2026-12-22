@@ -1,6 +1,6 @@
 # ● tok-ui
 
-> Version 0.6.0 (VERSION file; tokui --version;
+> Version 0.7.0 (VERSION file; tokui --version;
 > tu_version()/tokui_version()). Packaged library:
 > bash build.sh install [PREFIX] -> bin/tokui,
 > lib/libtokui.a+.so, include/tokui.h, share/tok-ui/
@@ -178,3 +178,8 @@
   alternate-screen TUI.
 - Erinsahootie/tok-ui: Stages 1+2 at f8f75d7, runtime v1
   in the follow-up commit.
+
+Drag-drop: draggable/dropzone flags (id= required),
+drag-type=/drag-data=/accept=, tu_drag_begin/move/
+drop/cancel/apply_reorder + tu_drop_* (C tokui_drag_*,
+Rust drag_*); HTML tokui-drop event. examples/drag.tui

@@ -93,6 +93,30 @@ mod ffi {
         pub fn tokui_split_dir(id: *const u8, id_len: I64) -> I64;
         pub fn tokui_split_handle(id: *const u8, id_len: I64) -> I64;
         pub fn tokui_table_sort(id: *const u8, id_len: I64, col: I64, desc: I64) -> I64;
+        pub fn tokui_drag_begin(id: *const u8, id_len: I64, x: I64, y: I64) -> I64;
+        pub fn tokui_drag_begin_at(x: I64, y: I64) -> I64;
+        pub fn tokui_drag_move(x: I64, y: I64) -> I64;
+        pub fn tokui_drag_drop() -> I64;
+        pub fn tokui_drag_cancel() -> I64;
+        pub fn tokui_drag_apply_reorder() -> I64;
+        pub fn tokui_drag_active() -> I64;
+        pub fn tokui_drag_source_id_addr() -> I64;
+        pub fn tokui_drag_source_id_len() -> I64;
+        pub fn tokui_drag_target_id_addr() -> I64;
+        pub fn tokui_drag_target_id_len() -> I64;
+        pub fn tokui_drag_type_addr() -> I64;
+        pub fn tokui_drag_type_len() -> I64;
+        pub fn tokui_drag_data_addr() -> I64;
+        pub fn tokui_drag_data_len() -> I64;
+        pub fn tokui_drag_insert_index() -> I64;
+        pub fn tokui_drop_source_id_addr() -> I64;
+        pub fn tokui_drop_source_id_len() -> I64;
+        pub fn tokui_drop_target_id_addr() -> I64;
+        pub fn tokui_drop_target_id_len() -> I64;
+        pub fn tokui_drop_type_addr() -> I64;
+        pub fn tokui_drop_type_len() -> I64;
+        pub fn tokui_drop_data_addr() -> I64;
+        pub fn tokui_drop_data_len() -> I64;
         pub fn tokui_focus_kind_addr(i: I64) -> I64;
         pub fn tokui_focus_kind_len(i: I64) -> I64;
         pub fn tokui_focus_next(cur: I64) -> I64;
@@ -131,7 +155,7 @@ mod ffi {
 
 static LOCK: Mutex<()> = Mutex::new(());
 
-/// Library version string, e.g. `"0.6.0"`.
+/// Library version string, e.g. `"0.7.0"`.
 pub fn version() -> String {
     // SAFETY: static string in the library object, never freed.
     unsafe {
@@ -233,6 +257,15 @@ pub struct FocusTarget {
     pub id: String,
     pub kind: String,
     pub node: i64,
+}
+
+/// A completed drag-and-drop (or the live session).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DragInfo {
+    pub source: String,
+    pub target: String,
+    pub drag_type: String,
+    pub data: String,
 }
 
 fn err_string(addr: i64, len: i64) -> String {
@@ -596,6 +629,65 @@ impl Tokui {
         (unsafe { ffi::tokui_table_sort(id.as_ptr(), id.len() as i64, col, desc as i64) }) == 1
     }
 
+    /// Begin dragging a `draggable` node by id.
+    pub fn drag_begin(&mut self, id: &str, x: i64, y: i64) -> bool {
+        (unsafe { ffi::tokui_drag_begin(id.as_ptr(), id.len() as i64, x, y) }) == 1
+    }
+    /// Begin dragging the topmost draggable under a point.
+    pub fn drag_begin_at(&mut self, x: i64, y: i64) -> bool {
+        (unsafe { ffi::tokui_drag_begin_at(x, y) }) == 1
+    }
+    /// Move the drag pointer: `Some(true)` over an
+    /// accepting dropzone, `Some(false)` over none,
+    /// `None` with no session.
+    pub fn drag_move(&mut self, x: i64, y: i64) -> Option<bool> {
+        match unsafe { ffi::tokui_drag_move(x, y) } {
+            1 => Some(true),
+            0 => Some(false),
+            _ => None,
+        }
+    }
+    pub fn drag_drop(&mut self) -> bool {
+        (unsafe { ffi::tokui_drag_drop() }) == 1
+    }
+    pub fn drag_cancel(&mut self) -> bool {
+        (unsafe { ffi::tokui_drag_cancel() }) == 1
+    }
+    /// Drop + move the source node in the tree (list
+    /// reorder / append into a container dropzone).
+    pub fn drag_apply_reorder(&mut self) -> bool {
+        (unsafe { ffi::tokui_drag_apply_reorder() }) == 1
+    }
+    pub fn drag_active(&mut self) -> bool {
+        (unsafe { ffi::tokui_drag_active() }) == 1
+    }
+    pub fn drag_insert_index(&mut self) -> Option<i64> {
+        let v = unsafe { ffi::tokui_drag_insert_index() };
+        if v < 0 { None } else { Some(v) }
+    }
+    /// Live session source/target/type/data (empty target
+    /// when not over an accepting dropzone).
+    pub fn drag_info(&mut self) -> Option<DragInfo> {
+        if !self.drag_active() { return None; }
+        Some(DragInfo {
+            source: err_string(unsafe { ffi::tokui_drag_source_id_addr() }, unsafe { ffi::tokui_drag_source_id_len() }),
+            target: err_string(unsafe { ffi::tokui_drag_target_id_addr() }, unsafe { ffi::tokui_drag_target_id_len() }),
+            drag_type: err_string(unsafe { ffi::tokui_drag_type_addr() }, unsafe { ffi::tokui_drag_type_len() }),
+            data: err_string(unsafe { ffi::tokui_drag_data_addr() }, unsafe { ffi::tokui_drag_data_len() }),
+        })
+    }
+    /// Last completed drop, until the next begin/compile.
+    pub fn drop_info(&mut self) -> Option<DragInfo> {
+        let source = err_string(unsafe { ffi::tokui_drop_source_id_addr() }, unsafe { ffi::tokui_drop_source_id_len() });
+        if source.is_empty() { return None; }
+        Some(DragInfo {
+            source,
+            target: err_string(unsafe { ffi::tokui_drop_target_id_addr() }, unsafe { ffi::tokui_drop_target_id_len() }),
+            drag_type: err_string(unsafe { ffi::tokui_drop_type_addr() }, unsafe { ffi::tokui_drop_type_len() }),
+            data: err_string(unsafe { ffi::tokui_drop_data_addr() }, unsafe { ffi::tokui_drop_data_len() }),
+        })
+    }
+
     pub fn nodes(&self) -> i64 { unsafe { ffi::tokui_nodes() } }
     pub fn scene_ops(&self) -> i64 { unsafe { ffi::tokui_scene_ops() } }
     pub fn draw_ops(&self) -> i64 { unsafe { ffi::tokui_draw_ops() } }
@@ -687,8 +779,8 @@ mod tests {
     // One test fn: the library is single-instance by design.
     #[test]
     fn compile_paint_composite() {
-        assert_eq!(version(), "0.6.0");
-        assert_eq!(version_packed(), 600);
+        assert_eq!(version(), "0.7.0");
+        assert_eq!(version_packed(), 700);
         let mut ui = Tokui::new().unwrap();
         assert!(matches!(Tokui::new(), Err(Error::Busy)));
         ui.compile(
@@ -800,5 +892,11 @@ mod tests {
         assert!(ui.table_sort("tbl", 0, false));
         assert_eq!(ui.tooltip_visible("who"), None);
         assert_eq!(ui.scroll_wheel("nope", 1), None);
+        ui.compile("col { list id=l { item \"A\" id=a draggable dropzone drag-type=card drag-data=a1 item \"B\" id=b draggable dropzone drag-type=card } panel id=bin dropzone accept=card h=60 { label \"bin\" } }", "d.tui", 400, 300).unwrap();
+        assert!(ui.drag_begin_at(20, 10));
+        assert_eq!(ui.drag_move(20, 120), Some(true));
+        assert_eq!(ui.drag_info().unwrap().target, "bin");
+        assert!(ui.drag_drop());
+        assert_eq!(ui.drop_info().unwrap().data, "a1");
     }
 }

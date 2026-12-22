@@ -2007,6 +2007,54 @@ console.log(JSON.stringify(calls));
               r.returncode == 1 and frag in r.stderr,
               f"rc={r.returncode} err={r.stderr.strip()}")
 
+    # ---- drag-and-drop ----
+    drag_src = ('col pad=0 gap=0 { list id=todo { '
+                'item "Alpha" id=a draggable dropzone '
+                'drag-type=card drag-data="alpha-1" '
+                'item "Beta" id=b draggable dropzone '
+                'drag-type=card } '
+                'panel id=bin dropzone accept=card h=80 '
+                '{ label "bin" } '
+                'panel id=files dropzone accept=file h=60 '
+                '{ label "files" } }')
+    r, scene, html, _ = run(drag_src, w=500, h=400)
+    grips = ops(scene, "circle", color="#40E0D0")
+    zones = [o for o in ops(scene, "border")
+             if o.get("color") == "#2EB8A8"]
+    check("drag/paint-grips-zones",
+          r.returncode == 0 and len(grips) == 12
+          and len(zones) >= 2, str(scene["ops"]))
+    check("drag/html-attrs",
+          'draggable="true"' in html
+          and 'data-drag-type="card"' in html
+          and 'data-drag-data="alpha-1"' in html
+          and 'data-dropzone="true"' in html
+          and 'data-accept="card"' in html
+          and 'aria-grabbed="false"' in html
+          and 'aria-dropeffect="move"' in html, html[:2000])
+    check("drag/html-js-css",
+          "tokui-drop" in html and "dragstart" in html
+          and "dragover" in html and ".dropzone.drop-over" in html
+          and "cursor:grab" in html, html[-1200:])
+    r, scene, html, _ = run(
+        'item "A" id=a draggable dragging drop-over',
+        w=300, h=100)
+    check("drag/static-states",
+          'class="t-item nowrap draggable drop-over dragging"' in html
+          or ("dragging" in html and "drop-over" in html),
+          html[:1000])
+    for name, src, frag in [
+            ("needs-id", 'item "A" draggable',
+             "draggable/dropzone need id="),
+            ("type-kind", 'item "A" id=a drag-type=card',
+             "are for draggable"),
+            ("accept-kind", 'panel id=p accept=card { label "x" }',
+             "accept= is for dropzone")]:
+        r, *_ = run(src)
+        check(f"drag/error-{name}",
+              r.returncode == 1 and frag in r.stderr,
+              f"rc={r.returncode} err={r.stderr.strip()}")
+
     # ---- packaging: version is one truth everywhere ----
     ver = open(os.path.join(ROOT, "VERSION")).read().strip()
     check("pkg/version-semver",

@@ -1,6 +1,6 @@
 # ● tok-ui examples — embedding by audience
 
-Version 0.6.0. Install first (`bash build.sh install`, default
+Version 0.7.0. Install first (`bash build.sh install`, default
 `~/.local`), or work from the source tree. Full contract:
 `../SPEC.md`; packaging: `../PACKAGING.md`.
 

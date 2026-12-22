@@ -1,4 +1,4 @@
-# ● tok-ui — SPEC (Stages 1–4 + library, v0.6.0)
+# ● tok-ui — SPEC (Stages 1–4 + library, v0.7.0)
 
 A small, opinionated UI framework written in Tok, for the web AND
 for rustos. Grid/flex/Tailwind/Bootstrap-style, but ours: fast,
@@ -690,8 +690,8 @@ visible; authority is the session principal until A3.
 
 ## Library: tokui in-process (for the rustos host)
 
-Version: `tu_version()` / `tokui_version()` report 0.6.0
-(packed 600 = major*10000+minor*100+patch); `VERSION` is
+Version: `tu_version()` / `tokui_version()` report 0.7.0
+(packed 700 = major*10000+minor*100+patch); `VERSION` is
 the source of truth. Public API: every `tu_*` function in
 tokui.tok; all other symbols are private. Packaging
 (install layout, pkg-config, Rust crate, dist tarball):
@@ -879,7 +879,7 @@ signing, or device run. Full detail: `hosts/README.md`.
 - CPU raster remains the reference painter (honest
   fallback); a GPU host paints the same draw ops.
 
-## Round 3 additions (0.6.0)
+## Round 3 additions (0.7.0)
 
 - Kind 42: `split` (42 primitives). Exactly two children,
   `ratio=5..95` (default 50) is the first pane's share of
@@ -938,3 +938,43 @@ signing, or device run. Full detail: `hosts/README.md`.
   C ABI (tokui.h) and as a `Tokui::` method in the Rust
   crate. Unknown/wrong-kind id is -1/false/None, never
   an error; mutating calls re-layout the current tree.
+
+## Drag-and-drop additions (0.7.0)
+
+Any node may carry `draggable` and/or `dropzone` (both
+need `id=`; a node may be both, e.g. a reorderable list
+item). Payload: `drag-type=` (default `text/plain`) and
+`drag-data=` (default the id). A dropzone may filter
+with `accept=<type>`; unset accepts every type.
+`dragging` / `drop-over` are static state flags.
+Native paint: Turquoise grip dots on draggables, muted
+Turquoise outline on dropzones, Turquoise 2px outline
+when drop-over, Violet outline on the dragging source,
+and a live ghost panel following the pointer during a
+session. Draggable/dropzone nodes join the focus order.
+
+Host session (Tok `tu_drag_*`, C `tokui_drag_*`, Rust
+`drag_*`): `begin(id,x,y)` / `begin_at(x,y)`,
+`move(x,y)` -> 1 over an accepting zone / 0 none / -1
+no session, `drop()`, `cancel()`, source/target/type/
+data getters, `insert_index()`, and
+`apply_reorder()` which moves the source node in the
+tree (sibling before/after by pointer midpoint, append
+into a container zone) and relayouts. The source
+itself, zones inside its subtree, disabled zones, and
+unaccepted types never target. Last completed drop is
+readable via `tu_drop_*` until the next begin/compile.
+
+HTML: `draggable="true"`, `data-drag-type/data`,
+`data-dropzone/accept`, `aria-grabbed/dropeffect`,
+grab cursor, drop-over highlight. HTML5 drag plus
+keyboard pick-up (Space/Enter on a draggable, then
+Space/Enter on a dropzone, Escape cancels). A drop
+moves the DOM node (sibling reorder / append) and
+fires a bubbling `tokui-drop` CustomEvent with
+`{source,target,type,data}`. Example
+`examples/drag.tui`. Honest partials: single payload
+type per node (no multi-format clipboard payloads), no
+OS-level file drag-in (hosts map that to a session),
+no auto-scroll while dragging, ghost is a labelled
+panel not a live snapshot of the source subtree.
