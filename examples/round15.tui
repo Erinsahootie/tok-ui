@@ -1,0 +1,28 @@
+// Round 15 (0.19.0): scoped slots (runtime prelude).
+// A child passes data back into the parent's slot
+// content, once per occurrence:
+//   rows.js:  ui.slot("row", fallback,
+//               {item: name, index: i, owner: {name}})
+//   parent:   embed "rows.tui" key=rows {
+//               slot row {
+//                 button "{{index}}: {{item}}"
+//                        id=pick-{{index}} } }
+// {{key}} / {{a.b}} placeholders substitute like
+// {{prop}}; slot ids stay the parent's. Live demo:
+// runtime/demo/scoped-demo.js + rows.{tui,js}.
+// This page is the static Bright & Cool demo frame.
+window "tok-ui Round 15" {
+  col gap=3 pad=3 {
+    heading "scoped slots"
+    label "child data in parent slot content, per row" dim
+    panel {
+      col gap=2 pad=3 {
+        label "header: 3 rows" bold id=head
+        button "0: violet (Erin)" id=pick-0
+        button "1: turquoise (Joel)" id=pick-1
+        button "2: vibrant blue (Erin)" id=pick-2
+      }
+    }
+    label "picked row 1" dim id=status
+  }
+}

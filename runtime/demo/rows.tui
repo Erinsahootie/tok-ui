@@ -1,0 +1,10 @@
+// Rows: scoped-slot list component (Round 15). Logic in
+// rows.js splices the parent's `row` slot once per item
+// with {item, index, owner:{name}} scope; the parent
+// writes {{item}} / {{index}} / {{owner.name}} in its
+// slot content. Header slot gets {count}.
+panel {
+  col pad=3 gap=2 {
+    label "rows"
+  }
+}

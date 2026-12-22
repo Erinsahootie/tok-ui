@@ -1,0 +1,26 @@
+// Round 10 (0.14.0): embedded focus / slots / unmount
+// (runtime prelude). Live demo: runtime/demo/focus-demo.js
+// with note.tui instances -- click a note, type into the
+// focused one, Tab cycles, unmount drops hooks/timers,
+// slot content keeps the parent's ids.
+window "tok-ui Round 10" {
+  col gap=3 pad=3 {
+    heading "embedded focus, slots, unmount"
+    label "typed input routes to the focused instance" dim
+    panel {
+      col gap=2 pad=3 {
+        label "Alpha: hello" bold id=alpha
+        label "focused" dim
+        button "ping parent" id=ping-a
+      }
+    }
+    panel {
+      col gap=2 pad=3 {
+        label "Beta: yo" bold id=beta
+        label "not focused" dim
+        button "ping parent" id=ping-b
+      }
+    }
+    button "unmount a" id=toggle-a
+  }
+}

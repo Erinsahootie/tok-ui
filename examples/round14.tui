@@ -1,0 +1,26 @@
+// Round 14 (0.18.0): declarative children-block syntax
+// (runtime prelude). An embed node carries its slot
+// content inline instead of JS string props:
+//   embed "card.tui" key=card {
+//     slot header { label "header from parent" id=head }
+//     label "default slot content" id=body
+//     slot footer { button "ping parent" id=ping }
+//   }
+// Slot ids stay the parent's; nested embeds work inside
+// the block; unclosed block = visible error panel.
+// Live demo: runtime/demo/children-demo.js + card.tui.
+// This page is the static Bright & Cool demo frame.
+window "tok-ui Round 14" {
+  col gap=3 pad=3 {
+    heading "declarative children blocks"
+    label "embed with slot header / default / footer" dim
+    panel {
+      col gap=2 pad=3 {
+        label "header from parent" bold id=head
+        label "card body" dim
+        label "default slot content" id=body
+        button "ping parent" primary id=ping
+      }
+    }
+  }
+}

@@ -1,0 +1,20 @@
+// Round 19 (0.23.0): rowspan=0, span to section end.
+// The HTML form: a body cell with rowspan=0 covers every
+// remaining body row (add a row, the span grows); in the
+// head it stops at the body. HTML emits rowspan="0" as
+// authored. Sort pins a rowspan=0 body group last, since
+// it spans to the end by definition.
+window "tok-ui Round 19" {
+  col gap=3 pad=3 {
+    heading "rowspan=0 spans to the section end"
+    table id=r19 {
+      row head { cell "Team" id=r19-head rowspan=0 cell "Name" cell "Note" }
+      row head { cell "Erin" cell "head span stops here" }
+      row { cell "core" rowspan=0 id=r19-core sel cell "Joel" cell "body span" }
+      row { cell "Max" cell "still covered" }
+      row { cell "Sam" cell "to the last row" }
+    }
+    label "head rowspan=0 ends at the body; body rowspan=0 ends at the table" dim
+    button "Bright & Cool" primary
+  }
+}

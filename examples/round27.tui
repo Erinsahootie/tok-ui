@@ -1,0 +1,28 @@
+// Round 27 (0.31.0): ICC profile application. The
+// same Bright & Cool bars as sRGB, as Display P3
+// values carrying a matrix ICC profile (iCCP), and
+// as linear-light values with an identity-TRC ICC
+// profile; both profiles apply at decode (colour
+// kind 4) and all three panels should match.
+// Generate first: python3 make_round27_image.py
+window "tok-ui Round 27" {
+  col gap=3 pad=3 {
+    heading "ICC applied: one picture, three encodings"
+    row gap=3 {
+      col gap=2 {
+        image "round27-srgb.png" w=144 h=144 fit=fill id=r27-srgb
+        label "sRGB chunk" dim
+      }
+      col gap=2 {
+        image "round27-p3icc.png" w=144 h=144 fit=fill id=r27-p3icc
+        label "P3 ICC (para TRC)" dim
+      }
+      col gap=2 {
+        image "round27-linicc.png" w=144 h=144 fit=fill id=r27-linicc
+        label "linear ICC (curv)" dim
+      }
+    }
+    label "tu_image_colour reports 1 / 4 / 4" id=r27-note
+    button "Bright & Cool" primary
+  }
+}

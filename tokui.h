@@ -74,6 +74,31 @@ tokui_i64 tokui_draw_json(void);
 tokui_i64 tokui_draw_bin(void);
 tokui_i64 tokui_html(void);
 tokui_i64 tokui_canvas(void);
+/* Round 24 accessibility tree JSON (format tok-ui-a11y
+ * v1: role/name/id/bounds/states/children per visible
+ * node; root is null after parse_tdl/composite). */
+tokui_i64 tokui_a11y_json(void);
+/* Round 32 OS a11y bridge seam: bridge JSON for
+ * platform "atspi"/"uia"/"ax"/"generic" (tree with
+ * platform roles/actions + queued events translated),
+ * role mapping query, and actions in (press/toggle/
+ * select/expand/collapse/increment/decrement/focus;
+ * set_value for textbox/slider/select). 1 ok / 0 no. */
+tokui_i64 tokui_a11y_bridge_json(const char *platform,
+                                 tokui_i64 len);
+tokui_i64 tokui_a11y_platform_role_addr(const char *role,
+    tokui_i64 role_len, const char *platform,
+    tokui_i64 platform_len);
+tokui_i64 tokui_a11y_platform_role_len(const char *role,
+    tokui_i64 role_len, const char *platform,
+    tokui_i64 platform_len);
+tokui_i64 tokui_a11y_action(const char *id, tokui_i64 id_len,
+                            const char *action,
+                            tokui_i64 action_len);
+tokui_i64 tokui_a11y_set_value(const char *id,
+                               tokui_i64 id_len,
+                               const char *text,
+                               tokui_i64 text_len);
 tokui_i64 tokui_ppm(void); /* after tokui_paint */
 tokui_i64 tokui_out_addr(void);
 
@@ -93,6 +118,28 @@ tokui_i64 tokui_parse_tdl(const char *data, tokui_i64 len);
 tokui_i64 tokui_set_time(tokui_i64 ms);
 tokui_i64 tokui_time(void);
 tokui_i64 tokui_paint(void);
+/* Round 13 CPU region repaint, the CPU twin of
+ * tokui-wgpu paint_dirty: the framebuffer retains the
+ * previous frame; stage the dirty rects that changed
+ * (e.g. from diff_dirty; staging clears on compile /
+ * parse_tdl, cap 64), then tokui_paint_dirty clears each
+ * rect to transparent and replays only the paint ops
+ * intersecting it, scissored to clip-stack intersect
+ * dirty. Pixels outside are untouched. The draw list
+ * must repaint the dirty region fully (background
+ * included). Rects coalesce exact-cover only; rects
+ * still overlapping afterwards are an error: -1 and
+ * nothing painted. Empty staging returns 0; success
+ * returns paint-op dispatches. tokui_dirty_add returns
+ * 0 for non-positive size / past cap.
+ * tokui_paint_region is the one-rect form. */
+tokui_i64 tokui_dirty_reset(void);
+tokui_i64 tokui_dirty_add(tokui_i64 x, tokui_i64 y,
+                          tokui_i64 w, tokui_i64 h);
+tokui_i64 tokui_dirty_count(void);
+tokui_i64 tokui_paint_dirty(void);
+tokui_i64 tokui_paint_region(tokui_i64 x, tokui_i64 y,
+                             tokui_i64 w, tokui_i64 h);
 /* RGBA8 rows y0..y0+rows of the painted frame into the out
  * buffer (4 bytes/px, no padding, clamped to viewport and
  * out-buffer fit); returns byte length. Stream a full frame
@@ -251,6 +298,37 @@ tokui_i64 tokui_table_sort(const char *id,
  * drop, cancel, or apply_reorder (moves the source node
  * in the tree + relayouts). String getters are
  * (addr, len), valid until the next compile. */
+/* Round 4: momentum scroll (fling px/s, tick per frame),
+ * clipboard buffer + edit ops, IME composition seam.
+ * Edit/ime return new caret or -1; copy/cut byte count. */
+tokui_i64 tokui_scroll_fling(const char *id, tokui_i64 id_len, tokui_i64 vel);
+tokui_i64 tokui_scroll_velocity(const char *id, tokui_i64 id_len);
+tokui_i64 tokui_scroll_flinging(const char *id, tokui_i64 id_len);
+tokui_i64 tokui_scroll_stop(const char *id, tokui_i64 id_len);
+tokui_i64 tokui_scroll_tick(const char *id, tokui_i64 id_len, tokui_i64 dt_ms);
+/* Overscroll (Round 8): px past the bound (negative past
+ * top, positive past bottom, 0 inside/unknown). Drag
+ * rubber-bands, release/fling springs back via tick. */
+tokui_i64 tokui_scroll_overscroll(const char *id, tokui_i64 id_len);
+tokui_i64 tokui_scroll_release(const char *id, tokui_i64 id_len);
+tokui_i64 tokui_clipboard_set(const char *text, tokui_i64 len);
+tokui_i64 tokui_clipboard_addr(void);
+tokui_i64 tokui_clipboard_len(void);
+tokui_i64 tokui_clipboard_clear(void);
+tokui_i64 tokui_value_addr(const char *id, tokui_i64 id_len);
+tokui_i64 tokui_value_len(const char *id, tokui_i64 id_len);
+tokui_i64 tokui_edit_copy(const char *id, tokui_i64 id_len);
+tokui_i64 tokui_edit_cut(const char *id, tokui_i64 id_len);
+tokui_i64 tokui_edit_paste(const char *id, tokui_i64 id_len);
+tokui_i64 tokui_edit_insert(const char *id, tokui_i64 id_len, const char *text, tokui_i64 len);
+tokui_i64 tokui_edit_backspace(const char *id, tokui_i64 id_len);
+tokui_i64 tokui_ime_begin(const char *id, tokui_i64 id_len);
+tokui_i64 tokui_ime_update(const char *id, tokui_i64 id_len, const char *text, tokui_i64 len);
+tokui_i64 tokui_ime_commit(const char *id, tokui_i64 id_len, const char *text, tokui_i64 len);
+tokui_i64 tokui_ime_cancel(const char *id, tokui_i64 id_len);
+tokui_i64 tokui_ime_active(const char *id, tokui_i64 id_len);
+tokui_i64 tokui_ime_addr(void);
+tokui_i64 tokui_ime_len(void);
 tokui_i64 tokui_drag_begin(const char *id, tokui_i64 id_len,
                            tokui_i64 x, tokui_i64 y);
 tokui_i64 tokui_drag_begin_at(tokui_i64 x, tokui_i64 y);
@@ -285,6 +363,106 @@ tokui_i64 tokui_scene_ops(void);
 tokui_i64 tokui_draw_ops(void);
 tokui_i64 tokui_atlas_glyphs(void);
 tokui_i64 tokui_images(void);
+/* Decoded image table (PNG/JPEG/GIF/PPM/PAM decoded at compile
+ * time; index = draw-list images order). w/h/alpha are
+ * -1 out of range; alpha is 1 when the source carried
+ * alpha (PNG tRNS/alpha colour types, PAM DEPTH 4). */
+tokui_i64 tokui_image_w(tokui_i64 i);
+tokui_i64 tokui_image_h(tokui_i64 i);
+tokui_i64 tokui_image_alpha(tokui_i64 i);
+/* Round 23 GIF animation totals: frames, one loop's
+ * duration ms, NETSCAPE loop (-1 once, 0 forever,
+ * n repeats). Stills report 1/0/-1; out of range
+ * frames/duration -1, loop -2. */
+tokui_i64 tokui_image_frames(tokui_i64 i);
+tokui_i64 tokui_image_duration(tokui_i64 i);
+tokui_i64 tokui_image_loop(tokui_i64 i);
+/* Round 28: frame index currently pooled (0 stills,
+ * -1 out of range). tokui_set_time re-decodes retained
+ * GIF/APNG images in place when the frame changes --
+ * compile once, set_time per frame, repaint. */
+tokui_i64 tokui_image_frame(tokui_i64 i);
+/* Round 26 colour seam: kind 0 assumed sRGB, 1 sRGB
+ * chunk, 2 gAMA/cHRM converted to sRGB at decode,
+ * 3 ICC present not applied, 4 ICC matrix profile
+ * applied at decode (Round 27).
+ * gamma is gAMA x1000 (0 = none), intent sRGB
+ * rendering intent 0..3 (-1 = none). Out of range:
+ * colour/gamma -1, intent -2. Pool pixels are sRGB. */
+tokui_i64 tokui_image_colour(tokui_i64 i);
+tokui_i64 tokui_image_gamma(tokui_i64 i);
+tokui_i64 tokui_image_intent(tokui_i64 i);
+/* Round 31 decoded source format: 0 unknown/.tdl,
+ * 1 PNG, 2 JPEG, 3 GIF, 4 PPM/PAM, 5 WebP lossless,
+ * 6 APNG, 7 animated WebP (Round 34, lossless
+ * frames); -1 out of range. Name addr/len likewise. */
+tokui_i64 tokui_image_format(tokui_i64 i);
+tokui_i64 tokui_image_format_name_addr(tokui_i64 i);
+tokui_i64 tokui_image_format_name_len(tokui_i64 i);
+/* Round 29 text shaping/bidi seam: cells for a UTF-8
+ * string (combining/ZWJ 0, wide/emoji 2, else 1),
+ * dir 1 RTL / 0 LTR by first strong char, visual-order
+ * string (addr/len, valid until next visual call; call
+ * addr first, then len with the same string). */
+tokui_i64 tokui_text_cells(const char *s, tokui_i64 len);
+tokui_i64 tokui_text_dir(const char *s, tokui_i64 len);
+tokui_i64 tokui_text_visual_addr(const char *s,
+                                 tokui_i64 len);
+tokui_i64 tokui_text_visual_len(const char *s,
+                                tokui_i64 len);
+/* Round 33 glyphs + shaping seam: glyph_supported(cp)
+ * 1 = Tok Mono paints it natively (Latin-1/Ext-A,
+ * symbols/arrows), 0 = placeholder; text_missing
+ * counts clusters needing a host font; text_shape
+ * writes the cluster JSON (cells/dir/glyph/joining/
+ * ligature) to the out buffer, returns its length. */
+tokui_i64 tokui_glyph_supported(tokui_i64 cp);
+tokui_i64 tokui_text_missing(const char *s, tokui_i64 len);
+tokui_i64 tokui_text_shape(const char *s, tokui_i64 len);
+/* Round 35: glyph_supported now also covers Greek and
+ * Cyrillic (incl. tonos/diaeresis/breve). Round 36
+ * OpenType seam: ot_features writes the feature list
+ * JSON to the out buffer; ot_feature_supported(tag);
+ * text_kern(a, b) thousandths of a cell; text_ot
+ * writes the shaping-plan JSON (feature/subst/
+ * advance/kern_after/consumed per cluster) for a
+ * comma-separated feature string (liga+kern default,
+ * -tag disables). Plan only: no font file is read and
+ * native monospace paint does not kern. */
+tokui_i64 tokui_ot_features(void);
+tokui_i64 tokui_ot_feature_supported(const char *tag,
+                                     tokui_i64 len);
+tokui_i64 tokui_text_kern(tokui_i64 a, tokui_i64 b);
+tokui_i64 tokui_text_ot(const char *s, tokui_i64 len,
+                        const char *features,
+                        tokui_i64 flen);
+/* Round 30 live events: drag-start/drag-over/drop/
+ * drag-cancel/reorder/focus/announce (+ Round 32
+ * activate/state from bridge actions), oldest first,
+ * seq monotonic. Drain then tokui_event_clear().
+ * announce(id, text): id names a live= node (assertive
+ * honoured), 1 queued / 0 empty. focus_set records host
+ * focus + queues a focus event (-1 clears). */
+tokui_i64 tokui_event_count(void);
+tokui_i64 tokui_event_kind_addr(tokui_i64 i);
+tokui_i64 tokui_event_kind_len(tokui_i64 i);
+tokui_i64 tokui_event_seq(tokui_i64 i);
+tokui_i64 tokui_event_source_addr(tokui_i64 i);
+tokui_i64 tokui_event_source_len(tokui_i64 i);
+tokui_i64 tokui_event_target_addr(tokui_i64 i);
+tokui_i64 tokui_event_target_len(tokui_i64 i);
+tokui_i64 tokui_event_text_addr(tokui_i64 i);
+tokui_i64 tokui_event_text_len(tokui_i64 i);
+tokui_i64 tokui_event_assertive(tokui_i64 i);
+tokui_i64 tokui_event_clear(void);
+tokui_i64 tokui_announce(const char *id, tokui_i64 id_len,
+                         const char *text,
+                         tokui_i64 text_len);
+tokui_i64 tokui_live_text_addr(void);
+tokui_i64 tokui_live_text_len(void);
+tokui_i64 tokui_live_assertive(void);
+tokui_i64 tokui_focus_set(tokui_i64 i);
+tokui_i64 tokui_focus_current(void);
 tokui_i64 tokui_viewport_w(void);
 tokui_i64 tokui_viewport_h(void);
 tokui_i64 tokui_tdl_version(void);

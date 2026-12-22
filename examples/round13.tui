@@ -1,0 +1,24 @@
+// Round 13 (0.17.0): CPU region repaint. The Tok CPU
+// painter gains the wgpu paint_dirty contract:
+// tu_dirty_add(x,y,w,h) stages rects (cap 64),
+// tu_paint_dirty() clears each to transparent and
+// replays only intersecting ops scissored to
+// clip n dirty; tu_paint_region is the one-rect form.
+// Exact-cover coalescing, overlap = -1 nothing painted,
+// empty = 0. Same diff_dirty rects feed CPU or GPU.
+// This page is the static demo frame; a host repaints
+// just the status strip / progress region per tick.
+window "tok-ui Round 13" {
+  col gap=3 pad=3 {
+    heading "CPU region repaint"
+    label "tu_paint_dirty: retained frame, dirty rects only" dim
+    panel {
+      col gap=2 pad=3 {
+        label "status strip repaints alone" bold id=status
+        label "outside pixels untouched, byte for byte" dim
+        progress value=64
+      }
+    }
+    button "repaint the strip" primary id=repaint
+  }
+}

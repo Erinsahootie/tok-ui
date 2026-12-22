@@ -1,0 +1,28 @@
+// Round 28 (0.32.0): animation live advance. Compile
+// once, then tu_set_time(ms) re-decodes the retained
+// GIF/APNG frame covering the clock in place -- no
+// recompile, no file re-read. This still is the
+// --time 500 frame (frame 2 of 4 in both); a host
+// calling tu_set_time(0/250/500/750) walks all four.
+// tu_image_frame(i) reports the pooled frame index.
+window "tok-ui Round 28" {
+  col gap=3 pad=3 {
+    heading "Live advance: set_time walks the frames"
+    row gap=3 {
+      col gap=2 {
+        image "round23-art.gif" w=144 h=144 fit=fill id=r28-gif
+        label "GIF 4 x 250ms" dim
+      }
+      col gap=2 {
+        image "round25-art.png" w=144 h=144 fit=fill id=r28-apng
+        label "APNG 4 x 250ms" dim
+      }
+      col gap=2 {
+        spinner w=48 h=48
+        label "spinner, same clock" dim
+      }
+    }
+    label "compile once; tu_set_time per frame" id=r28-note
+    button "Bright & Cool" primary
+  }
+}

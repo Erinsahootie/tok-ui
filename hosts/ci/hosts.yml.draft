@@ -90,3 +90,9 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y clang
       - name: Stub-header syntax harness (not the iOS SDK)
         run: sh hosts/tests/run_ios_fake.sh
+  proof-prep:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Round 18 proof-prep static tests (claims no host)
+        run: python3 hosts/tests/test_proof_prep.py

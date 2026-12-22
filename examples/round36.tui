@@ -1,0 +1,20 @@
+// Round 36 (0.40.0): OpenType seam.
+// tu_text_ot(s, features) plans liga/dlig/kern/frac/
+// smcp/case/tnum/onum/zero for a host shaper;
+// ligature glyphs (U+FB00..FB04) and fractions paint
+// natively here. Kern is plan-only: native paint
+// stays monospace, the host applies kern_after.
+window "tok-ui Round 36" {
+  col gap=3 pad=3 {
+    heading "ﬁ ﬂ ﬀ ﬃ ﬄ — ligatures paint"
+    label "office waffle flow (liga plan)" id=r36-liga
+    label "1/2 1/4 3/4 -> ½ ¼ ¾ (frac plan)"
+    label "AV VA To Yo (kern plan, -90..-40)"
+    label "Small Caps αβγ абв (smcp plan)"
+    label "0123456789 (tnum/onum/zero plan)"
+    row gap=3 {
+      button "ﬁnish" primary id=r36-go
+      badge "½ ✓"
+    }
+  }
+}

@@ -1,0 +1,25 @@
+// Round 9 (0.13.0): wgpu texture cache + dirty-rect
+// repaint. A host retaining the frame repaints only the
+// status strip when the caret/status changes:
+//   gpu.paint_dirty(&prep, &view, target, t,
+//                   //                   &[DirtyRect::new(0, 452, 800, 68)?])[DirtyRect::new(0, strip_y, 800, strip_h)?])
+// Unchanged atlas/image textures are cache hits in
+// prepare() (gpu.cache_stats()), never re-uploads.
+window "tok-ui Round 9" {
+  col gap=3 pad=3 {
+    heading "dirty-rect repaint"
+    label "retained frame: only the strip below repaints" dim
+    panel {
+      col gap=2 pad=3 {
+        label "page content (retained, not redrawn)"
+        label "atlas + images: content-hash cached" dim
+      }
+    }
+    panel {
+      row gap=3 pad=3 {
+        label "status: ready" id=status
+        label "caret blink = one dirty rect" dim
+      }
+    }
+  }
+}

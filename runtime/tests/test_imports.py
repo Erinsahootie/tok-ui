@@ -9,12 +9,19 @@ state, click routing to the right instance, namespaced ids,
 declarative embed node with state surviving re-renders,
 nested embeds, setProps preserving child state, static
 .tui-only component with {{prop}} substitution, and visible
-cycle + missing-file error panels (parent keeps running).
+cycle + missing-file error panels (parent keeps running),
+Round 10 focus/slots/unmount and Round 14 declarative
+children-block syntax (named/default slots, parent ids,
+nested embed in a slot, unclosed-block error panel) and
+Round 15 scoped slots (per-row scope, dotted lookup,
+fallback scope, scoped ids, unknown placeholder visible)
+and Round 17 chrome seam (host-owned tabs/bookmarks,
+intent callbacks, address draft, dock edit/hide).
 
 Run: python3 tests/test_imports.py
      TOKUI_SKIP_BUILD=1 python3 tests/test_imports.py
 """
-import glob, json, os, shutil, socket, subprocess, sys
+import glob, json, os, re, shutil, socket, subprocess, sys
 import tempfile, threading
 
 RT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -58,7 +65,7 @@ def fake_daemon(path):
     threading.Thread(target=serve, daemon=True).start()
     return srv
 
-def run_runtime(sock, prefix, js, tui, clicks=()):
+def run_runtime(sock, prefix, js, tui, clicks=(), events=()):
     args = [os.path.join(RT, "runtime"),
             "--socket", sock, "--token", "test-token",
             "--root", TMP, "--js", js, "--out", prefix,
@@ -67,17 +74,34 @@ def run_runtime(sock, prefix, js, tui, clicks=()):
         args += ["--tui", tui]
     for c in clicks:
         args += ["--click", c]
+    for e in events:
+        args += ["--event", e]
     return subprocess.run(args, cwd=RT, timeout=120,
                           capture_output=True, text=True)
 
+def frame_files(prefix):
+    def num(f):
+        m = re.search(r"\.frame(\d+)\.", f)
+        return int(m.group(1)) if m else 0
+    return sorted(glob.glob(prefix + ".frame*.scene.json"),
+                  key=num)
+
 def final_scene(prefix):
-    files = sorted(glob.glob(prefix + ".frame*.scene.json"))
+    files = frame_files(prefix)
     if not files:
         return [], []
     scene = json.load(open(files[-1]))
     texts = [o["text"] for o in scene["ops"] if o["op"] == "text"]
     ids = [o["id"] for o in scene["ops"] if o.get("id")]
     return texts, ids
+
+def all_frame_texts(prefix):
+    out = []
+    for f in frame_files(prefix):
+        scene = json.load(open(f))
+        out.append([o["text"] for o in scene["ops"]
+                    if o["op"] == "text"])
+    return out
 
 def main():
     if not os.environ.get("TOKUI_SKIP_BUILD"):
@@ -194,6 +218,350 @@ ui.template(function () {
     check("parent survives embed errors (siblings render)",
           "Outer" in texts and "Cycle A" in texts
           and "Cycle B" in texts, joined)
+
+    # ---- Round 10: embedded focus, slots, unmount ----
+    prefix = os.path.join(TMP, "focus")
+    r = run_runtime(sock, prefix,
+                    os.path.join(RT, "demo", "focus-demo.js"),
+                    os.path.join(RT, "demo", "focus-demo.tui"),
+                    events=[
+                        "click:main:main--a--focusme",
+                        "type:main:hello",
+                        "click:main:main--b--focusme",
+                        "type:main:yo",
+                        "key:main:Tab",
+                        "type:main:R",
+                        "key:main:Tab",
+                        "type:main:!",
+                        "click:main:ping-a",
+                        "advance:2000",
+                        "click:main:toggle-a",
+                        "advance:3000",
+                        "click:main:toggle-a",
+                        "click:main:main--a--focusme",
+                        "type:main:new",
+                    ])
+    check("focus demo exits 0", r.returncode == 0, r.stderr[-500:])
+    check("focus demo stderr clean",
+          "js error" not in r.stderr
+          and "compile failed" not in r.stderr, r.stderr[-500:])
+    frames = all_frame_texts(prefix)
+    flat = [" | ".join(t) for t in frames]
+    check("typed input routes to clicked (focused) instance",
+          any("Alpha: hello" in t for t in flat)
+          and any("Beta: yo" in t for t in flat), " ;; ".join(flat[-3:]))
+    check("Tab cycles b -> root -> a",
+          any("Alpha: hello!" in t for t in flat), " ;; ".join(flat[-3:]))
+    check("unmount runs hook + removes instance",
+          any("Alpha unmounted" in t for t in flat), " ;; ".join(flat[-3:]))
+    texts, ids = final_scene(prefix)
+    joined = " ".join(texts)
+    check("slot button id stays parent's (ping routes to parent)",
+          "pings 1" in joined and "main--a--ping-a" not in ids
+          and "ping-a" in ids, joined + " " + str(ids))
+    check("unmount hook fired, root got Tab-away input",
+          "gone a" in joined and "root R" in joined, joined)
+    check("remount after unmount is a fresh instance",
+          "Alpha: new" in texts and "Alpha: hello!" not in texts
+          and "Beta: yo" in texts, joined)
+
+    # static .tui slots: named + default + missing
+    w("card.tui", 'panel { col pad=3 gap=2 { {{slot:header}} '
+                  'label "card body" {{slot}} {{slot:missing}} } }\n')
+    slot_parent = w("slot-parent.js", """
+var show = true;
+var card = ui.embed("card.tui", {
+  key: "card",
+  children: 'label "default slot text" id=slot-default',
+  slots: { header: 'label "header slot text" id=slot-header' }
+});
+ui.on("kill", "click", function () {
+  show = !ui.unmount("card");
+  ui.update();
+});
+ui.template(function () {
+  return 'window "Slots" { col pad=4 gap=3 {' +
+    (show ? card.render() : ' label "card gone"') +
+    ' button "kill" id=kill } }';
+});
+""")
+    prefix = os.path.join(TMP, "slots")
+    r = run_runtime(sock, prefix, slot_parent, None,
+                    clicks=["kill"])
+    check("slots run exits 0", r.returncode == 0, r.stderr[-500:])
+    frames = all_frame_texts(prefix)
+    flat = [" | ".join(t) for t in frames]
+    check("static named + default slots splice parent source",
+          any("header slot text" in t and "default slot text" in t
+              and "card body" in t for t in flat),
+          " ;; ".join(flat[-3:]))
+    texts, ids = final_scene(prefix)
+    check("ui.unmount(key) removes static instance",
+          "card gone" in texts and "card body" not in texts,
+          " ".join(texts))
+
+    # ---- Round 14: declarative children-block syntax ----
+    w("card2.tui", 'panel { col pad=3 gap=2 { {{slot:header}} '
+                   'label "card2 body" {{slot}} '
+                   '{{slot:footer}} } }\n')
+    block_parent = w("block-parent.js", """
+var pings = 0;
+ui.on("ping", "click", function () { pings++; ui.update(); });
+ui.template(function () {
+  return 'window "Block" { col pad=4 gap=3 {' +
+    ' label "pings ' + pings + '" bold id=status' +
+    ' embed "card2.tui" key=card {' +
+    '   slot header { label "block header" bold id=head }' +
+    '   label "block default {braces} ok" id=body' +
+    '   // a comment with a } brace' + "\\n" +
+    '   embed "badge.tui" key=note text="nested badge"' +
+    '   slot footer { button "ping parent" id=ping }' +
+    ' }' +
+    ' embed "card2.tui" key=plain {' +
+    '   label "only default" id=only' +
+    ' }' +
+    ' } }';
+});
+""")
+    # badge.tui lives in demo/; the block parent is in TMP,
+    # so give TMP its own copy for the nested embed
+    w("badge.tui", 'badge "{{text}}"\n')
+    prefix = os.path.join(TMP, "block")
+    r = run_runtime(sock, prefix, block_parent, None,
+                    clicks=["ping", "ping"])
+    check("children-block run exits 0", r.returncode == 0,
+          r.stderr[-500:])
+    check("children-block stderr clean",
+          "js error" not in r.stderr
+          and "compile failed" not in r.stderr, r.stderr[-500:])
+    texts, ids = final_scene(prefix)
+    joined = " ".join(texts)
+    check("named + default slots splice from the block",
+          "block header" in joined and "card2 body" in joined
+          and "only default" in joined, joined)
+    check("braces in strings/comments survive the block scan",
+          "block default {braces} ok" in joined, joined)
+    check("nested embed inside default slot renders",
+          "nested badge" in joined, joined)
+    check("slot ids stay the parent's, ping routes to parent",
+          "pings 2" in joined and "ping" in ids
+          and "head" in ids
+          and not any(i.endswith("--ping") for i in ids),
+          joined + " " + str(ids))
+
+    # demo files: children-demo.js + card.tui as shipped
+    prefix = os.path.join(TMP, "childrendemo")
+    r = run_runtime(sock, prefix,
+                    os.path.join(RT, "demo", "children-demo.js"),
+                    os.path.join(RT, "demo", "children-demo.tui"),
+                    clicks=["ping"])
+    texts, ids = final_scene(prefix)
+    joined = " ".join(texts)
+    check("children demo renders + ping increments",
+          r.returncode == 0 and "pings 1" in joined
+          and "header from parent" in joined
+          and "nested in slot" in joined
+          and "default slot, pings 1" in joined,
+          joined + " " + r.stderr[-300:])
+
+    # unclosed children block: visible error, siblings live
+    bad_parent = w("bad-block.js", """
+ui.template(function () {
+  return 'window "Bad" { col pad=4 gap=3 {' +
+    ' label "sibling ok" id=sib' +
+    ' embed "card2.tui" key=bad { label "never closed" ';
+});
+""")
+    prefix = os.path.join(TMP, "badblock")
+    r = run_runtime(sock, prefix, bad_parent, None)
+    texts, ids = final_scene(prefix)
+    joined = " ".join(texts)
+    check("unclosed children block is a visible error panel",
+          r.returncode == 0 and "sibling ok" in joined
+          and "unclosed children block" in joined,
+          joined + " " + r.stderr[-300:])
+
+    # ---- Round 15: scoped slots ----
+    # shipped demo: declarative block + per-row scope,
+    # scoped button ids route clicks to the parent
+    prefix = os.path.join(TMP, "scopeddemo")
+    r = run_runtime(sock, prefix,
+                    os.path.join(RT, "demo", "scoped-demo.js"),
+                    os.path.join(RT, "demo", "scoped-demo.tui"),
+                    clicks=["pick-1"])
+    texts, ids = final_scene(prefix)
+    joined = " ".join(texts)
+    check("scoped demo renders header + rows with scope",
+          r.returncode == 0 and "header: 3 rows" in joined
+          and "0: violet (Erin)" in joined
+          and "1: turquoise (Joel)" in joined
+          and "2: vibrant blue (Erin)" in joined,
+          joined + " " + r.stderr[-300:])
+    check("scoped ids stay parent's, click picks the row",
+          "picked row 1" in joined and "pick-1" in ids
+          and not any(i.endswith("--pick-1") for i in ids),
+          joined + " " + str(ids))
+
+    # JS embed: custom items, quote escaping in scope,
+    # unknown placeholder stays visible; a second rows
+    # instance with no slot uses the scoped fallback;
+    # default-slot scope splices twice with two scopes
+    w("echo-scope.tui", 'panel { label "echo" }\n')
+    w("echo-scope.js", """
+ui.template(function () {
+  return 'panel { col pad=3 gap=2 { ' +
+    ui.slot({word: "hi", n: 2}) +
+    ui.slot(null, 'label "fb {{word}}"', {word: "fallback"}) +
+    ' } }';
+});
+""")
+    rows_path = os.path.join(RT, "demo", "rows.tui")
+    scoped_parent = w("scoped-parent.js", """
+var rows = ui.embed(%r, {
+  key: "custom",
+  items: [{name: 'a "quoted" row', owner: "Erin"},
+          {name: "second", owner: "Joel"}],
+  slots: { row: 'label "{{index}}={{item}} by {{owner.name}} {{nope}}" id=row-{{index}}' }
+});
+var bare = ui.embed(%r, {key: "bare"});
+var echo = ui.embed("echo-scope.tui", {
+  key: "echo",
+  children: 'label "{{word}}-{{n}} {{missing}}" id=echo-{{word}}'
+});
+ui.template(function () {
+  return 'window "Scoped" { col pad=4 gap=3 {' +
+    rows.render() + bare.render() + echo.render() +
+    ' } }';
+});
+""" % (rows_path, rows_path))
+    prefix = os.path.join(TMP, "scoped")
+    r = run_runtime(sock, prefix, scoped_parent, None)
+    texts, ids = final_scene(prefix)
+    joined = " ".join(texts)
+    check("scoped JS embed: items + escaping + dotted lookup",
+          r.returncode == 0
+          and '0=a "quoted" row by Erin {{nope}}' in joined
+          and "1=second by Joel {{nope}}" in joined
+          and "row-0" in ids and "row-1" in ids,
+          joined + " " + str(ids) + " " + r.stderr[-300:])
+    check("scoped fallback splices per row with scope",
+          "0: violet (Erin)" in joined
+          and "2: vibrant blue (Erin)" in joined
+          and "3 rows" in joined, joined)
+    check("default scoped slot: two occurrences, two scopes",
+          "hi-2 {{missing}}" in joined
+          and "fallback-{{n}} {{missing}}" in joined
+          and "echo-hi" in ids and "echo-fallback" in ids,
+          joined + " " + str(ids))
+
+    # ---- Round 17: chrome prototype seam ----
+    # Shipped demo plays the host: chrome emits intents,
+    # host mutates tabs/bookmarks/history and setProps.
+    # (Seam/demo only -- real Pluto dock stays mockup.)
+    prefix = os.path.join(TMP, "chrome")
+    r = run_runtime(sock, prefix,
+                    os.path.join(RT, "demo", "chrome-demo.js"),
+                    os.path.join(RT, "demo", "chrome-demo.tui"),
+                    events=[
+                        "click:main:main--chrome--tab-1",
+                        "click:main:main--chrome--bm-1",
+                        "click:main:main--chrome--back",
+                        "click:main:main--chrome--dock-edit",
+                        "click:main:main--chrome--bm-add",
+                        "click:main:main--chrome--bm-del-0",
+                        "click:main:main--chrome--dock-edit",
+                        "click:main:main--chrome--dock-toggle",
+                        "click:main:main--chrome--dock-toggle",
+                        "click:main:main--chrome--new-tab",
+                        "click:main:main--chrome--close-3",
+                        "click:main:main--chrome--star",
+                    ])
+    check("chrome demo exits 0", r.returncode == 0,
+          r.stderr[-500:])
+    check("chrome demo stderr clean",
+          "js error" not in r.stderr
+          and "compile failed" not in r.stderr,
+          r.stderr[-500:])
+    frames = all_frame_texts(prefix)
+    flat = [" | ".join(t) for t in frames]
+    check("chrome tab + bookmark intents reach host",
+          any("intent: select tab 1" in t for t in flat)
+          and any("intent: bookmark 1" in t for t in flat)
+          and any("intent: back" in t for t in flat),
+          " ;; ".join(flat[-3:]))
+    check("chrome dock edit add/remove intents reach host",
+          any("intent: add bookmark 2" in t for t in flat)
+          and any("intent: remove bookmark 0" in t
+                  for t in flat),
+          " ;; ".join(flat[-3:]))
+    check("chrome new/close tab + star intents reach host",
+          any("intent: new tab 3" in t for t in flat)
+          and any("intent: close tab 3" in t for t in flat),
+          " ;; ".join(flat[-3:]))
+    texts, ids = final_scene(prefix)
+    joined = " ".join(texts)
+    check("chrome final state is host truth (starred)",
+          "intent: star on" in joined
+          and "Starred" in texts
+          and "main--chrome--tab-0" in ids
+          and "page slot: host paints here" in joined,
+          joined + " " + str(ids))
+
+    # Address draft: click field, type, Backspace, Enter
+    # navigates the draft; Escape cancels to props.
+    prefix = os.path.join(TMP, "chrome-addr")
+    r = run_runtime(sock, prefix,
+                    os.path.join(RT, "demo", "chrome-demo.js"),
+                    os.path.join(RT, "demo", "chrome-demo.tui"),
+                    events=[
+                        "click:main:main--chrome--address",
+                        "type:main:tok",
+                        "key:main:Backspace",
+                        "key:main:Enter",
+                        "click:main:main--chrome--address",
+                        "type:main:zzz",
+                        "key:main:Escape",
+                        "click:main:main--chrome--go",
+                    ])
+    texts, ids = final_scene(prefix)
+    joined = " ".join(texts)
+    frames = all_frame_texts(prefix)
+    flat = [" | ".join(t) for t in frames]
+    check("chrome address draft Enter navigates edited URL",
+          r.returncode == 0 and any(
+              "intent: navigate https://example.org/to"
+              in t for t in flat),
+          " ;; ".join(flat[-3:]) + r.stderr[-300:])
+    check("chrome address Escape cancels draft, Go uses props",
+          "intent: navigate https://example.org/to"
+          in joined and "zzz" not in joined, joined)
+
+    # Loading + page slot + disabled nav from props.
+    chrome_path = os.path.join(RT, "demo", "chrome.tui")
+    chrome_parent = w("chrome-parent.js", """
+var c = ui.embed(%r, {
+  key: "c",
+  tabs: [{title: "Only", url: "https://example.org/"}],
+  active: 0, bookmarks: [], address: "https://example.org/",
+  loading: 42, canBack: false, canForward: false,
+  starred: true,
+  slots: { page: 'label "host page content" id=host-slot' }
+});
+ui.template(function () {
+  return 'window "Chrome props" { col pad=4 gap=3 {' +
+    c.render() + ' } }';
+});
+""" % chrome_path)
+    prefix = os.path.join(TMP, "chrome-props")
+    r = run_runtime(sock, prefix, chrome_parent, None)
+    texts, ids = final_scene(prefix)
+    joined = " ".join(texts)
+    check("chrome loading + starred + page slot from props",
+          r.returncode == 0 and "Loading 42%" in joined
+          and "Starred" in texts
+          and "host page content" in joined
+          and "host-slot" in ids,
+          joined + " " + str(ids) + r.stderr[-300:])
 
     srv.close()
     if not os.environ.get("TOKUI_KEEP_TMP"):

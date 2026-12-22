@@ -38,6 +38,44 @@
 // expanded by the prelude before the source reaches the host.
 // Cycles and missing files render a visible error panel in
 // place of the instance; the parent keeps running.
+//
+// Round 15: scoped slots. A child passes data back into
+// the parent's slot content: ui.slot("row", fallback,
+// {item: name, index: i}) (or ui.slot("row", {item: name}),
+// ui.slot({item: name}) for the default slot); the parent
+// writes {{item}} / {{index}} / {{user.name}} placeholders
+// in its children/slots source or children block. Scalars
+// substitute like {{prop}} (escaped inside strings, raw
+// token outside); unknown names stay visible. Call
+// ui.slot during the child's template render -- each call
+// is one occurrence, so a list can splice the same slot
+// once per row with different scope. Slot ids still stay
+// the parent's. Static .tui {{slot:name}} has no scope.
+//
+// Round 14: declarative children-block syntax. An embed
+// node may carry a block; its top-level content is the
+// default slot (children) and top-level `slot name { ... }`
+// blocks are named slots -- no JS string props needed:
+//   embed "card.tui" key=a title="Hi" {
+//     slot header { label "H" id=head }
+//     button "ping" id=ping
+//   }
+// Slot ids stay the parent's, exactly like ui.embed
+// children/slots props (the block wins over same-named
+// props). Nested embeds with their own blocks work inside.
+//
+// Round 10: embedded focus, slots, unmount. Clicking inside
+// an instance (or instance.focus()) focuses it: typed input
+// / keys (empty-id dispatches) then route to that instance's
+// ui.onInput/ui.onKey, Tab cycles focusable instances then
+// the root. ui.onFocus/onBlur observe it. Slots: pass
+// {children: ".tui source", slots: {name: source}} to
+// ui.embed; the child splices them with ui.slot()/ui.slot
+// ("name", fallback) or {{slot}}/{{slot:name}} in a static
+// .tui -- slot ids stay the parent's. instance.unmount()
+// (or ui.unmount(key)) runs ui.onUnmount hooks children-
+// first, clears the instance's timers, drops it from
+// broadcasts/routing/focus; re-embedding the key is fresh.
 (function () {
   var host = __tokHost;
   var pending = {};    // wire id -> {res, rej} (global: ids are unique)
@@ -48,6 +86,7 @@
   var fileCache = {};  // component path -> text or null (no watch)
   var instanceByPrefix = {}; // id prefix -> embedded instance ctx
   var MAX_EMBED_DEPTH = 16;
+  var currentCtx = null; // ctx whose code is running (timer owner)
 
   // ---- virtual clock + timers ----
   // Effective now = lastTick + advanceOffset. The host calls
@@ -79,7 +118,8 @@
     var id = nextTimerId++;
     timers[id] = {
       id: id, fn: fn, due: effectiveNow() + delay,
-      interval: isInterval ? delay : 0, args: args
+      interval: isInterval ? delay : 0, args: args,
+      owner: currentCtx
     };
     return id;
   }
@@ -107,8 +147,11 @@
         if (best.interval > 0) best.due = now + best.interval;
         else delete timers[best.id];
         fired++;
+        var prevCtx = currentCtx;
+        currentCtx = best.owner;
         try { best.fn.apply(null, best.args); }
         catch (e) { console.error("timer " + best.id + ": " + errText(e)); }
+        finally { currentCtx = prevCtx; }
       }
       if (fired >= TIMER_FIRE_LIMIT)
         console.error("timer: fire limit hit, deferring rest to next tick");
@@ -314,13 +357,28 @@
     }
     return out;
   }
+  // {{name}} / {{a.b.c}} lookup: exact key first, then a
+  // dotted walk through plain objects (scoped-slot data).
+  function lookupValue(obj, name) {
+    if (!obj || typeof obj !== "object") return { ok: false };
+    if (Object.prototype.hasOwnProperty.call(obj, name))
+      return { ok: true, value: obj[name] };
+    var parts = name.split("."), cur = obj;
+    for (var i = 0; i < parts.length; i++) {
+      if (!cur || typeof cur !== "object" ||
+          !Object.prototype.hasOwnProperty.call(cur, parts[i]))
+        return { ok: false };
+      cur = cur[parts[i]];
+    }
+    return { ok: true, value: cur };
+  }
   // {{prop}} substitution for a static .tui (no .js template):
   // inside a string the value is escaped for the literal;
   // outside, scalars go in raw (slider {{value}}), anything
   // else as a quoted string. Unknown props stay visible as
   // {{prop}} so the author sees the typo. Functions/objects
   // are not substituted (they are for .js logic via ui.props).
-  function substituteProps(src, props) {
+  function substituteProps(src, props, ctx) {
     var out = "", i = 0, n = src.length, inStr = false;
     while (i < n) {
       var ch = src.charAt(i);
@@ -337,11 +395,19 @@
         var e = src.indexOf("}}", i + 2);
         if (e > i) {
           var name = src.slice(i + 2, e).replace(/^\s+|\s+$/g, "");
-          if (Object.prototype.hasOwnProperty.call(props, name) &&
-              props[name] != null &&
-              typeof props[name] !== "function" &&
-              typeof props[name] !== "object") {
-            var val = String(props[name]);
+          if (ctx && (name === "slot" || name === "children" ||
+                      name.slice(0, 5) === "slot:")) {
+            var slotName = name.slice(0, 5) === "slot:"
+              ? name.slice(5) : "";
+            out += slotToken(ctx, slotName);
+            i = e + 2;
+            continue;
+          }
+          var found = lookupValue(props, name);
+          if (found.ok && found.value != null &&
+              typeof found.value !== "function" &&
+              typeof found.value !== "object") {
+            var val = String(found.value);
             if (inStr) out += esc(val);
             else if (/^[A-Za-z0-9_.-]+$/.test(val)) out += val;
             else out += '"' + esc(val) + '"';
@@ -380,10 +446,277 @@
     for (var k2 in props) inst.props[k2] = props[k2];
   }
 
+  // ---- slots (children projection) ----
+  // ui.slot() in a child template (or {{slot}} in a static
+  // .tui) emits a token; renderInstance replaces tokens
+  // AFTER id-namespacing the child's own source, with the
+  // parent's slot source expanded/namespaced as the
+  // parent's -- so slot ids route to the parent, not the
+  // child. Token carries the owning ctx name plus, for
+  // scoped slots (Round 15), an index into ctx.slotScopes
+  // (one entry per ui.slot call this render, reset in
+  // renderInstance); expandSlots substitutes {{key}}
+  // placeholders in the parent's source from that scope
+  // before expanding/namespacing it as the parent's.
+  function slotToken(ctx, name, scope, fallback) {
+    var idx = -1;
+    if ((scope && typeof scope === "object") ||
+        typeof fallback === "string") {
+      idx = ctx.slotScopes.length;
+      ctx.slotScopes.push({ scope: scope || null,
+                            fallback: fallback });
+    }
+    return "\u0001slot:" + ctx.name + ":" + (name || "") +
+           ":" + idx + "\u0001";
+  }
+  function slotParentContent(ctx, name) {
+    var slots = ctx.props.slots;
+    if (slots && typeof slots === "object" &&
+        typeof slots[name] === "string") return slots[name];
+    if (!name && typeof ctx.props.children === "string")
+      return ctx.props.children;
+    return "";
+  }
+  function slotContent(ctx, name) {
+    var raw = slotParentContent(ctx, name);
+    if (raw) return raw;
+    var fb = ctx.slotFallbacks && ctx.slotFallbacks[name];
+    return typeof fb === "string" ? fb : "";
+  }
+  function expandSlots(src) {
+    for (var depth = 0; depth < 8; depth++) {
+      var at = src.indexOf("\u0001slot:");
+      if (at < 0) return src;
+      var end = src.indexOf("\u0001", at + 1);
+      if (end < 0) return src;
+      var body = src.slice(at + 6, end); // ctx:name:scopeIdx
+      var c2 = body.lastIndexOf(":");
+      var c1 = body.lastIndexOf(":", c2 - 1);
+      var owner = ctxs[body.slice(0, c1)];
+      var name = body.slice(c1 + 1, c2);
+      var scopeIdx = Number(body.slice(c2 + 1));
+      var fill = "";
+      if (owner && owner.parent) {
+        var entry = scopeIdx >= 0
+          ? owner.slotScopes[scopeIdx] : null;
+        // Per-occurrence fallback beats the per-name one:
+        // rows splicing one slot may each fall back with
+        // their own scope.
+        var raw = slotParentContent(owner, name);
+        if (!raw)
+          raw = entry && typeof entry.fallback === "string"
+            ? entry.fallback : slotContent(owner, name);
+        if (raw) {
+          if (entry && entry.scope)
+            raw = substituteProps(raw, entry.scope, null);
+          fill = " " + namespaceIds(
+            expandEmbeds(raw, owner.parent),
+            owner.parent.prefix) + " ";
+        }
+      }
+      src = src.slice(0, at) + fill + src.slice(end + 1);
+    }
+    return src;
+  }
+
+  // ---- embedded focus + unmount (Round 10) ----
+  function runHandlers(ctx, fns, arg, what) {
+    var prev = currentCtx;
+    currentCtx = ctx;
+    try {
+      for (var i = 0; i < fns.length; i++) {
+        try { fns[i](arg); }
+        catch (e) {
+          console.error(what + " handler " + ctx.name + ": " +
+                        errText(e));
+        }
+      }
+    } finally { currentCtx = prev; }
+  }
+  // Focus is per root: one embedded instance (or null =
+  // the root itself). Blur fires before focus.
+  function setFocus(ctx) {
+    var root = ctx ? ctx.root : null;
+    if (!root) return;
+    var old = root.focusedCtx;
+    if (old === ctx) return;
+    root.focusedCtx = ctx && ctx.mounted ? ctx : null;
+    if (old && old.mounted)
+      runHandlers(old, old.blurHandlers, undefined, "blur");
+    if (root.focusedCtx)
+      runHandlers(root.focusedCtx, root.focusedCtx.focusHandlers,
+                  undefined, "focus");
+  }
+  function clearFocus(root) {
+    var old = root.focusedCtx;
+    root.focusedCtx = null;
+    if (old && old.mounted)
+      runHandlers(old, old.blurHandlers, undefined, "blur");
+  }
+  // Tab order: mounted embedded instances under the root
+  // that listen for input/keys/focus, creation order.
+  function focusableCtxs(root) {
+    var out = [];
+    for (var i = 0; i < ctxOrder.length; i++) {
+      var c = ctxs[ctxOrder[i]];
+      if (c && c.root === root && c.parent && c.mounted &&
+          (c.inputHandlers.length || c.keyHandlers.length ||
+           c.focusHandlers.length)) out.push(c);
+    }
+    return out;
+  }
+  function cycleFocus(root, backwards) {
+    var list = focusableCtxs(root);
+    if (!list.length) return false;
+    var cur = list.indexOf(root.focusedCtx);
+    // stops: instances..., then root (null), then wrap
+    var stops = list.concat([null]);
+    var at = cur >= 0 ? cur : stops.length - 1;
+    var next = backwards
+      ? stops[(at - 1 + stops.length) % stops.length]
+      : stops[(at + 1) % stops.length];
+    if (next) setFocus(next); else clearFocus(root);
+    return true;
+  }
+  // Unmount an embedded instance: children first, then
+  // ui.onUnmount hooks, timers owned by the instance
+  // cleared, dropped from parent/routing/broadcasts/focus.
+  // Idempotent; re-embedding the same key afterwards is a
+  // fresh instance. The parent must also stop rendering it
+  // (a declarative embed node still in the template will
+  // re-create it fresh on the next render).
+  function unmountInstance(inst) {
+    var ctx = inst && inst._ctx;
+    if (!ctx || !ctx.parent || !ctx.mounted) return false;
+    ctx.mounted = false;
+    var childKeys = Object.keys(ctx.instances);
+    for (var i = 0; i < childKeys.length; i++)
+      unmountInstance(ctx.instances[childKeys[i]]);
+    if (ctx.root.focusedCtx === ctx) clearFocus(ctx.root);
+    runHandlers(ctx, ctx.unmountHandlers, undefined, "unmount");
+    for (var id in timers)
+      if (timers[id].owner === ctx) delete timers[id];
+    if (ctx.parent.instances[ctx.key] === inst)
+      delete ctx.parent.instances[ctx.key];
+    if (instanceByPrefix[ctx.prefix] === ctx)
+      delete instanceByPrefix[ctx.prefix];
+    if (ctxs[ctx.name] === ctx) delete ctxs[ctx.name];
+    var at = ctxOrder.indexOf(ctx.name);
+    if (at >= 0) ctxOrder.splice(at, 1);
+    ctx.handlers = {};
+    ctx.eventHandlers = {};
+    ctx.stateHandlers = [];
+    ctx.inputHandlers = [];
+    ctx.keyHandlers = [];
+    return true;
+  }
+
+
+  // ---- declarative children blocks (Round 14) ----
+  // Scan a balanced { ... } starting at src[open] === '{',
+  // skipping strings and // comments. Returns
+  // {body, end} (end just past the closing brace) or null
+  // when unclosed. {{slot}} markers balance naturally.
+  function scanBlock(src, open) {
+    var depth = 0, i = open, n = src.length;
+    while (i < n) {
+      var ch = src.charAt(i);
+      if (ch === '"') {
+        i++;
+        while (i < n && src.charAt(i) !== '"') {
+          if (src.charAt(i) === "\\") i++;
+          i++;
+        }
+        i++;
+        continue;
+      }
+      if (ch === "/" && src.charAt(i + 1) === "/") {
+        var k = src.indexOf("\n", i);
+        i = k < 0 ? n : k;
+        continue;
+      }
+      if (ch === "{") depth++;
+      else if (ch === "}") {
+        depth--;
+        if (depth === 0)
+          return { body: src.slice(open + 1, i), end: i + 1 };
+      }
+      i++;
+    }
+    return null;
+  }
+  // Split a children-block body into default-slot source
+  // plus named slots: top-level `slot name { ... }` (or
+  // bare `slot { ... }` for the default slot) blocks are
+  // extracted; everything else, in order, is children.
+  // Nested blocks (a panel, a nested embed with its own
+  // children) keep their inner `slot` words untouched.
+  // A repeated slot name replaces the earlier block.
+  // Returns null on an unclosed slot block.
+  function splitSlotBlocks(body) {
+    var children = "", slots = {}, i = 0, n = body.length;
+    var depth = 0;
+    while (i < n) {
+      var ch = body.charAt(i);
+      if (ch === '"') {
+        var j = i + 1;
+        while (j < n && body.charAt(j) !== '"') {
+          if (body.charAt(j) === "\\") j++;
+          j++;
+        }
+        children += body.slice(i, Math.min(j + 1, n));
+        i = j + 1;
+        continue;
+      }
+      if (ch === "/" && body.charAt(i + 1) === "/") {
+        var k = body.indexOf("\n", i);
+        if (k < 0) k = n;
+        children += body.slice(i, k);
+        i = k;
+        continue;
+      }
+      if (depth === 0 && body.slice(i, i + 4) === "slot" &&
+          (i === 0 || !isIdentChar(body.charAt(i - 1))) &&
+          !isIdentChar(body.charAt(i + 4))) {
+        var p = i + 4;
+        while (p < n && /\s/.test(body.charAt(p))) p++;
+        var name = "";
+        var a0 = p;
+        while (p < n && isIdentChar(body.charAt(p))) p++;
+        if (p > a0) name = body.slice(a0, p);
+        var q = p;
+        while (q < n && /\s/.test(body.charAt(q))) q++;
+        if (body.charAt(q) === "{") {
+          var blk = scanBlock(body, q);
+          if (!blk) return null;
+          if (name) slots[name] = blk.body;
+          else children += " " + blk.body + " ";
+          i = blk.end;
+          continue;
+        }
+        // `slot` not followed by a block: literal text,
+        // the .tui compiler will name it an unknown
+        // component -- visible, not silently eaten.
+      }
+      if (ch === "{") depth++;
+      else if (ch === "}") depth--;
+      children += ch;
+      i++;
+    }
+    return { children: children, slots: slots };
+  }
+
   // Expand declarative embed nodes in template source:
   //   embed "counter.tui" key=a label="Apples" start=2
+  //   embed "card.tui" key=b { slot header { label "H" }
+  //                             button "ping" id=ping }
   // Attrs are ident=(string|int|ident); the node ends at the
-  // first token that is not an attr. Instances are cached by
+  // first token that is not an attr, or at an optional
+  // children block (Round 14: top-level content = default
+  // slot, `slot name { ... }` = named slots; the block
+  // wins over children=/slots props of the same name, and
+  // an unclosed block renders a visible error panel).
+  // Instances are cached by
   // key on the embedding ctx, so state survives re-renders;
   // without a key the occurrence index is the key (explicit
   // key= is the stable choice under conditional rendering).
@@ -456,6 +789,45 @@
               else props[attr] = bare;
             }
           }
+          // Optional children block (Round 14).
+          var bp = q;
+          while (bp < n && /\s/.test(src.charAt(bp))) bp++;
+          if (src.charAt(bp) === "{") {
+            var blk = scanBlock(src, bp);
+            var parts = blk ? splitSlotBlocks(blk.body) : null;
+            if (!parts) {
+              console.error("embed " + ctx.name + ": " + path +
+                            " unclosed children block");
+              out += " " + errorPanel(
+                "embed " + basenameOf(path) +
+                ": unclosed children block") + " ";
+              // The unclosed block ate the rest of the
+              // template, parent closers included: re-close
+              // whatever `out` still has open so siblings
+              // and the error panel actually compile.
+              var open = 0;
+              for (var oi = 0; oi < out.length; oi++) {
+                if (out.charAt(oi) === "{") open++;
+                else if (out.charAt(oi) === "}") open--;
+              }
+              while (open-- > 0) out += " }";
+              occurrence++;
+              i = n;
+              continue;
+            }
+            if (/\S/.test(parts.children))
+              props.children = parts.children;
+            var slotNames = Object.keys(parts.slots);
+            if (slotNames.length) {
+              if (!props.slots ||
+                  typeof props.slots !== "object")
+                props.slots = {};
+              for (var si = 0; si < slotNames.length; si++)
+                props.slots[slotNames[si]] =
+                  parts.slots[slotNames[si]];
+            }
+            q = blk.end;
+          }
           if (props.key == null && props.id != null)
             props.key = props.id;
           delete props.id;
@@ -486,6 +858,13 @@
       inputHandlers: [], // ui.onInput fns: fn(text)
       keyHandlers: [],   // ui.onKey fns: fn(key)
       stateHandlers: [], // shell.onState fns: fn(state)
+      focusHandlers: [], // ui.onFocus fns
+      blurHandlers: [],  // ui.onBlur fns
+      unmountHandlers: [], // ui.onUnmount fns
+      slotFallbacks: {}, // slot name -> fallback .tui source
+      slotScopes: [],    // scoped-slot data, per render
+      mounted: true,     // false after instance.unmount()
+      focusedCtx: null,  // root only: focused embedded ctx
       // Embedded-instance state (ui.embed); top-level ctxs have
       // parent null and are their own root.
       parent: opts.parent || null,
@@ -512,6 +891,7 @@
     // its template mid-expansion) into one follow-up render
     // instead of unbounded recursion.
     function rerender() {
+      if (ctx.parent && !ctx.mounted) return;
       if (ctx.root !== ctx) { ctx.root.rerender(); return; }
       if (!ctx.template) return;
       if (ctx.rendering) { ctx.renderAgain = true; return; }
@@ -520,13 +900,15 @@
         do {
           ctx.renderAgain = false;
           var src;
+          var prevCtx = currentCtx;
+          currentCtx = ctx;
           try {
             src = String(ctx.template());
           } catch (e) {
             // Keep the last frame: queue nothing for a bad template.
             console.error("render " + name + ": " + errText(e));
             break;
-          }
+          } finally { currentCtx = prevCtx; }
           host(2001, 0, name + "\n" + expandEmbeds(src, ctx), "");
         } while (ctx.renderAgain);
       } finally {
@@ -578,6 +960,69 @@
       embed: function (path, props) {
         return embedInstance(ctx, path, props || {});
       },
+      // ui.instance(key) -> embedded instance or null
+      // (reaches declarative embeds too). ui.unmount(key)
+      // unmounts it; returns whether one was mounted.
+      instance: function (key) {
+        return ctx.instances[String(key)] || null;
+      },
+      unmount: function (key) {
+        var inst = ctx.instances[String(key)];
+        return inst ? unmountInstance(inst) : false;
+      },
+      // Slots: in an embedded component, ui.slot() /
+      // ui.slot("name", fallbackSource) splices the
+      // parent's children/slots source (parent ids stay
+      // the parent's). ui.hasSlot(name) tests presence.
+      // Scoped (Round 15): ui.slot("name", fallback, scope)
+      // / ui.slot("name", scope) / ui.slot(scope) passes
+      // data the parent's slot source reads as {{key}}
+      // placeholders -- one occurrence per call, so lists
+      // splice per row. Call during template render.
+      slot: function (name, fallback, scope) {
+        if (name && typeof name === "object") {
+          scope = name;
+          name = "";
+          fallback = undefined;
+        } else if (name == null) {
+          name = ""; // ui.slot(null, fallback, scope)
+        } else if (typeof name !== "string") {
+          fallback = name;
+          name = "";
+        }
+        if (fallback && typeof fallback === "object") {
+          scope = fallback;
+          fallback = undefined;
+        }
+        if (typeof fallback === "string")
+          ctx.slotFallbacks[name] = fallback;
+        return slotToken(ctx, name, scope, fallback);
+      },
+      hasSlot: function (name) {
+        name = typeof name === "string" ? name : "";
+        var slots = ctx.props.slots;
+        return !!((slots && typeof slots[name] === "string") ||
+                  (!name && typeof ctx.props.children === "string"));
+      },
+      // Embedded focus: ui.onFocus/onBlur, ui.focus()
+      // (this instance; at top level, back to the root),
+      // ui.blur(), ui.focused(). Typed input/keys route
+      // to the focused instance; Tab cycles.
+      onFocus: function (fn) { ctx.focusHandlers.push(fn); },
+      onBlur: function (fn) { ctx.blurHandlers.push(fn); },
+      onUnmount: function (fn) { ctx.unmountHandlers.push(fn); },
+      focus: function () {
+        if (ctx.parent) setFocus(ctx);
+        else clearFocus(ctx.root);
+      },
+      blur: function () {
+        if (ctx.root.focusedCtx === ctx) clearFocus(ctx.root);
+      },
+      focused: function () {
+        return ctx.parent ? ctx.root.focusedCtx === ctx
+                          : !ctx.root.focusedCtx;
+      },
+      mounted: function () { return ctx.mounted; },
       // ui.on("run-btn", "click", function (event) {...})
       // event is the dispatch payload object ({} if none).
       on: function (id, event, fn) {
@@ -721,23 +1166,27 @@
   // (or static .tui with {{prop}} substitution), declarative
   // embeds expanded against the instance, ids namespaced.
   function renderInstance(ctx) {
+    if (!ctx.mounted) return " ";
+    ctx.slotScopes = []; // scoped-slot occurrences, this render
     // Padded with spaces so splicing into a parent template
     // can never glue tokens ("bold" + "panel" -> "boldpanel").
     if (ctx.error) return " " + errorPanel(ctx.error) + " ";
     var src;
     if (ctx.template) {
+      var prev = currentCtx;
+      currentCtx = ctx;
       try {
         src = String(ctx.template());
       } catch (e) {
         console.error("render " + ctx.name + ": " + errText(e));
         return " " + errorPanel("component " + ctx.compPath +
                           " render failed: " + errText(e)) + " ";
-      }
+      } finally { currentCtx = prev; }
     } else {
-      src = substituteProps(ctx.staticTui || "", ctx.props);
+      src = substituteProps(ctx.staticTui || "", ctx.props, ctx);
     }
-    return " " + namespaceIds(expandEmbeds(src, ctx), ctx.prefix) +
-           " ";
+    return " " + expandSlots(
+      namespaceIds(expandEmbeds(src, ctx), ctx.prefix)) + " ";
   }
 
   // Instantiate the component file at `path` (relative to the
@@ -784,14 +1233,27 @@
       props: ctx.props,
       idPrefix: prefix,
       error: null,
+      _ctx: ctx,
       render: function () { return renderInstance(ctx); },
       // Merge new props and re-render the root; child state
-      // (closures in its .js) is untouched.
+      // (closures in its .js) is untouched. No-op unmounted.
       setProps: function (p) {
+        if (!ctx.mounted) return inst;
         for (var k in (p || {})) ctx.props[k] = p[k];
         ctx.rerender();
         return inst;
-      }
+      },
+      // Focus this instance (input/keys route here),
+      // blur it, test focus/mounted, unmount it (hooks,
+      // timers, routing, broadcasts all dropped; the
+      // parent must stop rendering it too).
+      focus: function () { if (ctx.mounted) setFocus(ctx); },
+      blur: function () {
+        if (ctx.root.focusedCtx === ctx) clearFocus(ctx.root);
+      },
+      focused: function () { return ctx.root.focusedCtx === ctx; },
+      mounted: function () { return ctx.mounted; },
+      unmount: function () { return unmountInstance(inst); }
     };
     ctx.instance = inst;
     parentCtx.instances[key] = inst;
@@ -835,7 +1297,10 @@
         // the host bridge in it) is not reachable from child
         // code, same isolation as a top-level component.
         var fn = new Function("services", "ui", "shell", jsSrc);
-        fn(ctx.pub.services, ctx.pub.ui, ctx.pub.shell);
+        var prevCtx = currentCtx;
+        currentCtx = ctx;
+        try { fn(ctx.pub.services, ctx.pub.ui, ctx.pub.shell); }
+        finally { currentCtx = prevCtx; }
       } catch (e) {
         console.error("embed " + ctx.name + " (" + base +
                       ".js): " + errText(e));
@@ -868,12 +1333,15 @@
       for (var c = 0; c < ctxOrder.length; c++) {
         var ctx = ctxs[ctxOrder[c]];
         var hs = ctx.eventHandlers[m.event] || [];
+        var prevCtx = currentCtx;
+        currentCtx = ctx;
         for (var i = 0; i < hs.length; i++) {
           try { hs[i](m.data); }
           catch (e) {
             console.error("event handler " + ctx.name + ": " + errText(e));
           }
         }
+        currentCtx = prevCtx;
       }
       return;
     }
@@ -906,6 +1374,8 @@
     var count = 0;
     for (var c = 0; c < ctxOrder.length; c++) {
       var ctx = ctxs[ctxOrder[c]];
+      var prevCtx = currentCtx;
+      currentCtx = ctx;
       for (var i = 0; i < ctx.stateHandlers.length; i++) {
         count++;
         try { ctx.stateHandlers[i](state); }
@@ -913,6 +1383,7 @@
           console.error("shell state handler " + ctx.name + ": " + errText(e));
         }
       }
+      currentCtx = prevCtx;
     }
     return count;
   };
@@ -942,35 +1413,65 @@
             (!best || p.length > best.length)) best = p;
       }
       if (best && instanceByPrefix[best] !== ctx &&
-          instanceByPrefix[best].root === ctx.root)
-        return dispatchTo(instanceByPrefix[best],
-                          id.slice(best.length), event, payload);
+          instanceByPrefix[best].root === ctx.root) {
+        var target = instanceByPrefix[best];
+        // Interacting inside an instance focuses it, so
+        // following typed input/keys land there.
+        if (target.mounted &&
+            (event === "click" || event === "input" ||
+             event === "key"))
+          setFocus(target);
+        return dispatchTo(target, id.slice(best.length),
+                          event, payload);
+      }
+    }
+    if (ctx === ctx.root && ctx.parent == null) {
+      // Typed input / keys carry no id: they go to the
+      // focused embedded instance, else the root. Tab
+      // cycles focusable instances, then the root.
+      if ((event === "input" || event === "key") && !id) {
+        if (event === "key" && payload &&
+            (payload.key === "Tab" ||
+             payload.key === "Shift+Tab")) {
+          if (cycleFocus(ctx, payload.key === "Shift+Tab"))
+            return 1;
+        }
+        var foc = ctx.focusedCtx;
+        if (foc && foc.mounted && foc !== ctx)
+          return dispatchTo(foc, id, event, payload);
+      }
+      // Clicking the root's own UI blurs the instance.
+      if (event === "click" && id) clearFocus(ctx);
     }
     var count = 0;
-    var hs = ctx.handlers[id + ":" + event] || [];
-    for (var i = 0; i < hs.length; i++) {
-      count++;
-      try { hs[i](payload); }
-      catch (e) {
-        console.error("handler " + ctx.name + " " + id + ":" + event +
-                      ": " + errText(e));
-      }
-    }
-    if (event === "input") {
-      var text = (payload && payload.text != null) ? payload.text : "";
-      for (var j = 0; j < ctx.inputHandlers.length; j++) {
+    var prevCtx = currentCtx;
+    currentCtx = ctx;
+    try {
+      var hs = ctx.handlers[id + ":" + event] || [];
+      for (var i = 0; i < hs.length; i++) {
         count++;
-        try { ctx.inputHandlers[j](text); }
-        catch (e) { console.error("input handler " + ctx.name + ": " + errText(e)); }
+        try { hs[i](payload); }
+        catch (e) {
+          console.error("handler " + ctx.name + " " + id + ":" + event +
+                        ": " + errText(e));
+        }
       }
-    } else if (event === "key") {
-      var key = (payload && payload.key != null) ? payload.key : "";
-      for (var k = 0; k < ctx.keyHandlers.length; k++) {
-        count++;
-        try { ctx.keyHandlers[k](key); }
-        catch (e) { console.error("key handler " + ctx.name + ": " + errText(e)); }
+      if (event === "input") {
+        var text = (payload && payload.text != null) ? payload.text : "";
+        for (var j = 0; j < ctx.inputHandlers.length; j++) {
+          count++;
+          try { ctx.inputHandlers[j](text); }
+          catch (e) { console.error("input handler " + ctx.name + ": " + errText(e)); }
+        }
+      } else if (event === "key") {
+        var key = (payload && payload.key != null) ? payload.key : "";
+        for (var k = 0; k < ctx.keyHandlers.length; k++) {
+          count++;
+          try { ctx.keyHandlers[k](key); }
+          catch (e) { console.error("key handler " + ctx.name + ": " + errText(e)); }
+        }
       }
-    }
+    } finally { currentCtx = prevCtx; }
     return count;
   }
 

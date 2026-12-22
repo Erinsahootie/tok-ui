@@ -28,6 +28,11 @@ fn lt_has(hay:[]u8, needle:[]u8) -> bool {
   ret false
 }
 lt_buf := alloc(u8, 262144)
+lt_buf2 := alloc(u8, 262144)
+fn lt_copy2(s:[]u8) -> []u8 {
+  for i in 0..len(s) { lt_buf2[i] = s[i] }
+  ret sub(lt_buf2, 0, len(s))
+}
 fn lt_index(hay:[]u8, needle:[]u8) -> i64 {
   for i in 0..len(hay) - len(needle) + 1 {
     ok := true
@@ -111,6 +116,20 @@ fn main() -> i64 !io {
                   "img.tui", 320, 200)
   lt_check("error-image", st == 1 &&
            lt_has(tu_error(), "nope.ppm"))
+  // Round 5: PNG decoded in Tok through the library, both
+  // scale filters in the draw list, image table queries
+  st = tu_compile("window \"P\" { col { image \"examples/round5-art.png\" w=192 h=128 fit=fill image \"examples/round5-art.png\" w=96 h=64 fit=fill scale=nearest } }",
+                  "png.tui", 320, 320)
+  lt_check("png-compile", st == 0)
+  lt_check("png-image-table", tu_images() == 1 &&
+           tu_image_w(0) == 96 && tu_image_h(0) == 64 &&
+           tu_image_alpha(0) == 1 && tu_image_w(1) == -1 &&
+           tu_image_h(-1) == -1 && tu_image_alpha(9) == -1)
+  lt_check("png-scale-filters",
+           lt_has(tu_draw_json(), "\"scale\":\"bilinear\"") &&
+           lt_has(tu_draw_json(), "\"scale\":\"nearest\""))
+  tu_paint()
+  lt_check("png-paint", len(tu_ppm()) > 1000)
 
   // draw list round-trip through the library
   st = tu_compile(src_b, "b.tui", 640, 480)
@@ -476,6 +495,39 @@ fn main() -> i64 !io {
            lt_index(tu_html(), "bravo") < lt_index(tu_html(), "alpha") &&
            !tu_table_sort("nope", 0, 0))
 
+  // Round 6 rowspan: hit in the covered half, group sort
+  rs_src := "table id=rs { row { cell \"bravo\" rowspan=2 id=core cell \"b1\" } row { cell \"b2\" } row { cell \"alpha\" cell \"a1\" } row { cell \"charlie\" cell \"c1\" } }"
+  st = tu_compile(rs_src, "rs.tui", 400, 300)
+  lt_check("r6-rowspan-hit", st == 0 &&
+           tu_hit_test(50, 60) && eq(tu_hit_id(), "core") &&
+           tu_hit_h() == 72)
+  lt_check("r6-rowspan-sort-group",
+           tu_table_sort("rs", 0, 0) &&
+           lt_index(tu_html(), "alpha") <
+             lt_index(tu_html(), "bravo") &&
+           lt_index(tu_html(), "bravo") <
+             lt_index(tu_html(), "b2") &&
+           lt_index(tu_html(), "b2") <
+             lt_index(tu_html(), "charlie") &&
+           lt_has(tu_html(), "rowspan=\"2\""))
+  // Round 19 rowspan=0: spans to body end, sort pins its
+  // group last (alpha/charlie sort, bravo group stays put
+  // even though bravo < charlie)
+  rz_src := "table id=rz { row { cell \"charlie\" cell \"c1\" } row { cell \"alpha\" cell \"a1\" } row { cell \"bravo\" rowspan=0 id=core cell \"b1\" } row { cell \"b2\" } }"
+  st = tu_compile(rz_src, "rz.tui", 400, 300)
+  lt_check("r19-rowspan0-hit", st == 0 &&
+           tu_hit_test(50, 130) && eq(tu_hit_id(), "core") &&
+           tu_hit_h() == 72 &&
+           lt_has(tu_html(), "rowspan=\"0\""))
+  lt_check("r19-rowspan0-sort-pinned",
+           tu_table_sort("rz", 0, 0) &&
+           lt_index(tu_html(), "alpha") <
+             lt_index(tu_html(), "charlie") &&
+           lt_index(tu_html(), "charlie") <
+             lt_index(tu_html(), "bravo") &&
+           lt_index(tu_html(), "bravo") <
+             lt_index(tu_html(), "b2"))
+
   // drag-and-drop session: begin_at, accept filter,
   // drop record, cancel, sibling reorder, append
   drag_src := "col pad=0 gap=0 { list id=todo { item \"Alpha\" id=a draggable dropzone drag-type=card drag-data=alpha-1 item \"Beta\" id=b draggable dropzone drag-type=card item \"Gamma\" id=c draggable dropzone drag-type=card } panel id=bin dropzone accept=card h=80 { label \"bin\" } panel id=files dropzone accept=file h=60 { label \"files\" } }"
@@ -517,6 +569,471 @@ fn main() -> i64 !io {
            eq(tu_drop_target_id(), "bin"))
   lt_check("drag-focusable", tu_focus_index_of_id("a") >= 0 &&
            tu_focus_index_of_id("bin") >= 0)
+
+  // Round 4: momentum scroll
+  st = tu_compile("col pad=0 gap=0 { scroll h=100 id=feed { col pad=0 gap=0 { button \"r0\" h=26 button \"r1\" h=26 button \"r2\" h=26 button \"r3\" h=26 button \"r4\" h=26 button \"r5\" h=26 button \"r6\" h=26 button \"r7\" h=26 } } input value=\"hello world\" id=who caret=5 sel-start=0 sel-end=5 }", "r4.tui", 400, 300)
+  lt_check("r4-fling-tick", st == 0 &&
+           tu_scroll_fling("feed", 1200) &&
+           tu_scroll_flinging("feed") == 1 &&
+           tu_scroll_velocity("feed") == 1200 &&
+           tu_scroll_tick("feed", 16) > 0 &&
+           tu_scroll_velocity("feed") < 1200)
+  lt_check("r4-fling-manual-cancel",
+           tu_scroll_wheel("feed", 1) >= 0 &&
+           tu_scroll_flinging("feed") == 0 &&
+           !tu_scroll_fling("nope", 100) &&
+           tu_scroll_tick("nope", 16) == -1)
+  // fling into the bottom bound dies there
+  tu_scroll_to("feed", 0)
+  tu_scroll_fling("feed", 8000)
+  for i in 0..200 { tu_scroll_tick("feed", 16) }
+  lt_check("r4-fling-bound-stop",
+           tu_scroll_y("feed") == tu_scroll_max("feed") &&
+           tu_scroll_flinging("feed") == 0)
+  // Round 8: overscroll bounce. Drag past the top
+  // rubber-bands (offset clamped, overscroll negative,
+  // capped), release springs back through tick.
+  tu_scroll_to("feed", 0)
+  tu_scroll_drag("feed", 90)
+  lt_check("r8-drag-overscroll-top",
+           tu_scroll_y("feed") == 0 &&
+           tu_scroll_overscroll("feed") < 0 &&
+           tu_scroll_overscroll("feed") >= -72 &&
+           tu_scroll_flinging("feed") == 1)
+  lt_check("r8-release-springs-back",
+           tu_scroll_release("feed") &&
+           !tu_scroll_release("nope") &&
+           tu_scroll_overscroll("nope") == 0)
+  for i in 0..60 { tu_scroll_tick("feed", 16) }
+  lt_check("r8-spring-settles",
+           tu_scroll_overscroll("feed") == 0 &&
+           tu_scroll_flinging("feed") == 0 &&
+           tu_scroll_y("feed") == 0)
+  // drag past the bottom, then manual scroll cancels
+  tu_scroll_to("feed", tu_scroll_max("feed"))
+  tu_scroll_drag("feed", -90)
+  lt_check("r8-drag-overscroll-bottom",
+           tu_scroll_overscroll("feed") > 0 &&
+           tu_scroll_y("feed") == tu_scroll_max("feed"))
+  tu_scroll_wheel("feed", -1)
+  lt_check("r8-manual-cancels-overscroll",
+           tu_scroll_overscroll("feed") == 0)
+  // fling into the bound overshoots, then settles at max
+  tu_scroll_to("feed", tu_scroll_max("feed") - 4)
+  tu_scroll_fling("feed", 8000)
+  saw_over := 0
+  for i in 0..200 {
+    tu_scroll_tick("feed", 16)
+    if tu_scroll_overscroll("feed") > 0 { saw_over = 1 }
+  }
+  lt_check("r8-fling-bounce-settles",
+           saw_over == 1 &&
+           tu_scroll_overscroll("feed") == 0 &&
+           tu_scroll_y("feed") == tu_scroll_max("feed") &&
+           tu_scroll_flinging("feed") == 0)
+  // stop snaps back immediately
+  tu_scroll_to("feed", 0)
+  tu_scroll_drag("feed", 60)
+  lt_check("r8-stop-snaps-back",
+           tu_scroll_overscroll("feed") < 0 &&
+           tu_scroll_stop("feed") &&
+           tu_scroll_overscroll("feed") == 0 &&
+           tu_scroll_flinging("feed") == 0)
+  // clipboard + edit ops
+  lt_check("r4-edit-copy", tu_edit_copy("who") == 5 &&
+           eq(tu_clipboard_get(), "hello"))
+  lt_check("r4-edit-cut-paste",
+           tu_edit_cut("who") == 5 &&
+           eq(tu_value("who"), " world") &&
+           tu_caret("who") == 0 &&
+           tu_edit_paste("who") == 5 &&
+           eq(tu_value("who"), "hello world"))
+  lt_check("r4-edit-insert-backspace",
+           tu_caret_set("who", 11, -1, -1) &&
+           tu_edit_insert("who", "!") == 12 &&
+           eq(tu_value("who"), "hello world!") &&
+           tu_edit_backspace("who") == 11 &&
+           eq(tu_value("who"), "hello world") &&
+           tu_edit_copy("nope") == -1)
+  lt_check("r4-clipboard-set",
+           tu_clipboard_set("tok") == 3 &&
+           eq(tu_clipboard_get(), "tok"))
+  // IME composition: preview, commit, cancel
+  lt_check("r4-ime-commit",
+           tu_ime_begin("who") && tu_ime_active("who") == 1 &&
+           tu_ime_update("who", "ni") &&
+           eq(tu_ime_text(), "ni") &&
+           eq(tu_value("who"), "hello world") &&
+           tu_ime_commit("who", "") == 13 &&
+           eq(tu_value("who"), "hello worldni") &&
+           tu_ime_active("who") == 0)
+  lt_check("r4-ime-cancel",
+           tu_ime_update("who", "x") &&
+           tu_ime_cancel("who") &&
+           tu_ime_active("who") == 0 &&
+           eq(tu_value("who"), "hello worldni") &&
+           !tu_ime_begin("nope"))
+
+  // Round 13: CPU region repaint (dirty rects). Frame A
+  // retained; compile B (label + button text changed),
+  // repaint only the label rect: top becomes B, bottom
+  // stays A byte-for-byte; then both rects == full B.
+  da := "col pad=0 gap=0 { label \"AAAA\" w=200 h=40 button \"Go\" w=100 h=40 }"
+  db := "col pad=0 gap=0 { label \"BBBB\" w=200 h=40 button \"Stop\" w=100 h=40 }"
+  st = tu_compile(da, "dirty.tui", 320, 200)
+  tu_paint()
+  frame_a := lt_copy(tu_rgba_rows(0, 200))
+  st = tu_compile(db, "dirty.tui", 320, 200)
+  lt_check("r13-dirty-staging-cleared",
+           st == 0 && tu_dirty_count() == 0 &&
+           tu_paint_dirty() == 0 &&
+           eq(tu_rgba_rows(0, 200), frame_a))
+  lt_check("r13-dirty-add-validate",
+           !tu_dirty_add(0, 0, 0, 10) &&
+           !tu_dirty_add(0, 0, 10, -1) &&
+           tu_dirty_add(0, 0, 200, 40) &&
+           tu_dirty_count() == 1)
+  dispatched := tu_paint_dirty()
+  lt_check("r13-dirty-dispatches-subset",
+           dispatched > 0 && dispatched < tu_draw_ops())
+  frame_d := lt_copy2(tu_rgba_rows(0, 200))
+  tu_paint()
+  frame_b := tu_rgba_rows(0, 200)
+  top_eq := true
+  bot_a := true
+  bot_diff := false
+  for i in 0..320 * 40 * 4 {
+    if frame_d[i] != frame_b[i] { top_eq = false }
+  }
+  for i in 320 * 40 * 4..320 * 200 * 4 {
+    if frame_d[i] != frame_a[i] { bot_a = false }
+    if frame_d[i] != frame_b[i] { bot_diff = true }
+  }
+  lt_check("r13-dirty-region-eq-full", top_eq)
+  lt_check("r13-dirty-outside-untouched", bot_a && bot_diff)
+  // both changed rects in one staging == full repaint
+  st = tu_compile(da, "dirty.tui", 320, 200)
+  tu_paint()
+  st = tu_compile(db, "dirty.tui", 320, 200)
+  tu_dirty_add(0, 0, 200, 40)
+  tu_dirty_add(0, 40, 100, 40)
+  lt_check("r13-dirty-two-rects", tu_paint_dirty() > 0)
+  frame_d = lt_copy2(tu_rgba_rows(0, 200))
+  tu_paint()
+  lt_check("r13-dirty-two-rects-eq-full",
+           eq(frame_d, tu_rgba_rows(0, 200)))
+  // overlapping (not exact-cover) rects: -1, nothing painted
+  tu_dirty_reset()
+  tu_dirty_add(0, 0, 100, 100)
+  tu_dirty_add(50, 50, 100, 100)
+  lt_check("r13-dirty-overlap-error",
+           tu_paint_dirty() == -1 &&
+           eq(tu_rgba_rows(0, 200), frame_d))
+  // exact-cover neighbours + contained rect coalesce fine
+  tu_dirty_reset()
+  tu_dirty_add(0, 0, 320, 100)
+  tu_dirty_add(0, 100, 320, 100)
+  tu_dirty_add(10, 10, 20, 20)
+  lt_check("r13-dirty-coalesce",
+           tu_paint_dirty() > 0 &&
+           eq(tu_rgba_rows(0, 200), frame_d))
+  // fully-outside rect is a no-op; bad size is -1
+  lt_check("r13-dirty-outside-noop",
+           tu_paint_region(1000, 1000, 50, 50) == 0 &&
+           tu_paint_region(0, 0, 0, 50) == -1 &&
+           eq(tu_rgba_rows(0, 200), frame_d))
+  // clear-to-transparent: a translucent rect in the new
+  // frame composites over transparent inside the dirty
+  // rect (alpha stays 128), not over the old opaque frame
+  st = tu_compile(db, "dirty.tui", 320, 200)
+  tu_paint()
+  lt_check("r13-dirty-clear-setup",
+           tu_comp_begin(320, 200))
+  tu_comp_region(0, 0, 200, 40)
+  lt_check("r13-dirty-clear-rect",
+           tu_comp_rect(1, 0xFF0000, 128, 0, 1) &&
+           tu_comp_finish())
+  lt_check("r13-dirty-clear-transparent",
+           tu_paint_region(0, 0, 200, 40) > 0 &&
+           tu_rgba_rows(35, 1)[190 * 4] == 255 &&
+           tu_rgba_rows(35, 1)[190 * 4 + 3] == 128 &&
+           tu_rgba_rows(100, 1)[190 * 4 + 3] == 255)
+  // idempotent on a rich scene: region repaint of the
+  // same frame is byte-identical (clip/glyph/ring/border)
+  st = tu_compile("window \"D\" { col pad=4 gap=3 { spinner w=48 h=48 progress value=60 scroll h=80 y=26 id=feed { col pad=0 gap=0 { button \"r0\" h=26 button \"r1\" h=26 button \"r2\" h=26 button \"r3\" h=26 } } } }",
+                  "dirty.tui", 320, 200)
+  tu_paint()
+  frame_r := lt_copy(tu_rgba_rows(0, 200))
+  lt_check("r13-dirty-idempotent-rich",
+           st == 0 && tu_paint_region(30, 50, 140, 100) > 0 &&
+           eq(tu_rgba_rows(0, 200), frame_r))
+
+  // Round 23/24: GIF animation totals + a11y tree
+  tu_set_time(500)
+  st = tu_compile("window \"G\" { col { image \"examples/round23-art.gif\" w=96 h=96 fit=fill } }",
+                  "gif.tui", 320, 240)
+  lt_check("r23-gif-table", st == 0 && tu_images() == 1 &&
+           tu_image_w(0) == 96 && tu_image_frames(0) == 4 &&
+           tu_image_duration(0) == 1000 &&
+           tu_image_loop(0) == 0 &&
+           tu_image_frames(9) == -1 &&
+           tu_image_loop(9) == -2)
+  // Round 25: APNG totals on the same clock seam
+  tu_set_time(500)
+  st = tu_compile("window \"P\" { col { image \"examples/round25-art.png\" w=96 h=96 fit=fill } }",
+                  "apng.tui", 320, 240)
+  lt_check("r25-apng-table", st == 0 && tu_images() == 1 &&
+           tu_image_frames(0) == 4 &&
+           tu_image_duration(0) == 1000 &&
+           tu_image_loop(0) == 0)
+  // Round 26: colour seam queries
+  st = tu_compile("window \"C\" { col { image \"examples/round26-linear.png\" w=96 h=96 fit=fill } }",
+                  "colour.tui", 320, 240)
+  lt_check("r26-colour-table", st == 0 &&
+           tu_image_colour(0) == 2 &&
+           tu_image_gamma(0) == 1000 &&
+           tu_image_intent(0) == -1 &&
+           tu_image_colour(9) == -1 &&
+           tu_image_gamma(9) == -1 &&
+           tu_image_intent(9) == -2)
+  // Round 27: ICC matrix profile applied (kind 4)
+  st = tu_compile("window \"I\" { col { image \"examples/round27-p3icc.png\" w=96 h=96 fit=fill } }",
+                  "icc.tui", 320, 240)
+  lt_check("r27-icc-table", st == 0 &&
+           tu_image_colour(0) == 4 &&
+           tu_image_gamma(0) == 0 &&
+           tu_image_intent(0) == 0)
+  // Round 28: live advance, compile once. Frame index
+  // and painted pixels follow tu_set_time both ways
+  // and across the loop wrap; no recompile.
+  tu_set_time(0)
+  st = tu_compile("window \"G\" { col { image \"examples/round23-art.gif\" w=96 h=96 fit=fill } }",
+                  "gif.tui", 320, 200)
+  tu_paint()
+  frame_g0 := lt_copy(tu_rgba_rows(0, 200))
+  lt_check("r28-gif-frame0", st == 0 &&
+           tu_image_frame(0) == 0 &&
+           tu_image_frame(9) == -1)
+  tu_set_time(500)
+  tu_paint()
+  lt_check("r28-gif-advance", tu_image_frame(0) == 2 &&
+           !eq(tu_rgba_rows(0, 200), frame_g0))
+  tu_set_time(1250)
+  lt_check("r28-gif-wrap", tu_image_frame(0) == 1)
+  tu_set_time(100)
+  tu_paint()
+  lt_check("r28-gif-back", tu_image_frame(0) == 0 &&
+           eq(tu_rgba_rows(0, 200), frame_g0))
+  tu_set_time(0)
+  st = tu_compile("window \"P\" { col { image \"examples/round25-art.png\" w=96 h=96 fit=fill } }",
+                  "apng.tui", 320, 240)
+  tu_set_time(750)
+  lt_check("r28-apng-advance", st == 0 &&
+           tu_image_frame(0) == 3)
+  tu_set_time(0)
+  st = tu_compile("window \"A\" { col { button \"Open\" id=open checkbox \"Wi-Fi\" on } }",
+                  "a11y.tui", 320, 240)
+  a11y := lt_copy(tu_a11y_json())
+  lt_check("r24-a11y-json", st == 0 &&
+           lt_has(a11y, "\"format\":\"tok-ui-a11y\"") &&
+           lt_has(a11y, "\"role\":\"button\"") &&
+           lt_has(a11y, "\"checked\":true"))
+  layer = lt_copy(tu_draw_bin())
+  lt_check("r24-a11y-null-after-tdl",
+           tu_parse_tdl(layer) &&
+           lt_has(tu_a11y_json(), "\"root\":null"))
+
+  // Round 29: shaping/bidi seam queries
+  lt_check("r29-cells", tu_text_cells("hello") == 5 &&
+           tu_text_cells("中文") == 4 &&
+           tu_text_cells("éx") == 2 &&
+           tu_text_cells("●") == 1)
+  lt_check("r29-dir", tu_text_dir("hello") == 0 &&
+           tu_text_dir("שלום") == 1 &&
+           tu_text_dir("123 שלום") == 1 &&
+           tu_text_dir("123 abc") == 0)
+  lt_check("r29-visual-rtl",
+           eq(tu_text_visual("ab שלום cd"),
+              "ab םולש cd"))
+  lt_check("r29-visual-rtl-base",
+           eq(tu_text_visual("שלום ab"), "ab םולש"))
+  // Round 30: live event queue (drag, focus, announce)
+  ev_src := "col pad=0 gap=0 { label \"Ready\" live=polite id=st label \"Alert\" live=assertive id=al list id=todo { item \"Alpha\" id=a draggable dropzone drag-type=card item \"Beta\" id=b draggable dropzone drag-type=card } panel id=bin dropzone accept=card h=80 { label \"bin\" } button \"OK\" id=ok }"
+  st = tu_compile(ev_src, "ev.tui", 500, 400)
+  lt_check("r30-events-drag",
+           st == 0 && tu_event_count() == 0 &&
+           tu_drag_begin("a", 30, 60) &&
+           tu_drag_move(30, 170) == 1 &&
+           tu_drag_move(30, 175) == 1 &&
+           tu_event_count() == 2 &&
+           eq(tu_event_kind(0), "drag-start") &&
+           eq(tu_event_kind(1), "drag-over") &&
+           eq(tu_event_source(1), "a") &&
+           eq(tu_event_target(1), "bin") &&
+           tu_event_seq(1) > tu_event_seq(0))
+  lt_check("r30-events-drop+clear",
+           tu_drag_drop() && tu_event_count() == 3 &&
+           eq(tu_event_kind(2), "drop"))
+  tu_event_clear()
+  lt_check("r30-events-cancel",
+           tu_event_count() == 0 &&
+           tu_drag_begin("b", 30, 96) &&
+           tu_drag_cancel() &&
+           eq(tu_event_kind(1), "drag-cancel"))
+  tu_event_clear()
+  lt_check("r30-announce",
+           tu_announce("al", "Saved") &&
+           eq(tu_live_text(), "Saved") &&
+           tu_live_assertive() == 1 &&
+           eq(tu_event_kind(0), "announce") &&
+           eq(tu_event_text(0), "Saved") &&
+           tu_event_assertive(0) == 1 &&
+           !tu_announce("st", ""))
+  lt_check("r30-focus-event",
+           tu_focus_set(0) == 0 &&
+           tu_focus_current() == 0 &&
+           eq(tu_event_kind(1), "focus") &&
+           tu_focus_set(99) == -1 &&
+           tu_focus_set(-1) == -1 &&
+           tu_focus_current() == -1)
+
+  // Round 31: WebP example image format seam
+  st = tu_compile("window \"W\" { image \"examples/round31-art.webp\" w=96 h=96 }", "r31.tui", 320, 240)
+  lt_check("r31-webp-format", st == 0 &&
+           tu_images() == 1 &&
+           tu_image_format(0) == 5 &&
+           eq(tu_image_format_name(0), "webp") &&
+           tu_image_w(0) == 96 && tu_image_h(0) == 96 &&
+           tu_image_format(9) == -1)
+  // Round 32: bridge JSON + actions in
+  st = tu_compile("window \"B\" { col { button \"Open\" id=go checkbox \"Wi-Fi\" on id=wifi slider 40 id=vol input \"Q\" value=\"tok\" id=q select \"Theme\" id=th { item \"Dark\" sel item \"Light\" } tree { tnode \"src\" id=src { tnode \"main.tok\" id=main } } } }", "r32.tui", 800, 520)
+  bridge := lt_copy(tu_a11y_bridge_json("atspi"))
+  lt_check("r32-bridge-atspi", st == 0 &&
+           lt_has(bridge, "\"format\":\"tok-ui-a11y-bridge\"") &&
+           lt_has(bridge, "\"platform_role\":\"push button\"") &&
+           lt_has(bridge, "\"platform_role\":\"check box\"") &&
+           lt_has(bridge, "\"value_now\":40") &&
+           lt_has(bridge, "\"expand\"") &&
+           eq(tu_a11y_platform_role("button", "uia"), "Button") &&
+           eq(tu_a11y_platform_role("button", "ax"), "AXButton") &&
+           eq(tu_a11y_platform_role("custom", "uia"), "custom"))
+  tu_event_clear()
+  lt_check("r32-action-press",
+           tu_a11y_action("go", "press") &&
+           eq(tu_event_kind(0), "activate") &&
+           eq(tu_event_source(0), "go"))
+  lt_check("r32-action-toggle",
+           tu_a11y_action("wifi", "toggle") &&
+           eq(tu_event_kind(1), "state") &&
+           lt_has(lt_copy(tu_a11y_bridge_json("generic")),
+                  "\"checked\":false"))
+  lt_check("r32-action-slider",
+           tu_a11y_action("vol", "increment") &&
+           tu_a11y_set_value("vol", "95") &&
+           tu_a11y_action("vol", "increment") &&
+           lt_has(lt_copy(tu_a11y_bridge_json("generic")),
+                  "\"value_now\":100") &&
+           !tu_a11y_set_value("vol", "abc"))
+  lt_check("r32-action-expand",
+           tu_a11y_action("src", "expand") &&
+           lt_has(lt_copy(tu_a11y_bridge_json("generic")),
+                  "main.tok") &&
+           tu_a11y_action("src", "collapse"))
+  lt_check("r32-action-set-value",
+           tu_a11y_set_value("q", "hello world") &&
+           eq(tu_value("q"), "hello world") &&
+           tu_a11y_set_value("th", "Light") &&
+           lt_has(lt_copy(tu_a11y_bridge_json("generic")),
+                  "\"value\":\"Light\"") &&
+           !tu_a11y_set_value("th", "Nope"))
+  lt_check("r32-action-focus",
+           tu_a11y_action("go", "focus") &&
+           tu_focus_current() >= 0)
+  lt_check("r32-action-rejects",
+           !tu_a11y_action("nope", "press") &&
+           !tu_a11y_action("go", "toggle") &&
+           !tu_a11y_action("vol", "press") &&
+           !tu_a11y_set_value("go", "x"))
+  bridge2 := lt_copy(tu_a11y_bridge_json("uia"))
+  lt_check("r32-bridge-events",
+           lt_has(bridge2, "\"platform_event\":\"Invoke_Invoked\"") &&
+           lt_has(bridge2, "\"kind\":\"activate\""))
+
+  // Round 33: glyph support + shaping seam
+  lt_check("r33-glyph-supported",
+           tu_glyph_supported(233) == 1 &&
+           tu_glyph_supported(322) == 1 &&
+           tu_glyph_supported(8364) == 1 &&
+           tu_glyph_supported(8594) == 1 &&
+           tu_glyph_supported(937) == 1 &&
+           tu_glyph_supported(20013) == 0)
+  lt_check("r33-text-missing",
+           tu_text_missing("Café Łódź") == 0 &&
+           tu_text_missing("Ωμέγα") == 0 &&
+           tu_text_missing("éx") == 0)
+  shape := lt_copy(tu_text_shape("fi Café"))
+  lt_check("r33-shape-json",
+           lt_has(shape, "\"format\":\"tok-ui-shape\"") &&
+           lt_has(shape, "\"missing\":0") &&
+           lt_has(shape, "\"ligature\":true") &&
+           lt_has(shape, "\"glyph\":\"native\""))
+  shape2 := lt_copy(tu_text_shape("سلام"))
+  lt_check("r33-shape-joining",
+           lt_has(shape2, "\"dir\":\"rtl\"") &&
+           lt_has(shape2, "\"joining\":\"initial\"") &&
+           lt_has(shape2, "\"glyph\":\"placeholder\""))
+  // Round 35: Greek/Cyrillic glyphs
+  lt_check("r35-glyph-supported",
+           tu_glyph_supported(913) == 1 &&
+           tu_glyph_supported(969) == 1 &&
+           tu_glyph_supported(1046) == 1 &&
+           tu_glyph_supported(1103) == 1 &&
+           tu_glyph_supported(1025) == 1 &&
+           tu_glyph_supported(0xFB01) == 1 &&
+           tu_glyph_supported(0x4E2D) == 0)
+  lt_check("r35-text-missing",
+           tu_text_missing("Αθήνα Привет Київ") == 0 &&
+           tu_text_missing("中") == 1)
+  // Round 36: OpenType seam
+  lt_check("r36-ot-features",
+           tu_ot_feature_supported("liga") == 1 &&
+           tu_ot_feature_supported("smcp") == 1 &&
+           tu_ot_feature_supported("zzzz") == 0 &&
+           lt_has(lt_copy(tu_ot_features()),
+                  "\"tag\":\"kern\""))
+  ot1 := lt_copy(tu_text_ot("ffi AV", ""))
+  lt_check("r36-ot-plan",
+           lt_has(ot1, "\"feature\":\"liga\"") &&
+           lt_has(ot1, "\"kern_after\":-90"))
+  ot2 := lt_copy(tu_text_ot("1/2", "frac"))
+  lt_check("r36-ot-frac",
+           lt_has(ot2, "\"subst\":189"))
+  ot3 := lt_copy(tu_text_ot("ffi", "-liga"))
+  lt_check("r36-ot-disable",
+           lt_has(ot3, "\"features\":[\"kern\"]") &&
+           !lt_has(ot3, "\"feature\":\"liga\""))
+  lt_check("r36-kern",
+           tu_text_kern(65, 86) == -90 &&
+           tu_text_kern(84, 111) == -60 &&
+           tu_text_kern(97, 98) == 0)
+  // Round 34: animated WebP format + live advance
+  tu_set_time(0)
+  st = tu_compile("window \"W\" { image \"examples/round34-art.webp\" w=96 h=96 }", "r34.tui", 320, 240)
+  lt_check("r34-webp-anim-format", st == 0 &&
+           tu_images() == 1 &&
+           tu_image_format(0) == 7 &&
+           eq(tu_image_format_name(0), "webp-anim") &&
+           tu_image_frames(0) == 4 &&
+           tu_image_duration(0) == 1000 &&
+           tu_image_loop(0) == 0 &&
+           tu_image_frame(0) == 0)
+  tu_set_time(500)
+  lt_check("r34-webp-anim-advance",
+           tu_image_frame(0) == 2)
+  tu_set_time(1250)
+  lt_check("r34-webp-anim-wrap",
+           tu_image_frame(0) == 1)
+  tu_set_time(0)
 
   // long session: 600 renders, alternating sources/sizes,
   // image compile every 10th, composite + paint each time.

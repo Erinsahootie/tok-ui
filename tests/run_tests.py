@@ -2,7 +2,7 @@
 """tok-ui tests: parser, layout, goldens, draw list, raster, bench,
 library API (Tok + C ABI) and long-session arena stability.
 Run: python3 tests/run_tests.py  (builds ./tokui first)"""
-import base64, json, math, os, re, shutil, struct, subprocess, sys, tempfile, time
+import base64, json, math, os, re, shutil, struct, subprocess, sys, tempfile, time, zlib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOKC = os.path.join(os.environ.get("TOK_LANG",
@@ -28,6 +28,9 @@ def build():
     subprocess.run(["cp", "/tmp/tokui-test.elf", BIN], check=True)
     subprocess.run([sys.executable, os.path.join(ROOT, "make_demo_image.py")],
                    check=True, capture_output=True)
+    subprocess.run([sys.executable, os.path.join(
+        ROOT, "examples", "make_round5_image.py")],
+        check=True, capture_output=True)
 
 def run(src, w=400, h=300, extra=("--scene", "--html", "--ppm"),
         tms=None):
@@ -239,13 +242,16 @@ def main():
 
 
     # ---- Stage 2: draw list ----
-    def run_draw(src, w=960, h=640, tag="draw", src_path=None):
+    def run_draw(src, w=960, h=640, tag="draw", src_path=None,
+                 tms=None):
         inp = src_path or os.path.join(TMP, tag + ".tui")
         if not src_path:
             open(inp, "w").write(src)
         paths = {f: os.path.join(TMP, tag + f.replace("--", "."))
                  for f in ("--draw", "--drawbin", "--canvas", "--ppm", "--scene")}
         args = [BIN, inp, "--w", str(w), "--h", str(h)]
+        if tms is not None:
+            args += ["--time", str(tms)]
         for f, p in paths.items():
             args += [f, p]
         r = subprocess.run(args, capture_output=True, text=True)
@@ -348,10 +354,10 @@ def main():
                                (b["ay"] + y) * at["w"] + b["ax"] + b["w"]])
                      for y in range(b["h"]))
     ph = blit_bm(bl[-1]) if bl else ()
+    # Round 29: one placeholder per cluster, not per byte
     check("font/placeholder-visible",
-          len(bl) == 5 and any(any(row) for row in ph)
-          and ph == blit_bm(bl[-2]),
-          f"blits={len(bl)} (2 placeholder bytes, same glyph)")
+          len(bl) == 4 and any(any(row) for row in ph),
+          f"blits={len(bl)} (caf + 1 placeholder cluster)")
     r, o = run_draw('col { heading "\u25cf tok-ui" nowrap w=600 }',
                     w=800, h=200, tag="fontdot")
     bl = [b for b in o["draw"]["ops"] if b["op"] == "glyph_blit"]
@@ -395,7 +401,11 @@ def main():
         col = (b[12] << 16) | (b[13] << 8) | b[14]
         auxcol = (b[15] << 16) | (b[16] << 8) | b[17]
         aux, ax, ay, auxa = struct.unpack("<hHHB", b[18:25])
-        if kind != kind_ids[o["op"]] or b[29:] != b"\0" * 3:
+        # byte 29: image scale filter (0 nearest/legacy,
+        # 1 bilinear), 0 on every other op; 30..31 reserved
+        want_filt = 1 if o.get("scale") == "bilinear" else 0
+        if kind != kind_ids[o["op"]] or b[29] != want_filt \
+                or b[30:] != b"\0" * 2:
             rt_ok = False
         if o["op"] == "fill_rect":
             c, a = hex8(o["color"])
@@ -772,6 +782,2222 @@ console.log(JSON.stringify(calls));
               and f"line {line}:" in r.stderr and frag in r.stderr,
               f"rc={r.returncode} err={r.stderr.strip()}")
 
+
+    # ---- Round 5: PNG decode + bilinear scaling ----
+    def png_chunk(kind, data, bad_crc=False):
+        crc = zlib.crc32(kind + data) & 0xFFFFFFFF
+        if bad_crc:
+            crc ^= 1
+        return (struct.pack(">I", len(data)) + kind + data
+                + struct.pack(">I", crc))
+
+    def png_bytes(w, h, depth, ctype, raw, extra=b"", inter=0,
+                  level=6, strategy=0, split=None):
+        ihdr = struct.pack(">IIBBBBB", w, h, depth, ctype, 0, 0,
+                           inter)
+        co = zlib.compressobj(level, zlib.DEFLATED, 15, 8, strategy)
+        comp = co.compress(raw) + co.flush()
+        if split:
+            idat = b"".join(png_chunk(b"IDAT", comp[i:i + split])
+                            for i in range(0, len(comp), split))
+        else:
+            idat = png_chunk(b"IDAT", comp)
+        return (b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", ihdr)
+                + extra + idat + png_chunk(b"IEND", b""))
+
+    def png_rgba(name, data, src=None):
+        open(os.path.join(TMP, name), "wb").write(data)
+        src = src or f'col {{ image "{name}" w=64 h=64 fit=fill }}'
+        r, out = run_draw(src, w=128, h=128, tag="png-" + name)
+        if r.returncode != 0:
+            return r, out, b""
+        return r, out, base64.b64decode(
+            out["draw"]["images"][0]["rgba_b64"])
+
+    def filter_rows(rows, bpp, ftypes):
+        out = b""
+        prev = bytes(len(rows[0]))
+        for row, ft in zip(rows, ftypes):
+            enc = bytearray()
+            for i, x in enumerate(row):
+                a = row[i - bpp] if i >= bpp else 0
+                b = prev[i]
+                c = prev[i - bpp] if i >= bpp else 0
+                if ft == 0:
+                    p = 0
+                elif ft == 1:
+                    p = a
+                elif ft == 2:
+                    p = b
+                elif ft == 3:
+                    p = (a + b) // 2
+                else:
+                    pp = a + b - c
+                    pa, pb, pc = abs(pp - a), abs(pp - b), abs(pp - c)
+                    p = a if pa <= pb and pa <= pc else \
+                        (b if pb <= pc else c)
+                enc.append((x - p) & 255)
+            out += bytes([ft]) + bytes(enc)
+            prev = row
+        return out
+
+    # RGB8 through every scanline filter, exact pixels out
+    rows = [bytes((i * 37 + y * 91 + 11) % 256 for i in range(30))
+            for y in range(5)]
+    r, out, rgba = png_rgba(
+        "filt.png", png_bytes(10, 5, 8, 2,
+                              filter_rows(rows, 3, [0, 1, 2, 3, 4])))
+    exp = b"".join(bytes((row[i], row[i + 1], row[i + 2], 255))
+                   for row in rows for i in range(0, 30, 3))
+    check("png/rgb8-all-filters", r.returncode == 0 and rgba == exp,
+          r.stderr.strip())
+    # RGBA8 compressible gradient: dynamic Huffman, IDAT split
+    # every 7 bytes, ancillary chunk ignored
+    W, H = 64, 32
+    raw = b"".join(b"\x00" + bytes((x * 2 + y) % 256
+                                   for x in range(W * 4))
+                   for y in range(H))
+    exp = b"".join(raw[y * (1 + W * 4) + 1:(y + 1) * (1 + W * 4)]
+                   for y in range(H))
+    r, out, rgba = png_rgba(
+        "grad.png", png_bytes(W, H, 8, 6, raw, level=9, split=7,
+                              extra=png_chunk(b"tEXt",
+                                              b"Title\x00hi")))
+    check("png/rgba-dynamic-split-idat",
+          r.returncode == 0 and rgba == exp, r.stderr.strip())
+    # stored + fixed-Huffman deflate blocks
+    for nm, kw in (("stored", {"level": 0}),
+                   ("fixed", {"strategy": zlib.Z_FIXED})):
+        r, out, rgba = png_rgba(nm + ".png",
+                                png_bytes(W, H, 8, 6, raw, **kw))
+        check(f"png/deflate-{nm}", r.returncode == 0 and rgba == exp,
+              r.stderr.strip())
+    # palette + tRNS alpha; sub-byte palette indices
+    pal = (png_chunk(b"PLTE", bytes([255, 0, 0, 0, 255, 0,
+                                     0, 0, 255, 143, 0, 255]))
+           + png_chunk(b"tRNS", bytes([128, 255, 0])))
+    r, out, rgba = png_rgba(
+        "pal.png", png_bytes(4, 1, 2, 3, b"\x00\x1b", extra=pal))
+    check("png/palette2-trns", rgba == bytes(
+        [255, 0, 0, 128, 0, 255, 0, 255, 0, 0, 255, 0,
+         143, 0, 255, 255]), str(list(rgba)))
+    # grey 2-bit scaled to 0/85/170/255, tRNS makes 2 transparent
+    r, out, rgba = png_rgba(
+        "gray2.png", png_bytes(4, 1, 2, 0, b"\x00\x1b",
+                               extra=png_chunk(
+                                   b"tRNS", struct.pack(">H", 2))))
+    check("png/gray2-trns", rgba == bytes(
+        [0, 0, 0, 255, 85, 85, 85, 255, 170, 170, 170, 0,
+         255, 255, 255, 255]), str(list(rgba)))
+    # 16-bit: high byte kept, tRNS compares full 16-bit samples
+    r, out, rgba = png_rgba(
+        "rgb16.png", png_bytes(
+            2, 1, 16, 2,
+            b"\x00\x12\x34\x56\x78\x9a\xbc\x12\x34\x00\x00\x00\x00",
+            extra=png_chunk(b"tRNS", struct.pack(
+                ">HHH", 0x1234, 0x5678, 0x9ABC))))
+    check("png/rgb16-trns", rgba == bytes(
+        [0x12, 0x56, 0x9A, 0, 0x12, 0, 0, 255]), str(list(rgba)))
+    r, out, rgba = png_rgba(
+        "ga16.png", png_bytes(
+            2, 1, 16, 4, b"\x00\x80\x12\x40\x34\xff\xff\x00\x00"))
+    check("png/gray-alpha16", rgba == bytes(
+        [128, 128, 128, 64, 255, 255, 255, 0]), str(list(rgba)))
+    # Adam7 interlace, exact scatter
+    W, H = 13, 11
+    pix = [[tuple((x * 41 + y * 67 + ch * 97) % 256
+                   for ch in range(4)) for x in range(W)]
+           for y in range(H)]
+    raw = b""
+    for x0, y0, dx, dy in [(0, 0, 8, 8), (4, 0, 8, 8), (0, 4, 4, 8),
+                           (2, 0, 4, 4), (0, 2, 2, 4), (1, 0, 2, 2),
+                           (0, 1, 1, 2)]:
+        xs = list(range(x0, W, dx))
+        ys = list(range(y0, H, dy))
+        if not xs or not ys:
+            continue
+        for y in ys:
+            raw += b"\x00" + b"".join(bytes(pix[y][x]) for x in xs)
+    r, out, rgba = png_rgba("adam7.png",
+                            png_bytes(W, H, 8, 6, raw, inter=1))
+    exp = b"".join(bytes(p) for row in pix for p in row)
+    check("png/adam7", r.returncode == 0 and rgba == exp,
+          r.stderr.strip())
+    # bilinear: 2x1 black|white at 4 wide -> 63/191 midpoints
+    # (border ring covers the edge columns; sample y=10)
+    open(os.path.join(TMP, "bw.png"), "wb").write(
+        png_bytes(2, 1, 8, 2, b"\x00\x00\x00\x00\xff\xff\xff"))
+    ppms = {}
+    for scale in ("bilinear", "nearest", None):
+        prop = f" scale={scale}" if scale else ""
+        r, out = run_draw(
+            f'col pad=0 gap=0 {{ image "bw.png" w=4 h=20 '
+            f'fit=fill{prop} }}', w=16, h=32,
+            tag=f"scale-{scale}")
+        ppms[scale] = out.get("ppm", b"")
+        blit = [o for o in out["draw"]["ops"]
+                if o["op"] == "image_blit"][0]
+        im = [o for o in out["scene"]["ops"] if o["op"] == "image"][0]
+        mid = [ppm_px(out["ppm"], 16, x, 10) for x in (1, 2)]
+        want = [(63, 63, 63), (191, 191, 191)] \
+            if scale != "nearest" else [(0, 0, 0), (255, 255, 255)]
+        check(f"bilinear/{scale or 'default'}",
+              r.returncode == 0 and mid == want
+              and blit["scale"] == (scale or "bilinear")
+              and im["scale"] == (scale or "bilinear"),
+              f"mid={mid} blit={blit} im={im}")
+    check("bilinear/default-is-bilinear",
+          ppms[None] == ppms["bilinear"] != ppms["nearest"])
+    # premultiplied: transparent red must not bleed into blue
+    open(os.path.join(TMP, "tb.png"), "wb").write(png_bytes(
+        2, 1, 8, 6, b"\x00\xff\x00\x00\x00\x00\x00\xff\xff"))
+    r, out = run_draw('col pad=0 gap=0 { image "tb.png" w=4 h=20 '
+                      'fit=fill }', w=16, h=32, tag="premul")
+    px1 = ppm_px(out["ppm"], 16, 1, 10)
+    check("bilinear/premultiplied-alpha",
+          px1[0] == px1[1] and px1[2] == 97, str(px1))
+    # .tdl round-trip keeps bilinear; byte 29 = 0 (legacy)
+    # paints nearest; byte 29 = 2 is rejected
+    r, out = run_draw('col pad=0 gap=0 { image "bw.png" w=4 h=20 '
+                      'fit=fill }', w=16, h=32, tag="scale-tdl")
+    tdl = bytearray(out["tdl"])
+    aw, ah = struct.unpack("<HH", tdl[8:12])
+    nimg = struct.unpack("<H", tdl[16:18])[0]
+    off = 20 + aw * ah
+    for _ in range(nimg):
+        iw, ih = struct.unpack("<HH", tdl[off:off + 4])
+        off += 4 + iw * ih * 4
+    op_off = next(off + i * 32 for i in range(
+        (len(tdl) - off) // 32) if tdl[off + i * 32] == 8)
+    check("bilinear/tdl-byte29", tdl[op_off + 29] == 1,
+          str(tdl[op_off + 29]))
+    for val, want_ppm, nm in ((1, ppms["bilinear"], "roundtrip"),
+                              (0, ppms["nearest"], "legacy-nearest")):
+        tdl[op_off + 29] = val
+        p = os.path.join(TMP, f"scale-{nm}.tdl")
+        open(p, "wb").write(tdl)
+        pp = os.path.join(TMP, f"scale-{nm}.ppm")
+        r = subprocess.run([BIN, "--paint", p, "--ppm", pp],
+                           capture_output=True, text=True)
+        check(f"bilinear/tdl-{nm}", r.returncode == 0
+              and open(pp, "rb").read() == want_ppm,
+              r.stderr.strip())
+    tdl[op_off + 29] = 2
+    p = os.path.join(TMP, "scale-bad.tdl")
+    open(p, "wb").write(tdl)
+    r = subprocess.run([BIN, "--paint", p, "--ppm",
+                        os.path.join(TMP, "scale-bad.ppm")],
+                       capture_output=True, text=True)
+    check("bilinear/tdl-bad-scale-rejected", r.returncode == 1
+          and "image scale" in r.stderr, r.stderr.strip())
+    # HTML + canvas parity
+    r, scene, html, _ = run(
+        'col { image "bw.png" w=40 h=20 fit=fill scale=nearest }',
+        w=128, h=128)
+    check("bilinear/html-nearest",
+          "image-rendering:pixelated" in html, html[-300:])
+    r, scene, html, _ = run(
+        'col { image "bw.png" w=40 h=20 fit=fill }', w=128, h=128)
+    check("bilinear/html-default",
+          "image-rendering:auto" in html, html[-300:])
+    check("bilinear/canvas-smoothing",
+          "imageSmoothingEnabled=o.scale==='bilinear'"
+          in out["canvas"], out["canvas"][-400:])
+    # PNG + scale errors are line-numbered compile errors
+    ihdr1 = struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0)
+    good = png_bytes(1, 1, 8, 2, b"\x00\x01\x02\x03")
+    comp = zlib.compress(b"\x00\x01\x02\x03")
+    comp = comp[:-1] + bytes([comp[-1] ^ 0xFF])
+    adler_bad = (b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", ihdr1)
+                 + png_chunk(b"IDAT", comp)
+                 + png_chunk(b"IEND", b""))
+    png_errs = [
+        ("bad-crc", b"\x89PNG\r\n\x1a\n"
+         + png_chunk(b"IHDR", ihdr1, bad_crc=True)
+         + png_chunk(b"IEND", b""), "CRC mismatch"),
+        ("bad-signature", b"\x89PNG\r\n\x1a\x00" + good[8:],
+         "corrupt PNG signature"),
+        ("bad-ctype", png_bytes(1, 1, 8, 1, b"\x00\x00"),
+         "colour type/bit depth"),
+        ("bad-depth", png_bytes(1, 1, 4, 2, b"\x00\x00"),
+         "colour type/bit depth"),
+        ("bad-interlace", png_bytes(1, 1, 8, 2, b"\x00\x01\x02\x03",
+                                    inter=2),
+         "interlace"),
+        ("no-plte", png_bytes(1, 1, 8, 3, b"\x00\x00"), "no PLTE"),
+        ("pal-index", png_bytes(
+            1, 1, 8, 3, b"\x00\x05",
+            extra=png_chunk(b"PLTE", bytes([1, 2, 3]))),
+         "palette index"),
+        ("truncated", good[:40], "truncated PNG"),
+        ("adler", bytes(adler_bad), "Adler-32"),
+        ("unknown-critical", b"\x89PNG\r\n\x1a\n"
+         + png_chunk(b"IHDR", ihdr1) + png_chunk(b"ABCD", b"xy")
+         + png_chunk(b"IEND", b""), "critical chunk"),
+        ("too-wide", png_bytes(1025, 1, 8, 2,
+                               b"\x00" + bytes(1025 * 3)),
+         "size out of range"),
+        ("bad-filter", png_bytes(1, 1, 8, 2, b"\x05\x01\x02\x03"),
+         "scanline filter"),
+        ("no-idat", b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", ihdr1)
+         + png_chunk(b"IEND", b""), "no IDAT"),
+    ]
+    for nm, data, frag in png_errs:
+        fn = f"err-{nm}.png"
+        open(os.path.join(TMP, fn), "wb").write(data)
+        r, *_ = run(f'col {{\n image "{fn}"\n}}', w=128, h=128)
+        check(f"png/error-{nm}", r.returncode == 1
+              and "line 2:" in r.stderr and frag in r.stderr,
+              f"rc={r.returncode} err={r.stderr.strip()}")
+    for nm, src, frag in [
+            ("bad-scale", 'image "bw.png" scale=smooth',
+             "scale must be bilinear or nearest"),
+            ("scale-non-image", 'label "x" scale=nearest',
+             "scale= is for image")]:
+        r, *_ = run(src, w=128, h=128)
+        check(f"bilinear/error-{nm}", r.returncode == 1
+              and frag in r.stderr, r.stderr.strip())
+    # Round 5 example: one deduped PNG, both scale filters
+    r, out = run_draw("", w=800, h=520, tag="round5",
+                      src_path=os.path.join(ROOT, "examples",
+                                            "round5.tui"))
+    scales = [o["scale"] for o in out.get("draw", {}).get("ops", [])
+              if o["op"] == "image_blit"]
+    check("png/round5-example", r.returncode == 0
+          and len(out["draw"]["images"]) == 1
+          and out["draw"]["images"][0]["w"] == 96
+          and "bilinear" in scales and "nearest" in scales,
+          f"rc={r.returncode} scales={scales} {r.stderr.strip()}")
+
+    # ---- Round 11: JPEG decode (pure Tok) ----
+    # Fixtures are libjpeg-encoded (PIL) baseline files,
+    # embedded so the suite needs no encoder; reference
+    # pixels are libjpeg output. Tolerance: integer IDCT
+    # +-2 at 4:4:4/grey, nearest chroma upsampling (vs
+    # libjpeg fancy) widens 4:2:0/CMYK samples to +-10.
+    jpg_fx = {
+        "444": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgICAgMCAgIDAwMDBAYEBAQEBAgGBgUGCQgKCgkICQkKDA8MCgsOCwkJDRENDg8QEBEQCgwSExIQEw8QEBD/2wBDAQMDAwQDBAgEBAgQCwkLEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBD/wAARCAAXACUDAREAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD4F0f4en5f3H6VjRxR5mWcQbancaP8PPu/uP0r1aOKP0TK+INtTuNH+Hv3f3H6V61HFH6JlnEG2p3Gj/D37v7j9K9Wjij9EyziDbU7Kx+Hv7n/AFH6V6kMVoffYPiD93ucDo/w8+7+4/Svwijij/IbLOINtTuNH+HnT9x+lerRxR+iZXxBtqdvpHw8+7+4/SvWo4o/RMs4g21O50f4efd/cfpXq0cUfomWcQbanZWHw9/c/wCo/SvUp4rQ+9wfEH7vc8/0fwDH8vyL+Yr8Io4ln+ROWZ7LTU7fR/AMfy/In6V61HEs/Q8rz2Wh3Gj+AY/l+RP0r1qOJP0TLM9lpqdzo/gGP5fkT9K9WjiWfomWZ7LTU7Kw8Ax+T9xfzFenTxLsffYPPpcm5//Z",
+        "420": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/2wBDAQMEBAUEBQkFBQkUDQsNFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBT/wAARCAAXACUDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD4F0f4e/d/dfpXcaP8PPu/uv0r2TR/h59393+ldxo/w86fuv0riw2P8z5fIuL9vePG9H+Hv3f3X6V3Gj/D37v7r9K9j0j4efd/d/pXc6P8PPu/u/0r6vDY/wAz+h8i4v2948Vsfh7+5/1X6UV9OWHw9/c/6v8ASivoI4/Tc/ZqPF/uL3jz/R/AKfL8q12+j+AU+X5Voor+esNVn3P8WsizHE6e8dxo/gFPl+Va7nR/AKfL8q0UV9Xhqs9NT+iMizHE6e8dlYeAU8n7q0UUV9BGrO25+y0cxxPs17x//9k=",
+        "grey": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgICAgMCAgIDAwMDBAYEBAQEBAgGBgUGCQgKCgkICQkKDA8MCgsOCwkJDRENDg8QEBEQCgwSExIQEw8QEBD/wAALCAAXACUBAREA/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/9oACAEBAAA/APgXR/h6fl/cfpXcaP8ADz7v7j9K7jR/h7939x+ldxo/w9+7+4/Suysfh7+5/wBR+lcDo/w8+7+4/Su40f4edP3H6V2+kfDz7v7j9K7nR/h5939x+ldlYfD39z/qP0rz/R/AMfy/Iv5iu30fwDH8vyJ+ldxo/gGP5fkT9K7nR/AMfy/In6V2Vh4Bj8n7i/mK/9k=",
+        "restart": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/2wBDAQMEBAUEBQkFBQkUDQsNFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBT/wAARCAAXACUDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/90ABAAC/9oADAMBAAIRAxEAPwD4F0f4e/d/dfpXcaP8PPu/uv0r2TR/h59393+ldxo/w86fuv0riw2P8z5fIuL9vePG9H+Hv3f3X6V3Gj/D37v7r9K9j0j4efd/d/pXc6P8PPu/u/0r6vDY/wAz+h8i4v294//Q5+x+Hv7n/VfpRX05YfD39z/q/wBKK++jj9Nz+xaPF/uL3jz/AEfwCny/Ktdvo/gFPl+VaKK/nrDVZ9z/ABayLMcTp7x//9H6r0fwCny/Ktdzo/gFPl+VaKK8PDVZ6an5PkWY4nT3jsrDwCnk/dWiiivoI1Z23P2WjmOJ9mveP//Z",
+        "cmyk": "/9j/7gAOQWRvYmUAZAAAAAAA/9sAQwADAgIDAgIDAwMDBAMDBAUIBQUEBAUKBwcGCAwKDAwLCgsLDQ4SEA0OEQ4LCxAWEBETFBUVFQwPFxgWFBgSFBUU/8AAFAgAFwAlBEMRAE0RAFkRAEsRAP/EAB8AAAEFAQEBAQEBAAAAAAAAAAABAgMEBQYHCAkKC//EALUQAAIBAwMCBAMFBQQEAAABfQECAwAEEQUSITFBBhNRYQcicRQygZGhCCNCscEVUtHwJDNicoIJChYXGBkaJSYnKCkqNDU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6g4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2drh4uPk5ebn6Onq8fLz9PX29/j5+v/aAA4EQwBNAFkASwAAPwD86/h//wAs/wAK+Ff+FLf9O/6V+fXhfwv9z5K/VOvpf4e/8s/wo/4Ut/07/pXr3hfwv9z5P0or6W+H/wDyz/Cj/hS3/Tv+leveF/C/3Pk/Sivpj4f/APLP8KP+FLf9O/6V694X8L/c+T9KK+ifC/8AyD/yo/4Ut/07/pXquj+F/wDRfuUV/Nj8P/8Aln+Ffe//AApX/ph+lfnd4X8L/c+T9KK+l/h7/wAs/wAKP+FK/wDTD9K9e8L+F/ufJ+lFfS3w/wD+Wf4Uf8KV/wCmH6V694X8L/c+T9KK+mPh/wD8s/wo/wCFK/8ATD9K9e8L+F/ufJ+lFfRPhf8A5B/5Uf8AClf+mH6V6ro/hf8A0UfJ+lFfzY/D/wD5Z/hX3p/wp2L+4n5ivzs8L+Gl+TgUV9L/AA9/5Z/hR/wp2L+4n5ivXvC/hpfk4FFfS3w//wCWf4Uf8Kdi/uJ+Yr17wv4aX5OBRX0x8P8A/ln+FH/CnYv7ifmK9e8L+Gl+TgUV9E+F/wDkH/lR/wAKdi/uJ+Yr1XR/DS/Zegor/9k=",
+        "violet": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAIBAQEBAQIBAQECAgICAgQDAgICAgUEBAMEBgUGBgYFBgYGBwkIBgcJBwYGCAsICQoKCgoKBggLDAsKDAkKCgr/2wBDAQICAgICAgUDAwUKBwYHCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgr/wAARCAAQABADAREAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD4fr/Zw/swKACgAoA//9k=",
+    }
+    jpg_prog = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/2wBDAQMEBAUEBQkFBQkUDQsNFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBT/wgARCAAXACUDASIAAhEBAxEB/8QAFwABAQEBAAAAAAAAAAAAAAAAAAUGB//EABgBAQADAQAAAAAAAAAAAAAAAAUDBgcI/9oADAMBAAIQAxAAAAHgVzZXIC8bc2N1bQ8U6cQueftmecW3LotolkIXL//EABkQAAMBAQEAAAAAAAAAAAAAAAADBQQCIf/aAAgBAQABBQJM8TPEzxM84n+JniZ4qeJnnE/xOATgE4BOA4wef//EAB0RAAIBBQEBAAAAAAAAAAAAAAAEAwIFMVFhEiH/2gAIAQMBAT8BRu/RG79KLv8AMiLEmxFiTZQxJ5yf/8QAFxEAAwEAAAAAAAAAAAAAAAAAAAEDAv/aAAgBAgEBPwGdydxXJ6ZPTFpn/8QAFhABAQEAAAAAAAAAAAAAAAAAMQAg/9oACAEBAAY/AiIiIiIjX//EABkQAAMBAQEAAAAAAAAAAAAAAAABITEQQf/aAAgBAQABPyHEYjEY8djwsxjxyZEJkQmRCZEL8o//2gAMAwEAAgADAAAAEAiQXoAf/8QAFxEBAQEBAAAAAAAAAAAAAAAAACExEf/aAAgBAwEBPxDMzIycnOMf/8QAGREBAAMBAQAAAAAAAAAAAAAAACExYRFR/9oACAECAQE/EN26G3vR5cdv/8QAGBABAQADAAAAAAAAAAAAAAAAAPEgMcH/2gAIAQEAAT8QgoqCgoKI08piIkZEEEEUf//Z"
+    jpg_ref = {
+        "444": ((37, 23), [((0, 0), (0, 0, 0)), ((18, 11), (128, 126, 127)), ((36, 22), (255, 254, 255)), ((3, 5), (22, 57, 33))]),
+        "420": ((37, 23), [((0, 0), (0, 0, 2)), ((18, 11), (127, 127, 129)), ((36, 22), (254, 255, 250)), ((3, 5), (20, 58, 33))]),
+        "grey": ((37, 23), [((0, 0), (0, 0, 0)), ((18, 11), (127, 127, 127)), ((36, 22), (255, 255, 255)), ((3, 5), (44, 44, 44))]),
+        "restart": ((37, 23), [((0, 0), (0, 0, 2)), ((18, 11), (127, 127, 129)), ((36, 22), (254, 255, 250)), ((3, 5), (20, 58, 33))]),
+        "cmyk": ((37, 23), [((0, 0), (0, 0, 0)), ((18, 11), (127, 127, 127)), ((36, 22), (255, 255, 253)), ((3, 5), (20, 57, 35))]),
+        "violet": ((16, 16), [((0, 0), (144, 0, 255)), ((8, 8), (144, 0, 255)), ((15, 15), (144, 0, 255)), ((3, 5), (144, 0, 255))]),
+    }
+    def jpg_rgba(name, data):
+        open(os.path.join(TMP, name), "wb").write(data)
+        r, out = run_draw(
+            f'col {{ image "{name}" w=64 h=64 fit=fill }}',
+            w=128, h=128, tag="jpg-" + name)
+        if r.returncode != 0:
+            return r, out, b""
+        return r, out, base64.b64decode(
+            out["draw"]["images"][0]["rgba_b64"])
+    for nm, tol in (("444", 2), ("420", 10), ("grey", 2),
+                    ("restart", 10), ("cmyk", 10),
+                    ("violet", 2)):
+        data = base64.b64decode(jpg_fx[nm])
+        r, out, rgba = jpg_rgba(f"{nm}.jpg", data)
+        (jw, jh), pts = jpg_ref[nm]
+        ok = r.returncode == 0 and len(rgba) == jw * jh * 4
+        worst = 0
+        if ok:
+            for (px, py), want in pts:
+                o = (py * jw + px) * 4
+                worst = max(worst, max(
+                    abs(rgba[o + ch] - want[ch])
+                    for ch in range(3)))
+                ok = ok and rgba[o + 3] == 255
+        check(f"jpeg/{nm}", ok and worst <= tol,
+              f"rc={r.returncode} worst={worst} "
+              f"{r.stderr.strip()}")
+
+    # ---- Round 16: progressive JPEG (SOF2) ----
+    # libjpeg (PIL) progressive fixtures: spectral +
+    # successive-approximation scans (DC first/refine,
+    # AC first/refine, EOBRUN), restart markers, grey,
+    # CMYK. Same tolerances as baseline.
+    jpg_prog_fx = {
+        "prog444": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/2wBDAQMEBAUEBQkFBQkUDQsNFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBT/wgARCAAXACUDAREAAhEBAxEB/8QAFgABAQEAAAAAAAAAAAAAAAAABQYH/8QAGAEBAQEBAQAAAAAAAAAAAAAABAYFCAL/2gAMAwEAAhADEAAAAcC8FcVROLonF0TKt8CD5DcXRNronVUTKt6fhORG10Ti6J1VEyrf/8QAGRAAAwEBAQAAAAAAAAAAAAAAAAMFBAIh/9oACAEBAAEFAkzxM8TPEzzif4meJnip4mecT/E4BOATgE4DjB5//8QAFxEAAwEAAAAAAAAAAAAAAAAAAAMEIf/aAAgBAwEBPwFFgiwRYIsF2YIsEWCLBFguzBFYisRWIrF14f/EABcRAQEBAQAAAAAAAAAAAAAAAAIAAwH/2gAIAQIBAT8BOkdI6R0uOLjpFxdxxcXFxdx3/8QAFhABAQEAAAAAAAAAAAAAAAAAMQAg/9oACAEBAAY/AiIiIiIjX//EABkQAAMBAQEAAAAAAAAAAAAAAAABITEQQf/aAAgBAQABPyHEYjEY8djwsxjxyZEJkQmRCZEL8o//2gAMAwEAAgADAAAAEC2ShEzIh//EABkRAAMBAQEAAAAAAAAAAAAAAAAhMQFRQf/aAAgBAwEBPxCDJMgyDO0gyTIMgztNEbI0Rojb2f/EABYRAQEBAAAAAAAAAAAAAAAAACAhAP/aAAgBAgEBPxARUz3zO/Pf/8QAGBABAQADAAAAAAAAAAAAAAAAAPEgMcH/2gAIAQEAAT8QgoqCgoKI08piIkZEEEEUf//Z",
+        "prog420": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAUDBAQEAwUEBAQFBQUGBwwIBwcHBw8LCwkMEQ8SEhEPERETFhwXExQaFRERGCEYGh0dHx8fExciJCIeJBweHx7/2wBDAQUFBQcGBw4ICA4eFBEUHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh7/wgARCAAXACUDASIAAhEBAxEB/8QAGAABAQEBAQAAAAAAAAAAAAAABQAGBAf/xAAYAQEAAwEAAAAAAAAAAAAAAAAEAwUGB//aAAwDAQACEAMQAAAB80QfQjGCi8i3UZ+18m/MQrMcBRRpmo76lX//xAAYEAADAQEAAAAAAAAAAAAAAAAAAwQCIf/aAAgBAQABBQJc4ucXOLnMz8XOLnFzi5zM/FoFoFoFoMo5/8QAGhEAAgMBAQAAAAAAAAAAAAAAAAIDBAURIf/aAAgBAwEBPwGpplTTF0/CpM5UncWd+H//xAAZEQADAQEBAAAAAAAAAAAAAAAAAQIDEhP/2gAIAQIBAT8BjYjY9jOmRTOmf//EABYQAQEBAAAAAAAAAAAAAAAAADEAMP/aAAgBAQAGPwIiIjP/xAAYEAEBAQEBAAAAAAAAAAAAAAAAAWFRIP/aAAgBAQABPyHyABGDBgwciKOI4jyJn//aAAwDAQACAAMAAAAQUxyc/wDP/8QAFxEBAQEBAAAAAAAAAAAAAAAAIQAxEf/aAAgBAwEBPxDJsmIxmI3Jb//EABgRAAIDAAAAAAAAAAAAAAAAAAEQABEh/9oACAECAQE/EFQwxBRP/8QAGhAAAwEBAQEAAAAAAAAAAAAAADHBIQHxQf/aAAgBAQABPxBMCYEwJg8QTImRMiZPFMWcMWDFgxB8Th//2Q==",
+        "proggrey": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/wgALCAAXACUBAREA/8QAFgABAQEAAAAAAAAAAAAAAAAABgcI/9oACAEBAAAAAc/pUyZFKkqZMilKVMmRf//EABcQAQEBAQAAAAAAAAAAAAAAAAQAAyL/2gAIAQEAAQUCOKOKOKOKyFycUcUcUcVkLk44444447IfP//EABYQAQEBAAAAAAAAAAAAAAAAADEAIP/aAAgBAQAGPwIiIiIiI1//xAAZEAADAQEBAAAAAAAAAAAAAAAAASExEFH/2gAIAQEAAT8hwGAwGHAYDAYDDgESIRIhEiESIR4P/9oACAEBAAAAEHpT/8QAFxABAQEBAAAAAAAAAAAAAAAAAPEgQf/aAAgBAQABPxCImIiIiIiYiIiJlDBBDiH/2Q==",
+        "progrestart": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAUDBAQEAwUEBAQFBQUGBwwIBwcHBw8LCwkMEQ8SEhEPERETFhwXExQaFRERGCEYGh0dHx8fExciJCIeJBweHx7/2wBDAQUFBQcGBw4ICA4eFBEUHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh7/wgARCAAXACUDASIAAhEBAxEB/8QAGAABAQEBAQAAAAAAAAAAAAAABQAEBgf/xAAYAQADAQEAAAAAAAAAAAAAAAAEBQYDB//dAAQAAv/aAAwDAQACEAMQAAAB80QfQzDBReRNqP/Qy3XzK7MQqY4D/9Hs0aGSb6in/wD/xAAYEAADAQEAAAAAAAAAAAAAAAAAAwQCIf/aAAgBAQABBQJc4uc//9Bc4uc//9HM/Fzn/9Jc4uc//9Nc5mfn/9RaBaD/1VoFoP/Wyjn/xAAaEQACAwEBAAAAAAAAAAAAAAAAAgMEBREh/9oACAEDAQE/AammVNM//9BdPwqTOf/RqTuLO/D/xAAZEQADAQEBAAAAAAAAAAAAAAAAAQIDEhP/2gAIAQIBAT8BjYjY/9D2M6Z//9GKZ0z/xAAWEAADAAAAAAAAAAAAAAAAAAAAEDH/2gAIAQEABj8ChD//0IQ//9GL/9Jf/9Nf/9Rf/9Vf/9Y//8QAGBABAQEBAQAAAAAAAAAAAAAAAAFhEFH/2gAIAQEAAT8h4B//0OAf/9FGD//SwYP/08Hkf//Uijj/1Y4j5H//1pn/2gAMAwEAAgADAAAAEFMf/9DJz//R/wDP/8QAFxEBAQEBAAAAAAAAAAAAAAAAIQAxEf/aAAgBAwEBPxDJsm//0CMZv//RI3Jb/8QAGBEAAwEBAAAAAAAAAAAAAAAAAAEQESH/2gAIAQIBAT8Qlf/QXEH/0SLA/8QAGhAAAwEBAQEAAAAAAAAAAAAAADHBIQHxQf/aAAgBAQABPxBMCYP/0EwJg//R8QTJ/9JMiZP/00yeKf/UxZwxYP/VxYMQf//W+Jw//9k=",
+        "progcmyk": "/9j/7gAOQWRvYmUAZAAAAAAA/9sAQwADAgIDAgIDAwMDBAMDBAUIBQUEBAUKBwcGCAwKDAwLCgsLDQ4SEA0OEQ4LCxAWEBETFBUVFQwPFxgWFBgSFBUU/8IAFAgAFwAlBEMRAE0RAFkRAEsRAP/EABgAAQEBAQEAAAAAAAAAAAAAAAAHCQII/9oADgRDAE0AWQBLAAAAAfRF05qk0E0EzE6Gk8DJoJoJmJ0NJ4KTQTQTMTof/8QAFxABAQEBAAAAAAAAAAAAAAAAAAUEM//aAAgBQwABBQKgoKCg1dKCgoKDV0oKCgoNXT//xAAWEAEBAQAAAAAAAAAAAAAAAAAAFQH/2gAIAU0AAQUCtLS0tLS0tLS0tLGrGrGrGrGv/8QAFBABAAAAAAAAAAAAAAAAAAAAMP/aAAgBWQABBQJ//8QAFBABAAAAAAAAAAAAAAAAAAAAMP/aAAgBSwABBQJ//8QAFhABAQEAAAAAAAAAAAAAAAAAAQAQ/9oACAFDAAY/AmZnGZnGZnP/xAAXEAEBAQEAAAAAAAAAAAAAAAAAMTIg/9oACAFNAAY/AtNNNNKqqvX/xAAUEAEAAAAAAAAAAAAAAAAAAAAw/9oACAFZAAY/An//xAAUEAEAAAAAAAAAAAAAAAAAAAAw/9oACAFLAAY/An//xAAUEAEAAAAAAAAAAAAAAAAAAAAw/9oACAFDAAE/IXIAgCA//8QAFxAAAwEAAAAAAAAAAAAAAAAAAAFhMP/aAAgBTQABPyHIAP8A7MsyzLMsz//EABQQAQAAAAAAAAAAAAAAAAAAADD/2gAIAVkAAT8hf//EABQQAQAAAAAAAAAAAAAAAAAAADD/2gAIAUsAAT8hf//aAA4EQwBNAFkASwAAABCqIq7mbu5m7//EABUQAQEAAAAAAAAAAAAAAAAAAADB/9oACAFDAAE/EKKKKKKKKKKKKKKKP//EABgQAAMBAQAAAAAAAAAAAAAAAAAR8AHx/9oACAFNAAE/EKZTKZTKZLJZLJZLOPpx9OPpx9OPp//EABQQAQAAAAAAAAAAAAAAAAAAADD/2gAIAVkAAT8Qf//EABQQAQAAAAAAAAAAAAAAAAAAADD/2gAIAUsAAT8Qf//Z",
+    }
+    jpg_prog_ref = {
+        "prog444": ((37, 23), [((0, 0), (0, 0, 0)), ((18, 11), (128, 126, 127)), ((36, 22), (255, 253, 254)), ((3, 5), (22, 57, 33))]),
+        "prog420": ((37, 23), [((0, 0), (0, 2, 0)), ((18, 11), (125, 127, 124)), ((36, 22), (255, 253, 254)), ((3, 5), (22, 57, 35))]),
+        "proggrey": ((37, 23), [((0, 0), (0, 0, 0)), ((18, 11), (126, 126, 126)), ((36, 22), (254, 254, 254)), ((3, 5), (39, 39, 39))]),
+        "progrestart": ((37, 23), [((0, 0), (0, 2, 0)), ((18, 11), (125, 127, 124)), ((36, 22), (255, 253, 254)), ((3, 5), (22, 57, 35))]),
+        "progcmyk": ((37, 23), [((0, 0), (191, 191, 95)), ((18, 11), (96, 96, 95)), ((36, 22), (0, 0, 95)), ((3, 5), (176, 148, 95))]),
+        "prog-legacy": ((37, 23), [((0, 0), (0, 0, 2)), ((18, 11), (127, 127, 129)), ((36, 22), (254, 255, 250)), ((3, 5), (20, 58, 33))]),
+    }
+    jpg_prog_fx["prog-legacy"] = jpg_prog
+    for nm, tol in (("prog444", 2), ("prog420", 10),
+                    ("proggrey", 2), ("progrestart", 10),
+                    ("progcmyk", 10), ("prog-legacy", 10)):
+        data = base64.b64decode(jpg_prog_fx[nm])
+        r, out, rgba = jpg_rgba(f"{nm}.jpg", data)
+        (jw, jh), pts = jpg_prog_ref[nm]
+        ok = r.returncode == 0 and len(rgba) == jw * jh * 4
+        worst = 0
+        if ok:
+            for (px, py), want in pts:
+                o = (py * jw + px) * 4
+                worst = max(worst, max(
+                    abs(rgba[o + ch] - want[ch])
+                    for ch in range(3)))
+        check(f"jpeg/{nm}", ok and worst <= tol,
+              f"rc={r.returncode} worst={worst} "
+              f"{r.stderr.strip()}")
+
+    # scale parity with PNG path: same blit scale fields,
+    # bilinear default, nearest opt-in, HTML BMP embed
+    data = base64.b64decode(jpg_fx["444"])
+    open(os.path.join(TMP, "scale.jpg"), "wb").write(data)
+    for scale in ("bilinear", "nearest", None):
+        prop = f" scale={scale}" if scale else ""
+        r, out = run_draw(
+            f'col {{ image "scale.jpg" w=74 h=46 '
+            f'fit=fill{prop} }}', w=128, h=128,
+            tag=f"jpg-scale-{scale}")
+        blit = [o for o in out["draw"]["ops"]
+                if o["op"] == "image_blit"][0]
+        check(f"jpeg/scale-{scale or 'default'}",
+              r.returncode == 0
+              and blit["scale"] == (scale or "bilinear"),
+              f"blit={blit}")
+    r, scene, html, _ = run(
+        'col { image "scale.jpg" w=74 h=46 fit=fill }',
+        w=128, h=128)
+    check("jpeg/html-bmp-embed",
+          r.returncode == 0 and "data:image/bmp;base64," in html,
+          html[-200:])
+    # JPEG errors are line-numbered compile errors
+    good = base64.b64decode(jpg_fx["444"])
+    prec = bytearray(good)
+    i = 2
+    while i < len(prec):
+        if prec[i + 1] == 0xC0:
+            prec[i + 4] = 12
+            break
+        i += 2 + int.from_bytes(prec[i + 2:i + 4], "big")
+    prog_data = base64.b64decode(jpg_prog_fx["prog420"])
+    jpg_errs = [
+        ("prog-truncated", prog_data[:len(prog_data) // 2],
+         "JPEG"),
+        ("prec12", bytes(prec), "sample precision"),
+        ("truncated", good[:len(good) // 2], "JPEG"),
+        ("no-frame", b"\xff\xd8\xff\xd9", "no frame"),
+    ]
+    for nm, data, frag in jpg_errs:
+        fn = f"err-{nm}.jpg"
+        open(os.path.join(TMP, fn), "wb").write(data)
+        r, *_ = run(f'col {{\n image "{fn}"\n}}', w=128, h=128)
+        check(f"jpeg/error-{nm}", r.returncode == 1
+              and "line 2:" in r.stderr and frag in r.stderr,
+              f"rc={r.returncode} err={r.stderr.strip()}")
+    # ---- Round 20: EXIF orientation (APP1 TIFF IFD0) ----
+    # Crafted EXIF segments inserted after SOI of the 444
+    # fixture (37x23 stored). Every orientation's full
+    # RGBA buffer must equal the Python-side transform of
+    # the as-stored decode; 5..8 swap the dimensions.
+    def exif_seg(orient, little=True, magic=42, tag=0x0112):
+        e = "<" if little else ">"
+        tiff = (b"II" if little else b"MM") + struct.pack(
+            e + "HI", magic, 8)
+        tiff += struct.pack(e + "H", 1)
+        tiff += struct.pack(e + "HHI", tag, 3, 1)
+        tiff += struct.pack(e + "H", orient) + b"\x00\x00"
+        tiff += struct.pack(e + "I", 0)
+        pay = b"Exif\x00\x00" + tiff
+        return b"\xff\xe1" + struct.pack(
+            ">H", len(pay) + 2) + pay
+    def with_exif(data, *segs):
+        return data[:2] + b"".join(segs) + data[2:]
+    def orient_px(rgba, w, h, orient):
+        ow, oh = (h, w) if orient >= 5 else (w, h)
+        out = bytearray(len(rgba))
+        for y in range(h):
+            for x in range(w):
+                if orient == 1: dx, dy = x, y
+                elif orient == 2: dx, dy = w - 1 - x, y
+                elif orient == 3: dx, dy = w - 1 - x, h - 1 - y
+                elif orient == 4: dx, dy = x, h - 1 - y
+                elif orient == 5: dx, dy = y, x
+                elif orient == 6: dx, dy = h - 1 - y, x
+                elif orient == 7: dx, dy = h - 1 - y, w - 1 - x
+                else: dx, dy = y, w - 1 - x
+                si = (y * w + x) * 4
+                di = (dy * ow + dx) * 4
+                out[di:di + 4] = rgba[si:si + 4]
+        return ow, oh, bytes(out)
+    base444 = base64.b64decode(jpg_fx["444"])
+    r, out, stored = jpg_rgba("exif-base.jpg", base444)
+    for orient in range(1, 9):
+        r, out, rgba = jpg_rgba(
+            f"exif{orient}.jpg",
+            with_exif(base444, exif_seg(orient)))
+        ew, eh, want = orient_px(stored, 37, 23, orient)
+        img = out.get("draw", {}).get("images", [{}])[0]
+        check(f"exif/orient-{orient}",
+              r.returncode == 0 and img.get("w") == ew
+              and img.get("h") == eh and rgba == want,
+              f"rc={r.returncode} img={img.get('w')}x"
+              f"{img.get('h')} want {ew}x{eh} "
+              f"{r.stderr.strip()}")
+    # big-endian TIFF ("MM") reads the same
+    r, out, rgba = jpg_rgba(
+        "exif-be.jpg",
+        with_exif(base444, exif_seg(6, little=False)))
+    ew, eh, want = orient_px(stored, 37, 23, 6)
+    check("exif/big-endian", r.returncode == 0
+          and rgba == want, f"rc={r.returncode}")
+    # malformed / out-of-range / non-Exif APP1: ignored,
+    # pixels as stored, never an error
+    xmp = b"http://ns.adobe.com/xap/1.0/\x00<x/>"
+    xmp_seg = b"\xff\xe1" + struct.pack(
+        ">H", len(xmp) + 2) + xmp
+    for nm, seg in (("bad-magic", exif_seg(6, magic=43)),
+                    ("orient-9", exif_seg(9)),
+                    ("orient-0", exif_seg(0)),
+                    ("xmp-app1", xmp_seg)):
+        r, out, rgba = jpg_rgba(
+            f"exif-{nm}.jpg", with_exif(base444, seg))
+        img = out.get("draw", {}).get("images", [{}])[0]
+        check(f"exif/ignored-{nm}",
+              r.returncode == 0 and rgba == stored
+              and img.get("w") == 37 and img.get("h") == 23,
+              f"rc={r.returncode} {r.stderr.strip()}")
+    # first valid Exif APP1 wins over a later one
+    r, out, rgba = jpg_rgba(
+        "exif-first.jpg",
+        with_exif(base444, exif_seg(6), exif_seg(3)))
+    ew, eh, want = orient_px(stored, 37, 23, 6)
+    check("exif/first-wins", r.returncode == 0
+          and rgba == want, f"rc={r.returncode}")
+    # Round 20 example: stored 96x64, EXIF 6, shown 64x96
+    subprocess.run([sys.executable, os.path.join(
+        ROOT, "examples", "make_round20_image.py")],
+        check=True, capture_output=True)
+    r, out = run_draw("", w=800, h=520, tag="round20",
+                      src_path=os.path.join(ROOT, "examples",
+                                            "round20.tui"))
+    img20 = out.get("draw", {}).get("images", [{}])[0]
+    check("exif/round20-example", r.returncode == 0
+          and img20.get("w") == 64 and img20.get("h") == 96,
+          f"rc={r.returncode} img={img20.get('w')}x"
+          f"{img20.get('h')} {r.stderr.strip()}")
+
+    # ---- Round 21: PNG eXIf orientation ----
+    # eXIf payload is a bare TIFF header (no Exif\0\0),
+    # placed before IDAT. Same transform/ignored rules
+    # as JPEG EXIF, via the shared parser.
+    def exif_chunk(orient, little=True, magic=42):
+        e = "<" if little else ">"
+        tiff = (b"II" if little else b"MM") + struct.pack(
+            e + "HI", magic, 8)
+        tiff += struct.pack(e + "H", 1)
+        tiff += struct.pack(e + "HHI", 0x0112, 3, 1)
+        tiff += struct.pack(e + "H", orient) + b"\x00\x00"
+        tiff += struct.pack(e + "I", 0)
+        return png_chunk(b"eXIf", tiff)
+    PW, PH = 5, 3
+    ppix = [[(x * 50 + 10, y * 80 + 20, x * 30 + y * 40,
+              255 - x * 20) for x in range(PW)]
+            for y in range(PH)]
+    praw = b"".join(b"\x00" + b"".join(
+        bytes(px) for px in row) for row in ppix)
+    pstored = b"".join(bytes(px) for row in ppix for px in row)
+    for orient in range(1, 9):
+        r, out, rgba = png_rgba(
+            f"exif{orient}.png",
+            png_bytes(PW, PH, 8, 6, praw,
+                      extra=exif_chunk(orient)))
+        ew, eh, want = orient_px(pstored, PW, PH, orient)
+        img = out.get("draw", {}).get("images", [{}])[0]
+        check(f"png-exif/orient-{orient}",
+              r.returncode == 0 and img.get("w") == ew
+              and img.get("h") == eh and rgba == want,
+              f"rc={r.returncode} img={img.get('w')}x"
+              f"{img.get('h')} want {ew}x{eh} "
+              f"{r.stderr.strip()}")
+    r, out, rgba = png_rgba(
+        "exif-be.png",
+        png_bytes(PW, PH, 8, 6, praw,
+                  extra=exif_chunk(6, little=False)))
+    ew, eh, want = orient_px(pstored, PW, PH, 6)
+    check("png-exif/big-endian", r.returncode == 0
+          and rgba == want, f"rc={r.returncode}")
+    # malformed / out-of-range / truncated / late eXIf:
+    # ignored, pixels as stored, never an error. Late =
+    # after IDAT (spec placement is before IDAT).
+    ihdr53 = struct.pack(">IIBBBBB", PW, PH, 8, 6, 0, 0, 0)
+    late = (b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", ihdr53)
+            + png_chunk(b"IDAT", zlib.compress(praw))
+            + exif_chunk(6) + png_chunk(b"IEND", b""))
+    for nm, data in (
+            ("bad-magic", png_bytes(
+                PW, PH, 8, 6, praw,
+                extra=exif_chunk(6, magic=43))),
+            ("orient-9", png_bytes(
+                PW, PH, 8, 6, praw, extra=exif_chunk(9))),
+            ("truncated", png_bytes(
+                PW, PH, 8, 6, praw,
+                extra=png_chunk(b"eXIf", b"II*\x00"))),
+            ("late-after-idat", late)):
+        r, out, rgba = png_rgba(f"exif-{nm}.png", data)
+        img = out.get("draw", {}).get("images", [{}])[0]
+        check(f"png-exif/ignored-{nm}",
+              r.returncode == 0 and rgba == pstored
+              and img.get("w") == PW and img.get("h") == PH,
+              f"rc={r.returncode} {r.stderr.strip()}")
+    r, out, rgba = png_rgba(
+        "exif-first.png",
+        png_bytes(PW, PH, 8, 6, praw,
+                  extra=exif_chunk(6) + exif_chunk(3)))
+    ew, eh, want = orient_px(pstored, PW, PH, 6)
+    check("png-exif/first-wins", r.returncode == 0
+          and rgba == want, f"rc={r.returncode}")
+    # Round 21 example: stored 96x64, eXIf 6, shown 64x96
+    subprocess.run([sys.executable, os.path.join(
+        ROOT, "examples", "make_round21_image.py")],
+        check=True, capture_output=True)
+    r, out = run_draw("", w=800, h=520, tag="round21",
+                      src_path=os.path.join(ROOT, "examples",
+                                            "round21.tui"))
+    img21 = out.get("draw", {}).get("images", [{}])[0]
+    check("png-exif/round21-example", r.returncode == 0
+          and img21.get("w") == 64 and img21.get("h") == 96,
+          f"rc={r.returncode} img={img21.get('w')}x"
+          f"{img21.get('h')} {r.stderr.strip()}")
+
+    # ---- Round 22: area-average downscale ----
+    # Bilinear downscale integrates the exact src
+    # footprint (fractional edges, premultiplied);
+    # nearest and 1:1 are unchanged.
+    def down_png(name, w, h, pixfn, ctype=2):
+        raw = b"".join(b"\x00" + b"".join(
+            bytes(pixfn(x, y)) for x in range(w))
+            for y in range(h))
+        open(os.path.join(TMP, name), "wb").write(
+            png_bytes(w, h, 8, ctype, raw))
+    down_png("chk16.png", 16, 16,
+             lambda x, y: (255, 255, 255) if (x + y) % 2
+             else (0, 0, 0))
+    r, out = run_draw(
+        'col pad=0 gap=0 { image "chk16.png" w=4 h=4 '
+        'fit=fill }', w=32, h=32, tag="down-chk")
+    check("downscale/checker-area-average",
+          ppm_px(out["ppm"], 32, 1, 1) == (127, 127, 127)
+          and ppm_px(out["ppm"], 32, 2, 2) == (127, 127, 127),
+          str(ppm_px(out["ppm"], 32, 1, 1)))
+    r, out = run_draw(
+        'col pad=0 gap=0 { image "chk16.png" w=4 h=4 '
+        'fit=fill scale=nearest }', w=32, h=32,
+        tag="down-chk-nearest")
+    check("downscale/nearest-unchanged",
+          ppm_px(out["ppm"], 32, 1, 1) == (0, 0, 0),
+          str(ppm_px(out["ppm"], 32, 1, 1)))
+    r, out = run_draw(
+        'col pad=0 gap=0 { image "chk16.png" w=16 h=16 '
+        'fit=fill }', w=32, h=32, tag="down-1to1")
+    check("downscale/1to1-pixel-identical",
+          ppm_px(out["ppm"], 32, 5, 5) == (0, 0, 0)
+          and ppm_px(out["ppm"], 32, 6, 5) == (255, 255, 255),
+          str(ppm_px(out["ppm"], 32, 5, 5)))
+    # fractional footprint: 48->32 (1.5x), white every
+    # 3rd column -> every dst pixel averages to 85
+    down_png("frac48.png", 48, 48,
+             lambda x, y: (255, 255, 255) if x % 3 == 1
+             else (0, 0, 0))
+    r, out = run_draw(
+        'col pad=0 gap=0 { image "frac48.png" w=32 h=32 '
+        'fit=fill }', w=64, h=64, tag="down-frac")
+    check("downscale/fractional-footprint",
+          ppm_px(out["ppm"], 64, 10, 16) == (85, 85, 85)
+          and ppm_px(out["ppm"], 64, 11, 16) == (85, 85, 85),
+          str(ppm_px(out["ppm"], 64, 10, 16)))
+    # anamorphic: x downscales (area), y upscales
+    # (bilinear taps) in the same blit
+    down_png("ana.png", 16, 4,
+             lambda x, y: (255, 255, 255) if x % 2
+             else (0, 0, 0))
+    r, out = run_draw(
+        'col pad=0 gap=0 { image "ana.png" w=4 h=16 '
+        'fit=fill }', w=32, h=32, tag="down-ana")
+    check("downscale/anamorphic",
+          ppm_px(out["ppm"], 32, 1, 8) == (127, 127, 127),
+          str(ppm_px(out["ppm"], 32, 1, 8)))
+    # premultiplied: transparent red checker + opaque
+    # blue -> half-alpha blue over the bg, no red bleed
+    down_png("pchk.png", 16, 16,
+             lambda x, y: (255, 0, 0, 0) if (x + y) % 2
+             else (0, 0, 255, 255), ctype=6)
+    r, out = run_draw(
+        'col pad=0 gap=0 { image "pchk.png" w=4 h=4 '
+        'fit=fill }', w=32, h=32, tag="down-premul")
+    pp = ppm_px(out["ppm"], 32, 1, 1)
+    check("downscale/premultiplied-alpha",
+          pp[0] == pp[1] and pp[0] < 40 and pp[2] > 140,
+          str(pp))
+    # Round 22 example: same art, area-average vs nearest
+    subprocess.run([sys.executable, os.path.join(
+        ROOT, "examples", "make_round22_image.py")],
+        check=True, capture_output=True)
+    r, out = run_draw("", w=800, h=520, tag="round22",
+                      src_path=os.path.join(ROOT, "examples",
+                                            "round22.tui"))
+    scales = [o["scale"] for o in out.get("draw", {}).get("ops", [])
+              if o["op"] == "image_blit"]
+    check("downscale/round22-example", r.returncode == 0
+          and len(out["draw"]["images"]) == 1
+          and "bilinear" in scales and "nearest" in scales,
+          f"rc={r.returncode} scales={scales} "
+          f"{r.stderr.strip()}")
+
+    # ---- Round 23: GIF decode + animation clock ----
+    # Pure-Tok GIF87a/89a: LZW, palettes, interlace,
+    # transparency, disposal, NETSCAPE loop; the frame
+    # covering --time is composited at decode.
+    def gif_lzw(indices, min_code):
+        clear, eoi = 1 << min_code, (1 << min_code) + 1
+        bits = []
+        def emit(code, size):
+            for i in range(size):
+                bits.append((code >> i) & 1)
+        table = {(i,): i for i in range(clear)}
+        nxt, size = eoi + 1, min_code + 1
+        emit(clear, size)
+        buf = (indices[0],)
+        for px in indices[1:]:
+            cand = buf + (px,)
+            if cand in table:
+                buf = cand
+                continue
+            emit(table[buf], size)
+            if nxt < 4096:
+                table[cand] = nxt
+                nxt += 1
+                if nxt - 1 == (1 << size) and size < 12:
+                    size += 1
+            else:
+                emit(clear, size)
+                table = {(i,): i for i in range(clear)}
+                nxt, size = eoi + 1, min_code + 1
+            buf = (px,)
+        emit(table[buf], size)
+        emit(eoi, size)
+        data = bytearray()
+        for i in range(0, len(bits), 8):
+            b = 0
+            for j, bit in enumerate(bits[i:i + 8]):
+                b |= bit << j
+            data.append(b)
+        out = bytearray()
+        for i in range(0, len(data), 255):
+            chunk = data[i:i + 255]
+            out.append(len(chunk)); out += chunk
+        out.append(0)
+        return bytes(out)
+
+    def gif_bytes(w, h, palette, frames, loop=None):
+        pbits = max(1, (len(palette) - 1).bit_length())
+        pal = list(palette) + [(0, 0, 0)] * (
+            (1 << pbits) - len(palette))
+        out = bytearray(b"GIF89a")
+        out += struct.pack("<HHBBB", w, h,
+                           0x80 | (pbits - 1), 0, 0)
+        for rgb in pal:
+            out += bytes(rgb)
+        if loop is not None:
+            out += (b"\x21\xff\x0bNETSCAPE2.0\x03\x01"
+                    + struct.pack("<H", loop) + b"\x00")
+        for fr in frames:
+            trans = fr.get("trans")
+            packed = (fr.get("disposal", 0) << 2) | (
+                1 if trans is not None else 0)
+            out += (b"\x21\xf9\x04" + bytes((packed,))
+                    + struct.pack("<H", fr.get("delay", 10))
+                    + bytes((trans or 0, 0)))
+            fw, fh = fr["w"], fr["h"]
+            ipacked = 0x40 if fr.get("interlace") else 0
+            lpal = fr.get("local_palette")
+            if lpal:
+                lb = max(1, (len(lpal) - 1).bit_length())
+                ipacked |= 0x80 | (lb - 1)
+            out += b"\x2c" + struct.pack(
+                "<HHHHB", fr.get("x", 0), fr.get("y", 0),
+                fw, fh, ipacked)
+            if lpal:
+                lp = list(lpal) + [(0, 0, 0)] * (
+                    (1 << lb) - len(lpal))
+                for rgb in lp:
+                    out += bytes(rgb)
+            idx = fr["indices"]
+            if fr.get("interlace"):
+                order = []
+                for start, step in ((0, 8), (4, 8),
+                                    (2, 4), (1, 2)):
+                    order += list(range(start, fh, step))
+                idx = [idx[y * fw + x] for y in order
+                       for x in range(fw)]
+            min_code = max(2, max(idx).bit_length())
+            out.append(min_code)
+            out += gif_lzw(idx, min_code)
+        out.append(0x3B)
+        return bytes(out)
+
+    def gif_rgba(name, data, tms=0):
+        open(os.path.join(TMP, name), "wb").write(data)
+        inp = os.path.join(TMP, "gif-" + name + ".tui")
+        open(inp, "w").write(
+            f'col pad=0 gap=0 {{ image "{name}" '
+            f'fit=fill scale=nearest }}')
+        outp = os.path.join(TMP, "gif-" + name + ".json")
+        r = subprocess.run(
+            [BIN, inp, "--draw", outp, "--w", "128",
+             "--h", "128", "--time", str(tms)],
+            capture_output=True, text=True)
+        if r.returncode != 0:
+            return r, {}, b""
+        draw = json.load(open(outp))
+        return r, draw, base64.b64decode(
+            draw["images"][0]["rgba_b64"])
+
+    gpal = [(i * 16 % 256, i * 37 % 256, i * 91 % 256)
+            for i in range(16)]
+    import random as _random
+    _random.seed(7)
+    noise = [_random.randrange(16) for _ in range(64 * 64)]
+    r, gdraw, rgba = gif_rgba("noise.gif", gif_bytes(
+        64, 64, gpal, [dict(w=64, h=64, indices=noise)]))
+    want = b"".join(bytes((*gpal[i], 255)) for i in noise)
+    check("gif/lzw-noise-full-buffer",
+          r.returncode == 0 and rgba == want,
+          f"rc={r.returncode} {r.stderr.strip()}")
+    # interlace + local palette
+    idx8 = [(x + y * 3) % 4 for y in range(16)
+            for x in range(8)]
+    lpal = [(255, 0, 0), (0, 255, 0), (0, 0, 255),
+            (255, 255, 0)]
+    r, gdraw, rgba = gif_rgba("inter.gif", gif_bytes(
+        8, 16, gpal, [dict(w=8, h=16, indices=idx8,
+                           interlace=True,
+                           local_palette=lpal)]))
+    want = b"".join(bytes((*lpal[i], 255)) for i in idx8)
+    check("gif/interlace+local-palette",
+          r.returncode == 0 and rgba == want,
+          f"rc={r.returncode} {r.stderr.strip()}")
+    # transparency + offset second frame composites
+    base = [1] * 16
+    over = [2, 0, 0, 2]
+    r, gdraw, rgba = gif_rgba("trans.gif", gif_bytes(
+        4, 4, gpal, [dict(w=4, h=4, indices=base,
+                          delay=10),
+                     dict(w=2, h=2, x=1, y=1,
+                          indices=over, delay=10,
+                          trans=0)]), tms=150)
+    px = [tuple(rgba[i:i + 4]) for i in range(0, 64, 4)]
+    check("gif/transparency-composite",
+          r.returncode == 0
+          and px[5] == (*gpal[2], 255)
+          and px[6] == (*gpal[1], 255)
+          and px[0] == (*gpal[1], 255),
+          f"rc={r.returncode} px5={px[5]} px6={px[6]}")
+    # disposal 2 clears the frame rect, 3 restores
+    for disp, name, expect in (
+            (2, "disp2", (0, 0, 0, 0)),
+            (3, "disp3", (*gpal[1], 255))):
+        r, gdraw, rgba = gif_rgba(name + ".gif", gif_bytes(
+            4, 4, gpal,
+            [dict(w=4, h=4, indices=[1] * 16, delay=10),
+             dict(w=2, h=2, x=1, y=1, indices=[2] * 4,
+                  delay=10, disposal=disp),
+             dict(w=1, h=1, x=0, y=0, indices=[3],
+                  delay=10)]), tms=250)
+        px = [tuple(rgba[i:i + 4])
+              for i in range(0, 64, 4)]
+        check(f"gif/disposal-{disp}",
+              r.returncode == 0 and px[5] == expect
+              and px[0] == (*gpal[3], 255),
+              f"rc={r.returncode} px5={px[5]}")
+    # animation: frame by time, infinite loop wraps,
+    # finite loop holds the last frame, delay clamp
+    anim = gif_bytes(2, 2, gpal, [
+        dict(w=2, h=2, indices=[1] * 4, delay=10),
+        dict(w=2, h=2, indices=[2] * 4, delay=20),
+        dict(w=2, h=2, indices=[3] * 4, delay=0)],
+        loop=0)
+    for tms, want_i in ((0, 1), (150, 2), (350, 3),
+                        (450, 1), (10000, 1)):
+        r, gdraw, rgba = gif_rgba("anim.gif", anim,
+                                 tms=tms)
+        check(f"gif/anim-time-{tms}",
+              r.returncode == 0
+              and tuple(rgba[:4]) == (*gpal[want_i], 255),
+              f"t={tms} px={tuple(rgba[:4])}")
+    finite = gif_bytes(2, 2, gpal, [
+        dict(w=2, h=2, indices=[1] * 4, delay=10),
+        dict(w=2, h=2, indices=[2] * 4, delay=10)],
+        loop=1)
+    r, gdraw, rgba = gif_rgba("finite.gif", finite,
+                             tms=350)
+    check("gif/finite-loop-second-play",
+          tuple(rgba[:4]) == (*gpal[2], 255),
+          str(tuple(rgba[:4])))
+    r, gdraw, rgba = gif_rgba("finite.gif", finite,
+                             tms=9999)
+    check("gif/finite-loop-holds-last",
+          tuple(rgba[:4]) == (*gpal[2], 255),
+          str(tuple(rgba[:4])))
+    # corrupt GIFs are line-numbered errors, not crashes
+    for nm, data in (
+            ("bad-sig", b"GIF99a" + bytes(20)),
+            ("truncated", gif_bytes(
+                4, 4, gpal,
+                [dict(w=4, h=4, indices=[1] * 16)])[:20]),
+            ("no-frames", b"GIF89a" + struct.pack(
+                "<HHBBB", 4, 4, 0, 0, 0) + b"\x3b")):
+        r, gdraw, rgba = gif_rgba(nm + ".gif", data)
+        check(f"gif/error-{nm}",
+              r.returncode == 1 and "GIF" in r.stderr,
+              f"rc={r.returncode} {r.stderr.strip()}")
+    # Round 23 example: 4 frames, ball moves with time
+    subprocess.run([sys.executable, os.path.join(
+        ROOT, "examples", "make_round23_image.py")],
+        check=True, capture_output=True)
+    r, out = run_draw("", w=800, h=520, tag="round23",
+                      src_path=os.path.join(
+                          ROOT, "examples",
+                          "round23.tui"))
+    img23 = out.get("draw", {}).get("images", [{}])[0]
+    check("gif/round23-example",
+          r.returncode == 0 and img23.get("w") == 96
+          and img23.get("h") == 96,
+          f"rc={r.returncode} {r.stderr.strip()}")
+
+    # ---- Round 25: APNG animation on the clock seam ----
+    # acTL/fcTL/fdAT, SOURCE/OVER blend, dispose 0/1/2,
+    # poster (default image not in animation), loop plays,
+    # delay denominator/clamp, split data chunks, errors.
+    def apng_bytes(w, h, frames, plays=0, first_in_anim=True,
+                   poster=None, ctype=6, extra=b"",
+                   actl_frames=None, seq_skip=0):
+        # frames: dicts w/h/x/y/rgba(list of tuples) or
+        # raw scanlines, delay=(num,den), dispose, blend,
+        # split=N (split zlib stream into N data chunks)
+        def raw_of(fr):
+            if "raw" in fr:
+                return fr["raw"]
+            fw, fh = fr["w"], fr["h"]
+            out = b""
+            for y in range(fh):
+                out += b"\x00" + b"".join(
+                    bytes(fr["rgba"][y * fw + x])
+                    for x in range(fw))
+            return out
+        out = bytearray(b"\x89PNG\r\n\x1a\n")
+        out += png_chunk(b"IHDR", struct.pack(
+            ">IIBBBBB", w, h, 8, ctype, 0, 0, 0))
+        out += png_chunk(b"acTL", struct.pack(
+            ">II", actl_frames if actl_frames is not None
+            else len(frames), plays))
+        out += extra
+        seq = 0
+        def fctl(fr):
+            nonlocal seq
+            num, den = fr.get("delay", (1, 10))
+            c = png_chunk(b"fcTL", struct.pack(
+                ">IIIIIHHBB", seq + seq_skip, fr["w"],
+                fr["h"], fr.get("x", 0), fr.get("y", 0),
+                num, den, fr.get("dispose", 0),
+                fr.get("blend", 0)))
+            seq += 1
+            return c
+        def data_chunks(fr, kind):
+            nonlocal seq
+            comp = zlib.compress(raw_of(fr))
+            n = fr.get("split", 1)
+            cuts = [len(comp) * i // n for i in range(n + 1)]
+            out = b""
+            for i in range(n):
+                part = comp[cuts[i]:cuts[i + 1]]
+                if kind == b"fdAT":
+                    part = struct.pack(">I", seq) + part
+                    seq += 1
+                out += png_chunk(kind, part)
+            return out
+        if first_in_anim:
+            out += fctl(frames[0])
+            out += data_chunks(frames[0], b"IDAT")
+            rest = frames[1:]
+        else:
+            prow = b"".join(b"\x00" + bytes(poster) * w
+                            for _ in range(h))
+            out += png_chunk(b"IDAT", zlib.compress(prow))
+            rest = frames
+        for fr in rest:
+            out += fctl(fr)
+            out += data_chunks(fr, b"fdAT")
+        out += png_chunk(b"IEND", b"")
+        return bytes(out)
+
+    def apng_rgba(name, data, tms=0):
+        open(os.path.join(TMP, name), "wb").write(data)
+        inp = os.path.join(TMP, "apng-" + name + ".tui")
+        open(inp, "w").write(
+            f'col pad=0 gap=0 {{ image "{name}" '
+            f'fit=fill scale=nearest }}')
+        outp = os.path.join(TMP, "apng-" + name + ".json")
+        r = subprocess.run(
+            [BIN, inp, "--draw", outp, "--w", "128",
+             "--h", "128", "--time", str(tms)],
+            capture_output=True, text=True)
+        if r.returncode != 0:
+            return r, {}, b""
+        draw = json.load(open(outp))
+        return r, draw, base64.b64decode(
+            draw["images"][0]["rgba_b64"])
+
+    def solid(w, h, rgba, **kw):
+        d = dict(w=w, h=h, rgba=[rgba] * (w * h))
+        d.update(kw)
+        return d
+
+    RED = (255, 0, 0, 255)
+    GRN = (0, 200, 0, 255)
+    BLU = (0, 0, 255, 255)
+    # frame by time, infinite loop wraps, metadata totals
+    anim = apng_bytes(2, 2, [
+        solid(2, 2, RED, delay=(1, 10)),
+        solid(2, 2, GRN, delay=(2, 10), split=3),
+        solid(2, 2, BLU, delay=(25, 0))], plays=0)
+    for tms, want in ((0, RED), (150, GRN), (400, BLU),
+                      (550, RED), (10350, BLU)):
+        r, adraw, rgba = apng_rgba("anim.png", anim,
+                                   tms=tms)
+        check(f"apng/time-{tms}",
+              r.returncode == 0
+              and tuple(rgba[:4]) == want,
+              f"t={tms} px={tuple(rgba[:4])} {r.stderr}")
+    img = adraw["images"][0]
+    check("apng/metadata", img["frames"] == 3
+          and img["duration"] == 550 and img["loop"] == 0,
+          str({k: img.get(k) for k in
+               ("frames", "duration", "loop")}))
+    # finite plays: second play wraps, then holds last;
+    # loop reports repeats (plays - 1)
+    finite = apng_bytes(2, 2, [
+        solid(2, 2, RED, delay=(1, 10)),
+        solid(2, 2, GRN, delay=(1, 10))], plays=2)
+    r, adraw, rgba = apng_rgba("finite.png", finite,
+                               tms=250)
+    check("apng/finite-second-play",
+          tuple(rgba[:4]) == RED, str(tuple(rgba[:4])))
+    r, adraw, rgba = apng_rgba("finite.png", finite,
+                               tms=9999)
+    check("apng/finite-holds-last",
+          tuple(rgba[:4]) == GRN
+          and adraw["images"][0]["loop"] == 1,
+          str(tuple(rgba[:4])))
+    # poster default image is NOT frame 0; OVER blends
+    # semi-transparent frame over the first frame
+    poster = apng_bytes(4, 4, [
+        solid(4, 4, GRN, delay=(1, 10)),
+        solid(2, 2, (0, 0, 255, 128), x=1, y=1,
+              delay=(1, 10), blend=1)],
+        plays=0, first_in_anim=False, poster=RED)
+    r, adraw, rgba = apng_rgba("poster.png", poster, tms=0)
+    check("apng/poster-not-frame0",
+          tuple(rgba[:4]) == GRN, str(tuple(rgba[:4])))
+    r, adraw, rgba = apng_rgba("poster.png", poster,
+                               tms=150)
+    px = [tuple(rgba[i:i + 4]) for i in range(0, 64, 4)]
+    # OVER: sa=128 blue over opaque green(200):
+    # b=(255*128*255)/(128*255+255*127)=128, g=100
+    check("apng/blend-over",
+          px[5] == (0, 100, 128, 255) and px[0] == GRN,
+          f"px5={px[5]} px0={px[0]}")
+    # SOURCE replaces alpha; dispose 1 clears the rect,
+    # dispose 2 restores the pre-frame canvas
+    for disp, name, expect in (
+            (1, "disp1", (0, 0, 0, 0)),
+            (2, "disp2", GRN),
+            (0, "disp0", BLU)):
+        data = apng_bytes(4, 4, [
+            solid(4, 4, GRN, delay=(1, 10)),
+            solid(2, 2, BLU, x=1, y=1, delay=(1, 10),
+                  dispose=disp),
+            solid(1, 1, RED, delay=(1, 10))], plays=1)
+        r, adraw, rgba = apng_rgba(name + ".png", data,
+                                   tms=250)
+        px = [tuple(rgba[i:i + 4])
+              for i in range(0, 64, 4)]
+        check(f"apng/dispose-{disp}",
+              r.returncode == 0 and px[5] == expect
+              and px[0] == RED,
+              f"px5={px[5]} px0={px[0]} {r.stderr}")
+    src_over = apng_bytes(2, 2, [
+        solid(2, 2, GRN, delay=(1, 10)),
+        solid(2, 2, (0, 0, 255, 0), delay=(1, 10),
+              blend=0)], plays=1)
+    r, adraw, rgba = apng_rgba("source.png", src_over,
+                               tms=150)
+    check("apng/blend-source-alpha",
+          tuple(rgba[:4]) == (0, 0, 255, 0),
+          str(tuple(rgba[:4])))
+    # delay 0 clamps to 100ms; palette APNG frames decode
+    # through PLTE/tRNS like stills
+    pal_extra = (png_chunk(b"PLTE", bytes(
+        (255, 0, 0, 0, 200, 0))) + png_chunk(
+        b"tRNS", bytes((255, 128))))
+    pal = apng_bytes(2, 1, [
+        dict(w=2, h=1, raw=b"\x00\x00\x01",
+             delay=(0, 100)),
+        dict(w=2, h=1, raw=b"\x00\x01\x00",
+             delay=(1, 10), blend=0)],
+        plays=1, ctype=3, extra=pal_extra)
+    r, adraw, rgba = apng_rgba("pal.png", pal, tms=50)
+    check("apng/palette+delay-clamp",
+          r.returncode == 0
+          and tuple(rgba[:4]) == RED
+          and tuple(rgba[4:8]) == (0, 200, 0, 128)
+          and adraw["images"][0]["duration"] == 200,
+          f"rgba={list(rgba)} {r.stderr}")
+    r, adraw, rgba = apng_rgba("pal.png", pal, tms=150)
+    check("apng/palette-frame2",
+          tuple(rgba[:4]) == (0, 200, 0, 128),
+          str(tuple(rgba[:4])))
+    # corrupt APNGs are line-numbered errors, not posters
+    bad_rect = apng_bytes(4, 4, [
+        solid(4, 4, RED, delay=(1, 10)),
+        solid(2, 2, GRN, x=3, y=0, delay=(1, 10))])
+    for nm, data in (
+            ("seq-gap", apng_bytes(
+                2, 2, [solid(2, 2, RED)], seq_skip=1)),
+            ("rect-outside", bad_rect),
+            ("count-mismatch", apng_bytes(
+                2, 2, [solid(2, 2, RED)], actl_frames=2)),
+            ("dispose-3", apng_bytes(
+                2, 2, [solid(2, 2, RED, dispose=3)]))):
+        r, adraw, rgba = apng_rgba(nm + ".png", data)
+        check(f"apng/error-{nm}",
+              r.returncode == 1 and "APNG" in r.stderr,
+              f"rc={r.returncode} {r.stderr.strip()}")
+    # Round 25 example
+    subprocess.run([sys.executable, os.path.join(
+        ROOT, "examples", "make_round25_image.py")],
+        check=True, capture_output=True)
+    r, out = run_draw("", w=800, h=520, tag="round25",
+                      src_path=os.path.join(
+                          ROOT, "examples",
+                          "round25.tui"))
+    img25 = out.get("draw", {}).get("images", [{}])[0]
+    check("apng/round25-example",
+          r.returncode == 0 and img25.get("w") == 96
+          and img25.get("frames") == 4
+          and img25.get("duration") == 1000
+          and img25.get("loop") == 0,
+          f"rc={r.returncode} {r.stderr.strip()}")
+
+    # ---- Round 26: colour-management seam ----
+    # Pool pixels are sRGB: sRGB chunk identity, gAMA
+    # power/TRC conversion, cHRM primaries matrix, iCCP
+    # reported with gAMA fallback, malformed/late colour
+    # chunks ignored, JPEG APP2 ICC reported.
+    def cm_png(name, extra, pixels, ctype=6, w=2, h=1):
+        if ctype == 6:
+            raw = b"".join(b"\x00" + b"".join(
+                bytes(px) for px in pixels[y * w:(y + 1) * w])
+                for y in range(h))
+        else:
+            raw = b"".join(b"\x00" + bytes(
+                pixels[y * w:(y + 1) * w])
+                for y in range(h))
+        data = png_bytes(w, h, 8, ctype, raw, extra=extra)
+        r, out, rgba = png_rgba(name, data)
+        img = out.get("draw", {}).get("images", [{}])[0]
+        return r, img, [tuple(rgba[i:i + 4])
+                        for i in range(0, len(rgba), 4)]
+
+    def gama_chunk(v):
+        return png_chunk(b"gAMA", struct.pack(">I", v))
+
+    def chrm_chunk(white, r_, g_, b_):
+        vals = []
+        for x, y in (white, r_, g_, b_):
+            vals += [round(x * 100000), round(y * 100000)]
+        return png_chunk(b"cHRM", struct.pack(">8I", *vals))
+
+    D65 = (0.3127, 0.3290)
+    P3 = ((0.680, 0.320), (0.265, 0.690), (0.150, 0.060))
+    SRGB_P = ((0.64, 0.33), (0.30, 0.60), (0.15, 0.06))
+    # linear-light gAMA 1.0 brightens to sRGB encode
+    r, img, px = cm_png("cm-linear.png", gama_chunk(100000),
+                        [(128, 64, 0, 255), (255, 255, 255, 128)])
+    check("colour/gama-linear",
+          r.returncode == 0 and img.get("colour") == 2
+          and img.get("gamma") == 1000
+          and abs(px[0][0] - 188) <= 2
+          and abs(px[0][1] - 137) <= 2
+          and px[0][2] == 0 and px[1] == (255, 255, 255, 128),
+          f"px={px} img={img.get('colour')}")
+    # gAMA 0.4545 alone is sRGB identity, exact
+    r, img, px = cm_png("cm-g4545.png", gama_chunk(45455),
+                        [(16, 128, 240, 255), (1, 2, 3, 255)])
+    check("colour/gama-srgb-identity",
+          px == [(16, 128, 240, 255), (1, 2, 3, 255)]
+          and img.get("colour") == 2
+          and img.get("gamma") == 455, f"px={px}")
+    # sRGB chunk wins over a contradictory gAMA
+    r, img, px = cm_png(
+        "cm-srgb.png",
+        gama_chunk(100000) + png_chunk(b"sRGB", b"\x01"),
+        [(128, 64, 0, 255), (9, 9, 9, 255)])
+    check("colour/srgb-precedence",
+          px[0] == (128, 64, 0, 255)
+          and img.get("colour") == 1
+          and img.get("intent") == 1, f"px={px} img={img}")
+    # Display P3 cHRM converts to sRGB (float reference:
+    # stored P3 (116,221,208) is sRGB turquoise)
+    r, img, px = cm_png(
+        "cm-p3.png",
+        gama_chunk(45455) + chrm_chunk(D65, *P3),
+        [(116, 221, 208, 255), (131, 24, 245, 255)])
+    check("colour/chrm-p3",
+          img.get("colour") == 2
+          and all(abs(a - b) <= 3 for a, b in
+                  zip(px[0], (64, 224, 208, 255)))
+          and all(abs(a - b) <= 3 for a, b in
+                  zip(px[1], (143, 0, 255, 255))),
+          f"px={px}")
+    # sRGB primaries cHRM is identity within rounding
+    r, img, px = cm_png(
+        "cm-chrm-srgb.png",
+        gama_chunk(45455) + chrm_chunk(D65, *SRGB_P),
+        [(200, 80, 40, 255), (30, 160, 90, 255)])
+    check("colour/chrm-srgb-identity",
+          all(abs(a - b) <= 2 for a, b in
+              zip(px[0], (200, 80, 40, 255)))
+          and all(abs(a - b) <= 2 for a, b in
+              zip(px[1], (30, 160, 90, 255))),
+          f"px={px}")
+    # iCCP reported (kind 3), gAMA fallback still converts
+    iccp = png_chunk(b"iCCP", b"test\x00\x00"
+                     + zlib.compress(b"fake-profile"))
+    r, img, px = cm_png("cm-iccp.png",
+                        iccp + gama_chunk(100000),
+                        [(128, 128, 128, 255),
+                         (0, 0, 0, 255)])
+    check("colour/iccp-fallback",
+          img.get("colour") == 3
+          and abs(px[0][0] - 188) <= 2, f"px={px} img={img}")
+    # malformed gAMA (0) ignored; grey converts neutrally
+    r, img, px = cm_png("cm-badgama.png", gama_chunk(0),
+                        [(128, 64, 0, 255), (9, 9, 9, 255)])
+    check("colour/bad-gama-ignored",
+          px[0] == (128, 64, 0, 255)
+          and img.get("colour") == 0, f"px={px}")
+    r, img, px = cm_png("cm-grey.png", gama_chunk(100000),
+                        [128, 64], ctype=0)
+    check("colour/grey-gamma-neutral",
+          abs(px[0][0] - 188) <= 2
+          and px[0][0] == px[0][1] == px[0][2],
+          f"px={px}")
+    # APNG + colour: conversion after compositing
+    apng_cm = apng_bytes(2, 2, [
+        solid(2, 2, (128, 128, 128, 255), delay=(1, 10))],
+        plays=1, extra=gama_chunk(100000))
+    r, adraw, rgba = apng_rgba("cm-apng.png", apng_cm)
+    check("colour/apng-converts",
+          r.returncode == 0
+          and abs(rgba[0] - 188) <= 2
+          and adraw["images"][0]["colour"] == 2,
+          f"px={tuple(rgba[:4])} {r.stderr}")
+    # JPEG APP2 ICC_PROFILE reported, pixels as stored
+    jpg = open(os.path.join(
+        ROOT, "examples", "round11-art.jpg"), "rb").read()
+    icc = b"ICC_PROFILE\x00\x01\x01" + b"x" * 32
+    seg = b"\xff\xe2" + struct.pack(">H", len(icc) + 2) + icc
+    open(os.path.join(TMP, "cm-icc.jpg"), "wb").write(
+        jpg[:2] + seg + jpg[2:])
+    r, out = run_draw(
+        'col { image "cm-icc.jpg" w=96 h=64 fit=fill }',
+        w=128, h=128, tag="cm-jpeg")
+    img = out.get("draw", {}).get("images", [{}])[0]
+    check("colour/jpeg-icc-reported",
+          r.returncode == 0 and img.get("colour") == 3
+          and img.get("gamma") == 0
+          and img.get("intent") == -1,
+          f"rc={r.returncode} img={img} {r.stderr}")
+    # Round 26 example: three encodings, one picture
+    subprocess.run([sys.executable, os.path.join(
+        ROOT, "examples", "make_round26_image.py")],
+        check=True, capture_output=True)
+    r, out = run_draw("", w=800, h=520, tag="round26",
+                      src_path=os.path.join(
+                          ROOT, "examples",
+                          "round26.tui"))
+    imgs = out.get("draw", {}).get("images", [])
+    kinds = [im.get("colour") for im in imgs]
+    bufs = [base64.b64decode(im["rgba_b64"])
+            for im in imgs]
+    close = len(bufs) == 3 and all(
+        abs(a - b) <= 4
+        for a, b in zip(bufs[0], bufs[1])) and all(
+        abs(a - b) <= 4
+        for a, b in zip(bufs[0], bufs[2]))
+    check("colour/round26-example",
+          r.returncode == 0 and kinds == [1, 2, 2]
+          and close,
+          f"rc={r.returncode} kinds={kinds} close={close}")
+
+    # ---- Round 27: ICC profile application ----
+    # Matrix RGB profiles (XYZ columns + curv/para TRCs)
+    # apply at decode, kind 4; LUT/CMYK/grey/malformed
+    # keep kind 3 + the Round 26 fallback.
+    sys.path.insert(0, os.path.join(ROOT, "examples"))
+    import make_round27_image as r27
+
+    def iccp_chunk(profile):
+        return png_chunk(b"iCCP", b"tok\x00\x00"
+                         + zlib.compress(profile))
+
+    p3_prof = r27.icc_profile(r27.P3_XYZ,
+                              r27.para_srgb_trc())
+    r, img, px = cm_png("icc-p3.png", iccp_chunk(p3_prof),
+                        [(116, 221, 208, 255),
+                         (131, 24, 245, 255)])
+    check("icc/p3-para-applied",
+          img.get("colour") == 4
+          and img.get("intent") == 0
+          and all(abs(a - b) <= 3 for a, b in
+                  zip(px[0], (64, 224, 208, 255)))
+          and all(abs(a - b) <= 3 for a, b in
+                  zip(px[1], (143, 0, 255, 255))),
+          f"px={px} img={img}")
+    srgb_prof = r27.icc_profile(r27.SRGB_XYZ,
+                                r27.para_srgb_trc(),
+                                intent=1)
+    r, img, px = cm_png("icc-srgb.png",
+                        iccp_chunk(srgb_prof),
+                        [(200, 80, 40, 255),
+                         (30, 160, 90, 128)])
+    check("icc/srgb-identity",
+          img.get("colour") == 4
+          and img.get("intent") == 1
+          and all(abs(a - b) <= 2 for a, b in
+                  zip(px[0], (200, 80, 40, 255)))
+          and px[1][3] == 128, f"px={px} img={img}")
+    # curv identity TRC: stored = linear, 128 -> 188
+    lin_prof = r27.icc_profile(r27.SRGB_XYZ,
+                               r27.curv_identity_trc())
+    r, img, px = cm_png("icc-lin.png",
+                        iccp_chunk(lin_prof),
+                        [(128, 64, 0, 255),
+                         (255, 255, 255, 255)])
+    check("icc/curv-identity-linear",
+          img.get("colour") == 4
+          and abs(px[0][0] - 188) <= 2
+          and abs(px[0][1] - 137) <= 2
+          and px[1] == (255, 255, 255, 255), f"px={px}")
+    # curv gamma 1.0 == identity curve
+    g1_prof = r27.icc_profile(
+        r27.SRGB_XYZ, r27.curv_gamma_trc(1.0))
+    r, img, px = cm_png("icc-g1.png", iccp_chunk(g1_prof),
+                        [(128, 128, 128, 255),
+                         (0, 0, 0, 255)])
+    check("icc/curv-gamma1",
+          img.get("colour") == 4
+          and abs(px[0][0] - 188) <= 2, f"px={px}")
+    # curv table TRC (identity table, 256 entries)
+    table = (b"curv" + b"\0" * 4
+             + struct.pack(">I", 256)
+             + b"".join(struct.pack(">H", i * 257)
+                        for i in range(256)))
+    tab_prof = r27.icc_profile(r27.SRGB_XYZ, table)
+    r, img, px = cm_png("icc-table.png",
+                        iccp_chunk(tab_prof),
+                        [(128, 128, 128, 255),
+                         (0, 0, 0, 255)])
+    check("icc/curv-table",
+          img.get("colour") == 4
+          and abs(px[0][0] - 188) <= 2, f"px={px}")
+    # LUT-only profile (no matrix tags): kind 3, and
+    # the gAMA fallback still converts
+    lut_prof = bytearray(srgb_prof)
+    for tag in (b"rXYZ", b"gXYZ", b"bXYZ",
+                b"rTRC", b"gTRC", b"bTRC"):
+        lut_prof = lut_prof.replace(tag, b"A2B0", 1)
+    r, img, px = cm_png(
+        "icc-lut.png",
+        iccp_chunk(bytes(lut_prof)) + gama_chunk(100000),
+        [(128, 128, 128, 255), (0, 0, 0, 255)])
+    check("icc/lut-fallback-kind3",
+          img.get("colour") == 3
+          and abs(px[0][0] - 188) <= 2, f"px={px} img={img}")
+    # CMYK-space profile: kind 3, pixels as stored
+    cmyk_prof = srgb_prof.replace(b"RGB ", b"CMYK", 1)
+    r, img, px = cm_png("icc-cmyk.png",
+                        iccp_chunk(cmyk_prof),
+                        [(128, 64, 0, 255),
+                         (9, 9, 9, 255)])
+    check("icc/cmyk-kind3",
+          img.get("colour") == 3
+          and px[0] == (128, 64, 0, 255), f"px={px}")
+    # malformed profile stream: kind 3, never an error
+    bad_iccp = png_chunk(b"iCCP", b"tok\x00\x00"
+                         + b"not-zlib-at-all")
+    r, img, px = cm_png("icc-bad.png", bad_iccp,
+                        [(128, 64, 0, 255),
+                         (9, 9, 9, 255)])
+    check("icc/malformed-kind3",
+          r.returncode == 0
+          and img.get("colour") == 3
+          and px[0] == (128, 64, 0, 255),
+          f"rc={r.returncode} px={px}")
+    # grey PNG + RGB profile: kind 3 partial (no tint)
+    r, img, px = cm_png("icc-grey.png",
+                        iccp_chunk(p3_prof), [128, 64],
+                        ctype=0)
+    check("icc/grey-kind3",
+          img.get("colour") == 3
+          and px[0] == (128, 128, 128, 255), f"px={px}")
+    # JPEG APP2: profile split over two segments applies
+    def jpeg_icc(name, segments):
+        jpg = open(os.path.join(
+            ROOT, "examples", "round11-art.jpg"),
+            "rb").read()
+        out = jpg[:2]
+        for seq, part in segments:
+            payload = (b"ICC_PROFILE\x00"
+                       + bytes((seq, len(segments)))
+                       + part)
+            out += (b"\xff\xe2"
+                    + struct.pack(">H",
+                                  len(payload) + 2)
+                    + payload)
+        open(os.path.join(TMP, name), "wb").write(
+            out + jpg[2:])
+        r, outj = run_draw(
+            f'col {{ image "{name}" w=96 h=64 fit=fill }}',
+            w=128, h=128, tag=name)
+        imgs = outj.get("draw", {}).get("images", [{}])
+        return r, imgs[0]
+    half = len(p3_prof) // 2
+    r, img = jpeg_icc("icc-split.jpg",
+                      [(1, p3_prof[:half]),
+                       (2, p3_prof[half:])])
+    check("icc/jpeg-app2-split-applied",
+          r.returncode == 0
+          and img.get("colour") == 4
+          and img.get("intent") == 0,
+          f"rc={r.returncode} img={img} {r.stderr}")
+    r, img = jpeg_icc("icc-ooo.jpg",
+                      [(2, p3_prof[half:]),
+                       (1, p3_prof[:half])])
+    check("icc/jpeg-app2-out-of-order-kind3",
+          r.returncode == 0
+          and img.get("colour") == 3,
+          f"rc={r.returncode} img={img}")
+    # Round 27 example: sRGB / P3-ICC / linear-ICC match
+    subprocess.run([sys.executable, os.path.join(
+        ROOT, "examples", "make_round27_image.py")],
+        check=True, capture_output=True)
+    r, out = run_draw("", w=800, h=520, tag="round27",
+                      src_path=os.path.join(
+                          ROOT, "examples",
+                          "round27.tui"))
+    imgs = out.get("draw", {}).get("images", [])
+    kinds = [im.get("colour") for im in imgs]
+    bufs = [base64.b64decode(im["rgba_b64"])
+            for im in imgs]
+    close = len(bufs) == 3 and all(
+        abs(a - b) <= 4
+        for a, b in zip(bufs[0], bufs[1])) and all(
+        abs(a - b) <= 4
+        for a, b in zip(bufs[0], bufs[2]))
+    check("icc/round27-example",
+          r.returncode == 0 and kinds == [1, 4, 4]
+          and close,
+          f"rc={r.returncode} kinds={kinds} close={close}")
+
+    # ---- Round 28: animation live advance ----
+    # The advance itself is library-level (lib/C/Rust
+    # checks walk tu_set_time without recompiling);
+    # here the example at --time 500 must show frame 2
+    # of both animations, byte-equal to compiling each
+    # animation alone at the same clock.
+    def draw_at(path, tms, tag):
+        inp = os.path.join(TMP, tag + ".tui")
+        outp = os.path.join(TMP, tag + ".json")
+        r = subprocess.run(
+            [BIN, path, "--draw", outp, "--w", "800",
+             "--h", "520", "--time", str(tms)],
+            capture_output=True, text=True)
+        draw = json.load(open(outp)) if \
+            r.returncode == 0 else {}
+        return r, draw
+    r, draw28 = draw_at(os.path.join(
+        ROOT, "examples", "round28.tui"), 500, "r28")
+    imgs28 = draw28.get("images", [])
+    check("anim/round28-example",
+          r.returncode == 0 and len(imgs28) == 2
+          and [im.get("frames") for im in imgs28]
+          == [4, 4],
+          f"rc={r.returncode} imgs={len(imgs28)}")
+    # frame at 500 differs from frame at 0 (the clock
+    # really selects), for both formats
+    _, draw28_0 = draw_at(os.path.join(
+        ROOT, "examples", "round28.tui"), 0, "r28t0")
+    bufs500 = [im["rgba_b64"] for im in imgs28]
+    bufs0 = [im["rgba_b64"]
+             for im in draw28_0.get("images", [])]
+    check("anim/round28-clock-selects",
+          len(bufs0) == 2 and bufs500 != bufs0,
+          "t500 == t0 buffers")
+
+    # ---- Round 29: text shaping / bidi seam ----
+    r, scene, html, _ = run(
+        'col pad=0 { label "hello" label "שלום world" '
+        'label "中文 abc" heading "● tok" }', w=400, h=200)
+    txt = {o["text"]: o for o in ops(scene, "text")}
+    check("text/cells-measure",
+          txt["hello"]["w"] == 60
+          and txt["שלום world"]["w"] == 120
+          and txt["中文 abc"]["w"] == 96
+          and txt["● tok"]["w"] == 5 * 18,
+          str({k: v["w"] for k, v in txt.items()}))
+    check("text/rtl-right-align+dir",
+          txt["שלום world"].get("dir") == "rtl"
+          and txt["שלום world"]["x"] == 400 - 120
+          and txt["hello"]["x"] == 0
+          and 'dir="rtl"' in html
+          and "[dir=rtl]" in html,
+          f"{txt.get('שלום world')} html-dir={'dir=' in html}")
+    r, scene, html, _ = run(
+        'col { label "שלום" dir=ltr id=a '
+        'label "abc" dir=rtl id=b }', w=400, h=200)
+    txt = {o["text"]: o for o in ops(scene, "text")}
+    check("text/dir-prop-wins",
+          "dir" not in txt["שלום"]
+          and txt["abc"].get("dir") == "rtl"
+          and 'dir="ltr"' in html, str(txt))
+    r, *_ = run('label "x" dir=sideways')
+    check("text/dir-bad-value", r.returncode == 1
+          and "dir must be" in r.stderr, r.stderr.strip())
+    # wrap never splits a UTF-8 sequence / cluster and
+    # counts wide chars as 2 cells: 8 wide chars in a
+    # 96px (8-cell) label wrap 4+4, not 8 lines
+    r, scene, _, _ = run(
+        'col pad=0 { label "中文中文中文中文" w=96 }',
+        w=200, h=200)
+    lines = [o for o in ops(scene, "text")
+             if o["text"].startswith("中")]
+    check("text/wrap-wide-cells",
+          len(lines) == 2
+          and all(o["w"] == 96 for o in lines), str(lines))
+    # ellipsis keeps whole clusters: narrow button with
+    # CJK text ellipsizes with ... and valid UTF-8
+    r, scene, _, _ = run(
+        'col pad=0 { button "中文中文中文中文" w=100 }',
+        w=200, h=100)
+    bt = ops(scene, "text")
+    check("text/ellipsis-cluster-safe",
+          bt and bt[0]["text"].endswith("...")
+          and bt[0]["w"] <= 72, str(bt))
+    r, out = run_draw("", w=800, h=520, tag="round29",
+                      src_path=os.path.join(
+                          ROOT, "examples", "round29.tui"))
+    check("text/round29-example", r.returncode == 0,
+          r.stderr.strip())
+
+    # ---- Round 30: drag-drop / a11y live events ----
+    r, scene, html, _ = run(
+        'window "T" { col { label "Ready" live=polite '
+        'id=st label "Alert" live=assertive id=al '
+        'item "A" id=a draggable dropzone drag-type=card '
+        'panel id=bin dropzone accept=card h=60 '
+        '{ label "bin" } } }', w=400, h=300)
+    check("live/html-aria-live+script",
+          'aria-live="polite"' in html
+          and 'aria-live="assertive"' in html
+          and "tokui-drag-start" in html
+          and "tokui-drag-over" in html
+          and "tokui-drag-cancel" in html
+          and "tSay('Dropped '" in html,
+          f"rc={r.returncode}")
+    r, *_ = run('label "x" live=loud')
+    check("live/bad-value", r.returncode == 1
+          and "live must be" in r.stderr, r.stderr.strip())
+    r, out = run_draw("", w=800, h=520, tag="round30",
+                      src_path=os.path.join(
+                          ROOT, "examples", "round30.tui"))
+    check("live/round30-example", r.returncode == 0,
+          r.stderr.strip())
+
+
+    # ---- Round 31: WebP lossless (VP8L) decode ----
+    # libwebp-encoded (PIL) fixtures, embedded like the
+    # JPEG ones; reference pixels are the source
+    # formulas below (lossless = exact). grad:
+    # predictor+cross-colour; grad0: subtract-green+
+    # predictor; pal: colour-indexing/bundling (the
+    # encoder zeroes RGB under alpha=0); big: colour
+    # cache + LZ77 back-references.
+    webp_fx = {
+        "grad": "UklGRgwBAABXRUJQVlA4TAABAAAvX8APEAGgQATy525G9D/1D4CE8H+9GNH/1A+3kSQpUgl7/lv9sQ0LT4KAJIVSAyggSXwePWcYAGkbCjHQvdsXcIJhpo5Za1MGwOrDQQDNAC8GSNsSOIRgIgZLAPK2Ce4D8jcLthGSGbqI9AKhh4QioQVTQTrwFKUBS2Hu+9xzarzIMFTgrkavy5QBWSVuaR6sH6t+IXuB7xbRF+365j8QMNQDDF3yuwKGev6aC4KhlhcblS3tGRdKeEsHgM689n2uGiVe9cZhWrqxGJYee8yqMgkMXjrNjRvwD0kwdRZkh+UjO1A+qzCUeS8EQgBFtsd5bqQCP6k/l+Dpz+cpvisA",
+        "grad0": "UklGRjICAABXRUJQVlA4TCYCAAAvX8APEA11IaL/ATeS5MYNAvj/b+aFXYzg3EzbNlPNH/FykEnbRPp8r4eAJPF59ByC20aOJO3uBXdYT6qurifE7RiBgPpv+ZhlJcsfkGX8jyVCjoOUlWCKS1li295SDCtZBWIEc2yxZy+m5dg8SUeAuETf3u5hc4RgBiUaqsk79RIJlCjVDq8IoESltqjENkqs1Sal2KUWS3tB1kHUVkox5mZcUmLV6uBbySqYjHv3l+1HuY9qRONqFv9RF1bkBQXj9vmy0wlA9oHXhaysg9BWdB+WLFaolYdq3JAY75gsOGtCjN3JD7XNQ11BFuryjj0ii3sMvz/P8e/vMnEMoOxjgH48EeMVSXZ4wp5r6In1DJPU4scwSUQWjDUxgWUFzP6MHA48iJX9TWdnf8O5sr/ZXEvRbO5Q2AedSJwkzIqeCHwIyuxv6D919jcTlf2NRIXar2EW+XE4oXYaVnT8kKxjMsBOErduOrihFjB8cgHLC8VJQKRh6kfWQRzqVHF5l1VKQELtvsbTKMQPyDpIw4RaMu/dEyNIkd4XSIBQC+8L9iTsvul26rmzg9DVhybY/NFLIjBem+ywewhLsJtX20H66UMSsx0K7UXg7cMR7N/w9iJTNEKsuk3jhvEWsfpeR+pOAVV3Uhtee5GsxTaqbvaKbZTYQ9f93g1vFyn67LplO/vbSQQSccxU2Ky71hveFo5g1Y2J7M/GdLwExp3c8Np1g0lWfn8B",
+        "pal": "UklGRmYAAABXRUJQVlA4TFoAAAAvT0AMEB8gECAkSPBfI08gQKYkSHFCQEIY4Yf/Zdz8B0B960BNJEnKPklkiWztHXB8l0b0X0HaBoyDdsfEWiNnaw1APUHOyVpgrkU9wTcBFsbwTYCFMbDxSwA=",
+        "big": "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",
+        "solid": "UklGRh4AAABXRUJQVlA4TBEAAAAvJ0AHEAdQoPLUuMiBiOh/AAA=",
+        "lossy": "UklGRkoAAABXRUJQVlA4ID4AAAAwAwCdASogABgAPm00lkekIyIhKAgAgA2JZQAALnWbc/7AAP7wuG3//6gz//UGf/6gz9VL/qqnr8bcYKgAAA==",
+        "anim": "UklGRoYAAABXRUJQVlA4WAoAAAACAAAAFwAADwAAQU5JTQYAAAAAAAAAAABBTk1GKAAAAAAAAAAAABcAAA8AAGQAAAJWUDhMEAAAAC8XwAMABxB97H//AxHR/wBBTk1GKgAAAAAAAAAAABcAAA8AAGQAAABWUDhMEQAAAC8XwAMAB1DwAhW6/4GI6H8AAA==",
+    }
+
+    def webp_img(name, data):
+        open(os.path.join(TMP, name), "wb").write(data)
+        r, out = run_draw(
+            f'col {{ image "{name}" w=64 h=64 fit=fill }}',
+            w=128, h=128, tag="webp-" + name)
+        if r.returncode != 0:
+            return r, {}, b""
+        im = out["draw"]["images"][0]
+        return r, im, base64.b64decode(im["rgba_b64"])
+
+    def grad_px(x, y):
+        a = 255 if (x - 48) ** 2 + (y - 32) ** 2 < 900 \
+            else 128
+        return (x * 255 // 95, y * 255 // 63, 128, a)
+
+    want = bytes(c for y in range(64) for x in range(96)
+                 for c in grad_px(x, y))
+    for nm in ("grad", "grad0"):
+        r, im, rgba = webp_img(
+            nm + ".webp", base64.b64decode(webp_fx[nm]))
+        check(f"webp/{nm}-exact",
+              r.returncode == 0 and rgba == want
+              and im.get("format") == "webp"
+              and im.get("w") == 96 and im.get("h") == 64,
+              f"rc={r.returncode} im={ {k: im.get(k) for k in ('w','h','format','alpha')} } "
+              f"{r.stderr.strip()}")
+    cols = [(143, 0, 255, 255), (64, 224, 208, 255),
+            (16, 16, 20, 255), (255, 255, 255, 0)]
+    r, im, rgba = webp_img("pal.webp",
+                           base64.b64decode(webp_fx["pal"]))
+    pal_ok = r.returncode == 0 and len(rgba) == 80 * 50 * 4
+    if pal_ok:
+        for y in range(50):
+            for x in range(80):
+                o = (y * 80 + x) * 4
+                px = tuple(rgba[o:o + 4])
+                want_px = cols[(x // 10 + y // 10) % 4]
+                if want_px[3] == 0:
+                    pal_ok = pal_ok and px[3] == 0
+                else:
+                    pal_ok = pal_ok and px == want_px
+    check("webp/palette-bundling", pal_ok,
+          f"rc={r.returncode} {r.stderr.strip()}")
+    want_big = bytes(
+        c for y in range(192) for x in range(256)
+        for c in ((x * x + y) // 256 % 256,
+                  (x + y * y // 64) % 256, (x ^ y) % 256,
+                  255))
+    r, im, rgba = webp_img("big.webp",
+                           base64.b64decode(webp_fx["big"]))
+    check("webp/cache-lz77-exact",
+          r.returncode == 0 and rgba == want_big
+          and im.get("format") == "webp",
+          f"rc={r.returncode} {r.stderr.strip()}")
+    r, im, rgba = webp_img(
+        "solid.webp", base64.b64decode(webp_fx["solid"]))
+    check("webp/solid-alpha",
+          r.returncode == 0
+          and rgba == bytes((60, 64, 198, 200)) * 1200,
+          f"rc={r.returncode} {r.stderr.strip()}")
+    # VP8X containers: ICCP (matrix profile applied,
+    # kind 4) and EXIF orientation, wrapping the solid
+    # VP8L stream. Chunk layout per the container spec.
+    sys.path.insert(0, os.path.join(ROOT, "examples"))
+    import make_round27_image as r27wp
+
+    def riff_chunk(tag, payload):
+        return tag + struct.pack("<I", len(payload)) \
+            + payload + (b"\0" if len(payload) % 2 else b"")
+
+    def vp8x_wrap(vp8l_data, extra, flags, w, h):
+        assert vp8l_data[12:16] == b"VP8L"
+        vp8l = vp8l_data[12:]
+        vp8x = bytes((flags, 0, 0, 0)) \
+            + (w - 1).to_bytes(3, "little") \
+            + (h - 1).to_bytes(3, "little")
+        body = b"WEBP" + riff_chunk(b"VP8X", vp8x) \
+            + extra + vp8l
+        return b"RIFF" + struct.pack("<I", len(body)) + body
+
+    solid = base64.b64decode(webp_fx["solid"])
+    prof = r27wp.icc_profile(r27wp.SRGB_XYZ,
+                             r27wp.para_srgb_trc(),
+                             intent=1)
+    r, im, rgba = webp_img(
+        "icc.webp",
+        vp8x_wrap(solid, riff_chunk(b"ICCP", prof),
+                  0x20, 40, 30))
+    check("webp/vp8x-iccp-applied",
+          r.returncode == 0 and im.get("colour") == 4
+          and im.get("intent") == 1
+          and im.get("format") == "webp"
+          and all(abs(a - b) <= 2 for a, b in
+                  zip(rgba[:4], (60, 64, 198, 200))),
+          f"rc={r.returncode} im={im} {r.stderr.strip()}")
+    tiff = b"II" + struct.pack("<HI", 42, 8) \
+        + struct.pack("<H", 1) \
+        + struct.pack("<HHI", 0x0112, 3, 1) \
+        + struct.pack("<H", 6) + b"\0\0" \
+        + struct.pack("<I", 0)
+    r, im, rgba = webp_img(
+        "exif.webp",
+        vp8x_wrap(solid,
+                  riff_chunk(b"EXIF", b"Exif\0\0" + tiff),
+                  0x08, 40, 30))
+    check("webp/vp8x-exif-orient6",
+          r.returncode == 0 and im.get("w") == 30
+          and im.get("h") == 40
+          and rgba == bytes((60, 64, 198, 200)) * 1200,
+          f"rc={r.returncode} im={im} {r.stderr.strip()}")
+    # honest errors: lossy VP8, truncated (animated
+    # lossless decodes since Round 34, checked there)
+    for nm, frag in (("lossy", "lossy WebP"),):
+        r, im, rgba = webp_img(
+            nm + ".webp", base64.b64decode(webp_fx[nm]))
+        check(f"webp/{nm}-unsupported",
+              r.returncode != 0 and frag in r.stderr,
+              f"rc={r.returncode} {r.stderr.strip()}")
+    r, im, rgba = webp_img("trunc.webp",
+                           base64.b64decode(
+                               webp_fx["grad"])[:40])
+    check("webp/truncated-error",
+          r.returncode != 0 and "WebP" in r.stderr,
+          f"rc={r.returncode} {r.stderr.strip()}")
+    r, out = run_draw("", w=800, h=520, tag="round31",
+                      src_path=os.path.join(
+                          ROOT, "examples",
+                          "round31.tui"))
+    imgs31 = out.get("draw", {}).get("images", [])
+    check("webp/round31-example",
+          r.returncode == 0 and len(imgs31) == 1
+          and imgs31[0].get("format") == "webp"
+          and imgs31[0].get("w") == 96,
+          f"rc={r.returncode} imgs={len(imgs31)} "
+          f"{r.stderr.strip()}")
+
+    # ---- Round 32: OS a11y bridge seam ----
+    def bridge_of(src, platform="atspi", tag="bridge"):
+        inp = os.path.join(TMP, tag + ".tui")
+        outp = os.path.join(TMP, tag + ".bridge.json")
+        open(inp, "w").write(src)
+        r = subprocess.run(
+            [BIN, inp, "--w", "800", "--h", "520",
+             "--a11y-bridge", outp,
+             "--a11y-platform", platform],
+            capture_output=True, text=True, cwd=TMP)
+        doc = {}
+        if r.returncode == 0:
+            doc = json.load(open(outp))
+        return r, doc
+
+    def bridge_walk(node, acc):
+        if not node:
+            return acc
+        acc.append(node)
+        for c in node.get("children", []):
+            bridge_walk(c, acc)
+        return acc
+
+    bridge_src = (
+        'window "T" { col { heading "Hi" '
+        'label "Ready" live=polite id=st '
+        'button "Open" id=go checkbox "Wi-Fi" on id=wifi '
+        'slider 40 id=vol aria="Volume" '
+        'input "Q" value="tok" id=q '
+        'select "Theme" id=th { item "Dark" sel '
+        'item "Light" } '
+        'tree { tnode "src" open id=src '
+        '{ tnode "main.tok" sel id=main } '
+        'tnode "closed" id=closed '
+        '{ tnode "hidden.tok" } } } }')
+    r, doc = bridge_of(bridge_src)
+    nodes = bridge_walk(doc.get("root"), [])
+    by_id = {n["id"]: n for n in nodes}
+    check("bridge/atspi-tree",
+          r.returncode == 0
+          and doc.get("format") == "tok-ui-a11y-bridge"
+          and doc.get("version") == 1
+          and doc.get("platform") == "atspi"
+          and doc.get("root", {}).get("platform_role")
+          == "frame"
+          and by_id.get("go", {}).get("platform_role")
+          == "push button"
+          and by_id.get("wifi", {}).get("platform_role")
+          == "check box"
+          and by_id.get("wifi", {}).get("states", {})
+          .get("checked") is True
+          and by_id.get("vol", {}).get("value_now") == 40
+          and "increment" in
+          by_id.get("vol", {}).get("actions", [])
+          and "set-value" in
+          by_id.get("q", {}).get("actions", [])
+          and by_id.get("th", {}).get("value") == "Dark"
+          and by_id.get("st", {}).get("live") == "polite"
+          and by_id.get("src", {}).get("states", {})
+          .get("expanded") is True
+          and "collapse" in
+          by_id.get("src", {}).get("actions", [])
+          and "expand" in
+          by_id.get("closed", {}).get("actions", [])
+          and doc.get("events") == [],
+          f"rc={r.returncode} ids={sorted(by_id)} "
+          f"{r.stderr.strip()}")
+    names = [n.get("name") for n in nodes]
+    check("bridge/prunes-closed-tree",
+          "hidden.tok" not in names
+          and "main.tok" in names,
+          f"names={names}")
+    r, doc = bridge_of(bridge_src, platform="uia",
+                       tag="bridge-uia")
+    by_id = {n["id"]: n
+             for n in bridge_walk(doc.get("root"), [])}
+    check("bridge/uia-roles",
+          doc.get("platform") == "uia"
+          and by_id.get("go", {}).get("platform_role")
+          == "Button"
+          and by_id.get("wifi", {}).get("platform_role")
+          == "CheckBox"
+          and by_id.get("vol", {}).get("platform_role")
+          == "Slider"
+          and by_id.get("q", {}).get("platform_role")
+          == "Edit",
+          f"rc={r.returncode}")
+    r, doc = bridge_of(bridge_src, platform="ax",
+                       tag="bridge-ax")
+    by_id = {n["id"]: n
+             for n in bridge_walk(doc.get("root"), [])}
+    check("bridge/ax-roles",
+          doc.get("platform") == "ax"
+          and by_id.get("go", {}).get("platform_role")
+          == "AXButton"
+          and by_id.get("wifi", {}).get("platform_role")
+          == "AXCheckBox"
+          and by_id.get("src", {}).get("platform_role")
+          == "AXRow",
+          f"rc={r.returncode}")
+    r, doc = bridge_of(bridge_src, platform="bogus",
+                       tag="bridge-bad")
+    check("bridge/bad-platform",
+          r.returncode == 2
+          and "a11y-platform" in r.stderr,
+          f"rc={r.returncode} {r.stderr.strip()}")
+    r, doc = bridge_of(
+        open(os.path.join(ROOT, "examples",
+                          "round32.tui")).read(),
+        tag="bridge-r32")
+    ids32 = [n["id"] for n in
+             bridge_walk(doc.get("root"), [])]
+    check("bridge/round32-example",
+          r.returncode == 0 and "r32-open" in ids32
+          and "r32-vol" in ids32,
+          f"rc={r.returncode} ids={ids32}")
+
+
+    # ---- Round 33: non-ASCII glyphs + shaping seam ----
+    # atlas bitmaps for the new glyphs: distinct from
+    # the placeholder and from each other, both scales
+    def glyph_bms(text, kind="label", w=1100):
+        rows = [text[i:i + 40]
+                for i in range(0, len(text), 40)]
+        esc = " ".join(
+            f'{kind} "'
+            + row.replace("\\", "\\\\")
+                 .replace('"', '\\"')
+            + f'" nowrap w={w}' for row in rows)
+        r, o = run_draw(f'col {{ {esc} }}', w=w + 100,
+                        h=400, tag="glyph33")
+        at = o["draw"]["atlas"]
+        raw = base64.b64decode(at["alpha_b64"])
+        bl = [b for b in o["draw"]["ops"]
+              if b["op"] == "glyph_blit"]
+        return r, [tuple(
+            bytes(raw[(b["ay"] + y) * at["w"] + b["ax"]:
+                      (b["ay"] + y) * at["w"] + b["ax"]
+                      + b["w"]])
+            for y in range(b["h"])) for b in bl]
+
+    latin1 = "".join(chr(c) for c in range(0xA1, 0x100)
+                     if c != 0xAD)
+    r, bms = glyph_bms(latin1)
+    r2, ph = glyph_bms("中")
+    check("r33/latin1-distinct",
+          r.returncode == 0 and len(bms) == len(latin1)
+          and len(set(bms)) >= len(latin1) - 2
+          and ph and all(b != ph[0] for b in bms),
+          f"n={len(bms)} uniq={len(set(bms))} "
+          f"want={len(latin1)}")
+    exta = "".join(chr(c) for c in range(0x100, 0x180))
+    r, bms = glyph_bms(exta)
+    check("r33/ext-a-distinct",
+          r.returncode == 0 and len(bms) == len(exta)
+          and len(set(bms)) >= len(exta) - 2
+          and all(b != ph[0] for b in bms),
+          f"n={len(bms)} uniq={len(set(bms))}")
+    r, bms = glyph_bms("ÀÉÎÕÜàéîõü", kind="heading")
+    check("r33/heading-scale-distinct",
+          r.returncode == 0 and len(set(bms)) == 10,
+          f"uniq={len(set(bms))}")
+    # combining mark composes to the precomposed glyph
+    r, comb = glyph_bms("e\u0301a\u0300n\u0303c\u0327")
+    r, pre = glyph_bms("éàñç")
+    check("r33/combining-composes",
+          r.returncode == 0 and comb == pre,
+          f"comb={len(comb)} pre={len(pre)}")
+    r, syms = glyph_bms("€£¥©®°±×÷½←→↑↓★♥✓✗…—–•")
+    check("r33/symbols-distinct",
+          r.returncode == 0 and len(syms) == 22
+          and len(set(syms)) >= 21
+          and all(b != ph[0] for b in syms),
+          f"n={len(syms)} uniq={len(set(syms))}")
+    r, out = run_draw("", w=800, h=520, tag="round33",
+                      src_path=os.path.join(
+                          ROOT, "examples",
+                          "round33.tui"))
+    check("r33/round33-example", r.returncode == 0,
+          r.stderr.strip())
+
+    # ---- Round 34: animated WebP (lossless frames) ----
+    sys.path.insert(0, os.path.join(ROOT, "examples"))
+    import make_round34_image as r34
+    # libwebp animated fixture now decodes (VP8L frames)
+    r, im, rgba = webp_img(
+        "anim.webp", base64.b64decode(webp_fx["anim"]))
+    check("r34/libwebp-anim-decodes",
+          r.returncode == 0
+          and im.get("format") == "webp-anim"
+          and im.get("frames") == 2
+          and im.get("duration") == 200
+          and len(rgba) == im.get("w", 0)
+          * im.get("h", 0) * 4,
+          f"rc={r.returncode} im={im} {r.stderr.strip()}")
+    # constructed: bg + blend patch + dispose + loop
+    def solid(w, h, px):
+        return [px] * (w * h)
+    anim_data = r34.anim_webp(8, 8, [
+        {"x": 0, "y": 0, "w": 8, "h": 8, "dur": 100,
+         "flags": 2, "pixels": solid(8, 8, (255, 0, 0, 255))},
+        {"x": 2, "y": 2, "w": 4, "h": 4, "dur": 100,
+         "flags": 1,
+         "pixels": solid(4, 4, (0, 0, 255, 128))},
+        {"x": 6, "y": 6, "w": 2, "h": 2, "dur": 100,
+         "flags": 2,
+         "pixels": solid(2, 2, (0, 255, 0, 255))},
+    ], bg=(10, 20, 30, 255), loop=2)
+    open(os.path.join(TMP, "anim34.webp"), "wb") \
+        .write(anim_data)
+    def anim_rgba(tms):
+        r, o = run_draw(
+            'col { image "anim34.webp" w=8 h=8 fit=fill }',
+            w=64, h=64, tag=f"anim34-{tms}", tms=tms)
+        if r.returncode != 0:
+            return r, {}, b""
+        im = o["draw"]["images"][0]
+        return r, im, base64.b64decode(im["rgba_b64"])
+    r, im, rgba = anim_rgba(0)
+    check("r34/frame0+meta",
+          r.returncode == 0
+          and im.get("format") == "webp-anim"
+          and im.get("frames") == 3
+          and im.get("duration") == 300
+          and im.get("loop") == 1
+          and rgba[:4] == bytes((255, 0, 0, 255)),
+          f"rc={r.returncode} im={im} {r.stderr.strip()}")
+    r, im, rgba = anim_rgba(150)
+    px = lambda x, y: tuple(rgba[(y * 8 + x) * 4:
+                                 (y * 8 + x) * 4 + 4])
+    check("r34/blend-patch",
+          r.returncode == 0 and px(0, 0) == (255, 0, 0, 255)
+          and px(3, 3) == (127, 0, 128, 255),
+          f"px00={px(0, 0)} px33={px(3, 3)}")
+    r, im, rgba = anim_rgba(250)
+    check("r34/dispose-to-bg",
+          r.returncode == 0 and px(3, 3) == (10, 20, 30, 255)
+          and px(0, 0) == (255, 0, 0, 255)
+          and px(7, 7) == (0, 255, 0, 255),
+          f"px33={px(3, 3)} px77={px(7, 7)}")
+    # loop=2 plays: t=350 is play 2 frame 0, t=650 holds
+    r, im, rgba = anim_rgba(350)
+    check("r34/loop-wrap",
+          r.returncode == 0 and px(3, 3) == (255, 0, 0, 255),
+          f"px33={px(3, 3)}")
+    r, im, rgba = anim_rgba(650)
+    check("r34/finished-holds-last",
+          r.returncode == 0 and px(7, 7) == (0, 255, 0, 255)
+          and px(3, 3) == (10, 20, 30, 255),
+          f"px33={px(3, 3)} px77={px(7, 7)}")
+    # lossy frame: honest error when the clock needs it
+    lossy_data = r34.anim_webp(8, 8, [
+        {"x": 0, "y": 0, "w": 8, "h": 8, "dur": 100,
+         "flags": 2, "lossy": True},
+    ], bg=(0, 0, 0, 255), loop=0)
+    r, im, rgba = webp_img("animlossy.webp", lossy_data)
+    check("r34/lossy-frame-error",
+          r.returncode != 0
+          and "lossy VP8 frames" in r.stderr,
+          f"rc={r.returncode} {r.stderr.strip()}")
+    r, out = run_draw("", w=800, h=520, tag="round34",
+                      src_path=os.path.join(
+                          ROOT, "examples",
+                          "round34.tui"), tms=500)
+    imgs34 = out.get("draw", {}).get("images", [])
+    check("r34/round34-example",
+          r.returncode == 0 and len(imgs34) == 1
+          and imgs34[0].get("format") == "webp-anim"
+          and imgs34[0].get("frames") == 4
+          and imgs34[0].get("duration") == 1000,
+          f"rc={r.returncode} imgs={imgs34} "
+          f"{r.stderr.strip()}")
+
+    # ---- Round 35: Greek + Cyrillic glyphs ----
+    for name, text in [
+            ("greek-cap", "ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩ"),
+            ("greek-low", "αβγδεζηθικλμνξοπρςστυφχψω"),
+            ("cyr-cap",
+             "АБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯЁЄІЇҐ"),
+            ("cyr-low",
+             "абвгдежзийклмнопрстуфхцчшщъыьэюяёєіїґ"),
+            ("tonos", "ΆΈΉΊΌΎΏάέήίόύώϊϋΐΰ")]:
+        r, bms = glyph_bms(text)
+        check(f"r35/{name}-distinct",
+              r.returncode == 0 and len(bms) == len(text)
+              and len(set(bms)) == len(text)
+              and all(b != ph[0] for b in bms),
+              f"n={len(bms)} uniq={len(set(bms))} "
+              f"want={len(text)}")
+    r, comb = glyph_bms("α\u0301ε\u0301")
+    r, pre = glyph_bms("άέ")
+    check("r35/combining-composes",
+          r.returncode == 0 and comb == pre,
+          f"comb={len(comb)} pre={len(pre)}")
+    r, out = run_draw("", w=800, h=520, tag="round35",
+                      src_path=os.path.join(
+                          ROOT, "examples",
+                          "round35.tui"))
+    check("r35/round35-example", r.returncode == 0,
+          r.stderr.strip())
+
+    # ---- Round 36: OpenType seam ----
+    r, bms = glyph_bms("ﬀﬁﬂﬃﬄ")
+    check("r36/ligature-glyphs",
+          r.returncode == 0 and len(bms) == 5
+          and len(set(bms)) == 5
+          and all(b != ph[0] for b in bms),
+          f"n={len(bms)} uniq={len(set(bms))}")
+    r, out = run_draw("", w=800, h=520, tag="round36",
+                      src_path=os.path.join(
+                          ROOT, "examples",
+                          "round36.tui"))
+    check("r36/round36-example", r.returncode == 0,
+          r.stderr.strip())
+
+    # ---- Round 24: accessibility tree export ----
+    def a11y_of(src, w=800, h=600):
+        r, *_ = run(src, w=w, h=h, extra=("--a11y",))
+        if r.returncode != 0:
+            return r, {}
+        return r, json.load(open(
+            os.path.join(TMP, "out.a11y")))
+
+    def a11y_find(node, pred):
+        if pred(node):
+            return node
+        for c in node.get("children", []):
+            hit = a11y_find(c, pred)
+            if hit is not None:
+                return hit
+        return None
+
+    r, tree = a11y_of(
+        'window "Files" { col { heading "Storage" '
+        'button "Open" primary id=open-btn '
+        'checkbox "Wi-Fi" on id=wifi '
+        'toggle "Bluetooth" id=bt '
+        'slider 40 id=vol aria="Volume" '
+        'select "Theme" id=theme { item "Dark" sel '
+        'item "Light" } '
+        'input "Search" value="tok" id=q '
+        'icon star spacer '
+        'label "Secret" hide-under=900 } }')
+    root = tree.get("root") or {}
+    btn = a11y_find(root, lambda n: n.get("id") == "open-btn")
+    wifi = a11y_find(root, lambda n: n.get("id") == "wifi")
+    vol = a11y_find(root, lambda n: n.get("id") == "vol")
+    theme = a11y_find(root, lambda n: n.get("id") == "theme")
+    q = a11y_find(root, lambda n: n.get("id") == "q")
+    names = []
+    def collect(n):
+        names.append(n.get("name"))
+        for c in n.get("children", []):
+            collect(c)
+    collect(root)
+    check("a11y/header+root",
+          r.returncode == 0
+          and tree.get("format") == "tok-ui-a11y"
+          and tree.get("version") == 1
+          and root.get("role") == "window"
+          and root.get("name") == "Files"
+          and root.get("bounds") == [0, 0, 800, 600],
+          f"rc={r.returncode} root={root.get('role')}")
+    check("a11y/roles+states",
+          btn and btn["role"] == "button"
+          and btn["name"] == "Open"
+          and wifi and wifi["role"] == "checkbox"
+          and wifi["states"].get("checked") is True
+          and vol and vol["role"] == "slider"
+          and vol["name"] == "Volume"
+          and vol.get("value_now") == 40,
+          f"btn={btn} wifi={wifi} vol={vol}")
+    opts = (theme or {}).get("children", [])
+    check("a11y/select+options",
+          theme and theme["role"] == "combobox"
+          and theme.get("value") == "Dark"
+          and len(opts) == 2
+          and opts[0]["role"] == "option"
+          and opts[0]["states"].get("selected") is True
+          and opts[1]["states"].get("selected") is False
+          and opts[0]["bounds"] == theme["bounds"],
+          f"theme={theme}")
+    check("a11y/textbox-value+pruning",
+          q and q["role"] == "textbox"
+          and q["name"] == "Search"
+          and q.get("value") == "tok"
+          and "Secret" not in names,
+          f"q={q} names={names}")
+    r, tree = a11y_of(
+        'window "T" { col { tree { '
+        'tnode "src" open { tnode "main.tok" sel } '
+        'tnode "closed" { tnode "hidden.tok" } } '
+        'table { row head { cell "Name" colspan=2 } '
+        'row { cell "Erin" rowspan=1 cell "Joel" } } '
+        'button "Off" disabled id=off } }')
+    root = tree.get("root") or {}
+    names = []
+    collect(root)
+    src_node = a11y_find(
+        root, lambda n: n.get("name") == "src")
+    cell = a11y_find(
+        root, lambda n: n.get("name") == "Name")
+    off = a11y_find(root, lambda n: n.get("id") == "off")
+    check("a11y/tree+table+disabled",
+          src_node and src_node["role"] == "treeitem"
+          and src_node["states"].get("expanded") is True
+          and "hidden.tok" not in names
+          and cell and cell["role"] == "columnheader"
+          and cell.get("colspan") == 2
+          and cell.get("row") == 0
+          and off and off["states"].get(
+              "disabled") is True,
+          f"src={src_node} cell={cell} names={names}")
+    # Round 24 example compiles + exports
+    r, out = run_draw("", w=800, h=520, tag="round24",
+                      src_path=os.path.join(
+                          ROOT, "examples",
+                          "round24.tui"))
+    check("a11y/round24-example",
+          r.returncode == 0, r.stderr.strip())
+
+    r, tree = a11y_of(
+        'window "T" { col { label "שלום" id=h '
+        'label "Ready" live=polite id=st } }')
+    root30 = tree.get("root") or {}
+    hnode = a11y_find(root30, lambda n: n.get("id") == "h")
+    stnode = a11y_find(root30, lambda n: n.get("id") == "st")
+    check("live/a11y-dir+live-fields",
+          hnode and hnode.get("dir") == "rtl"
+          and stnode and stnode.get("live") == "polite",
+          f"h={hnode} st={stnode}")
+
+    # Round 11 example: one deduped JPEG, both scale filters
+    subprocess.run([sys.executable, os.path.join(
+        ROOT, "examples", "make_round11_image.py")],
+        check=True, capture_output=True)
+    r, out = run_draw("", w=800, h=520, tag="round11",
+                      src_path=os.path.join(ROOT, "examples",
+                                            "round11.tui"))
+    scales = [o["scale"] for o in out.get("draw", {}).get("ops", [])
+              if o["op"] == "image_blit"]
+    check("jpeg/round11-example", r.returncode == 0
+          and len(out["draw"]["images"]) == 1
+          and out["draw"]["images"][0]["w"] == 96
+          and "bilinear" in scales and "nearest" in scales,
+          f"rc={r.returncode} scales={scales} {r.stderr.strip()}")
+
+
+    # Round 16 example: progressive JPEG art, both filters
+    subprocess.run([sys.executable, os.path.join(
+        ROOT, "examples", "make_round16_image.py")],
+        check=True, capture_output=True)
+    r, out = run_draw("", w=800, h=520, tag="round16",
+                      src_path=os.path.join(ROOT, "examples",
+                                            "round16.tui"))
+    scales = [o["scale"] for o in out.get("draw", {}).get("ops", [])
+              if o["op"] == "image_blit"]
+    check("jpeg/round16-example", r.returncode == 0
+          and len(out["draw"]["images"]) == 1
+          and out["draw"]["images"][0]["w"] == 96
+          and "bilinear" in scales and "nearest" in scales,
+          f"rc={r.returncode} scales={scales} {r.stderr.strip()}")
+
+    # Round 17 example: chrome seam picture (tabs/address/
+    # dock/loading ids survive to the scene; live intents
+    # are runtime/tests/test_imports.py)
+    r, out = run_draw("", w=800, h=520, tag="round17",
+                      src_path=os.path.join(ROOT, "examples",
+                                            "round17.tui"))
+    ids17 = [o.get("id") for o in out.get("scene", {})
+             .get("ops", [])]
+    texts17 = [o.get("text") for o in out.get("scene", {})
+               .get("ops", []) if o.get("op") == "text"]
+    check("chrome/round17-example", r.returncode == 0
+          and "tab-0" in ids17 and "address" in ids17
+          and "bm-0" in ids17 and "dock-edit" in ids17
+          and "Loading 42%" in texts17,
+          f"rc={r.returncode} ids={ids17} {r.stderr.strip()}")
+
+    # Round 18 example + proof-prep static suite (claims
+    # no real host; scripts/checklists/blockers only)
+    r, out = run_draw("", w=800, h=520, tag="round18",
+                      src_path=os.path.join(ROOT, "examples",
+                                            "round18.tui"))
+    ids18 = [o.get("id") for o in out.get("scene", {})
+             .get("ops", [])]
+    check("proof/round18-example", r.returncode == 0
+          and "proof-hd4600" in ids18
+          and "proof-android" in ids18
+          and "proof-ios" in ids18,
+          f"rc={r.returncode} ids={ids18} {r.stderr.strip()}")
+    rp = subprocess.run(
+        [sys.executable, os.path.join(
+            ROOT, "hosts", "tests", "test_proof_prep.py")],
+        capture_output=True, text=True)
+    check("proof/prep-static-suite", rp.returncode == 0
+          and "0 failed" in rp.stdout,
+          rp.stdout.strip() + rp.stderr.strip())
 
     # ---- form widgets: checkbox/radio/select/textarea ----
     def ppm_pixels(ppm, W):
@@ -2001,7 +4227,7 @@ console.log(JSON.stringify(calls));
              "matches no id"),
             ("dir-bad",
              'split dir=diag { label "a" label "b" }',
-             "dir must be row or col")]:
+             "dir must be row, col, ltr, rtl or auto")]:
         r, *_ = run(src)
         check(f"round3/error-{name}",
               r.returncode == 1 and frag in r.stderr,
@@ -2054,6 +4280,197 @@ console.log(JSON.stringify(calls));
         check(f"drag/error-{name}",
               r.returncode == 1 and frag in r.stderr,
               f"rc={r.returncode} err={r.stderr.strip()}")
+
+    # ---- Round 4: colspan ----
+    r, scene, html, _ = run(
+        'table { row head { cell "Name" colspan=2 cell "Age" } '
+        'row { cell "Erin" cell "Joel" cell "9" } '
+        'row { cell "both" colspan=3 } }', w=600, h=200)
+    texts = {o["text"]: o for o in ops(scene, "text")}
+    check("r4/colspan-html", 'colspan="2"' in html
+          and 'colspan="3"' in html, html[:1500])
+    # 3 logical cols over 600: Name spans 2 shares, Age at ~412
+    check("r4/colspan-layout",
+          texts["Age"]["x"] - texts["Name"]["x"] > 300
+          and texts["Joel"]["x"] - texts["Erin"]["x"] > 150,
+          str({k: v["x"] for k, v in texts.items()}))
+    for name, src, frag in [
+            ("span-kind", 'label "x" colspan=2',
+             "colspan= is for cell"),
+            ("span-range", 'table { row { cell "x" colspan=99 } }',
+             "colspan must be 1..12")]:
+        r, *_ = run(src)
+        check(f"r4/error-{name}",
+              r.returncode == 1 and frag in r.stderr,
+              f"rc={r.returncode} err={r.stderr.strip()}")
+
+    # ---- Round 6: rowspan ----
+    r, scene, html, _ = run(
+        'col pad=0 gap=0 { table id=t { '
+        'row head { cell "Team" cell "Name" cell "Age" } '
+        'row { cell "core" rowspan=2 id=core sel '
+        'cell "Erin" cell "42" } '
+        'row { cell "Joel" cell "9" } '
+        'row { cell "solo" cell "Max" cell "7" } } }',
+        w=600, h=300)
+    texts = {o["text"]: o for o in ops(scene, "text")}
+    sel = [o for o in ops(scene, "rect", color="#3C40C6")
+           if o.get("id") == "core"]
+    check("r6/rowspan-html", 'rowspan="2"' in html, html[:1500])
+    # Joel shifts into Name's column; core spans both rows
+    # (sel inset 2px: 72-4=68 tall, text centred in span)
+    check("r6/rowspan-layout",
+          texts["Joel"]["x"] == texts["Erin"]["x"]
+          and texts["Joel"]["y"] - texts["Erin"]["y"] == 36
+          and len(sel) == 1 and sel[0]["h"] == 68
+          and texts["core"]["y"] - texts["Erin"]["y"] == 18
+          and texts["solo"]["y"] - texts["Joel"]["y"] == 36,
+          str({k: (v["x"], v["y"]) for k, v in texts.items()})
+          + str(sel))
+    # spanned cell paints after the following row background
+    core_i = [i for i, o in enumerate(scene["ops"])
+              if o.get("id") == "core"][0]
+    joel_bg = [i for i, o in enumerate(scene["ops"])
+               if o["op"] == "rect" and o["y"] == 73
+               and o["w"] > 500]
+    check("r6/rowspan-paint-order",
+          joel_bg and core_i > joel_bg[0],
+          f"core@{core_i} bg@{joel_bg}")
+    # colspan+rowspan together reserve a 2x2 block
+    r, scene, html, _ = run(
+        'table { row { cell "big" colspan=2 rowspan=2 '
+        'cell "a" } row { cell "b" } '
+        'row { cell "c" cell "d" cell "e" } }',
+        w=600, h=200)
+    texts = {o["text"]: o for o in ops(scene, "text")}
+    check("r6/span-block",
+          'colspan="2"' in html and 'rowspan="2"' in html
+          and texts["b"]["x"] == texts["a"]["x"]
+          and texts["b"]["y"] - texts["a"]["y"] == 36
+          and texts["c"]["y"] - texts["b"]["y"] == 36,
+          str({k: (v["x"], v["y"]) for k, v in texts.items()}))
+    # h= on a rowspan cell distributes across its rows:
+    # 100 over 2 rows -> the next row starts at y=51
+    r, scene, html, _ = run(
+        'col pad=0 gap=0 { table { '
+        'row { cell "tall" rowspan=2 h=100 cell "a" } '
+        'row { cell "b" } row { cell "c" cell "d" } } }',
+        w=400, h=300)
+    texts = {o["text"]: o for o in ops(scene, "text")}
+    # rows 50/50/36: b-a is a full row step, c text sits
+    # 8px into its 36px row so c-b = 50-15+8
+    check("r6/rowspan-h-distribute",
+          texts["b"]["y"] - texts["a"]["y"] == 50
+          and texts["c"]["y"] - texts["b"]["y"] == 43
+          and texts["tall"]["y"] == 41,
+          str({k: (v["x"], v["y"]) for k, v in texts.items()}))
+    # empty continuation row still reserves its height
+    r, scene, html, _ = run(
+        'table { row { cell "a" rowspan=2 cell "b" } '
+        'row { } row { cell "c" cell "d" } }',
+        w=400, h=200)
+    texts = {o["text"]: o for o in ops(scene, "text")}
+    check("r6/rowspan-empty-row",
+          texts["c"]["y"] - texts["b"]["y"] == 72,
+          str({k: (v["x"], v["y"]) for k, v in texts.items()}))
+    # w= on a rowspan cell fixes its reserved column
+    r, scene, html, _ = run(
+        'table { row { cell "a" rowspan=2 w=90 cell "b" } '
+        'row { cell "c" } }', w=400, h=200)
+    texts = {o["text"]: o for o in ops(scene, "text")}
+    check("r6/rowspan-w-fixed",
+          texts["c"]["x"] == texts["b"]["x"] == 90 + 13,
+          str({k: (v["x"], v["y"]) for k, v in texts.items()}))
+    for name, src, frag in [
+            ("span-kind", 'label "x" rowspan=2',
+             "rowspan= is for cell"),
+            ("span-range", 'table { row { cell "x" '
+             'rowspan=99 } }', "rowspan must be 0..12"),
+            ("span-overflow", 'table { row { cell "x" '
+             'rowspan=2 } }',
+             "rowspan extends past the last row"),
+            ("span-head-cross", 'table { row head { '
+             'cell "x" rowspan=2 } row { cell "y" } }',
+             "rowspan crosses between head and body")]:
+        r, *_ = run(src)
+        check(f"r6/error-{name}",
+              r.returncode == 1 and frag in r.stderr,
+              f"rc={r.returncode} err={r.stderr.strip()}")
+
+    # ---- Round 19: rowspan=0 (span to section end) ----
+    r, scene, html, _ = run(
+        'col pad=0 gap=0 { table id=t { '
+        'row head { cell "Team" cell "Name" } '
+        'row { cell "core" rowspan=0 id=core sel '
+        'cell "Erin" } '
+        'row { cell "Joel" } '
+        'row { cell "Max" } } }', w=600, h=300)
+    texts = {o["text"]: o for o in ops(scene, "text")}
+    sel = [o for o in ops(scene, "rect", color="#3C40C6")
+           if o.get("id") == "core"]
+    check("r19/rowspan0-html", 'rowspan="0"' in html,
+          html[:1500])
+    # core covers all 3 body rows (sel inset: 108-4=104),
+    # following cells stay in Name's column
+    check("r19/rowspan0-body-end",
+          r.returncode == 0
+          and texts["Joel"]["x"] == texts["Erin"]["x"]
+          and texts["Max"]["x"] == texts["Erin"]["x"]
+          and texts["Max"]["y"] - texts["Erin"]["y"] == 72
+          and len(sel) == 1 and sel[0]["h"] == 104,
+          str({k: (v["x"], v["y"]) for k, v in texts.items()})
+          + str(sel) + r.stderr)
+    # head section: rowspan=0 stops at the body, so the
+    # first body cell is back in column 0
+    r, scene, html, _ = run(
+        'col pad=0 gap=0 { table { '
+        'row head { cell "H" rowspan=0 id=h sel cell "A" } '
+        'row head { cell "B" } '
+        'row { cell "x" cell "y" } } }', w=600, h=300)
+    texts = {o["text"]: o for o in ops(scene, "text")}
+    sel = [o for o in ops(scene, "rect", color="#3C40C6")
+           if o.get("id") == "h"]
+    check("r19/rowspan0-head-section",
+          r.returncode == 0
+          and texts["B"]["x"] == texts["A"]["x"]
+          and texts["x"]["x"] < texts["B"]["x"]
+          and texts["y"]["x"] == texts["A"]["x"]
+          and len(sel) == 1 and sel[0]["h"] == 68,
+          str({k: (v["x"], v["y"]) for k, v in texts.items()})
+          + str(sel) + r.stderr)
+    # rowspan=0 on the last row is a plain cell (eff. 1),
+    # colspan+rowspan=0 reserves the block to the end
+    r, scene, html, _ = run(
+        'table { row { cell "big" colspan=2 rowspan=0 '
+        'cell "a" } row { cell "b" } '
+        'row { cell "solo" rowspan=0 cell "c" cell "d" } }',
+        w=600, h=200)
+    texts = {o["text"]: o for o in ops(scene, "text")}
+    check("r19/rowspan0-block-lastrow",
+          r.returncode == 0 and html.count('rowspan="0"') == 2
+          and texts["b"]["x"] == texts["a"]["x"]
+          and texts["solo"]["y"] - texts["b"]["y"] == 36,
+          str({k: (v["x"], v["y"]) for k, v in texts.items()})
+          + r.stderr)
+    for name, src, frag in [
+            ("span0-kind", 'label "x" rowspan=0',
+             "rowspan= is for cell"),
+            ("span-neg", 'table { row { cell "x" '
+             'rowspan=-1 } }', "rowspan must be 0..12")]:
+        r, *_ = run(src)
+        check(f"r19/error-{name}",
+              r.returncode == 1 and frag in r.stderr,
+              f"rc={r.returncode} err={r.stderr.strip()}")
+    # Round 19 example compiles, ids survive
+    r, out = run_draw("", w=800, h=520, tag="round19",
+                      src_path=os.path.join(ROOT, "examples",
+                                            "round19.tui"))
+    ids19 = {o.get("id") for o in out.get("scene", {})
+             .get("ops", [])}
+    check("r19/round19-example", r.returncode == 0
+          and "r19-core" in ids19 and "r19-head" in ids19,
+          f"rc={r.returncode} ids={sorted(i for i in ids19 if i)}"
+          f" {r.stderr.strip()}")
 
     # ---- packaging: version is one truth everywhere ----
     ver = open(os.path.join(ROOT, "VERSION")).read().strip()

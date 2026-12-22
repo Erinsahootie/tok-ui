@@ -1,0 +1,24 @@
+// Round 25 (0.29.0): APNG animation on the Round 23
+// clock seam. round25-art.png is 96x96, 4 frames x
+// 250ms, loop forever. The frame covering --time MS
+// composites at decode: --time 0 ball top, 250 right,
+// 500 bottom, 750 left, 1000 wraps to top. Generate
+// first: python3 make_round25_image.py
+window "tok-ui Round 25" {
+  col gap=3 pad=3 {
+    heading "APNG, decoded in Tok"
+    row gap=3 {
+      col gap=2 {
+        image "round25-art.png" w=144 h=144 fit=fill id=r25-apng
+        label "frame at --time" dim
+      }
+      col gap=2 {
+        label "acTL/fcTL/fdAT" id=r25-note
+        label "blend OVER + dispose ops" dim
+        label "poster frame honoured" dim
+        label "tu_image_frames/duration" dim
+      }
+    }
+    button "Bright & Cool" primary
+  }
+}

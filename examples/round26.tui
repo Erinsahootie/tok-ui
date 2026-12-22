@@ -1,0 +1,26 @@
+// Round 26 (0.30.0): colour-management seam. The same
+// Bright & Cool bars encoded as sRGB, linear-light
+// (gAMA 1.0) and Display P3 (cHRM primaries); all
+// three convert to sRGB at decode and should match.
+// Generate first: python3 make_round26_image.py
+window "tok-ui Round 26" {
+  col gap=3 pad=3 {
+    heading "Colour seam: one picture, three encodings"
+    row gap=3 {
+      col gap=2 {
+        image "round26-srgb.png" w=144 h=144 fit=fill id=r26-srgb
+        label "sRGB" dim
+      }
+      col gap=2 {
+        image "round26-linear.png" w=144 h=144 fit=fill id=r26-linear
+        label "linear gAMA" dim
+      }
+      col gap=2 {
+        image "round26-p3.png" w=144 h=144 fit=fill id=r26-p3
+        label "P3 cHRM" dim
+      }
+    }
+    label "tu_image_colour/gamma/intent report the source" id=r26-note
+    button "Bright & Cool" primary
+  }
+}

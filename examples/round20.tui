@@ -1,0 +1,22 @@
+// Round 20 (0.24.0): EXIF orientation honoured.
+// round20-art.jpg is stored 96x64 landscape with EXIF
+// orientation 6; tok-ui rotates it at decode, so it
+// displays 64x96 portrait (img_w/img_h are displayed
+// size). Generate first: python3 make_round20_image.py
+// Orientations 1..8, both TIFF byte orders; malformed
+// EXIF is ignored, never an error.
+window "tok-ui Round 20" {
+  col gap=3 pad=3 {
+    heading "EXIF orientation, like a browser"
+    row gap=3 {
+      image "round20-art.jpg" w=128 h=192 fit=fill id=r20-photo
+      col gap=2 {
+        label "stored 96x64, EXIF 6" id=r20-stored
+        label "displayed 64x96 portrait" dim
+        label "phone photos land upright" dim
+        label "bad EXIF ignored, photo kept" dim
+      }
+    }
+    button "Bright & Cool" primary
+  }
+}

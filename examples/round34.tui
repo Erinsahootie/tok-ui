@@ -1,0 +1,14 @@
+// Round 34 (0.38.0): animated WebP (lossless frames).
+// VP8X + ANIM + ANMF: canvas, frame rects, blend/
+// dispose, loop; the frame at the host clock paints
+// (--time MS / tu_set_time, live advance like GIF/
+// APNG). Lossy VP8 frames are an honest error.
+// Art: examples/make_round34_image.py (4 x 250ms).
+window "tok-ui Round 34" {
+  col gap=3 pad=3 {
+    heading "● Animated WebP"
+    image "round34-art.webp" w=192 h=192 id=r34-art
+    label "VP8L frames, blend/dispose, loop forever" dim
+    label "tu_image_format = webp-anim (7)" dim
+  }
+}

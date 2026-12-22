@@ -20,7 +20,7 @@ fn parse_i64(s:[]u8) -> i64 {
 }
 fn usage() !io {
   eprint("usage: tokui --version\n")
-  eprint("       tokui FILE.tui [--html OUT] [--scene OUT] [--draw OUT.json] [--drawbin OUT.tdl] [--canvas OUT.html] [--ppm OUT] [--w N] [--h N] [--time MS] [--check] [--bench-paint N]\n")
+  eprint("       tokui FILE.tui [--html OUT] [--scene OUT] [--draw OUT.json] [--drawbin OUT.tdl] [--canvas OUT.html] [--a11y OUT.json] [--a11y-bridge OUT.json] [--a11y-platform atspi|uia|ax|generic] [--ppm OUT] [--w N] [--h N] [--time MS] [--check] [--bench-paint N]\n")
   eprint("       tokui --paint FILE.tdl [--ppm OUT] [--time MS] [--check] [--bench-paint N]\n")
   eprint("       tokui --composite OUT.tdl --w W --h H --layer PATH@X,Y,W,H [--layer ...] [--rect X,Y,W,H,RRGGBB,ALPHA,RADIUS] [--ring X,Y,W,H,RRGGBB,ALPHA,RADIUS,WIDTH] [--ppm OUT] [--draw OUT.json] [--check]\n")
   exit(2)
@@ -318,6 +318,9 @@ fn main() -> i64 !io {
   draw_path := ""
   drawbin_path := ""
   canvas_path := ""
+  a11y_path := ""
+  bridge_path := ""
+  bridge_platform := "atspi"
   ppm_path := ""
   check := false
   bench_paint := 0
@@ -338,6 +341,9 @@ fn main() -> i64 !io {
     else if eq(a, "--draw") && i + 1 < nargs() { draw_path = arg(i + 1); i += 2 }
     else if eq(a, "--drawbin") && i + 1 < nargs() { drawbin_path = arg(i + 1); i += 2 }
     else if eq(a, "--canvas") && i + 1 < nargs() { canvas_path = arg(i + 1); i += 2 }
+    else if eq(a, "--a11y") && i + 1 < nargs() { a11y_path = arg(i + 1); i += 2 }
+    else if eq(a, "--a11y-bridge") && i + 1 < nargs() { bridge_path = arg(i + 1); i += 2 }
+    else if eq(a, "--a11y-platform") && i + 1 < nargs() { bridge_platform = arg(i + 1); i += 2 }
     else if eq(a, "--paint") && i + 1 < nargs() { paint_path = arg(i + 1); i += 2 }
     else if eq(a, "--composite") && i + 1 < nargs() { composite_path = arg(i + 1); i += 2 }
     else if eq(a, "--layer") && i + 1 < nargs() {
@@ -388,7 +394,7 @@ fn main() -> i64 !io {
     if len(paint_path) > 0 || len(in_path) > 0 ||
        len(html_path) > 0 || len(scene_path) > 0 ||
        len(drawbin_path) > 0 || len(canvas_path) > 0 ||
-       has_time {
+       len(a11y_path) > 0 || len(bridge_path) > 0 || has_time {
       usage()
     }
     g_cli_check = check
@@ -454,6 +460,7 @@ fn main() -> i64 !io {
   if !check && bench_paint <= 0 && len(html_path) == 0 &&
      len(scene_path) == 0 && len(draw_path) == 0 &&
      len(drawbin_path) == 0 && len(canvas_path) == 0 &&
+     len(a11y_path) == 0 && len(bridge_path) == 0 &&
      len(ppm_path) == 0 {
     usage()
   }
@@ -464,6 +471,9 @@ fn main() -> i64 !io {
     eprint(": cannot read file (missing or empty)\n")
     ret 1
   }
+  // set the clock before compiling too: animated
+  // images (GIF, Round 23) pick their frame at decode
+  if has_time { tu_set_time(time_ms) }
   status := tu_compile(src, in_path, g_cli_vw, g_cli_vh)
   if status == 1 {
     eprint("tokui: ")
@@ -511,6 +521,20 @@ fn main() -> i64 !io {
   }
   if len(canvas_path) > 0 {
     if !write_bytes(canvas_path, tu_canvas()) { ret 1 }
+  }
+  if len(a11y_path) > 0 {
+    if !write_bytes(a11y_path, tu_a11y_json()) { ret 1 }
+  }
+  if len(bridge_path) > 0 {
+    if !eq(bridge_platform, "atspi") &&
+       !eq(bridge_platform, "uia") &&
+       !eq(bridge_platform, "ax") &&
+       !eq(bridge_platform, "generic") {
+      eprint("tokui: --a11y-platform must be atspi, uia, ax or generic\n")
+      ret 2
+    }
+    if !write_bytes(bridge_path,
+        tu_a11y_bridge_json(bridge_platform)) { ret 1 }
   }
   if bench_paint > 0 {
     for f in 0..bench_paint { tu_paint() }

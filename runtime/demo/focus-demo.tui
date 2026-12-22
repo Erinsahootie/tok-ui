@@ -1,0 +1,5 @@
+window "Focus demo" {
+  col pad=4 gap=3 {
+    label "Click a note, type; Tab cycles; unmount drops it" bold
+  }
+}

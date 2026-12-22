@@ -1,0 +1,14 @@
+[package]
+name = "tokui-wgpu"
+version = "0.40.0"
+edition = "2021"
+license = "MIT"
+description = "wgpu (GPU) painter for tok-ui draw lists (.tdl); CPU rasterizer in tokui.tok remains the reference/fallback"
+homepage = "https://github.com/Erinsahootie/tok-ui"
+
+[dependencies]
+wgpu = "28"
+pollster = "0.4"
+
+[dev-dependencies]
+naga = { version = "28", features = ["wgsl-in"] }

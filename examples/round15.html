@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>tok-ui</title><style>
+:root{--bg:#23232C;--surface:#2E2E38;--hover:#3D3D4A;--border:#737382;--divider:#3D3D4A;--text:#FFFFFF;--dim:#BEBEC9;--accent:#3C40C6;--secondary:#2EB8A8;--purple:#8F00FF;--depth:#4B0082;--highlight:#40E0D0;--link:#40E0D0;--danger:#E5484D;--ok:#46A758;--warn:#E5C07B;--deep:#101014;--outline:#737382;--hover-purple:#8F00FF;--on-hover:#FFFFFF;--on-light:#101014}
+@media (prefers-color-scheme:light){:root{--bg:#F4F4F8;--surface:#E8E8EE;--hover:#D6D6DE;--border:#737382;--divider:#D6D6DE;--text:#23232C;--dim:#555562;--accent:#3C40C6;--secondary:#0E7C72;--purple:#8F00FF;--depth:#4B0082;--highlight:#0339F8;--link:#0E7C72;--deep:#FFFFFF;--outline:#737382;--hover-purple:#8F00FF;--on-hover:#FFFFFF;--on-light:#101014}}
+*{box-sizing:border-box}html,body{margin:0;height:100%}body{background:var(--bg);color:var(--text);font:14px/1.4 "Tok Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.t-row,.t-dock,.t-tabs{display:flex;flex-direction:row}.t-col,.t-panel,.t-card,.t-menu,.t-list,.t-scroll,.t-toast,.t-winbody{display:flex;flex-direction:column}
+.t-grid{display:grid}.t-stack{position:relative}.t-stack>*{position:absolute;inset:0}.t-scroll{overflow-y:auto;overflow-x:hidden}
+.t-scroll,.t-vlist{scrollbar-width:thin;scrollbar-color:#3C40C6 #3D3D4A}.t-scroll::-webkit-scrollbar,.t-vlist::-webkit-scrollbar{width:10px}.t-scroll::-webkit-scrollbar-track,.t-vlist::-webkit-scrollbar-track{background:#3D3D4A;border-radius:6px}.t-scroll::-webkit-scrollbar-thumb,.t-vlist::-webkit-scrollbar-thumb{background:#3C40C6;border-radius:6px}.t-scroll::-webkit-scrollbar-thumb:hover,.t-vlist::-webkit-scrollbar-thumb:hover{background:#8F00FF}
+.t-scroll>*,.t-vlist>*{flex:none}.t-vspacer{list-style:none;padding:0}
+.t-panel,.t-card{background:var(--surface);border:1px solid var(--border);border-radius:12px}
+.t-dock{background:var(--surface);border:1px solid var(--border);border-radius:16px;min-height:56px}
+.t-menu,.t-list{list-style:none;margin:0}.t-menu{background:var(--surface);border:1px solid var(--border);border-radius:12px;min-width:180px}
+.t-window,.t-dialog{background:var(--bg);border:1px solid var(--border);border-radius:12px;box-shadow:inset 0 0 0 1px var(--border);display:flex;flex-direction:column;overflow:hidden}.t-window.max,.t-dialog.max{border-radius:12px;margin:2px}
+.t-titlebar{height:40px;background:var(--depth);color:#fff;display:flex;align-items:center;gap:8px;padding:0 14px;flex:none}
+.t-title{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.t-ctl{width:14px;height:14px;line-height:12px;text-align:center;font-size:14px;flex:none}.t-ctl.min{margin-left:auto;color:#0339F8}.t-ctl.max{color:var(--purple)}.t-ctl.close{background:transparent;border:2px solid var(--danger);border-radius:50%}
+.t-winbody{flex:1;min-height:0}
+.t-button{height:36px;padding:0 14px;border:0;border-radius:8px;background:var(--hover);color:var(--text);font:inherit;display:inline-flex;align-items:center;justify-content:center;gap:6px;cursor:pointer}
+.t-button{border:1px solid var(--outline)}.t-button:hover{background:var(--hover-purple);color:var(--on-hover)}.t-button.primary{background:var(--accent);color:#fff}.t-button.danger{background:var(--danger);color:var(--on-light)}.t-button.ghost{background:transparent}
+.t-tab{height:36px;padding:0 12px;border:0;background:transparent;color:var(--dim);font:inherit;display:inline-flex;align-items:center;gap:6px;cursor:pointer;border-bottom:3px solid transparent}
+.t-tab.sel{color:var(--text);border-bottom-color:var(--secondary)}
+.t-label{display:inline-flex;align-items:center;gap:6px;min-height:18px}.t-label.dim,.dim{color:var(--dim)}.bold{font-weight:700}
+.t-heading{font-size:20px;margin:0;font-weight:700}
+.t-input{height:36px;width:180px;background:var(--deep);border:1px solid var(--border);border-radius:8px;color:var(--text);font:inherit;padding:0 12px}
+.t-item{height:36px;padding:0 12px;display:flex;align-items:center;gap:8px;border-radius:8px;cursor:pointer}.t-item:hover{background:var(--hover)}.t-item.sel{background:var(--accent);color:#fff}
+.t-toggle{display:inline-flex;align-items:center;gap:8px;min-height:28px;cursor:pointer}.t-track{width:40px;height:22px;border-radius:11px;background:var(--hover);position:relative;flex:none}
+.t-toggle .t-knob{position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:#fff}.t-toggle.on .t-track{background:var(--accent)}.t-toggle.on .t-knob{left:21px}
+.t-slider{height:28px;width:160px;background:transparent;position:relative;display:flex;align-items:center}.t-slider::before{content:'';position:absolute;left:0;right:0;height:4px;border-radius:2px;background:var(--t-track,var(--hover))}
+.t-slider .t-fill{height:4px;border-radius:2px;background:var(--accent);position:relative}.t-slider .t-knob{position:absolute;right:-9px;top:50%;transform:translateY(-50%);width:18px;height:18px;border-radius:50%;background:#fff}
+.t-progress{height:10px;width:160px;background:var(--t-track,var(--hover));border-radius:6px;overflow:hidden}.t-progress .t-fill{height:100%;background:var(--accent)}
+.t-badge{display:inline-flex;align-items:center;justify-content:center;height:20px;padding:0 8px;border-radius:12px;background:var(--accent);color:#fff}.t-badge.danger{background:var(--danger);color:var(--on-light)}.t-badge.dim{background:var(--hover);color:var(--text)}
+.t-icon{display:inline-flex}.t-ic{display:inline-flex}.t-ic svg{width:20px;height:20px}
+.t-image{width:160px;height:100px;background:linear-gradient(to top right,transparent calc(50% - 1px),var(--border) 50%,transparent calc(50% + 1px)),linear-gradient(to bottom right,transparent calc(50% - 1px),var(--border) 50%,transparent calc(50% + 1px)),var(--surface);border:1px solid var(--border);border-radius:10px}
+.t-avatar{width:36px;height:36px;border-radius:50%;background:var(--purple);color:#fff;display:inline-flex;align-items:center;justify-content:center}
+.t-spinner{width:24px;height:24px;border-radius:50%;border:3px solid var(--hover);border-top-color:var(--highlight);animation:t-spin 0.8s linear infinite}@keyframes t-spin{to{transform:rotate(360deg)}}
+.t-toast{background:var(--surface);border:1px solid var(--border);border-left:4px solid var(--highlight);border-radius:14px;min-width:240px}
+.t-divider{background:var(--border);min-width:1px;min-height:1px}.t-spacer{flex-grow:1}
+.t-row>*,.t-dock>*,.t-tabs>*{min-width:0}.t-col>*,.t-panel>*,.t-card>*,.t-winbody>*{min-height:0}
+.nowrap{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.t-line{display:block}.t-lines{display:block;min-width:0}
+img.t-image{background:var(--surface);border:1px solid var(--border);border-radius:10px}
+.t-checkbox,.t-radio{display:inline-flex;align-items:center;gap:8px;min-height:28px;cursor:pointer;position:relative}
+.t-checkbox input,.t-radio input,.t-toggle input{position:absolute;opacity:0;width:20px;height:20px;margin:0;cursor:pointer}
+.t-box{width:20px;height:20px;border:2px solid var(--outline);border-radius:6px;flex:none;position:relative;background:transparent}
+.t-radio .t-box{border-radius:50%}.t-checkbox:hover .t-box,.t-radio:hover .t-box{border-color:var(--purple)}
+.t-checkbox input:checked+.t-box,.t-radio input:checked+.t-box{background:var(--accent);border-color:var(--accent)}
+.t-checkbox .t-box::after{content:'';position:absolute;left:6px;top:2px;width:5px;height:10px;border:solid #fff;border-width:0 2px 2px 0;transform:rotate(45deg);opacity:0}
+.t-radio .t-box::after{content:'';position:absolute;inset:4px;border-radius:50%;background:#fff;opacity:0}
+.t-checkbox input:checked+.t-box::after,.t-radio input:checked+.t-box::after{opacity:1}
+.t-checkbox input:focus-visible+.t-box,.t-radio input:focus-visible+.t-box,.t-toggle input:focus-visible+.t-track{outline:2px solid var(--secondary);outline-offset:2px}
+.t-toggle{position:relative}.t-toggle input:checked+.t-track{background:var(--accent)}.t-toggle input:checked+.t-track .t-knob{left:21px}
+.t-select{height:36px;min-width:180px;background:var(--deep);border:1px solid var(--border);border-radius:8px;color:var(--text);font:inherit;padding:0 32px 0 12px;appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%232EB8A8' stroke-width='2'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 10px center;cursor:pointer}
+.t-textarea{width:280px;background:var(--deep);border:1px solid var(--border);border-radius:8px;color:var(--text);font:inherit;padding:8px 12px;resize:vertical;line-height:18px}
+.t-input:not(:disabled):hover,.t-select:not(:disabled):hover,.t-textarea:not(:disabled):hover{border-color:var(--purple)}
+.disabled{color:var(--dim);cursor:not-allowed}.t-button:disabled,.t-tab:disabled{background:var(--surface);color:var(--dim);cursor:not-allowed}
+.t-input:disabled,.t-select:disabled,.t-textarea:disabled{background:var(--surface);color:var(--dim);cursor:not-allowed}
+.t-checkbox input:disabled+.t-box,.t-radio input:disabled+.t-box{border-color:var(--divider);background:var(--surface);cursor:not-allowed}
+.t-checkbox input:disabled:checked+.t-box,.t-radio input:disabled:checked+.t-box{background:var(--hover)}
+.t-toggle.disabled .t-track{background:var(--surface)}.t-toggle.disabled .t-knob{background:var(--dim)}
+.t-table{border-collapse:collapse;background:var(--surface);border:1px solid var(--border);border-radius:10px;overflow:hidden}
+.t-table th,.t-table td{padding:8px 12px;height:36px;text-align:left;vertical-align:middle;border-bottom:1px solid var(--divider);border-right:1px solid var(--divider);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.t-table thead th{background:var(--depth);color:#fff}
+.t-table tbody tr:nth-child(even) td{background:var(--bg)}
+.t-table tbody tr:hover td{background:var(--purple);color:#fff}
+.t-tree,.t-tree ul{list-style:none;margin:0;padding:0}.t-tnode>ul{margin-left:20px}
+.t-tlabel{display:flex;align-items:center;gap:6px;height:32px;padding:0 8px;border-radius:8px;cursor:pointer;white-space:nowrap;overflow:hidden}
+.t-tlabel:hover{background:var(--purple);color:#fff}.t-tnode.sel>.t-tlabel{background:var(--accent);color:#fff}
+.t-chev{width:14px;flex:none;color:var(--secondary);text-align:center}.t-tnode.sel .t-chev{color:#fff}
+.t-tooltip{position:relative;display:inline-flex}
+.t-tooltip::after{content:attr(data-tip);position:absolute;left:0;bottom:calc(100% + 6px);background:var(--accent);color:#fff;padding:4px 10px;border-radius:8px;white-space:nowrap;opacity:0;pointer-events:none;z-index:10}
+.t-tooltip:hover::after,.t-tooltip:focus-within::after{opacity:1}
+.t-contextmenu{list-style:none;margin:0;background:var(--surface);border:1px solid var(--border);border-radius:12px;min-width:200px;box-shadow:4px 4px 0 var(--deep);display:flex;flex-direction:column}
+.t-contextmenu .t-item:hover{background:var(--purple);color:#fff}.t-contextmenu .t-item.disabled:hover{background:transparent;color:var(--dim)}
+.t-sep{height:9px;margin:0 8px;border-top:1px solid var(--divider);list-style:none}
+.t-split{display:flex;min-width:0;min-height:0}.t-split.col{flex-direction:column}.t-split-pane{display:flex;min-width:0;min-height:0;overflow:hidden}.t-split-pane>*{flex:1;min-width:0;min-height:0}
+.t-split-handle{flex:0 0 8px;background:var(--hover);border-radius:4px;cursor:col-resize;position:relative}.t-split.col>.t-split-handle{cursor:row-resize}.t-split-handle:hover,.t-split-handle:focus-visible{background:var(--purple)}
+.t-split-handle::after{content:'';position:absolute;inset:0;background:radial-gradient(circle 2px at center,var(--highlight) 2px,transparent 2.5px)}
+.t-contextmenu.triggered{position:fixed;z-index:50}.t-contextmenu[hidden]{display:none}
+.t-tooltip::after{transition:opacity 120ms ease var(--t-tip-delay,0ms)}
+.t-input,.t-textarea{caret-color:var(--highlight)}.t-input::selection,.t-textarea::selection{background:var(--accent);color:#fff}
+.draggable{cursor:grab}.draggable:active{cursor:grabbing}.draggable.disabled{cursor:not-allowed}.dragging{opacity:.55;outline:2px solid var(--purple);outline-offset:2px}.dropzone{outline:1px solid var(--secondary);outline-offset:2px}.dropzone.drop-over{outline:2px solid var(--highlight);outline-offset:2px;background:var(--depth)}
+:focus-visible{outline:2px solid var(--secondary);outline-offset:1px}
+.t-button:focus-visible,.t-tab:focus-visible,.t-item:focus-visible,.t-slider:focus-visible,.t-input:focus-visible,.t-select:focus-visible,.t-textarea:focus-visible{outline:2px solid var(--secondary);outline-offset:2px}
+.t-button,.t-tab,.t-item,.t-input,.t-select,.t-textarea,.t-toggle .t-track,.t-toggle .t-knob,.t-checkbox .t-box,.t-radio .t-box{transition:background-color 120ms ease,border-color 120ms ease,color 120ms ease,transform 120ms ease,left 120ms ease}
+.t-button.hover:not(:disabled),.t-button:not(:disabled):hover,.t-tab.hover:not(:disabled),.t-tab:not(:disabled):hover,.t-item.hover:not(.disabled),.t-item:not(.disabled):hover{background:var(--hover-purple);color:var(--on-hover)}
+.t-button.pressed:not(:disabled),.t-button:not(:disabled):active,.t-tab.pressed:not(:disabled),.t-tab:not(:disabled):active,.t-item.pressed:not(.disabled),.t-item:not(.disabled):active{background:var(--accent);color:#fff;transform:translateY(1px)}
+.t-toggle.hover:not(.disabled) .t-track,.t-toggle:not(.disabled):hover .t-track{background:var(--purple)}
+.t-toggle.pressed:not(.disabled) .t-track,.t-toggle:not(.disabled):active .t-track{background:var(--accent)}
+.t-checkbox.hover:not(.disabled) .t-box,.t-radio.hover:not(.disabled) .t-box{border-color:var(--purple)}
+.t-checkbox.hover:not(.disabled) input:checked+.t-box,.t-radio.hover:not(.disabled) input:checked+.t-box{background:var(--purple);border-color:var(--purple)}
+.t-checkbox.pressed:not(.disabled) .t-box,.t-radio.pressed:not(.disabled) .t-box,.t-checkbox:not(.disabled):active .t-box,.t-radio:not(.disabled):active .t-box{background:var(--accent);border-color:var(--accent)}
+.t-progress.indeterminate .t-fill{width:33%;animation:t-slide 1.2s ease-in-out infinite alternate}@keyframes t-slide{from{transform:translateX(0)}to{transform:translateX(203%)}}
+@media (prefers-reduced-motion: reduce){.t-spinner,.t-progress.indeterminate .t-fill{animation:none}.t-button,.t-tab,.t-item,.t-input,.t-select,.t-textarea,.t-toggle .t-track,.t-toggle .t-knob,.t-checkbox .t-box,.t-radio .t-box{transition:none}}
+.focused{outline:2px solid var(--secondary);outline-offset:2px}
+</style></head><body><div class="t-window max" data-kind="window" role="region" aria-label="tok-ui Round 15" style="width:calc(100vw - 4px);height:calc(100vh - 4px);margin:2px;gap:8px;padding:16px;align-items:stretch;justify-content:flex-start;"><div class="t-titlebar"><span class="t-title">tok-ui Round 15</span><span class="t-ctl min" title="minimize" aria-hidden="true">–</span><span class="t-ctl max" title="maximize" aria-hidden="true">□</span><span class="t-ctl close" title="close" aria-hidden="true"></span></div><div class="t-winbody" style="gap:8px;padding:16px;align-items:stretch;justify-content:flex-start"><div class="t-col" data-kind="col" style="gap:12px;padding:12px;align-items:stretch;justify-content:flex-start;"><h2 class="t-heading wrap" data-kind="heading" style=""><span class="t-line">scoped slots</span></h2><span class="t-label dim wrap" data-kind="label" style=""><span class="t-lines"><span class="t-line">child data in parent slot content, per row</span></span></span><div class="t-panel" data-kind="panel" style="gap:8px;padding:16px;align-items:stretch;justify-content:flex-start;"><div class="t-col" data-kind="col" style="gap:8px;padding:12px;align-items:stretch;justify-content:flex-start;"><span class="t-label bold wrap" data-kind="label" id="head" style=""><span class="t-lines"><span class="t-line">header: 3 rows</span></span></span><button class="t-button nowrap" data-kind="button" id="pick-0" style="">0: violet (Erin)</button><button class="t-button nowrap" data-kind="button" id="pick-1" style="">1: turquoise (Joel)</button><button class="t-button nowrap" data-kind="button" id="pick-2" style="">2: vibrant blue (Erin)</button></div></div><span class="t-label dim wrap" data-kind="label" id="status" style=""><span class="t-lines"><span class="t-line">picked row 1</span></span></span></div></div></div></body></html>

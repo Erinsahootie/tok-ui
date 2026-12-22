@@ -1,0 +1,21 @@
+window "tok-ui Round 5" {
+  col gap=3 pad=3 {
+    heading "PNG decode + bilinear scaling"
+    label "same 96x64 PNG at 360x240, decoded in Tok (no deps)" dim
+    row gap=3 {
+      col gap=1 {
+        image "Bright and Cool art, bilinear" src="round5-art.png" w=360 h=240 fit=fill scale=bilinear
+        label "scale=bilinear (default)"
+      }
+      col gap=1 {
+        image "Bright and Cool art, nearest" src="round5-art.png" w=360 h=240 fit=fill scale=nearest
+        label "scale=nearest (pixel art)"
+      }
+    }
+    row gap=3 {
+      image "Bright and Cool art, cover" src="round5-art.png" w=360 h=104 fit=cover
+      image "Bright and Cool art, contain" src="round5-art.png" w=360 h=104 fit=contain
+    }
+    label "fit=cover (left) / fit=contain (right)" dim
+  }
+}

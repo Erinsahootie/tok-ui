@@ -1,0 +1,25 @@
+// Round 7 (0.11.0): wgpu scale/offset + composite layers.
+// This chrome-shaped layer is meant to paint over a page
+// layer: Gpu::render_layers / paint_at(clear=false), or
+// scaled 2x for HiDPI. Bright & Cool, red-O/violet/blue
+// window controls come from `window`.
+window "Pluto" {
+  col gap=3 pad=3 {
+    row gap=2 {
+      tab "tok-ui" id=tab1
+      tab "clubhouse" id=tab2
+      button "+" ghost id=new-tab
+    }
+    row gap=2 {
+      button "<" ghost id=back
+      button ">" ghost id=fwd
+      input value="https://example.org" id=addr grow=1
+      button "Go" primary id=go
+    }
+    panel {
+      label "chrome layer: paint_at(origin, scale, clear=false)"
+      label "page layer underneath stays; adapter logged by name" dim
+      label "no GPU adapter = loud CPU fallback, never silent" dim
+    }
+  }
+}

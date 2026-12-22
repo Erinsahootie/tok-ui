@@ -1,0 +1,23 @@
+// Round 12 (0.16.0): draw-list auto-diff dirty tracking
+// (tokui-wgpu diff_dirty). Hosts stop hand-tracking what
+// changed: diff previous vs next draw list, feed the
+// disjoint dirty rects to paint_dirty. Identical frame
+// diffs empty; clip/atlas/image changes dirty their
+// users; scattered dust collapses to a full repaint.
+// This page is the static Bright & Cool demo frame; the
+// diff itself is a host API (crates/tokui-wgpu).
+window "tok-ui Round 12" {
+  col gap=3 pad=3 {
+    heading "auto-diff dirty tracking"
+    label "diff_dirty(old, new) -> paint_dirty rects" dim
+    panel {
+      col gap=2 pad=3 {
+        label "unchanged frame: empty diff" bold
+        label "moved widget: old + new bounds" dim
+        label "viewport change: full repaint" dim
+      }
+    }
+    progress value=72
+    button "repaint only what changed" primary
+  }
+}

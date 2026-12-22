@@ -1,6 +1,6 @@
 # ● tok-ui packaging
 
-Version 0.7.0 (see `VERSION`, `CHANGELOG.md`). MIT.
+Version 0.40.0 (see `VERSION`, `CHANGELOG.md`). MIT.
 
 ## Build requirements
 
@@ -15,6 +15,9 @@ Version 0.7.0 (see `VERSION`, `CHANGELOG.md`). MIT.
   sibling) and rust-services at run time.
 - Rust crate: cargo; `build.rs` runs tokc (same TOK_LANG
   rule) — no prebuilt object in the tarball, by design.
+- wgpu painter crate (`crates/tokui-wgpu`): cargo +
+  Rust 1.92+ (wgpu 28); not built by build.sh, hosts opt
+  in. See docs/wgpu-painter.md.
 
 ## Commands
 
@@ -23,7 +26,7 @@ bash build.sh                    # CLI + lib + demo
 bash build.sh lib                # libtokui.a + libtokui.so
 bash build.sh install [PREFIX]   # default ~/.local
 bash build.sh uninstall [PREFIX]
-bash build.sh dist               # dist/tok-ui-0.7.0.tar.gz + sha256
+bash build.sh dist               # dist/tok-ui-0.30.0.tar.gz + sha256
 bash build.sh clean
 ```
 
@@ -46,12 +49,13 @@ PREFIX/
     prelude.js   component runtime prelude
     agent/       agent_demo.py (agent door client)
     examples/    hello/counter/C + README per audience
-    docs/        README SPEC CHANGELOG PACKAGING llms runtime README
+    docs/        README SPEC CHANGELOG PACKAGING llms wgpu-painter runtime README
 ```
 
 C consumer: `cc app.c $(PKG_CONFIG_PATH=PREFIX/lib/pkgconfig
 pkg-config --cflags --libs tokui)`. Rust consumer: path
-dependency on `crates/tokui`. Tok consumer:
+dependency on `crates/tokui` (GPU paint:
+`crates/tokui-wgpu`). Tok consumer:
 `use "share/tok-ui/tokui.tok"` (path relative to importer),
 call the public `tu_*` API.
 

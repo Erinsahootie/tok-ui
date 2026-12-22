@@ -1,0 +1,24 @@
+// Round 30 (0.34.0): drag-drop / a11y live events.
+// Drag lifecycle (start/over/drop/cancel/reorder),
+// focus and live-region announcements queue in order
+// for the host to drain (tu_event_* Tok/C/Rust); HTML
+// dispatches tokui-drag-* CustomEvents and speaks drag
+// state into an aria-live region. live=polite/assertive
+// marks announcement targets (tu_announce).
+window "tok-ui Round 30" {
+  col gap=3 pad=3 {
+    heading "Live events: drag + announce"
+    label "Ready" live=polite id=r30-status
+    label "Drag a card onto the bin" dim
+    list id=r30-todo {
+      item "Alpha" id=r30-a draggable dropzone drag-type=card
+      item "Beta" id=r30-b draggable dropzone drag-type=card
+      item "Gamma" id=r30-c draggable dropzone drag-type=card
+    }
+    panel id=r30-bin dropzone accept=card h=72 {
+      label "bin (dropzone accept=card)"
+    }
+    label "Something needs attention" live=assertive id=r30-alert
+    button "Bright & Cool" primary id=r30-ok
+  }
+}

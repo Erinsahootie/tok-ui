@@ -12,8 +12,8 @@ use "tokui.tok"
 // call. Errors are values: status + tokui_error_*.
 
 export fn tokui_init() -> i64 { tu_init(); ret 0 }
-// Packed version: major*10000 + minor*100 + patch (700 =
-// 0.7.0). String form at tokui_version_addr/len.
+// Packed version: major*10000 + minor*100 + patch (4000 =
+// 0.40.0). String form at tokui_version_addr/len.
 export fn tokui_version() -> i64 { ret tu_version_packed() }
 export fn tokui_version_addr() -> i64 { ret addr(tu_version()) }
 export fn tokui_version_len() -> i64 { ret len(tu_version()) }
@@ -35,19 +35,65 @@ export fn tokui_draw_bin() -> i64 {
 }
 export fn tokui_html() -> i64 { tu_html(); ret g_outn }
 export fn tokui_canvas() -> i64 { tu_canvas(); ret g_outn }
+// Round 24 accessibility tree JSON (see tu_a11y_json)
+export fn tokui_a11y_json() -> i64 {
+  tu_a11y_json()
+  ret g_outn
+}
+// Round 32 OS a11y bridge seam (see tu_a11y_bridge_json)
+export fn tokui_a11y_bridge_json(platform:[]u8) -> i64 {
+  tu_a11y_bridge_json(platform)
+  ret g_outn
+}
+export fn tokui_a11y_platform_role_addr(role:[]u8,
+    platform:[]u8) -> i64 {
+  ret addr(tu_a11y_platform_role(role, platform))
+}
+export fn tokui_a11y_platform_role_len(role:[]u8,
+    platform:[]u8) -> i64 {
+  ret len(tu_a11y_platform_role(role, platform))
+}
+export fn tokui_a11y_action(id:[]u8, action:[]u8) -> i64 {
+  if tu_a11y_action(id, action) { ret 1 }
+  ret 0
+}
+export fn tokui_a11y_set_value(id:[]u8,
+    text:[]u8) -> i64 {
+  if tu_a11y_set_value(id, text) { ret 1 }
+  ret 0
+}
 export fn tokui_parse_tdl(data:[]u8) -> i64 {
   if tu_parse_tdl(data) { ret 1 }
   ret 0
 }
 // Animation clock (see tu_set_time in tokui.tok): set
 // host milliseconds, then paint/draw again -- animated ops
-// patch in place, no recompile. Default 0 = static.
+// patch in place and retained GIF/APNG frames re-decode
+// in place (Round 28), no recompile. Default 0 = static.
 export fn tokui_set_time(ms:i64) -> i64 {
   tu_set_time(ms)
   ret 0
 }
 export fn tokui_time() -> i64 { ret tu_time() }
 export fn tokui_paint() -> i64 { tu_paint(); ret 0 }
+// Round 13 CPU region repaint (see tu_paint_dirty):
+// stage rects, then paint only those regions of the
+// retained frame. Returns op dispatches, 0 empty,
+// -1 overlapping-after-coalesce (nothing painted).
+export fn tokui_dirty_reset() -> i64 {
+  tu_dirty_reset()
+  ret 0
+}
+export fn tokui_dirty_add(x:i64, y:i64, w:i64, h:i64) -> i64 {
+  if tu_dirty_add(x, y, w, h) { ret 1 }
+  ret 0
+}
+export fn tokui_dirty_count() -> i64 { ret tu_dirty_count() }
+export fn tokui_paint_dirty() -> i64 { ret tu_paint_dirty() }
+export fn tokui_paint_region(x:i64, y:i64, w:i64,
+                             h:i64) -> i64 {
+  ret tu_paint_region(x, y, w, h)
+}
 export fn tokui_ppm() -> i64 { tu_ppm(); ret g_outn }
 // RGBA8 row chunk of the painted frame (see tu_rgba_rows):
 // returns byte length in the out buffer.
@@ -211,6 +257,87 @@ export fn tokui_table_sort(id:[]u8, col:i64,
   ret 0
 }
 
+// Round 4: momentum scroll, clipboard/edit, IME seam
+// (see tokui.tok). String getters are (addr, len).
+export fn tokui_scroll_fling(id:[]u8, vel:i64) -> i64 {
+  if tu_scroll_fling(id, vel) { ret 1 }
+  ret 0
+}
+export fn tokui_scroll_velocity(id:[]u8) -> i64 {
+  ret tu_scroll_velocity(id)
+}
+export fn tokui_scroll_flinging(id:[]u8) -> i64 {
+  ret tu_scroll_flinging(id)
+}
+export fn tokui_scroll_stop(id:[]u8) -> i64 {
+  if tu_scroll_stop(id) { ret 1 }
+  ret 0
+}
+export fn tokui_scroll_tick(id:[]u8, dt:i64) -> i64 {
+  ret tu_scroll_tick(id, dt)
+}
+export fn tokui_scroll_overscroll(id:[]u8) -> i64 {
+  ret tu_scroll_overscroll(id)
+}
+export fn tokui_scroll_release(id:[]u8) -> i64 {
+  if tu_scroll_release(id) { ret 1 }
+  ret 0
+}
+export fn tokui_clipboard_set(text:[]u8) -> i64 {
+  ret tu_clipboard_set(text)
+}
+export fn tokui_clipboard_addr() -> i64 {
+  ret addr(tu_clipboard_get())
+}
+export fn tokui_clipboard_len() -> i64 {
+  ret len(tu_clipboard_get())
+}
+export fn tokui_clipboard_clear() -> i64 {
+  tu_clipboard_clear()
+  ret 0
+}
+export fn tokui_value_addr(id:[]u8) -> i64 {
+  ret addr(tu_value(id))
+}
+export fn tokui_value_len(id:[]u8) -> i64 {
+  ret len(tu_value(id))
+}
+export fn tokui_edit_copy(id:[]u8) -> i64 {
+  ret tu_edit_copy(id)
+}
+export fn tokui_edit_cut(id:[]u8) -> i64 {
+  ret tu_edit_cut(id)
+}
+export fn tokui_edit_paste(id:[]u8) -> i64 {
+  ret tu_edit_paste(id)
+}
+export fn tokui_edit_insert(id:[]u8, text:[]u8) -> i64 {
+  ret tu_edit_insert(id, text)
+}
+export fn tokui_edit_backspace(id:[]u8) -> i64 {
+  ret tu_edit_backspace(id)
+}
+export fn tokui_ime_begin(id:[]u8) -> i64 {
+  if tu_ime_begin(id) { ret 1 }
+  ret 0
+}
+export fn tokui_ime_update(id:[]u8, text:[]u8) -> i64 {
+  if tu_ime_update(id, text) { ret 1 }
+  ret 0
+}
+export fn tokui_ime_commit(id:[]u8, text:[]u8) -> i64 {
+  ret tu_ime_commit(id, text)
+}
+export fn tokui_ime_cancel(id:[]u8) -> i64 {
+  if tu_ime_cancel(id) { ret 1 }
+  ret 0
+}
+export fn tokui_ime_active(id:[]u8) -> i64 {
+  ret tu_ime_active(id)
+}
+export fn tokui_ime_addr() -> i64 { ret addr(tu_ime_text()) }
+export fn tokui_ime_len() -> i64 { ret len(tu_ime_text()) }
+
 // Drag-and-drop session (see tu_drag_begin in tokui.tok):
 // begin/move/drop/cancel/apply_reorder 1/0, move also
 // returns -1 with no session. String getters are
@@ -294,6 +421,102 @@ export fn tokui_drop_data_addr() -> i64 {
 export fn tokui_drop_data_len() -> i64 {
   ret len(tu_drop_data())
 }
+// Round 29 text seam + Round 30 live events
+export fn tokui_text_cells(s:[]u8) -> i64 {
+  ret tu_text_cells(s)
+}
+export fn tokui_text_dir(s:[]u8) -> i64 {
+  ret tu_text_dir(s)
+}
+export fn tokui_text_visual_addr(s:[]u8) -> i64 {
+  ret addr(tu_text_visual(s))
+}
+export fn tokui_text_visual_len(s:[]u8) -> i64 {
+  ret len(tu_text_visual(s))
+}
+// Round 33 glyphs + shaping seam (see tu_text_shape);
+// shape JSON rides the out buffer like a11y JSON
+export fn tokui_glyph_supported(cp:i64) -> i64 {
+  ret tu_glyph_supported(cp)
+}
+export fn tokui_text_missing(s:[]u8) -> i64 {
+  ret tu_text_missing(s)
+}
+export fn tokui_text_shape(s:[]u8) -> i64 {
+  tu_text_shape(s)
+  ret g_outn
+}
+// Round 36 OpenType seam (see tu_text_ot)
+export fn tokui_ot_features() -> i64 {
+  tu_ot_features()
+  ret g_outn
+}
+export fn tokui_ot_feature_supported(tag:[]u8) -> i64 {
+  ret tu_ot_feature_supported(tag)
+}
+export fn tokui_text_kern(a:i64, b:i64) -> i64 {
+  ret tu_text_kern(a, b)
+}
+export fn tokui_text_ot(s:[]u8, features:[]u8) -> i64 {
+  tu_text_ot(s, features)
+  ret g_outn
+}
+export fn tokui_event_count() -> i64 {
+  ret tu_event_count()
+}
+export fn tokui_event_kind_addr(i:i64) -> i64 {
+  ret addr(tu_event_kind(i))
+}
+export fn tokui_event_kind_len(i:i64) -> i64 {
+  ret len(tu_event_kind(i))
+}
+export fn tokui_event_seq(i:i64) -> i64 {
+  ret tu_event_seq(i)
+}
+export fn tokui_event_source_addr(i:i64) -> i64 {
+  ret addr(tu_event_source(i))
+}
+export fn tokui_event_source_len(i:i64) -> i64 {
+  ret len(tu_event_source(i))
+}
+export fn tokui_event_target_addr(i:i64) -> i64 {
+  ret addr(tu_event_target(i))
+}
+export fn tokui_event_target_len(i:i64) -> i64 {
+  ret len(tu_event_target(i))
+}
+export fn tokui_event_text_addr(i:i64) -> i64 {
+  ret addr(tu_event_text(i))
+}
+export fn tokui_event_text_len(i:i64) -> i64 {
+  ret len(tu_event_text(i))
+}
+export fn tokui_event_assertive(i:i64) -> i64 {
+  ret tu_event_assertive(i)
+}
+export fn tokui_event_clear() -> i64 {
+  tu_event_clear()
+  ret 0
+}
+export fn tokui_announce(id:[]u8, text:[]u8) -> i64 {
+  if tu_announce(id, text) { ret 1 }
+  ret 0
+}
+export fn tokui_live_text_addr() -> i64 {
+  ret addr(tu_live_text())
+}
+export fn tokui_live_text_len() -> i64 {
+  ret len(tu_live_text())
+}
+export fn tokui_live_assertive() -> i64 {
+  ret tu_live_assertive()
+}
+export fn tokui_focus_set(i:i64) -> i64 {
+  ret tu_focus_set(i)
+}
+export fn tokui_focus_current() -> i64 {
+  ret tu_focus_current()
+}
 export fn tokui_out_addr() -> i64 { ret addr(g_out) }
 export fn tokui_error_addr() -> i64 { ret addr(g_tu_err) }
 export fn tokui_error_len() -> i64 { ret len(g_tu_err) }
@@ -303,6 +526,45 @@ export fn tokui_scene_ops() -> i64 { ret tu_scene_ops() }
 export fn tokui_draw_ops() -> i64 { ret tu_draw_ops() }
 export fn tokui_atlas_glyphs() -> i64 { ret tu_atlas_glyphs() }
 export fn tokui_images() -> i64 { ret tu_images() }
+export fn tokui_image_w(i:i64) -> i64 { ret tu_image_w(i) }
+export fn tokui_image_h(i:i64) -> i64 { ret tu_image_h(i) }
+export fn tokui_image_alpha(i:i64) -> i64 {
+  ret tu_image_alpha(i)
+}
+// Round 23 GIF animation totals (stills: 1/0/-1)
+export fn tokui_image_frames(i:i64) -> i64 {
+  ret tu_image_frames(i)
+}
+export fn tokui_image_duration(i:i64) -> i64 {
+  ret tu_image_duration(i)
+}
+export fn tokui_image_loop(i:i64) -> i64 {
+  ret tu_image_loop(i)
+}
+// Round 28: pooled frame index (advances on set_time)
+export fn tokui_image_frame(i:i64) -> i64 {
+  ret tu_image_frame(i)
+}
+// Round 26/27 colour seam (kind 4 = ICC applied)
+export fn tokui_image_colour(i:i64) -> i64 {
+  ret tu_image_colour(i)
+}
+export fn tokui_image_gamma(i:i64) -> i64 {
+  ret tu_image_gamma(i)
+}
+export fn tokui_image_intent(i:i64) -> i64 {
+  ret tu_image_intent(i)
+}
+// Round 31 decoded format (5 = WebP lossless)
+export fn tokui_image_format(i:i64) -> i64 {
+  ret tu_image_format(i)
+}
+export fn tokui_image_format_name_addr(i:i64) -> i64 {
+  ret addr(tu_image_format_name(i))
+}
+export fn tokui_image_format_name_len(i:i64) -> i64 {
+  ret len(tu_image_format_name(i))
+}
 export fn tokui_viewport_w() -> i64 { ret tu_viewport_w() }
 export fn tokui_viewport_h() -> i64 { ret tu_viewport_h() }
 export fn tokui_tdl_version() -> i64 { ret tu_tdl_version() }

@@ -1,0 +1,23 @@
+// Round 18 (0.22.0): real-host proof prep.
+// One script + checklist per owed proof: HD 4600 GPU,
+// Android, iOS, macOS, Windows (hosts/proof/). Sandbox
+// proof never ticks a real-host box; software GPU and
+// missing signing/aarch64 gates fail loudly, by name.
+// This page is the static Bright & Cool picture.
+window "tok-ui Round 18" {
+  col gap=3 pad=3 {
+    heading "real-host proof prep"
+    label "one script, one checklist, one verdict line" dim
+    panel {
+      col pad=3 gap=2 {
+        label "Linux HD 4600: adapter named, no llvmpipe" id=proof-hd4600
+        label "macOS: Cocoa host + first Apple Silicon run" id=proof-macos
+        label "Windows: Win32 host, MSVC compile + demo" id=proof-windows
+        label "Android: real NDK compile, device blocked" id=proof-android
+        label "iOS: real SDK compile, signing blocked" id=proof-ios
+      }
+    }
+    label "compile-only is labelled, never a fake pass" dim
+    button "COMPLETED SUCCESS" primary
+  }
+}

@@ -1,0 +1,34 @@
+// Round 32 (0.36.0): OS accessibility bridge seam.
+// tu_a11y_bridge_json("atspi"|"uia"|"ax") exports this
+// tree with platform roles + actions and the queued
+// live events translated; tu_a11y_action /
+// tu_a11y_set_value take screen-reader actions back
+// in (press/toggle/expand/increment/focus/set-value).
+// Export: tokui examples/round32.tui --a11y-bridge
+// round32-bridge.json --a11y-platform atspi
+window "tok-ui Round 32" {
+  col gap=3 pad=3 {
+    heading "● A11y bridge seam"
+    label "Ready" live=polite id=r32-status
+    row gap=3 {
+      button "Open" primary id=r32-open
+      checkbox "Wi-Fi" on id=r32-wifi
+      toggle "Bluetooth" id=r32-bt
+    }
+    slider 40 id=r32-vol aria="Volume"
+    select "Theme" id=r32-theme {
+      item "Dark" sel
+      item "Light"
+    }
+    input "Search" value="tok" id=r32-q
+    tree {
+      tnode "src" open id=r32-src {
+        tnode "main.tok" sel id=r32-main
+      }
+      tnode "closed" id=r32-closed {
+        tnode "hidden.tok"
+      }
+    }
+    label "AT-SPI / UIA / AX roles, actions in + out" dim
+  }
+}

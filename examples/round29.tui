@@ -1,0 +1,25 @@
+// Round 29 (0.33.0): text shaping / bidi seam. UTF-8
+// measure in cells (combining/ZWJ 0, wide/emoji 2, the
+// identity dot 1), base direction from dir=ltr/rtl or
+// the first strong character, RTL lines right-align and
+// paint in visual (bidi run) order. Non-ASCII clusters
+// paint placeholder glyphs natively (no OpenType yet);
+// HTML gets dir= and the browser shapes for real.
+window "tok-ui Round 29" {
+  col gap=3 pad=3 {
+    heading "● Shaping + bidi seam"
+    label "LTR: hello tok-ui" id=r29-ltr
+    label "שלום world (RTL base, right aligned)" id=r29-rtl
+    label "hello שלום world (RTL run inside LTR)" id=r29-mixed
+    label "中文中文 wide = 2 cells each" id=r29-wide
+    label "é combining acute = 0 cells" id=r29-comb
+    panel pad=3 {
+      col gap=2 {
+        label "dir=rtl panel" bold
+        label "مرحبا بالعالم" dir=rtl id=r29-ar
+        label "forced ltr: שלום" dir=ltr id=r29-forced
+      }
+    }
+    button "Bright & Cool" primary
+  }
+}

@@ -1,0 +1,23 @@
+// Round 21 (0.25.0): PNG eXIf orientation honoured.
+// round21-art.png is stored 96x64 landscape with an
+// eXIf chunk (orientation 6) before IDAT; tok-ui
+// rotates it at decode, so it displays 64x96 portrait,
+// exactly like JPEG EXIF (Round 20).
+// Generate first: python3 make_round21_image.py
+// Malformed, late (after IDAT) or second eXIf chunks
+// are ignored, never an error.
+window "tok-ui Round 21" {
+  col gap=3 pad=3 {
+    heading "PNG eXIf orientation, like JPEG"
+    row gap=3 {
+      image "round21-art.png" w=128 h=192 fit=fill id=r21-photo
+      col gap=2 {
+        label "stored 96x64, eXIf 6" id=r21-stored
+        label "displayed 64x96 portrait" dim
+        label "one shared TIFF parser" dim
+        label "bad eXIf ignored, photo kept" dim
+      }
+    }
+    button "Bright & Cool" primary
+  }
+}

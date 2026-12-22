@@ -1,0 +1,38 @@
+// Round 24 (0.28.0): accessibility tree export.
+// --a11y round24-a11y.json emits the native tree a
+// screen reader reads: role/name/id/bounds/states/
+// children per visible node (closed tree subtree and
+// decorative spacer/icon pruned). The paint below is
+// the same tree the JSON describes.
+window "tok-ui Round 24" {
+  col gap=3 pad=3 {
+    heading "Readable by more than eyes"
+    row gap=3 {
+      col gap=2 grow=1 {
+        button "Open" primary id=r24-open
+        checkbox "Wi-Fi" on id=r24-wifi
+        toggle "Bluetooth" id=r24-bt
+        slider 40 id=r24-vol aria="Volume"
+        select "Theme" id=r24-theme {
+          item "Dark" sel
+          item "Light"
+        }
+      }
+      col gap=2 grow=1 {
+        tree {
+          tnode "src" open {
+            tnode "main.tok" sel
+          }
+          tnode "closed" {
+            tnode "hidden.tok"
+          }
+        }
+        table {
+          row head { cell "Name" cell "Role" }
+          row { cell "Erin" cell "owner" }
+        }
+      }
+    }
+    label "role + name + bounds + states" dim
+  }
+}

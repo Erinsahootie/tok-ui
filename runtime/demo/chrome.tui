@@ -1,0 +1,35 @@
+// Browser chrome prototype seam (Round 17): structure
+// shown before chrome.js first renders, and the static
+// form a logic-free embed would render. The live seam
+// is chrome.js (props in, intent callbacks out; host
+// owns tabs/bookmarks/page). This is a tok-ui demo --
+// NOT Pluto: the real Pluto bookmark dock stays
+// mockup-only until Erin says otherwise. Contract:
+// docs/chrome-seam.md; host simulation: chrome-demo.js.
+col gap=2 pad=2 {
+  tabs {
+    tab "Example" sel id=tab-0
+    button "x" ghost id=close-0
+    button "+" id=new-tab
+  }
+  row gap=2 {
+    button "<" id=back disabled
+    button ">" id=forward disabled
+    button "Reload" id=reload
+    input placeholder="Address" value="https://example.org/" id=address grow=1
+    button "Go" primary id=go
+    button "Star" id=star
+  }
+  row gap=2 grow=1 {
+    col gap=2 w=88 {
+      tooltip "Bookmarks (edit)" delay=600 { button "Star" id=dock-edit }
+      tooltip "Example - demo bookmark" delay=600 { button "E" id=bm-0 }
+      button "Hide" ghost id=dock-toggle
+    }
+    panel grow=1 {
+      col pad=3 gap=2 {
+        label "page slot: host paints here" dim id=page-slot
+      }
+    }
+  }
+}

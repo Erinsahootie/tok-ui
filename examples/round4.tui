@@ -1,0 +1,21 @@
+window "tok-ui Round 4" {
+  col gap=3 pad=3 {
+    heading "colspan + momentum + clipboard/IME"
+    table id=people {
+      row head { cell "Name" colspan=2 cell "Age" w=70 }
+      row { cell "Erin" cell "Joel" cell "42" }
+      row { cell "both builders" colspan=3 }
+    }
+    input value="hello bright world" caret=5 sel-start=0 sel-end=5 focused id=who
+    label "copy/cut/paste + IME composition paint at the caret" dim
+    scroll h=92 y=40 id=feed {
+      col gap=2 pad=0 {
+        label "fling me: momentum decays, dies at bounds" h=30
+        label "card two" h=30
+        label "card three" h=30
+        label "card four" h=30
+        label "card five" h=30
+      }
+    }
+  }
+}

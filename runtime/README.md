@@ -241,10 +241,63 @@ Semantics:
   file) are fine — only ancestor cycles are refused.
 - Child `services.on` / `shell.onState` receive broadcasts
   like top-level components, and child `ui.update()` /
-  `ui.setText` re-render the root. Not routed (yet): typed
-  input / keys go to the top-level component only, so an
-  embedded `ui.onInput` does not fire — there is no focus
-  model inside a component yet.
+  `ui.setText` re-render the root.
+- Focus (Round 10): clicking inside an instance,
+  `instance.focus()` or the child's `ui.focus()` focuses
+  it (one per root; clicking the root's own UI blurs).
+  Typed input / keys then route to that instance's
+  `ui.onInput` / `ui.onKey` instead of the root's;
+  `Tab` / `Shift+Tab` cycle focusable instances (mounted,
+  listening for input/keys/focus) then the root.
+  `ui.onFocus` / `ui.onBlur` / `ui.focused()` /
+  `instance.focused()` / `instance.blur()` observe/drive
+  it. Focus is instance-granular.
+- Slots (Round 10): `ui.embed(path, {key, children:
+  ".tui source", slots: {header: source}})`; the child
+  splices them with `ui.slot()` / `ui.slot("header",
+  fallbackSource)`, or `{{slot}}` / `{{slot:header}}` /
+  `{{children}}` in a static `.tui`. Slot source is
+  expanded/namespaced as the parent's, so slot ids route
+  to the parent, not the child. `ui.hasSlot(name)`.
+- Children blocks (Round 14): declarative embed may
+  carry slot content inline instead of JS string props:
+  `embed "card.tui" key=card { slot header { label "H"
+  id=head } label "default" slot footer { button "ok"
+  id=ok } }`. Top-level content is the default slot,
+  top-level `slot name { ... }` blocks are named slots
+  (bare `slot { ... }` feeds the default too). Same
+  semantics as children/slots props: parent ids, keyed
+  state survives re-renders, block wins over same-named
+  props, empty block leaves the child fallback, repeated
+  slot name replaces. Nested embeds with blocks work
+  inside; braces in strings/comments don't end the
+  block; unclosed block = visible error panel, siblings
+  keep running. Slot blocks are top-level only.
+- Scoped slots (Round 15): a child passes data back
+  into the parent's slot content, per occurrence:
+  `ui.slot("row", fallback, {item: name, index: i})`
+  (also `ui.slot("row", scope)`, `ui.slot(scope)` for
+  the default slot, `ui.slot(null, fallback, scope)`).
+  The parent writes `{{item}}` / `{{index}}` /
+  `{{owner.name}}` placeholders in its children/slots
+  source or children block; scalars substitute like
+  `{{prop}}` (escaped in strings, raw token outside,
+  unknown names stay visible). Call `ui.slot` during
+  the child's template render — each call is one
+  occurrence with its own scope and fallback, so a
+  list splices the same slot once per row. Scoped ids
+  (`id=pick-{{index}}`) stay the parent's. Static
+  `.tui` `{{slot:name}}` has no scope.
+- Unmount (Round 10): `instance.unmount()` or
+  `ui.unmount(key)` (idempotent; `ui.instance(key)`
+  reaches declarative embeds). `ui.onUnmount` hooks run
+  children-first, timers the instance created are
+  cleared, and it drops out of routing, broadcasts and
+  focus; `render()` is empty and `setProps`/`ui.update`
+  no-op. The parent must also stop rendering it — a
+  declarative embed left in the template re-creates it
+  fresh next render. Re-embedding the same key after
+  unmount is a fresh instance (state reset).
 - File reads go through host op 2005, reachable only via
   `ui.embed`: regular `.tui`/`.js` files up to 128 KiB,
   cached after first read (no file-watch). Components are
@@ -255,7 +308,13 @@ Semantics:
   untrusted party controls.
 
 Demo: `--tui demo/embed-demo.tui --js demo/embed-demo.js`
-(two counters + badge). Tests: `tests/test_imports.py`
+(two counters + badge); focus/slots/unmount demo:
+`--tui demo/focus-demo.tui --js demo/focus-demo.js`
+(two `note.tui` instances); children-block demo:
+`--tui demo/children-demo.tui --js demo/children-demo.js`
+(`card.tui` header/default/footer slots); scoped-slot
+demo: `--tui demo/scoped-demo.tui --js
+demo/scoped-demo.js` (`rows.{tui,js}` per-row scope). Tests: `tests/test_imports.py`
 (fake daemon, fast) plus a section in `tests/run_tests.py`.
 
 ## JS API (prelude)
@@ -620,9 +679,11 @@ with rust-shell-host spawning it.
   524,288 bytes in the library store); --shellout has no
   such cap. One current draw list in the library,
   single-threaded.
-- Component imports are embed-only (above): no slots/
-  children projection, no per-instance input/key focus, no
-  unmount/dispose hook, no file-watch events (imported files
+- Component imports: slots/children, per-instance focus
+  and unmount landed Round 10, declarative children
+  blocks Round 14, scoped slots Round 15 (above);
+  still no per-field focus
+  state in the scene, no file-watch events (imported files
   are cached at first read). Terminal rendering is line-based
   (ANSI stripped, CR overwrite; no alternate-screen/cursor
   addressing, so full-screen TUIs will look wrong). Window

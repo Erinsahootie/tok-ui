@@ -1,0 +1,20 @@
+// Round 35 (0.39.0): Greek + Cyrillic glyphs.
+// Tok Mono paints both scripts natively (lookalikes
+// reuse the Latin bitmap, the rest procedural strokes;
+// Cyrillic lowercase is the small-cap form). Tonos /
+// diaeresis / breve compose; CJK/Arabic/Hebrew still
+// placeholder + counted by tu_text_missing.
+window "tok-ui Round 35" {
+  col gap=3 pad=3 {
+    heading "Ωμέγα — Αθήνα ✓"
+    label "ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩ" id=r35-greek
+    label "αβγδεζηθικλμνξοπρςστυφχψω άέήίόύώ"
+    label "АБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ Ё"
+    label "абвгдежзийклмнопрстуфхцчшщъыьэюя ё"
+    label "Привет, Москва! Київ ЄЇҐ єїґ"
+    row gap=3 {
+      button "Εντάξει" primary id=r35-go
+      badge "Привет ✓"
+    }
+  }
+}

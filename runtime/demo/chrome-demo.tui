@@ -1,0 +1,8 @@
+// Chrome seam demo initial structure (frame 0; the
+// chrome embed expands in chrome-demo.js, which plays
+// the host). Round 17 seam/demo only -- not Pluto.
+window "Chrome seam demo" {
+  col pad=4 gap=3 {
+    label "loading chrome seam" bold
+  }
+}

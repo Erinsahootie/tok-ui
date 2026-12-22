@@ -1,0 +1,19 @@
+// Round 11 (0.15.0): JPEG decode, pure Tok, no deps.
+// Baseline DCT/Huffman, 4:2:0 here; grey, 4:4:4, 4:2:2,
+// restart markers and Adobe CMYK/YCCK also decode.
+// Progressive lands Round 16; arithmetic/12-bit error.
+// Generate the art first: python3 make_round11_image.py
+// (stdlib-only encoder, no binary asset). Same image pool
+// as PNG, so fit + scale filters are the PNG path.
+window "tok-ui Round 11" {
+  col gap=3 pad=3 {
+    heading "JPEG decode in pure Tok"
+    label "baseline DCT + Huffman, integer IDCT" dim
+    row gap=3 {
+      image "round11-art.jpg" w=192 h=128 fit=fill
+      image "round11-art.jpg" w=96 h=64 fit=fill scale=nearest
+    }
+    label "bilinear (default) and nearest, one deduped JPEG" dim
+    button "Bright & Cool" primary
+  }
+}

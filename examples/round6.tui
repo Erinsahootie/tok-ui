@@ -1,0 +1,19 @@
+window "tok-ui Round 6" {
+  col gap=3 pad=3 {
+    heading "rowspan + wgpu painter"
+    table id=teams {
+      row head { cell "Team" cell "Name" cell "Age" w=70 }
+      row { cell "core" rowspan=2 sel cell "Erin" cell "42" }
+      row { cell "Joel" cell "9" }
+      row { cell "wide" colspan=2 rowspan=2 cell "both" }
+      row { cell "spans" }
+      row { cell "solo" cell "Max" cell "7" }
+    }
+    label "rowspan reserves its column; following cells shift right" dim
+    label "sort moves rowspan groups whole; HTML emits rowspan=" dim
+    panel {
+      label "GPU paint: crates/tokui-wgpu paints this draw list via wgpu"
+      label "adapter logged by name; no adapter = loud CPU fallback" dim
+    }
+  }
+}

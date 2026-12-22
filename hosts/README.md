@@ -163,6 +163,14 @@ Tok codegen execution remain gates.
 
 ## Proof status
 
+Round 18 prep: `proof/` holds one script + checklist
+per owed real-host proof below (HD 4600 GPU, macOS,
+Windows, Android NDK/device, iOS SDK/device) with
+verdict last lines and honest blockers — start at
+`proof/README.md`, tick `proof/CHECKLISTS.md` on the
+real machine. Static prep tests:
+`python3 hosts/tests/test_proof_prep.py`.
+
 - Contract tests + Linux host compile/link: proven in the
   sandbox (see commit report). Linux run proof is Joel's box
   (Wayland session) or any KDE/GNOME Wayland desktop.

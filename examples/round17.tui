@@ -1,0 +1,44 @@
+// Round 17 (0.21.0): Pluto chrome prototype seam.
+// Tok-ui demo/seam ONLY -- not Pluto implementation;
+// the real Pluto bookmark dock stays mockup-only
+// until Erin says otherwise. Host owns tabs/bookmarks/
+// page and answers intents; chrome is a pure view.
+// Live demo: runtime/demo/chrome-demo.js (host sim)
+// + chrome.{tui,js}; contract: docs/chrome-seam.md.
+// This page is the static Bright & Cool picture.
+window "tok-ui Round 17" {
+  col gap=2 pad=2 {
+    tabs {
+      tab "Example" sel id=tab-0
+      button "x" ghost id=close-0
+      tab "Tok" id=tab-1
+      button "x" ghost id=close-1
+      button "+" id=new-tab
+    }
+    row gap=2 {
+      button "<" id=back disabled
+      button ">" id=forward disabled
+      button "Reload" id=reload
+      input placeholder="Address" value="https://example.org/" id=address grow=1
+      button "Go" primary id=go
+      button "Star" id=star
+    }
+    row gap=2 grow=1 {
+      col gap=2 w=88 {
+        tooltip "Bookmarks (edit)" delay=600 { button "Star" id=dock-edit }
+        tooltip "Example - demo bookmark" delay=600 { button "E" id=bm-0 }
+        tooltip "Tok docs - language reference" delay=600 { button "T" id=bm-1 }
+        button "Hide" ghost id=dock-toggle
+      }
+      panel grow=1 {
+        col pad=3 gap=2 {
+          heading "chrome seam, host owns the page"
+          label "tabs + address + dock emit intents" dim
+          label "page slot: host paints here" dim id=page-slot
+        }
+      }
+    }
+    label "Loading 42%" dim id=loading
+    progress 42
+  }
+}

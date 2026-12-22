@@ -74,11 +74,11 @@ install_all() {
   install -m 644 tokui.tok tokui_lib.tok tokui_cli.tok font.tok gen_font.py \
     VERSION LICENSE "$PREFIX/share/tok-ui/"
   # components + shell + runtime prelude/agent client
-  cp runtime/demo/files.tui runtime/demo/files.js \
+  cp runtime/demo/*.tui runtime/demo/*.js \
     "$PREFIX/share/tok-ui/components/"
   # shell resolves the files component as ../demo/files.js
   mkdir -p "$PREFIX/share/tok-ui/demo"
-  cp runtime/demo/files.tui runtime/demo/files.js \
+  cp runtime/demo/*.tui runtime/demo/*.js \
     "$PREFIX/share/tok-ui/demo/"
   cp runtime/shell/*.tui runtime/shell/*.js \
     "$PREFIX/share/tok-ui/shell/"
@@ -87,7 +87,11 @@ install_all() {
   cp runtime/agent/agent_demo.py "$PREFIX/share/tok-ui/agent/"
   cp -r examples/. "$PREFIX/share/tok-ui/examples/"
   cp README.md SPEC.md CHANGELOG.md PACKAGING.md PLUTO-PALETTE.md llms.txt \
+    docs/wgpu-painter.md docs/chrome-seam.md \
     "$PREFIX/share/tok-ui/docs/"
+  mkdir -p "$PREFIX/share/tok-ui/hosts/proof"
+  cp hosts/proof/* "$PREFIX/share/tok-ui/hosts/proof/"
+  cp hosts/README.md "$PREFIX/share/tok-ui/docs/hosts-README.md"
   cp runtime/README.md "$PREFIX/share/tok-ui/docs/runtime-README.md"
   # runtime binary: build if tok-js is around, else reuse/skip
   if TOK_JS=${TOK_JS:-} sh -c 'test -d "${TOK_JS:-../tok-js}" || test -d ../../tok-js'; then
@@ -124,21 +128,28 @@ dist_all() {
   done
   mkdir -p "$STAGE/runtime/demo" "$STAGE/runtime/shell" \
     "$STAGE/runtime/agent" "$STAGE/runtime/tests" \
-    "$STAGE/tests" "$STAGE/examples" "$STAGE/crates"
+    "$STAGE/tests" "$STAGE/examples" "$STAGE/crates" \
+    "$STAGE/docs" "$STAGE/hosts/proof" "$STAGE/hosts/tests"
+  cp docs/wgpu-painter.md docs/chrome-seam.md "$STAGE/docs/"
+  cp hosts/README.md "$STAGE/hosts/"
+  cp hosts/proof/* "$STAGE/hosts/proof/"
+  cp hosts/tests/test_proof_prep.py "$STAGE/hosts/tests/"
   cp runtime/build.sh runtime/runtime.tok runtime/prelude.js \
      runtime/host_shim.c runtime/README.md "$STAGE/runtime/"
-  cp runtime/demo/files.tui runtime/demo/files.js "$STAGE/runtime/demo/"
+  cp runtime/demo/*.tui runtime/demo/*.js "$STAGE/runtime/demo/"
   cp runtime/shell/*.tui runtime/shell/*.js runtime/shell/run_demo.py \
      "$STAGE/runtime/shell/"
   cp runtime/agent/agent_demo.py "$STAGE/runtime/agent/"
-  cp runtime/tests/run_tests.py "$STAGE/runtime/tests/"
+  cp runtime/tests/run_tests.py runtime/tests/test_imports.py \
+    "$STAGE/runtime/tests/"
   cp tests/run_tests.py tests/lib_test.tok tests/lib_c_test.c \
      "$STAGE/tests/"
   cp -r examples/. "$STAGE/examples/"
-  cp -r crates/. "$STAGE/crates/"
-  find "$STAGE" -name target -type d -prune -exec rm -rf {} +
+  # crates without target/ (wgpu target is huge; copying it
+  # just to delete it fills /tmp) or Cargo.lock
+  (cd crates && tar cf - --exclude='*/target' \
+     --exclude='Cargo.lock' .) | (cd "$STAGE/crates" && tar xf -)
   find "$STAGE" -name '__pycache__' -type d -prune -exec rm -rf {} +
-  find "$STAGE" -name 'Cargo.lock' -delete
   tar -czf "dist/tok-ui-$VERSION.tar.gz" -C "$TMPD" "tok-ui-$VERSION"
   (cd dist && sha256sum "tok-ui-$VERSION.tar.gz" \
      > "tok-ui-$VERSION.tar.gz.sha256")

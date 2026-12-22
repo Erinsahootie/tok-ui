@@ -1,0 +1,10 @@
+// Note: an embedded component with focus + a slot.
+// Embed with children source; the child splices it via
+// ui.slot() and the slot ids stay the parent's.
+panel {
+  col pad=3 gap=2 {
+    label "{{label}}:" bold id=title
+    label "" id=body
+    {{slot}}
+  }
+}

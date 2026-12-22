@@ -1,0 +1,7 @@
+// Scoped demo initial structure, shown before the JS
+// logic first renders (frame 0; embeds expand in JS).
+window "Scoped demo" {
+  col pad=4 gap=3 {
+    label "loading scoped slots"
+  }
+}

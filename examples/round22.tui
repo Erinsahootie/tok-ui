@@ -1,0 +1,30 @@
+// Round 22 (0.26.0): area-average downscale.
+// round22-art.png is 192x192 fine detail shown at
+// 96x96: bilinear (default) integrates each dst
+// pixel's exact src footprint, so the thumbnail is
+// smooth; scale=nearest point-samples and aliases.
+// Generate first: python3 make_round22_image.py
+// GPU painter: bilinear binds a mip chain, nearest
+// stays base-level exact. 1:1/upscale unchanged.
+window "tok-ui Round 22" {
+  col gap=3 pad=3 {
+    heading "Downscale without the moire"
+    row gap=3 {
+      col gap=2 {
+        image "round22-art.png" w=96 h=96 fit=fill id=r22-avg
+        label "bilinear: area average" dim
+      }
+      col gap=2 {
+        image "round22-art.png" w=96 h=96 fit=fill scale=nearest id=r22-near
+        label "nearest: point sample" dim
+      }
+      col gap=2 {
+        label "192 to 96, 2x down" id=r22-note
+        label "fractional edges exact" dim
+        label "premultiplied alpha" dim
+        label "crop never bleeds" dim
+      }
+    }
+    button "Bright & Cool" primary
+  }
+}

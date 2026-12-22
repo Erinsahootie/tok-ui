@@ -13,3 +13,4 @@ __pycache__/
 *.pyc
 runtime/runtime
 runtime/*.png
+*.jpg

@@ -1,4 +1,4 @@
-# ● tok-ui — SPEC (Stages 1–4 + library, v0.7.0)
+# ● tok-ui — SPEC (Stages 1–4 + library, v0.32.0)
 
 A small, opinionated UI framework written in Tok, for the web AND
 for rustos. Grid/flex/Tailwind/Bootstrap-style, but ours: fast,
@@ -101,9 +101,10 @@ flag  ::= IDENT                      (from the flag set below)
 | `icon` | icon name | leading icon (button/item/tab/label) |
 | `id` | ident/string | carried to HTML `id` / scene op `id` |
 | `shrink` | 0–16 | flex-shrink weight (default 1; 0 = rigid) |
-| `src` | string | image file (PPM/PAM), relative to the .tui file |
+| `src` | string | image file (PNG/JPEG/GIF/PPM/PAM), relative to the .tui file |
 | `alt` | string | image alt text (or positional string with `src=`) |
 | `fit` | `contain cover fill` | image fit in its box (default contain) |
+| `scale` | `bilinear nearest` | image scale filter (default bilinear; image only) |
 | `name` | ident/string | form field name (checkbox/radio/select/textarea/input/toggle) |
 | `value` | string/ident/int | field value: textarea/input content, checkbox/radio submitted value, select's chosen option value, an option's submitted value |
 | `placeholder` | string | placeholder text (input/textarea/select); overrides the positional string |
@@ -188,9 +189,10 @@ Defaults that carry the opinion:
   `value=` in text colour over its dim placeholder.
 - `spacer` grows by default — `button … spacer label` pins the
   label to the far end with no other props.
-- `image "photo.ppm"` (or `image "alt" src="photo.ppm"
-  fit=cover`) loads a real image at compile time (below).
-  Bare `image` with no source is a placeholder box.
+- `image "photo.png"` (or `image "alt" src="photo.png"
+  fit=cover scale=nearest`) loads a real image at compile
+  time (below). Bare `image` with no source is a
+  placeholder box.
 - Icons are a fixed set, unknown name is a compile error:
   `folder file term clock wifi gear search home star plus x
   check trash music image user bell power arrow`.
@@ -400,7 +402,8 @@ Ops: `rect` (fill + corner radius `r`), `text` (one op per
 wrapped/ellipsized line, bitmap scale), `icon`, `line`,
 `circle`, `ring` (spinner), `border` (fill + border colour +
 `width` + `r`; `fill:"transparent"` for an outline over an
-image), `image` (`fit`, `src`, natural `iw`/`ih`). Paint order
+image), `image` (`fit`, `scale`, `src`, natural `iw`/`ih`).
+Paint order
 is op order. Ops that paint outside their clip carry a `clip`
 box. Ops from a node with `id=` carry that `id`. The scene is
 the layout-level view; hosts paint the draw list below, not
@@ -408,23 +411,51 @@ the scene.
 
 ### Images
 
-Decoded in Tok at compile time: PPM `P6`/`P3` (opaque) and
-PAM `P7` with `DEPTH 3`/`4` (alpha kept), `MAXVAL` 1–255
-(samples scaled to 255), `#` comments in PPM headers. Source
-paths resolve relative to the .tui file, then the cwd.
-Missing or corrupt files are line-numbered compile errors,
-never a silent placeholder. Intrinsic size is the natural
-size (capped at 480px wide); `w=` alone or `h=` alone keeps
-aspect, stretch/grow width re-derives height from aspect.
-`fit=contain` letterboxes over the surface colour,
-`fit=cover` centre-crops, `fit=fill` stretches (`stretch` is
-an accepted alias). Corners are rounded (r=8) with a border
-ring over the image. Web output embeds the decoded pixels as
-a 32-bit BMP data URI (browsers cannot show PPM) with
-`object-fit` matching `fit`, so the page stays self-contained.
-Caps: 64 images, 1024px per side, 524,288 pixels total across
-all images (the compiler output-buffer bound). No PNG/JPEG
-decoding — convert to PPM/PAM first.
+Decoded in Tok at compile time, no external dependencies:
+PNG, JPEG baseline + progressive, GIF87a/89a (Round 23:
+pure-Tok LZW, global/local palettes, interlace,
+transparency, disposal 0-3, NETSCAPE2.0 loop; the frame
+covering the host clock at compile time composites onto
+the logical-screen canvas — see Round 23 additions),
+PPM `P6`/`P3` (opaque) and PAM `P7`
+with `DEPTH 3`/`4`
+(alpha kept), `MAXVAL` 1–255 (samples scaled to 255), `#`
+comments in PPM headers. PNG support is a pure-Tok decoder:
+chunk walk with CRC-32 verification, zlib/DEFLATE inflate
+(stored, fixed- and dynamic-Huffman blocks, Adler-32
+verified), all five scanline filters and Adam7 interlace.
+Colour types 0 grey / 2 RGB / 3 palette / 4 grey+alpha /
+6 RGBA at every bit depth PNG allows for the type
+(1/2/4/8/16); 16-bit samples keep the high byte, sub-byte
+grey scales to 0–255, `tRNS` is honoured for types 0/2/3,
+`PLTE` for type 3 (a suggested palette on 2/6 is ignored).
+Colour chunks are honoured at decode (Round 26 seam:
+`sRGB` identity, `gAMA`/`cHRM` converted to sRGB,
+`iCCP` reported with fallback conversion); other
+ancillary chunks are ignored. `eXIf` orientation is
+honoured (Round 21); APNG animation decodes on the
+clock seam (Round 25).
+Unknown critical chunks, a preset zlib dictionary,
+interlace methods other than 0/1 and PNG files over 8 MiB
+are compile errors. Source paths resolve relative to the
+.tui file, then the cwd. Missing or corrupt files are
+line-numbered compile errors, never a silent placeholder.
+Intrinsic size is the natural size (capped at 480px wide);
+`w=` alone or `h=` alone keeps aspect, stretch/grow width
+re-derives height from aspect. `fit=contain` letterboxes
+over the surface colour, `fit=cover` centre-crops,
+`fit=fill` stretches (`stretch` is an accepted alias).
+`scale=bilinear` (the default) blends the 2×2 source
+neighbourhood premultiplied by alpha on upscale/1:1 and
+area-averages the exact footprint on downscale
+(Round 22); `scale=nearest` is the pixel-art opt-in. Corners are rounded (r=8) with a
+border ring over the image. Web output embeds the decoded
+pixels as a 32-bit BMP data URI with `object-fit` matching
+`fit` and `image-rendering:auto`/`pixelated` matching
+`scale`, so the page stays self-contained. Caps: 64
+images, 1024px per side, 524,288 pixels total across all
+images (the compiler output-buffer bound). JPEG is baseline (Round 11) + progressive (Round 16);
+arithmetic/12-bit files are compile errors.
 
 ### Draw list (Stage 2, version 2)
 
@@ -444,16 +475,20 @@ skipped by the reference painter, never a crash.
 | `line` | `x1 y1 x2 y2 width color` | capsule line, round caps |
 | `fill_circle` | `cx cy r color` | filled circle |
 | `ring` | `cx cy r width partial color` | ring stroke; `partial=1` omits the bottom-left quadrant (spinner/wifi) |
-| `image_blit` | `img x y w h r sx sy sw sh` | RGBA image `img` src rect scaled into dst rect, rounded corners `r`, nearest-neighbour |
+| `image_blit` | `img x y w h r sx sy sw sh scale` | RGBA image `img` src rect scaled into dst rect, rounded corners `r`, `scale` = `bilinear`/`nearest` |
 
 Fit is resolved at lowering time: `image_blit` already
 carries the letterboxed/cropped dst+src rects, so hosts only
 blit. JSON encoding: `{"format":"tok-ui-draw","version":2,
-"viewport":[w,h],"atlas":{...},"images":[{"w":..,"h":..,
-"rgba_b64":"..."}],"ops":[...]}` — portable and debuggable;
+"viewport":[w,h],"atlas":{...},"images":[{"w":..,"h":..,"frames":..,"duration":..,
+"loop":..,"colour":..,"gamma":..,"intent":..,
+"rgba_b64":"..."}] (animation + colour totals, Rounds 25/26;
+additive, .tdl unchanged),"ops":[...]}` — portable and debuggable;
 the demo page `demo-canvas.html` embeds it and replays the
-same ops on a browser `<canvas>` (image smoothing off, to
-match the reference rasterizer's nearest-neighbour).
+same ops on a browser `<canvas>` (image smoothing on for
+`scale:"bilinear"`, off for `"nearest"`, matching the
+reference rasterizer's filter choice; the browser's exact
+bilinear weights are its own).
 
 **Glyph atlas.** Glyphs (char × scale) are shelf-packed into a
 256px-wide alpha atlas: left-to-right into shelves (rows), a
@@ -476,7 +511,7 @@ Then ops, fixed 32 bytes each, little-endian:
  0 kind u8    1 alpha u8    2 r u16     4 x i16    6 y i16
  8 w i16     10 h i16      12 col RGB   15 auxcol RGB
 18 aux i16   20 ax u16     22 ay u16    24 auxalpha u8
-25 sw u16    27 sh u16     29..31 zero
+25 sw u16    27 sh u16     29 filter u8   30..31 zero
 ```
 
 Kind ids in table order (`clip_push`=0 … `image_blit`=8).
@@ -484,7 +519,11 @@ Field meanings match the JSON names (`line`: w/h are x2/y2;
 `fill_circle`/`ring`: x/y are cx/cy; `border_rect`: col/alpha
 are the fill, auxcol/auxalpha the border, aux the width;
 `ring`: ax is `partial`; `image_blit`: aux is the image
-index, ax/ay are sx/sy, sw/sh at bytes 25/27). Version 1
+index, ax/ay are sx/sy, sw/sh at bytes 25/27, byte 29 is
+the scale filter: 0 = nearest, 1 = bilinear, anything
+else is rejected; 0 is the legacy reserved value, so
+pre-Round-5 files paint nearest exactly as before).
+Version 1
 files (16-byte header, no images) still parse and paint. A
 parser must reject bad magic, unsupported version,
 out-of-range viewport, oversized images, and truncation with
@@ -528,10 +567,24 @@ viewport. Every op honours the clip stack.
   tok-lang 2026-12-16, unpushed as of that date). RISC-V
   assembly compiles; a RISC-V run proof of the bitwise ops
   is still owed on the Tok side, so that is not a run proof.
-- **Image blits** sample nearest-neighbour at pixel centres
-  (`src = s + (2*dst+1)*s_size/(2*dst_size)`), alpha from the
-  pixel × op alpha, rounded-corner coverage from the same SDF
-  in the corner bands, clip honoured like every op.
+- **Image blits** sample at pixel centres. Nearest:
+  `src = s + (2*dst+1)*s_size/(2*dst_size)`. Bilinear
+  (default): the dst centre maps into src space in
+  1/256px, clamped to the src rect (edge replication, so
+  a cover crop never samples outside its crop), and the
+  2×2 neighbourhood blends premultiplied by alpha (a
+  transparent pixel's RGB cannot bleed); at 1:1 the
+  position is exact, so unscaled images are
+  pixel-identical under either filter. Downscale
+  (Round 22): a down axis area-averages the dst pixel's
+  exact src footprint with fractional edge weights
+  (separable with the up axis's bilinear taps),
+  premultiplied and crop-clamped; the wgpu painter's
+  mip chain is the GPU approximation.
+  Alpha from the sampled pixel × op alpha, rounded-corner
+  coverage from the same SDF in the corner bands, clip
+  honoured like every op. Compositing preserves the
+  filter byte.
 - **Canvas replay** uses the browser's own anti-aliasing
   (`roundRect` paths, tinted atlas `drawImage`), so edge pixels
   differ slightly from the SDF reference. Geometry, colours and
@@ -571,21 +624,33 @@ snap ghost, so chrome needs no extra component compiles.
   lives in the runtime (below), not in .tui source.
 - No animation except the CSS spinner; native spinner is a
   static ring segment.
-- Images are PPM/PAM only (no PNG/JPEG decode), nearest-
-  neighbour scaling only, and HTML embeds BMP data URIs
-  (uncompressed — a large image makes a large page).
+- Images are PNG/APNG/JPEG (baseline + progressive)/GIF/PPM/PAM/
+  WebP lossless (no arithmetic JPEG, no lossy/
+  animated WebP; ICC matrix
+  profiles applied Round 27, LUT/CMYK/grey reported
+  kind 3, cHRM path no chromatic adaptation;
+  GIF/APNG live advance Round 28 within the retained
+  pool; EXIF/eXIf orientation IFD0-only),
+  and HTML
+  embeds BMP data URIs (uncompressed — a large image
+  makes a large page).
 - No themes beyond the Pluto tokens; no per-node colour props.
 - No responsive breakpoints: the native scene is resolved for
   one viewport; the web page uses the same flex/grid rules and
   reflows, but there is no breakpoint syntax.
 - Accessibility is partial: semantic tags + form/ARIA
-  attributes on the web side (above), nothing native-side
-  (the scene/draw list is paint; hosts own roles/focus). No
+  attributes on the web side (above), and since Round 24
+  a native accessibility tree export (`tu_a11y_json`,
+  below) for hosts to bridge to a screen reader; the
+  scene/draw list itself stays paint, and live-region /
+  focus-event plumbing is still the host's. No
   caret/text-editing, select popup, or form submission in the
   compiler — reactivity and input live in the runtime/host.
-- No wgpu/GPU painter yet; the CPU rasterizer is the only
-  reference painter. No sub-pixel positioning: ops are integer
-  pixels, coverage is the only anti-aliasing.
+- The CPU rasterizer is the reference painter; a wgpu GPU
+  painter subset lives in `crates/tokui-wgpu` (Round 6,
+  docs/wgpu-painter.md; on-box render proof owed). No
+  sub-pixel positioning: ops are integer pixels, coverage
+  is the only anti-aliasing.
 - Caps: 131,072 draw ops, 512 atlas glyphs, atlas 256×512 max,
   64 images / 524,288 image pixels total, 1,024 wrapped lines
   per text node.
@@ -621,7 +686,9 @@ logic scope and state per instance, props via `ui.props`,
 `{{prop}}` substitution for logic-free .tui); instance ids
 are namespaced (`main--a--inc`) and clicks route to the
 owning instance; cycles/missing files render a visible
-error panel. See runtime/README.md "Component imports". Shell v1 (`--shell DIR`, 960×640): taskbar
+error panel. Round 10 adds embedded focus (input/key
+routing + Tab), slots/children and unmount (see Round 10
+additions). See runtime/README.md "Component imports". Shell v1 (`--shell DIR`, 960×640): taskbar
 (clock, app indicators, system summary), launcher
 (search/filter, icons, image thumb), terminal (real PTY /bin/sh: process.input keystrokes,
 ANSI/CR rendering, process.resize on geometry change,
@@ -690,8 +757,8 @@ visible; authority is the session principal until A3.
 
 ## Library: tokui in-process (for the rustos host)
 
-Version: `tu_version()` / `tokui_version()` report 0.7.0
-(packed 700 = major*10000+minor*100+patch); `VERSION` is
+Version: `tu_version()` / `tokui_version()` report 0.40.0
+(packed 4000 = major*10000+minor*100+patch); `VERSION` is
 the source of truth. Public API: every `tu_*` function in
 tokui.tok; all other symbols are private. Packaging
 (install layout, pkg-config, Rust crate, dist tarball):
@@ -812,8 +879,9 @@ framebuffer packs 2 px/i64, keeping library globals
 
 Still NOT here: real input devices / scanout (rustos
 host side; live mode proven vs its mock scanout), Pluto
-host, component imports/reuse, wgpu painter, cursor
-sprite (host composites it), alternate-screen terminal.
+host, component imports/reuse, cursor sprite (host
+composites it), alternate-screen terminal. (wgpu painter
+subset landed Round 6; host integration still owed.)
 
 ## Platform hosts (stage 1: Linux, Windows, macOS, Android, iOS)
 
@@ -879,7 +947,7 @@ signing, or device run. Full detail: `hosts/README.md`.
 - CPU raster remains the reference painter (honest
   fallback); a GPU host paints the same draw ops.
 
-## Round 3 additions (0.7.0)
+## Round 3 additions (0.6.0)
 
 - Kind 42: `split` (42 primitives). Exactly two children,
   `ratio=5..95` (default 50) is the first pane's share of
@@ -978,3 +1046,905 @@ type per node (no multi-format clipboard payloads), no
 OS-level file drag-in (hosts map that to a session),
 no auto-scroll while dragging, ghost is a labelled
 panel not a live snapshot of the source subtree.
+
+## Round 4 additions (0.8.0)
+
+- **Table colspan**: `cell "Name" colspan=2` (1..12,
+  cell-only, line-numbered errors otherwise). Logical
+  columns = widest row by spans; a spanned cell takes
+  that many equal shares (or its fixed `w=` across the
+  span), short rows still reserve trailing shares so
+  columns align, `tu_table_sort` column lookup is
+  span-aware, HTML emits `colspan="N"` on th/td.
+  Rowspan is not a thing yet.
+- **Momentum scroll**: `tu_scroll_fling(id, vel_px_s)`
+  (clamped +-8000), host calls `tu_scroll_tick(id,
+  dt_ms)` per frame until `tu_scroll_flinging` reads 0;
+  `tu_scroll_velocity` / `tu_scroll_stop` read/cancel.
+  Velocity decays ~325ms time constant, stops under
+  12px/s, dies at bounds (no bounce/overscroll).
+  Manual scroll calls cancel a fling. Tok/C/Rust.
+- **Clipboard + edit**: core clipboard buffer
+  (`tu_clipboard_set/get/clear`, survives recompile;
+  host syncs the OS clipboard -- selection ownership
+  stays host-side). `tu_edit_copy/cut/paste/insert/
+  backspace(id)` act on input/textarea honouring
+  caret/selection, repaint immediately, return bytes
+  copied or the new caret; `tu_value(id)` reads the
+  current value. Input strips newlines, tab becomes a
+  space. Indices are bytes (multi-byte UTF-8 counts per
+  byte -- partial). Tok/C/Rust.
+- **IME seam**: `tu_ime_begin/update/commit/cancel/
+  active/text`. Composition preview paints at the caret
+  in Turquoise with an underline over the committed
+  value (value does not shift until commit -- partial);
+  commit with empty text commits the preview. Host owns
+  the real IME/candidate window. HTML input/textarea
+  fire bubbling `tokui-ime` / `tokui-clipboard`
+  CustomEvents; native browser editing still happens.
+Example: `examples/round4.tui` (+ html/png).
+
+## Round 5 additions (0.9.0)
+
+- **PNG decode**: pure Tok, no external deps (see Images
+  above for the supported colour types/bit depths/
+  interlace and the honest limits). Decoded pixels travel
+  in the draw list exactly like PPM/PAM pixels, so every
+  host paints PNGs with no decoder of its own.
+  `tu_images()` / `tu_image_w/h/alpha(i)` (C
+  `tokui_image_*`, Rust `images()` / `image_size(i)`)
+  query the decoded table; -1/`None` out of range.
+- **Bilinear scaling**: `scale=bilinear` is the default
+  for `image`; `scale=nearest` opts back into pixel-art
+  sampling. The filter rides the scene op (`"scale"`),
+  the draw-list JSON (`"scale"`), `.tdl` byte 29
+  (0 nearest = legacy, 1 bilinear), HTML
+  `image-rendering`, and canvas smoothing. Example:
+  `examples/round5.tui` (+ html/png; run
+  `examples/make_round5_image.py` first for the art).
+
+## Round 6 additions (0.10.0)
+
+- **Table rowspan**: `cell "core" rowspan=2` (1..12,
+  cell-only). Placement walks rows top-to-bottom skipping
+  columns a rowspan still reserves (HTML rule: omit covered
+  cells, following cells shift right; a colspan cell also
+  shifts past a reserved column, so placed rectangles never
+  overlap). The spanned cell's box is the sum of its rows
+  (text centred, `sel` fill and dividers span, painted
+  after row backgrounds so zebra cannot cover it); a
+  rowspan `h=` taller than its rows distributes the deficit
+  evenly across the span; `w=` fixes the reserved column.
+  Empty continuation rows keep their height. Line-numbered
+  errors: rowspan past the last row, rowspan crossing
+  between head and body rows (browsers clip; we error).
+  `tu_table_sort` is span-aware both ways: the covering
+  cell answers for a logical (row, col), and body rows
+  joined by a rowspan sort as one group keyed by its first
+  row. HTML emits `rowspan="N"` (+ vertical-align:middle).
+  Example: `examples/round6.tui` (+ html/png). Honest
+  partials: extra cells
+  shift right instead of erroring (HTML behaviour), sort
+  keys a group by its first row only. (`rowspan=0`
+  span-to-end lands Round 19.)
+- **wgpu painter subset** (`crates/tokui-wgpu`, scope in
+  `docs/wgpu-painter.md`): parses `.tdl` v1/v2 with the
+  same caps/rejections, lowers every op to instanced quads
+  (border = fill + ring), one pipeline whose fragment
+  shader implements the CPU coverage formula
+  `clamp(0.5 - d, 0, 1)` (rounded-rect/border-ring/capsule/
+  circle/ring-wedge SDFs, glyph atlas, premultiplied image
+  textures with src-rect-clamped UVs, clip = scissor
+  batches, premultiplied source-over). Adapter is logged
+  by name + backend; no adapter is a loud stderr line plus
+  a typed error so the host falls back to the CPU painter
+  (Erin's hardware-GPU rule). Sandbox proof: compile, unit
+  tests, WGSL validation, no-adapter fallback. On-box
+  render proof owed (HD 4600; likely GLES backend).
+  Partials: target must equal viewport (no scale/offset or
+  composite regions yet), textures re-upload per prepare,
+  non-sRGB unorm target required to match CPU bytes.
+
+## Round 7 additions (0.11.0)
+
+- **wgpu scale/offset + composite regions**
+  (`crates/tokui-wgpu`): `Transform { origin, scale }`
+  (uniform only; scale finite 0.05..16, origin finite —
+  bad values are a typed `BadTransform`, never silently
+  approximated). `paint_at(prep, view, target, t, clear)`
+  paints into any target size; `clear=false` composites
+  over existing pixels (shell layers: page, then chrome).
+  `render_rgba_at` / `render_layers` are the offscreen
+  forms. Fragment SDFs still evaluate in logical space;
+  coverage fringe scales to one target pixel
+  (`clamp(0.5 - d*scale, 0, 1)`), glyphs stay
+  nearest-texel, image UVs unchanged. Clip batches map
+  through `transform_clip` (floor near / ceil far, clamp
+  to target, off-target batches skip — no zero scissor).
+  Instance buffer is uploaded once in `prepare` and
+  reused (texture re-upload per prepare remains).
+  Example `examples/round7.tui`; demo
+  `paint_tdl IN OUT SCALE OX OY`. Partials: no rotation /
+  non-uniform scale, no dirty-rect partial repaint,
+  on-box HD 4600 proof still owed (sandbox has no
+  adapter; tests assert the loud fallback there).
+
+## Round 8 additions (0.12.0)
+
+- **Overscroll bounce**: dragging or flinging past a
+  scroll bound rubber-bands instead of dying flat.
+  Excess moves at 1/3 rate, capped at a third of the
+  viewport (24..72px); the clamped offset
+  (`tu_scroll_y`, thumb) never leaves [0, max] — content
+  paints shifted by the overscroll, scrollbar included
+  in the honest position. `tu_scroll_overscroll(id)`
+  reads signed px past the bound (0 inside/unknown);
+  `tu_scroll_release(id)` after a drag, then
+  `tu_scroll_tick` springs back (~90ms time constant);
+  `tu_scroll_flinging` reads 1 through the spring.
+  Fling-into-bound overshoots then settles at the bound;
+  manual to/by/wheel/page/thumb cancels overscroll;
+  `tu_scroll_stop` snaps back at once. Works with no
+  overflow (short content still pulls) and virtual
+  lists. Tok/C/Rust (`scroll_overscroll`/`scroll_release`).
+  Example `examples/round8.tui`. Partials: vertical
+  only (scroll itself is vertical-only), HTML keeps
+  native browser overscroll, no pull-to-refresh hook.
+
+## Round 9 additions (0.13.0)
+
+- **wgpu texture caching**: atlas/image textures are
+  cached in `Gpu` by content key (dims + format tag +
+  length + FNV-1a/SipHash of the uploaded, premultiplied
+  bytes), LRU 64 entries / 32 MiB, oversize never cached.
+  Re-`prepare` of an unchanged draw list uploads nothing;
+  a changed image is a different key, never stale.
+  `gpu.cache_stats()` / `gpu.clear_texture_cache()`;
+  eviction cannot break a live `Prepared` (wgpu handles).
+- **Dirty-rect repaint**: `paint_dirty(prep, view, target,
+  Transform, &[DirtyRect])` repaints only dirty rects of
+  a host-retained frame: each rect clears to transparent
+  (replace-blend quad, scissored), intersecting batches
+  repaint scissored to clip ∩ dirty, other batches draw
+  nothing. `coalesce_dirty` merges exact-cover neighbours
+  (never grows the area); overlapping/non-positive rects
+  are typed errors, empty dirty is `Ok(0)`. The draw list
+  must repaint the dirty region fully (background
+  included). `plan_dirty` exposes the headless plan.
+  Example `examples/round9.tui` (+ html/png). Tests:
+  tokui-wgpu 8 -> 11 (coalesce/plan + cache LRU headless;
+  dirty+cache render on a real adapter, loud no-adapter
+  fallback asserted in the sandbox). Partials: host owns
+  frame retention + dirty tracking, no automatic diffing
+  of draw lists, on-box HD 4600 proof still owed.
+
+## Round 10 additions (0.14.0)
+
+- **Embedded focus** (runtime prelude): clicking inside
+  an embedded instance, `instance.focus()` or `ui.focus()`
+  focuses it (one per root; root click blurs). Empty-id
+  typed input/key dispatches route to the focused
+  instance's `ui.onInput`/`ui.onKey`, else the root;
+  `Tab`/`Shift+Tab` cycle focusable instances (mounted,
+  listening for input/keys/focus, creation order) then
+  the root. `ui.onFocus`/`ui.onBlur`, `ui.focused()`,
+  `instance.focused()/blur()`.
+- **Slots**: `ui.embed(path, {children: src, slots:
+  {name: src}})`; child splices with `ui.slot()` /
+  `ui.slot("name", fallback)` or `{{slot}}` /
+  `{{slot:name}}` / `{{children}}` in a static `.tui`.
+  Slot source expands/namespaces as the parent's, so
+  slot ids route to the parent. `ui.hasSlot(name)`.
+- **Unmount**: `instance.unmount()` / `ui.unmount(key)`
+  (idempotent) runs `ui.onUnmount` hooks children-first,
+  clears timers the instance created, drops it from
+  parent/routing/broadcasts/focus; `render()` is empty,
+  `setProps`/`update` no-op. Parent must also stop
+  rendering it (a declarative embed left in the template
+  re-creates it fresh); re-embedding the key is fresh
+  state. `ui.instance(key)` reaches declarative embeds.
+  Demo `runtime/demo/focus-demo.js` + `note.tui`;
+  example `examples/round10.tui` (+ html/png). Tests:
+  runtime imports 18 -> 26. Partials: declarative embed
+  has no children-block syntax yet (Round 14),
+  focus is instance-granular (no per-field focus ring
+  state in the scene), timers created outside instance
+  code (host callbacks) are not owned.
+
+## Round 11 additions (0.15.0)
+
+- **JPEG decode** (`image "photo.jpg"`, pure Tok, no
+  deps): baseline DCT SOF0/SOF1, 8-bit, Huffman entropy
+  (DHT canonical tables, DC prediction, AC run/size,
+  DRI/RSTn restarts, FF00 stuffing), DQT 8/16-bit,
+  dequantize + separable fixed-point integer IDCT,
+  sampling 1..4 per axis with nearest chroma upsampling,
+  interleaved + single-component scans. Colour: grey,
+  YCbCr, RGB (Adobe APP14 transform 0 or R/G/B ids),
+  Adobe YCCK/CMYK. Same RGBA pool/caps as PNG
+  (1024/side, 64 images, 524288 px, 8 MiB file), opaque
+  alpha, fit/scale/draw-list/HTML/wgpu path unchanged.
+  Progressive lands Round 16; arithmetic/lossless/
+  12-bit/hierarchical are line-numbered compile errors. No colour
+  management; nearest chroma (EXIF orientation lands
+  Round 20);
+  (libjpeg fancy upsampling differs by a few levels on
+  subsampled edges). Example `examples/round11.tui`.
+  Tests: core 560 -> 575.
+
+## Round 12 additions (0.16.0)
+
+- **Draw-list auto-diff** (tokui-wgpu): `diff_dirty(old,
+  new) -> FrameDiff { rects, full, changed_ops,
+  dirty_area }` computes disjoint dirty rects for
+  `paint_dirty` so hosts stop hand-tracking changes.
+  Prefix/suffix trim + indexwise middle; effective op
+  bounds include clip-stack context and 1px AA pad;
+  atlas/image identity changes dirty their glyph/blit
+  users; viewport change = full repaint; identical =
+  empty. Overlapping bounds merge to bounding boxes
+  (auto-diff may grow repaint area, unlike
+  `coalesce_dirty`); >64 rects or >60% area collapses
+  to full. Conservative-sound, not exact-minimal (no
+  LCS; insertions dirty shifted bounds). `op_bounds`
+  exposed. Example `examples/round12.tui`. Tests:
+  tokui-wgpu 11 -> 13 headless; on-box HD 4600 proof
+  still owed, loud CPU fallback unchanged.
+
+## Round 13 additions (0.17.0)
+
+- **CPU region repaint** (Tok core, C ABI, Rust crate):
+  `tu_dirty_reset/add/count` stage up to 64 dirty rects
+  (staging clears on compile/parse_tdl; non-positive
+  size rejected), `tu_paint_dirty()` repaints only those
+  regions of the retained framebuffer — clear to
+  transparent, replay intersecting paint ops in order
+  scissored to clip-stack ∩ dirty, ops outside never
+  dispatched, pixels outside untouched. Same contract
+  as tokui-wgpu `paint_dirty`, fed by the same
+  `diff_dirty` rects: draw list must repaint the region
+  fully; exact-cover coalescing only (contained drop,
+  edge-sharing merge, never grows cleared area);
+  still-overlapping rects return -1 with nothing
+  painted; empty staging returns 0; success returns
+  paint-op dispatches. `tu_paint_region(x,y,w,h)` is
+  the one-rect form; fully-outside rects are no-ops.
+  C: `tokui_dirty_*`/`tokui_paint_dirty`/
+  `tokui_paint_region`. Rust: `Tokui::paint_dirty(&[(x,
+  y,w,h)])`/`paint_region` -> `Result<usize,
+  Error::DirtyRects>`. Example `examples/round13.tui`.
+
+## Round 14 additions (0.18.0)
+
+- **Declarative children-block syntax** (runtime
+  prelude): `embed "card.tui" key=card title="Hi" {
+  slot header { label "H" id=head } label "default"
+  slot footer { button "ok" id=ok } }` — an embed node
+  may carry a block; top-level content is the default
+  slot (`children`), top-level `slot name { ... }`
+  blocks are named slots (bare `slot { ... }` also
+  feeds the default). Same semantics as `ui.embed`
+  children/slots props: slot source expands/namespaces
+  as the parent's, ids route to the parent, child
+  splices via `ui.slot()`/`{{slot:name}}`, state
+  survives re-renders by key, block content re-renders
+  with the parent template. The block wins over
+  same-named children=/slots props; an empty block
+  leaves the child's fallback; a repeated slot name
+  replaces the earlier block. Nested declarative embeds
+  with their own blocks work inside slot content;
+  braces inside strings/comments do not end the block.
+  An unclosed block renders a visible error panel in
+  place (siblings keep running). Demo
+  `runtime/demo/children-demo.js` + `card.tui`;
+  example `examples/round14.tui`. Tests: runtime
+  imports 26 -> 33; core 595. Partials: slot blocks
+  are top-level
+  only inside the children block (a `slot` word nested
+  in a container is literal source), no scoped-slot
+  props yet (Round 15).
+
+## Round 15 additions (0.19.0)
+
+- **Scoped slots** (runtime prelude): a child passes
+  data into the parent's slot content per occurrence:
+  `ui.slot("row", fallback, {item: name, index: i})`,
+  `ui.slot("row", scope)`, `ui.slot(scope)` (default),
+  `ui.slot(null, fallback, scope)`. The parent's
+  children/slots source or children-block content reads
+  `{{item}}` / `{{index}}` / `{{owner.name}}`
+  placeholders, substituted like `{{prop}}` (escaped
+  inside strings, raw token outside, scalars only,
+  unknown names stay visible, dotted lookup walks plain
+  objects; `{{prop}}` gained dotted lookup too).
+  Substitution happens before the source expands/
+  namespaces as the parent's, so scoped ids
+  (`id=pick-{{index}}`) stay the parent's and route
+  there. Each `ui.slot` call during the child's
+  template render is one occurrence with its own scope
+  and fallback (lists splice per row); scopes reset
+  each render. Demo `runtime/demo/scoped-demo.js` +
+  `rows.{tui,js}`; example `examples/round15.tui`.
+  Tests: runtime imports 33 -> 39. Partials: static
+  `.tui` `{{slot:name}}` carries no scope (needs the
+  child's JS template), scope values are scalars (no
+  functions/objects rendered), `ui.slot` outside a
+  template render has no occurrence to bind to.
+
+## Round 16 additions (0.20.0)
+
+- **Progressive JPEG** (pure Tok): SOF2 in addition to
+  SOF0/SOF1. Spectral-selection and successive-
+  approximation scans: DC first (prediction diff
+  shifted by Al) / DC refinement (one bit per block,
+  added at Al), AC first (run/size of the Al-shifted
+  coefficient, EOBRUN for zero bands, ZRL), AC
+  refinement (new coefficients at magnitude 1<<Al
+  after skipping still-zero coefficients, correction
+  bits for nonzero coefficients passed over, EOBRUN
+  blocks consume correction bits only). Restart
+  markers reset prediction + EOBRUN per scan; DHT/DQT
+  may be redefined between scans; DC scans need only
+  the DC table, AC scans only the AC table. AC scans
+  are single-component (Ss..Se in 1..63); a component
+  with no DC scan at EOI is a truncated-frame error.
+  Coefficients accumulate in per-component i32 planes
+  on the MCU-padded block grid (cap 4,194,304 entries)
+  and dequantize + IDCT once at EOI into the same
+  planes/pool as baseline. Grey, 4:4:4/4:2:2/4:2:0/
+  4:1:1, Adobe CMYK/YCCK all decode; nearest chroma
+  upsampling as baseline. Example
+  `examples/round16.tui` (art embedded by
+  `make_round16_image.py`). Tests: core 595 -> 602
+  (libjpeg progressive fixtures: 444/420/grey/restart/
+  CMYK + the Round 11 progressive file, truncated-
+  progressive error). Partials: arithmetic/lossless/
+  12-bit/hierarchical still line-numbered errors; EOI
+  required (a progressive file cut after its last scan
+  is an error, unlike baseline's early-complete break).
+
+## Round 17 additions (0.21.0)
+
+- **Chrome prototype seam** (runtime demo, contract
+  `docs/chrome-seam.md`): `runtime/demo/chrome.{tui,js}`
+  is a pure-view browser chrome — horizontal tabs,
+  address draft editing, vertical icon-only bookmark
+  dock (tooltip title+desc, hide/show, edit/save with
+  remove/add), loading label+progress, page slot.
+  Host owns tabs/history/bookmarks/page/loading and
+  answers intent callbacks (`onTab`, `onNavigate`,
+  `onBookmark`, `onNav`, ...) via `setProps`.
+  Demo host simulation `chrome-demo.{js,tui}`;
+  example `examples/round17.tui`. Tests: runtime
+  imports 39 -> 48. **Not Pluto**: the real Pluto
+  bookmark dock stays mockup-only until Erin says
+  otherwise; no Pluto code touched. Partials: 12
+  tab/bookmark dispatch cap, no favicon fetch,
+  delayed dock tooltips ellipsize natively (HTML
+  full text),
+  loading overlay is host-composited paint.
+
+## Round 18 additions (0.22.0)
+
+- **Real-host proof prep** (`hosts/proof/`): script +
+  checklist per owed proof (Linux/HD 4600 wgpu,
+  macOS, Windows, Android NDK, iOS SDK), prerequisites
+  first, compile-only labelled/opt-in, verdict last
+  line, software-GPU and signing/aarch64 blockers
+  fail by name. Example `examples/round18.tui`;
+  static suite `hosts/tests/test_proof_prep.py`
+  36/36 (claims no host). Tests: core 602 -> 605.
+  Partials: no real host in the sandbox — every
+  box/device proof remains owed, now one command each.
+
+## Round 19 additions (0.23.0)
+
+- **Table `rowspan=0`** (HTML span-to-end): covers every
+  remaining row of the cell's contiguous head/body
+  section (head stops at body; body to the last row).
+  Authored 0 is kept for HTML (`rowspan="0"` emitted);
+  `table_place` resolves effective span `n_erspan` for
+  placement/heights/paint/hit/sort. Never overflows or
+  crosses sections by construction; range is now
+  `0..12`, non-cell rowspan=0 errors. Sort pins a
+  rowspan=0 body group last (spans to end by
+  definition); earlier groups sort normally. Example
+  `examples/round19.tui`. Tests: core 605 -> 614,
+  Tok lib 147 -> 149. Partials: contiguous sections
+  only (interleaved head rows are separate sections).
+
+## Round 20 additions (0.24.0)
+
+- **EXIF orientation** at JPEG decode: APP1 TIFF IFD0
+  tag 0x0112, 1..8, II/MM, bounds-checked; pool pixels
+  are displayed-order and image size is displayed size
+  (5..8 swap w/h), baseline + progressive. Malformed/
+  out-of-range/XMP APP1 ignored (as stored, no error);
+  first valid Exif wins. Example `examples/round20.tui`
+  (stored 96x64 + EXIF 6 -> 64x96). Tests: core
+  614 -> 629 (8 orientations full-buffer, BE, ignored
+  cases, first-wins). Partials: IFD0 only, PNG eXIf
+  not read, no colour management (unchanged).
+
+## Round 21 additions (0.25.0)
+
+- **PNG `eXIf` orientation**: bare TIFF payload before
+  IDAT, shared `exif_orient` parser with JPEG APP1
+  (IFD0 0x0112, 1..8, II/MM, bounds-checked), same
+  displayed-order pool write / displayed size (5..8
+  swap). Malformed, out-of-range, late (after IDAT)
+  or second eXIf is ignored, never an error; first
+  valid wins. Example `examples/round21.tui` (stored
+  96x64 + eXIf 6 -> 64x96). Tests: core 629 -> 644.
+  Partials: IFD0 only, no colour management (unchanged).
+
+## Round 22 additions (0.26.0)
+
+- **Area-average downscale** (CPU reference painter):
+  bilinear on a down axis integrates the dst pixel's
+  exact src footprint — fractional edge weights,
+  separable with an upscale axis's 2 bilinear taps,
+  premultiplied, clamped to the src crop so cover
+  never bleeds. Nearest, 1:1 and pure upscale are
+  byte-identical to before. **wgpu**: bilinear image
+  textures upload a CPU-generated premultiplied mip
+  chain (`mip_chain`, box 2x2, floor-halving dims;
+  cache accounting includes mip bytes), linear sampler
+  mips via shader derivatives; nearest binds a
+  base-level-only view + lod clamp 0, atlas stays
+  single-level. No adapter remains a loud typed error
+  into the CPU painter, never silent software.
+  Example `examples/round22.tui`. Tests: core
+  644 -> 651, tokui-wgpu 13 -> 14 (mip chain headless;
+  adapter tests assert the loud fallback in sandbox).
+  Partials: GPU mip is the standard approximation of
+  the CPU exact average (odd dims fold, crop-edge mip
+  texels may include just-outside-crop pixels); HD 4600
+  render proof still owed (Round 18 script).
+
+## Round 23 additions (0.27.0)
+
+- **GIF decode** (pure Tok): GIF87a/89a, LZW with
+  dictionary growth to 12-bit and clear codes,
+  global/local palettes, interlace row order,
+  graphic-control transparency + disposal (0/1 leave,
+  2 clear rect to transparent, 3 restore pre-frame
+  canvas), comment/plain-text/application extensions
+  skipped, NETSCAPE2.0 loop count. The canvas is the
+  logical screen, transparent at start, frame rects
+  clipped to it; palette bytes are sRGB as-is (no
+  colour management, unchanged).
+- **Animation by clock**: the frame covering
+  `tu_time()` at compile time is the decoded image
+  (CLI `--time MS` sets the clock before compiling).
+  Delay 0/1cs clamps to 100ms (browser rule). Past
+  the end, an infinite loop wraps (`target % total`,
+  re-composited from blank), a finite loop holds the
+  final frame. Later frames are counted, not
+  composited, once the selected frame is found, so
+  `tu_image_frames(i)` / `tu_image_duration(i)` (one
+  loop, ms) / `tu_image_loop(i)` (-1 once, 0 forever,
+  n repeats; stills 1/0/-1) always report totals —
+  Tok/C/Rust (`image_animation`). A host animates by
+  recompiling when the frame changes; `tu_set_time`
+  alone does not re-decode (partial, honest).
+  Example `examples/round23.tui`.
+  Tests: core -> 673 (LZW noise full-buffer,
+  interlace+local palette, transparency composite,
+  disposal 2/3, time/loop selection, corrupt-file
+  errors, example), Tok lib 149 -> 152 and C 62 -> 65
+  (shared with Round 24 checks). Partials: frame/
+  logical caps 1024px, 4096 frames, 8 MiB file (same
+  image caps); disposal 2 clears to transparent, not
+  the logical-screen background colour.
+
+## Round 24 additions (0.28.0)
+
+- **Accessibility tree export**: `tu_a11y_json()`
+  (Tok), `tokui_a11y_json()` (C), `Tokui::a11y_json`
+  (Rust), CLI `--a11y OUT.json`. Format
+  `{"format":"tok-ui-a11y","version":1,"viewport":
+  [w,h],"root":{...}}`; each node carries `kind`,
+  `role` (role= wins, else the HTML default extended
+  to native kinds: window/button/textbox/switch/
+  combobox/option/treeitem/columnheader/...), `name`
+  (aria= wins, else text/placeholder/alt/icon name,
+  Slider/Progress/Loading/Avatar defaults as HTML),
+  `id` when present, laid-out `bounds`, `states`
+  (disabled/focused when set; checked/selected/
+  expanded/multiline explicit where meaningful),
+  `value_now/min/max` for slider/determinate
+  progress, text `value` for input/textarea/select,
+  heading `level:2`, table-cell `row/col/colspan/
+  rowspan`, and `children`. Select options report
+  the combobox bounds (popup anchor). Decorative
+  spacers and unlabelled icons are omitted;
+  hide-under/over-hidden nodes, closed-tree subtrees
+  and unopened triggered context menus are pruned.
+  Root is `null` after parse_tdl/composite (no node
+  tree). Example `examples/round24.tui`
+  (+ `round24-a11y.json`).
+  Tests: core -> 679 (header/root, roles+states,
+  select+options, textbox value + pruning,
+  tree/table/disabled, example). Partials: static
+  snapshot per compile (host re-exports after state
+  changes; no live regions or focus events yet),
+  layout groups stay in the tree (host may flatten),
+  virtual-list off-window items keep their laid-out
+  bounds as authored.
+
+## Round 25 additions (0.29.0)
+
+- **APNG decode** (pure Tok, over the Round 5 PNG
+  decoder): `acTL`/`fcTL`/`fdAT` with sequence-number
+  validation, frame rects inside the canvas, every
+  IHDR colour type/depth/interlace per frame (palette
+  and tRNS included), split IDAT/fdAT data chunks,
+  ancillary chunks between data chunks skipped.
+  `fcTL` before `IDAT` makes the IDAT stream frame 0;
+  otherwise the default image is a poster, never part
+  of the animation (and not decoded). Blend SOURCE
+  replaces including alpha, OVER is source-over;
+  dispose 0 leave / 1 clear frame rect to transparent
+  / 2 restore the pre-frame canvas. `eXIf` orientation
+  applies once to the composited canvas.
+- **Animation by clock**, the Round 23 seam: frame
+  covering `tu_time()` at compile (CLI `--time`),
+  delay num/den seconds (den 0 reads as 100, a 0ms
+  delay clamps to 100ms), `num_plays` 0 wraps forever,
+  n plays then holds the last frame.
+  `tu_image_frames/duration/loop` report totals in
+  GIF loop terms (loop = plays-1, 0 forever); draw-list
+  JSON images carry `frames`/`duration`/`loop`
+  additively (`.tdl` unchanged — pixels are already
+  the selected frame). Frames after the selected one
+  are chunk-validated but not decoded (GIF parity).
+  Example `examples/round25.tui`.
+  Tests: suite 679 -> 702 (time/wrap/metadata, finite
+  plays, poster, OVER/SOURCE, dispose 0/1/2, palette
+  + delay clamp, corrupt sequence/rect/count/dispose,
+  example), Tok lib 152 -> 153, C 65 -> 66.
+  Partials: advance by recompile at a new clock time
+  (unchanged seam), 4096-frame cap, no colour
+  management (unchanged).
+
+## Round 26 additions (0.30.0)
+
+- **Colour-management seam**: the image pool is sRGB;
+  every painter (CPU/wgpu/canvas/HTML) is unchanged.
+  PNG precedence at decode: `iCCP` (kind 3, profile
+  reported, not applied; the `gAMA`/`cHRM` fallback
+  conversion runs when present, as PNG intends) >
+  `sRGB` chunk (kind 1, identity, rendering intent
+  reported) > `gAMA`/`cHRM` (kind 2, converted) >
+  nothing (kind 0, assumed sRGB; GIF/PPM/PAM always
+  kind 0, JPEG APP2 `ICC_PROFILE` is kind 3).
+  Conversion is integer fixed point: decode LUT
+  (gAMA 0.45..0.46 reads as the sRGB TRC, other gAMA
+  a pure power, cHRM-only defaults to 0.4545),
+  optional cHRM primaries matrix to linear sRGB
+  (Q12; grey stays neutral, gamma only), sRGB encode
+  LUT. Q16 log2/exp2 series, within +-3/255 of the
+  float reference in tests. Alpha untouched; APNG
+  converts once after compositing. Malformed or late
+  (after PLTE/IDAT) colour chunks are ignored, first
+  valid wins — the eXIf policy, never an error.
+- **Queries**: `tu_image_colour/gamma/intent` Tok,
+  `tokui_image_colour/gamma/intent` C,
+  `Tokui::image_colour` Rust; draw-list JSON images
+  carry `colour`/`gamma`/`intent` additively.
+  Gamma is gAMA x1000 (0 = none), intent 0..3
+  (-1 = none; out of range colour/gamma -1, intent
+  -2). Example `examples/round26.tui` (sRGB / linear
+  / Display P3 panels match after conversion).
+  Tests: suite 702 -> 715 (linear gAMA, sRGB identity
+  + precedence, P3 cHRM, sRGB-primaries identity,
+  iCCP fallback, bad gAMA, grey neutral, APNG
+  convert, JPEG ICC, example panels match), Tok lib
+  153 -> 154, C 66 -> 67. Partials: ICC profiles are
+  not applied (no profile parser yet — kind 3 tells
+  the host), no Bradford chromatic adaptation (a
+  non-D65 white point shifts), 16-bit samples still
+  keep the high byte before conversion.
+
+## Round 27 additions (0.31.0)
+
+- **ICC matrix profiles applied at decode** (kind 4):
+  PNG `iCCP` profile inflated in Tok (soft failure —
+  a malformed profile is ignored like a malformed
+  colour chunk, never a compile error), JPEG APP2
+  `ICC_PROFILE` segments reassembled in sequence
+  order (out-of-order/over-cap keeps kind 3). Header
+  must be `acsp`, RGB space, XYZ PCS, `mntr`/`scnr`
+  class; tags rXYZ/gXYZ/bXYZ (XYZType s15Fixed16)
+  and rTRC/gTRC/bTRC (`curv` identity/gamma/table,
+  `para` types 0..4). Per-channel TRC to linear,
+  matrix through Bradford D50->D65 into linear sRGB
+  (Q12, an sRGB profile lands identity), sRGB encode
+  LUT; alpha untouched; APNG converts once after
+  compositing. Header rendering intent reported via
+  `tu_image_intent` when no sRGB chunk speaks first.
+  Profile cap 1 MiB.
+- **Fallbacks stay kind 3**: LUT-only (A2B) profiles,
+  CMYK/grey colour spaces, grey PNGs carrying an RGB
+  profile, malformed/truncated profiles — PNG then
+  runs the Round 26 gAMA/cHRM fallback, JPEG keeps
+  pixels as stored. The matrix path is the
+  relative-colorimetric rendering whatever intent
+  the header declares (no per-intent LUTs).
+  Example `examples/round27.tui` (sRGB / P3-ICC /
+  linear-ICC panels match, max diff 3/255).
+  Tests: suite +12 (P3 para, sRGB identity, curv
+  identity/gamma/table, LUT/CMYK/malformed/grey
+  kind 3, JPEG split + out-of-order APP2, example),
+  Tok lib +1, C +1.
+
+## Round 28 additions (0.32.0)
+
+- **Animation live advance**: animated images
+  (GIF/APNG, frames > 1) retain their source bytes
+  in a static 8 MiB pool at compile. `tu_set_time`
+  re-decodes a retained image in place when the
+  clock leaves the interval its pooled frame covers
+  (forwards, backwards, across loop wraps; a
+  finished finite loop holds its last frame
+  forever). The new frame decodes past the pool end
+  and copies back over the old pixels, so draw ops,
+  layout and image indices never move; a failed
+  re-decode or missing pool headroom keeps the old
+  frame. `tu_image_frame(i)` Tok /
+  `tokui_image_frame` C / `Tokui::image_frame` Rust
+  reports the pooled frame index (0 stills, -1 out
+  of range). CLI `--time` is unchanged (set before
+  compile; the post-compile set is inside the frame
+  interval and free).
+- Example `examples/round28.tui` (`--time 500`:
+  GIF + APNG frame 2 of 4). Tests: suite +2
+  (example, clock selects), Tok lib +5 (frame walk
+  0->2->wrap 1->back 0 with painted-pixel equality,
+  APNG advance), C +4, Rust frame walk asserts.
+  Partials: sources over the retained-pool budget
+  hold their compiled frame (advance by recompile,
+  the old seam); `.tdl` images are not retained.
+
+## Round 29 additions (0.33.0)
+
+- **Text shaping / bidi seam**: UTF-8 everywhere text
+  measures. Cells, not bytes: combining marks /
+  variation selectors / ZWJ+next 0, East-Asian wide +
+  emoji 2, else 1 (U+25CF dot = 1 cell). Wrap and
+  ellipsis break on cluster boundaries (base + marks
+  + ZWJ chain = one cluster, one painted glyph);
+  invalid bytes 1 cell each, never a crash. Base
+  direction: `dir=ltr|rtl|auto` prop (split keeps
+  `dir=row|col`), else first strong character
+  (Hebrew/Arabic blocks RTL; Latin/Greek/Cyrillic/
+  CJK LTR). RTL text right-aligns unless `align=`
+  says otherwise and paints in visual order — a
+  UAX#9 seam (directional runs, neutrals/digits
+  attach to agreeing neighbours else base, RTL runs
+  reversed, run order reversed under an RTL base).
+  Scene text ops carry `dir:"rtl"` additively; HTML
+  emits `dir="rtl|ltr"` + `[dir=rtl]` CSS (browser
+  does full shaping); a11y JSON carries `dir`.
+  Queries: `tu_text_cells(s)`, `tu_text_dir(s)`
+  (1 RTL / 0 LTR), `tu_text_visual(s)` Tok/C/Rust
+  (`text_cells`/`text_is_rtl`/`text_visual`).
+  Example `examples/round29.tui`.
+  Tests: suite 740 -> 753, Tok lib 160 -> 164,
+  C 72 -> 74. Partials: no OpenType shaping (Arabic
+  joining, ligatures, kerning) and Tok Mono has no
+  non-ASCII glyphs yet, so clusters paint one
+  placeholder glyph natively — hosts with a real
+  font shape from scene text + dir. Caret/selection
+  indices remain byte indices into value=.
+
+## Round 30 additions (0.34.0)
+
+- **Live events**: a 64-entry ring queue with
+  monotonic seq, drained by the host
+  (`tu_event_count/kind/seq/source/target/text/
+  assertive/clear` Tok/C/Rust `events()`).
+  Drag session emits drag-start, drag-over (only
+  when the accepting target changes), drop,
+  drag-cancel, reorder. `tu_focus_set(i)` records
+  host focus (focus-order index, -1 clears) and
+  queues focus; `tu_focus_current()` reads it.
+  `live=polite|assertive|off` marks a live region
+  (HTML `aria-live`, a11y JSON `live`);
+  `tu_announce(id, text)` queues announce (the
+  node's assertiveness wins, unknown id = polite)
+  and sets `tu_live_text/assertive`. Queue clears
+  on compile; seq keeps counting. HTML: drag script
+  dispatches `tokui-drag-start/over/cancel` beside
+  `tokui-drop` and speaks drag state into an
+  injected aria-live region (keyboard pick-up too).
+  Example `examples/round30.tui` (+ a11y json).
+  Tests: suite 753 -> 764, Tok lib 164 -> 169,
+  C 74 -> 76. Partials: only the latest announce
+  text is retained; no OS accessibility bridge
+  in-tree — the host drains the queue into one.
+
+## Round 31 additions (0.35.0)
+
+- **WebP lossless (VP8L) decode, pure Tok**: RIFF
+  chunk walk (simple VP8L + VP8X containers, unknown
+  chunks skipped, first ICCP/EXIF kept); VP8L header
+  (version 0, side cap 1024, shared 524,288-pixel
+  pool cap); all four transforms (predictor 14
+  modes, cross-colour, subtract-green, colour-
+  indexing with bundling + delta palette), inverse
+  in reverse stream order; entropy-coded images
+  with meta prefix codes (cap 128 groups), colour
+  cache (1..11 bits), LZ77 length/distance codes +
+  plane-distance map; simple/normal prefix codes
+  incl. the max-entries field (counts code-length
+  entries). ICCP matrix profiles apply at decode
+  (kind 4; unusable/oversized kind 3, pixels as
+  stored); EXIF orientation honoured (bare TIFF or
+  `Exif\0\0`). Draw JSON images gain `"format"`;
+  `tu_image_format` (0 unknown/.tdl, 1 PNG, 2 JPEG,
+  3 GIF, 4 PPM/PAM, 5 WebP, 6 APNG, 7 animated
+  WebP since Round 34) +
+  `tu_image_format_name`, Tok/C/Rust. Lossy VP8 is
+  a line-numbered error. Example
+  `examples/round31.tui` (art: pure-stdlib literal
+  VP8L encoder `make_round31_image.py`, also opens
+  in browsers). Tests: suite 764 -> 780, Tok lib
+  169 -> 170, C 76 -> 77 (fixtures libwebp-encoded,
+  pixel-exact).
+
+## Round 32 additions (0.36.0)
+
+- **OS a11y bridge seam**: `tu_a11y_bridge_json(
+  platform)` for `"atspi"` / `"uia"` / `"ax"` /
+  `"generic"` (unknown falls back to generic, echoed)
+  exports `{format:"tok-ui-a11y-bridge", version:1,
+  platform, viewport, root, events}`. Nodes carry
+  stable id (`id=` or `n<node>`), node index, kind,
+  tok role, `platform_role` (mapping table;
+  `tu_a11y_platform_role` query; custom `role=`
+  passes through), name, bounds, states (disabled/
+  focused/checked/selected/expanded/multiline),
+  value fields, heading level, dir, live, supported
+  `actions`, children — same pruning as Round 24.
+  Queued live events translate to platform event
+  names beside the tok kind/seq/source/target/
+  assertive (announce text = latest, as Round 30).
+  CLI `--a11y-bridge OUT [--a11y-platform NAME]`
+  (default atspi; bad name exits 2).
+- **Actions in**: `tu_a11y_action(id, action)` —
+  press (button/tab/item/select; checkbox/radio/
+  toggle press toggles), toggle (radio selects in
+  its name group), select, expand/collapse,
+  increment/decrement (slider +-10, clamp 0..100),
+  focus; `tu_a11y_set_value(id, text)` — textbox
+  text, slider decimal, select by option name.
+  Mutations repaint and queue activate (press) /
+  state (rest) / focus events. False for unknown
+  id, disabled node, unsupported action. Tok/C/Rust.
+  Example `examples/round32.tui` +
+  `round32-bridge.json`. Tests: suite 780 -> 796,
+  Tok lib 170 -> 179, C 77 -> 81. Partial: the seam
+  is the mapping + actions contract; AT-SPI D-Bus /
+  UIA COM / AX ObjC calls, object lifetimes and
+  threading stay host-side.
+
+## Round 33 additions (0.37.0)
+
+- **Non-ASCII glyphs**: glyph key = codepoint
+  (precomposed/symbol) or 0x110000 + base*16 + mark
+  (composed cluster); atlas paints via
+  `glyph_bit_key`. Latin-1 letters decompose to
+  ASCII base + mark (1 grave, 2 acute, 3 circumflex,
+  4 tilde, 5 diaeresis, 6 ring, 7 cedilla, 8 macron,
+  9 breve, 10 caron, 11 double-acute, 12 ogonek,
+  13 slash, 14 stroke, 15 dot-above) drawn in the
+  cell headroom (capital marks rows 0..2 of the
+  canonical 10x20 cell, x-height rows 3..5, cedilla/
+  ogonek below baseline); Latin Extended-A via
+  NFD-derived base/mark tables + ligature/special
+  letters (AE/OE/IJ/thorn/sharp-s/eng/long-s/dotless
+  i/kra). Symbols procedural in canonical coords:
+  currency, (c)/(r)/TM, fractions/superscripts,
+  guillemets, inverted !/?, section/pilcrow, degree/
+  plus-minus/divide, dashes/quotes/ellipsis/bullet,
+  daggers/per-mille, arrows, check/cross, star/
+  heart/suits, shapes, infinity/not-equal/leq/geq/
+  approx. Combining marks U+0300/0301/0302/0303/
+  0304/0306/0307/0308/030A/030B/030C/0327/0328/0338
+  compose onto the cluster base (first known mark
+  wins); unknown clusters keep the 127 placeholder.
+- **Shaping seam**: `tu_glyph_supported(cp)`,
+  `tu_text_missing(s)`, `tu_text_shape(s)` ->
+  `{format:"tok-ui-shape",version:1,dir,cells,
+  missing,clusters:[{off,len,cp,cells,dir,glyph:
+  native|placeholder,joining:none|isolated|initial|
+  medial|final,ligature:bool}]}` (joining from
+  Arabic-script dual/right-joining neighbours,
+  ligature = fi/fl/ff start). Tok/C/Rust
+  (`glyph_supported`/`text_missing`/`text_shape`).
+  Example `examples/round33.tui`. Tests: suite
+  796 -> 808, Tok lib 179 -> 183, C 81 -> 83.
+  Partial: no OpenType GSUB/GPOS; Greek/Cyrillic/
+  CJK/Arabic/Hebrew glyphs still placeholder +
+  counted missing; one mark per cluster.
+
+## Round 34 additions (0.38.0)
+
+- **Animated WebP (lossless frames)**: VP8X canvas
+  (1..1024), ANIM background (BGRA) + loop plays
+  (0 forever; `tu_image_loop` reports plays-1,
+  APNG-style), ANMF frames (cap 256; x/y halved in
+  the file, w/h/duration 24-bit, duration 0 clamps
+  to 100ms; flags bit0 dispose-to-background,
+  bit1 no-blend/overwrite, else alpha-over). Frame
+  VP8L subchunk decodes via the shared
+  `wp_decode_l` core; size must match the ANMF
+  rect, rect must fit the canvas. The frame at the
+  host clock composites (finite plays hold last,
+  `dec_curframe/vfrom/vuntil` like GIF/APNG);
+  retained source live-advances on `tu_set_time`.
+  ICCP/EXIF apply to the composited canvas.
+  Format 7 `webp-anim`. Lossy VP8/ALPH frame =
+  line-numbered error when the clock needs it.
+  Example `examples/round34.tui` +
+  `make_round34_image.py` (PIL-verified 4 frames).
+  Tests: suite 808 -> 820, Tok lib 183 -> 186,
+  C 83 -> 85.
+
+## Round 35 additions (0.39.0)
+
+- **Greek + Cyrillic glyphs**: `cp_greek_cyrillic`
+  coverage — Greek 902/904-906/908/910-912,
+  913-937 (excl. 930), 940-974; Cyrillic 1025/1028/
+  1030/1031, 1040-1103, 1105/1108/1110/1111,
+  1168/1169. `script_bit` paints them: Latin
+  lookalikes reuse the ASCII bitmap, the rest
+  procedural strokes (`line_bit`/`ring_bit`) in
+  canonical 10x20 coords; Cyrillic lowercase is
+  the small-cap form except а/е/о/р/с/у/х/і/є.
+  Tonos/diaeresis/breve precomposed letters go
+  through `cp_decomp` with a script base; a
+  combining mark on a Greek/Cyrillic base composes
+  under key 0x120000+base*16+mark (ΐ/ΰ carry both
+  diaeresis and acute). Example
+  `examples/round35.tui`. Tests: suite 820 -> 830,
+  Tok lib 186 -> 188, C 85 -> 86. Partial: no
+  CJK/Arabic/Hebrew/Armenian/Georgian/polytonic.
+
+## Round 36 additions (0.40.0)
+
+- **OpenType seam**: `tu_ot_features()` ->
+  `{format:"tok-ui-ot-features",version:1,
+  features:[{tag,default,paint}]}` for liga/dlig/
+  kern/frac/smcp/case/tnum/onum/zero;
+  `tu_ot_feature_supported(tag)`;
+  `tu_text_kern(a,b)` thousandths of a cell;
+  `tu_text_ot(s, features)` ->
+  `{format:"tok-ui-ot",version:1,features:[...],
+  missing,clusters:[{off,len,cp,feature,subst,
+  advance,kern_after,consumed,glyph}]}`. Feature
+  string: comma/space tags, `-tag`/`tag=0` off,
+  liga+kern default on. Ligatures ff/fi/fl/ffi/ffl
+  substitute U+FB00..FB04 (painted natively),
+  frac 1/4/1/2/3/4 -> U+00BC/BD/BE, smcp ->
+  capital cp (Latin/Greek/Cyrillic), tnum/zero ->
+  digit cp; dlig st, case punctuation and onum
+  plan with subst 0 (host font supplies). Consumed
+  clusters advance 0. Tok/C/Rust. Example
+  `examples/round36.tui`. Tests: suite 830 -> 839,
+  Tok lib 188 -> 193, C 86 -> 88. Partial: no
+  GSUB/GPOS table parsing or font-file reading;
+  kern is plan-only, native paint monospace.
+
+Next queue: run the Round 18 proofs on real hardware
+(HD 4600 first); lossy WebP (VP8 intra decoder —
+boolean arithmetic coder, DCT, prediction modes;
+scope: still-image VP8 first, ALPH + lossy ANMF
+frames after, honest error until then) and real OS
+bridge host integration (AT-SPI/UIA/AX host process
+draining the Round 32 seam, object lifetimes +
+threading host-side) — both scoped, neither built;
+then CJK/Arabic/Hebrew glyphs or whatever Erin
+orders next.

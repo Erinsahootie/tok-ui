@@ -1,0 +1,22 @@
+// Round 31 (0.35.0): WebP lossless (VP8L) decode in
+// pure Tok -- transforms, meta prefix codes, LZ77,
+// colour cache; VP8X ICCP/EXIF honoured. Art by
+// make_round31_image.py (pure-stdlib literal encoder,
+// Bright & Cool). Lossy/animated WebP are errors.
+window "tok-ui Round 31" {
+  col gap=3 pad=3 {
+    heading "● WebP lossless"
+    row gap=3 {
+      image "round31-art.webp" w=192 h=192 fit=cover
+      col gap=2 {
+        label "VP8L in pure Tok" bold
+        label "predictor + cross-colour" dim
+        label "subtract-green + palette" dim
+        label "meta codes + colour cache" dim
+        badge "format=webp"
+        button "Bright & Cool" primary
+      }
+    }
+    label "lossy VP8 / animated: honest error, no placeholder" dim
+  }
+}

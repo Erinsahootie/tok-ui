@@ -1,0 +1,22 @@
+// Round 8 (0.12.0): overscroll bounce. Host drags/flings
+// the feed past a bound: content rubber-bands (1/3 rate,
+// capped), release springs back via tu_scroll_tick.
+window "tok-ui Round 8" {
+  col gap=3 pad=3 {
+    heading "overscroll bounce"
+    label "drag past the top/bottom: rubber-band, then spring" dim
+    scroll h=180 id=feed {
+      col gap=2 pad=0 {
+        label "card one" h=34
+        label "card two" h=34
+        label "card three" h=34
+        label "card four" h=34
+        label "card five" h=34
+        label "card six" h=34
+        label "card seven" h=34
+        label "card eight" h=34
+      }
+    }
+    label "tu_scroll_overscroll / tu_scroll_release (Tok/C/Rust)" dim
+  }
+}

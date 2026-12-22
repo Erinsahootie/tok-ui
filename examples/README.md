@@ -1,6 +1,6 @@
 # ● tok-ui examples — embedding by audience
 
-Version 0.7.0. Install first (`bash build.sh install`, default
+Version 0.40.0. Install first (`bash build.sh install`, default
 `~/.local`), or work from the source tree. Full contract:
 `../SPEC.md`; packaging: `../PACKAGING.md`.
 
@@ -11,6 +11,101 @@ Version 0.7.0. Install first (`bash build.sh install`, default
 - `round3.tui` — split pane, caret/selection, triggered
   context menu, delayed tooltip, scroll feed:
   `tokui round3.tui --html round3.html --ppm round3.ppm --w 960 --h 640`
+- `round4.tui` — table colspan, momentum scroll feed,
+  clipboard/IME input:
+  `tokui round4.tui --html round4.html --ppm round4.ppm --w 800 --h 520`
+- `round5.tui` — PNG decode + bilinear vs nearest scaling,
+  cover/contain (generate the art first, `*.png` is
+  gitignored):
+  `python3 make_round5_image.py && tokui round5.tui --html round5.html --ppm round5.ppm --w 800 --h 520`
+- `round6.tui` — table rowspan (+ colspan block) and the
+  wgpu painter note:
+  `tokui round6.tui --html round6.html --ppm round6.ppm --w 800 --h 520`
+  GPU paint proof: `cd ../crates/tokui-wgpu && cargo run
+  --offline --example paint_tdl -- ../../demo.tdl out.ppm`
+- `round7.tui` — chrome-shaped layer for wgpu
+  scale/offset + composite (`paint_at(clear=false)`):
+  `tokui round7.tui --html round7.html --ppm round7.ppm --w 800 --h 520`
+  GPU scaled proof: `cd ../crates/tokui-wgpu && cargo run
+  --offline --example paint_tdl -- ../../demo.tdl out.ppm 2 10 10`
+- `round8.tui` — overscroll bounce feed (drag/fling past
+  a bound rubber-bands, release springs back):
+  `tokui round8.tui --html round8.html --ppm round8.ppm --w 800 --h 520`
+- `round9.tui` — wgpu texture cache + dirty-rect repaint
+  (retained frame, status strip repaints alone):
+  `tokui round9.tui --html round9.html --ppm round9.ppm --w 800 --h 520`
+- `round10.tui` — embedded focus/slots/unmount picture;
+  live demo is `../runtime/demo/focus-demo.js`:
+  `tokui round10.tui --html round10.html --ppm round10.ppm --w 800 --h 520`
+- `round11.tui` — JPEG decode (pure Tok) + bilinear vs
+  nearest (generate the art first, `*.jpg` is gitignored):
+  `python3 make_round11_image.py && tokui round11.tui --html round11.html --ppm round11.ppm --w 800 --h 520`
+- `round12.tui` — draw-list auto-diff dirty tracking
+  picture; the API is `diff_dirty` in `../crates/tokui-wgpu`:
+  `tokui round12.tui --html round12.html --ppm round12.ppm --w 800 --h 520`
+- `round13.tui` — CPU region repaint picture; the API is
+  `tu_dirty_add`/`tu_paint_dirty` (Tok), `tokui_paint_dirty`
+  (C), `Tokui::paint_dirty` (Rust):
+  `tokui round13.tui --html round13.html --ppm round13.ppm --w 800 --h 520`
+- `round14.tui` — declarative children-block picture; live
+  demo is `../runtime/demo/children-demo.js` + `card.tui`:
+  `tokui round14.tui --html round14.html --ppm round14.ppm --w 800 --h 520`
+- `round15.tui` — scoped-slot picture; live demo is
+  `../runtime/demo/scoped-demo.js` + `rows.{tui,js}`:
+  `tokui round15.tui --html round15.html --ppm round15.ppm --w 800 --h 520`
+- `round16.tui` — progressive JPEG decode (pure Tok) +
+  bilinear vs nearest (generate the art first):
+  `python3 make_round16_image.py && tokui round16.tui --html round16.html --ppm round16.ppm --w 800 --h 520`
+- `round17.tui` — chrome prototype seam picture (tabs/
+  address/bookmark dock/loading; seam/demo only, NOT
+  Pluto — dock mockup-only there); live demo is
+  `../runtime/demo/chrome-demo.js`, contract
+  `../docs/chrome-seam.md`:
+  `tokui round17.tui --html round17.html --ppm round17.ppm --w 800 --h 520`
+- `round18.tui` — real-host proof prep picture; scripts
+  + checklists in `../hosts/proof/`:
+  `tokui round18.tui --html round18.html --ppm round18.ppm --w 800 --h 520`
+- `round19.tui` — rowspan=0 span-to-section-end table
+  (head span stops at the body, body span to the end):
+  `tokui round19.tui --html round19.html --ppm round19.ppm --w 800 --h 520`
+- `round20.tui` — EXIF orientation (stored 96x64, EXIF 6,
+  displayed 64x96; generate the art first):
+  `python3 make_round20_image.py && tokui round20.tui --html round20.html --ppm round20.ppm --w 800 --h 520`
+- `round21.tui` — PNG eXIf orientation (stored 96x64,
+  eXIf 6, displayed 64x96; generate the art first):
+  `python3 make_round21_image.py && tokui round21.tui --html round21.html --ppm round21.ppm --w 800 --h 520`
+- `round22.tui` — area-average downscale vs nearest
+  (192x192 fine detail at 96x96; generate art first):
+  `python3 make_round22_image.py && tokui round22.tui --html round22.html --ppm round22.ppm --w 800 --h 520`
+- `round23.tui` — GIF decode + animation clock
+  (4 frames x 250ms, loop forever; generate art first,
+  `--time 500` shows the third frame):
+  `python3 make_round23_image.py && tokui round23.tui --html round23.html --ppm round23.ppm --w 800 --h 520 --time 500`
+- `round24.tui` — accessibility tree export
+  (role/name/bounds/states JSON beside the paint):
+  `tokui round24.tui --html round24.html --a11y round24-a11y.json --ppm round24.ppm --w 800 --h 520`
+- `round25.tui` — APNG animation on the clock seam
+  (4 frames x 250ms, loop forever; generate art first,
+  `--time 500` shows the third frame):
+  `python3 make_round25_image.py && tokui round25.tui --html round25.html --ppm round25.ppm --w 800 --h 520 --time 500`
+- `round27.tui` — ICC profiles applied (sRGB vs
+  P3-ICC vs linear-ICC panels match; generate art
+  first: `python3 make_round27_image.py`).
+- `round28.tui` — animation live advance (GIF +
+  APNG frame 2 of 4 at `--time 500`; a host walks
+  frames with `tu_set_time`, no recompile).
+- `round29.tui` — text shaping / bidi seam (RTL/Hebrew/Arabic, CJK wide, combining; `round29.png`).
+- `round30.tui` — drag-drop / a11y live events (live regions, drag cards + bin; `round30.png`, `round30-a11y.json`).
+- `round31.tui` — WebP lossless VP8L decode (Bright & Cool art; `round31.png`, regenerate art: `python3 make_round31_image.py`).
+- `round32.tui` — OS a11y bridge seam (AT-SPI/UIA/AX roles + actions; `round32.png`, `round32-bridge.json` via `--a11y-bridge`).
+- `round33.tui` — non-ASCII glyphs + shaping seam (Latin-1/Ext-A, combining marks, symbols/arrows; `round33.png`).
+- `round34.tui` — animated WebP, lossless frames (4 x 250ms, `--time 500` third frame; `round34.png`, regenerate art: `python3 make_round34_image.py`).
+- `round35.tui` — Greek + Cyrillic glyphs (tonos/diaeresis/breve compose; `round35.png`).
+- `round36.tui` — OpenType seam (liga/frac/smcp/kern plan, ligature glyphs paint; `round36.png`).
+- `round26.tui` — colour-management seam (same bars
+  as sRGB / linear gAMA / Display P3 cHRM; panels
+  match after decode conversion; generate art first):
+  `python3 make_round26_image.py && tokui round26.tui --html round26.html --ppm round26.ppm --w 800 --h 520`
 - `form.tui` — checkbox/radio/select/textarea + disabled:
   `tokui form.tui --html form.html --ppm form.ppm --w 640 --h 700`
 - `counter.tui` + `counter.js` — state, template, actions.

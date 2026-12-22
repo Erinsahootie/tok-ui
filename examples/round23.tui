@@ -1,0 +1,24 @@
+// Round 23 (0.27.0): GIF decode + animation clock.
+// round23-art.gif is 96x96, 4 frames x 250ms, loop
+// forever. The frame covering --time MS is composited
+// at decode: --time 0 ball top, 250 right, 500
+// bottom, 750 left, 1000 wraps to top. Generate
+// first: python3 make_round23_image.py
+window "tok-ui Round 23" {
+  col gap=3 pad=3 {
+    heading "GIF, decoded in Tok"
+    row gap=3 {
+      col gap=2 {
+        image "round23-art.gif" w=144 h=144 fit=fill id=r23-gif
+        label "frame at --time" dim
+      }
+      col gap=2 {
+        label "LZW + interlace" id=r23-note
+        label "transparency + disposal" dim
+        label "NETSCAPE loop honoured" dim
+        label "tu_image_frames/duration" dim
+      }
+    }
+    button "Bright & Cool" primary
+  }
+}

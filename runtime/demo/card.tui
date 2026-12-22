@@ -1,0 +1,16 @@
+// Card: static component with named + default slots.
+// Parents fill it declaratively (Round 14):
+//   embed "card.tui" key=a {
+//     slot header { label "H" }
+//     label "body from parent"
+//     slot footer { button "ok" id=ok }
+//   }
+// Slot content keeps the parent's ids.
+panel {
+  col pad=3 gap=2 {
+    {{slot:header}}
+    label "card body"
+    {{slot}}
+    {{slot:footer}}
+  }
+}
