@@ -25,6 +25,40 @@ sandbox/fake-harness results never tick these.
 - Adapter line seen: ______________________________
 - Date / who: _____________________________________
 
+## Shell host wiring (0.99.1-0.99.99, Joel's box)
+
+- [ ] `sh hosts/proof/proof-shell-host.sh` ends
+      `COMPLETED SUCCESS!!!` on the box (sandbox run
+      does not tick this)
+- [ ] Real host (rustos shell / wgpu example) drives
+      `host-adapter.js`: dock click visibly acts,
+      DND/pin keys visibly act, unrouted intents
+      reported not silent
+- [ ] Descriptors paint at real size: dock,
+      notifications, tray/clock, launcher, windows,
+      workspaces, clipboard eyeballed vs Bright &
+      Cool, Erin's verdict
+- [ ] Stress harness on-box numbers kept:
+      `node examples/stress-harness-demo.mjs`
+      (10k events, caps held, checksum matches
+      sandbox cea5a494 for seed 1)
+- [ ] Fuzz + shell-quality demos pass on-box
+      (script runs them; a11y audit / i18n / theme
+      editor are models, host applying them owed)
+- [ ] Shell-interaction demo passes on-box, then
+      keyboard focus ring, drag ghost and palette
+      seen in a real host (models alone do not
+      tick this)
+- [ ] Shell-input demo passes on-box, then real
+      touch gestures, pen stroke, gamepad focus and
+      host speech (mic + recogniser are the host's;
+      voice-control records nothing) seen in a real
+      host (models alone do not tick this)
+- [ ] Persistence survives a restart on-box
+      (save, restart host, restore report clean)
+- [ ] Evidence kept: full script output + photo
+- Date / who: ____________________________________
+
 ## macOS
 
 - [ ] `sh hosts/proof/proof-macos.sh` ends

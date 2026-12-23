@@ -123,9 +123,11 @@ when unfocused, snap ghost preview (muted turquoise),
 violet (#8F00FF) agent flash/approval-card ring. The
 title bar
 itself is the component's own `window` primitive; title
-text left, controls RIGHT in Windows order — green
-horizontal line = minimize (vibrant blue), purple
-square outline = maximize/unmaximize, red ring O = close (centres
+text left, controls RIGHT in Windows order — settled
+2026-12-22 evening: solid blue rocket #3366FF =
+minimize, Violet square = maximize, double-ring
+(blue front/Violet back) = restore, red pixel-delete B
+= close (centres
 x+w-60/-40/-20, y+20 in a 40px bar; press acts on release
 over the same control). Identity: Erin's vibrant set
 (2026-12-18) — base #23232C, raised #2E2E38, titlebar

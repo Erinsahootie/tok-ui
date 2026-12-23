@@ -24,7 +24,7 @@
 //        ui.embed reaches it; component code cannot call the
 //        host directly (the global is deleted below).
 // Host -> JS entry points: __rtConfig, __rtReply, __rtDispatch,
-// __rtShellState, __rtTick, __rtAdvance (test seam).
+// __rtShellState, __rtDockState, __rtTick, __rtAdvance (seam).
 //
 // Component imports: ui.embed("counter.tui", {key:"a", ...props})
 // instantiates another component file (structure .tui plus
@@ -83,6 +83,7 @@
   var ctxs = {};       // name -> internal ctx
   var ctxOrder = [];   // ctx names in creation order (broadcast order)
   var shellState = null; // last __rtShellState, or null
+  var dockState = null;  // last __rtDockState, or null
   var fileCache = {};  // component path -> text or null (no watch)
   var instanceByPrefix = {}; // id prefix -> embedded instance ctx
   var MAX_EMBED_DEPTH = 16;
@@ -858,6 +859,7 @@
       inputHandlers: [], // ui.onInput fns: fn(text)
       keyHandlers: [],   // ui.onKey fns: fn(key)
       stateHandlers: [], // shell.onState fns: fn(state)
+      dockHandlers: [],  // shell.onDockClick fns: fn(intent)
       focusHandlers: [], // ui.onFocus fns
       blurHandlers: [],  // ui.onBlur fns
       unmountHandlers: [], // ui.onUnmount fns
@@ -1113,6 +1115,81 @@
       maximize: function (target) {
         return shellAction("maximize", target);
       },
+      // Dynamic dock (rustos R1): publish this component's
+      // dock icons for when it is the active app. icons:
+      // [{id, title, desc?, icon?, badge?, disabled?,
+      // active?}] -- see runtime/shell/dock-model.js for the
+      // validation/caps the host applies (24 icons, fixed
+      // icon-name set, tooltip = title + desc). Queued as a
+      // "publish-dock" shell action whose target is JSON
+      // {app, icons}; the app id is this component's root
+      // name, never caller-supplied, so an app cannot publish
+      // over another app's dock. Returns the host queue
+      // result (>= 0 queued, <0 queue full), or -2 when the
+      // payload is not a list / too large to queue (the host
+      // drains shell actions through a 4096-byte buffer, so
+      // the JSON is capped well under it; nothing is queued
+      // then, and the error is logged, not silent).
+      //
+      // Host routing (runtime.tok rt_dock_publish): the
+      // set is stored per source component (a payload app
+      // field disagreeing with the source is denied and
+      // logged), validated with the dock-model caps, and
+      // pushed to the dock component when this app is the
+      // focused/active one; otherwise the dock shows the
+      // shell fallback. Clicks route back through
+      // __rtDispatch as id "dock:<app>:<icon>" (register
+      // with shell.onDockClick or ui.on(that id, "click")).
+      // Publishing is still fire-and-forget: the return
+      // value is the queue result, no host ack exists.
+      // Hosts with no dock component store the set and
+      // log that nothing is painted; in-app fallback
+      // icons (dock.js with no host icons) cover them.
+      publishDock: function (icons) {
+        if (!Array.isArray(icons)) {
+          console.error("publishDock " + ctx.root.name +
+            ": icons is not a list, not queued");
+          return -2;
+        }
+        var payload;
+        try {
+          payload = JSON.stringify({ app: ctx.root.name,
+            icons: Array.prototype.slice.call(icons, 0, 24) });
+        } catch (e) {
+          console.error("publishDock " + ctx.root.name +
+            ": icons not serialisable, not queued");
+          return -2;
+        }
+        if (payload.length > 3000) {
+          console.error("publishDock " + ctx.root.name +
+            ": payload " + payload.length +
+            " bytes over 3000 cap, not queued");
+          return -2;
+        }
+        return shellAction("publish-dock", payload);
+      },
+      // Withdraw this component's published dock icons; the
+      // dock falls back to the shell set.
+      unpublishDock: function () {
+        return shellAction("unpublish-dock", ctx.root.name);
+      },
+      // shell.onDockClick(function (intent) {...}) --
+      // intent {type:"dock-click", app, id, dispatchId,
+      // source}. Fires when the host routes a dock click
+      // back to this component (dispatch id
+      // "dock:<app>:<icon>"); ui.on(dispatchId, "click")
+      // also works for a fixed icon set.
+      onDockClick: function (fn) {
+        ctx.dockHandlers.push(fn);
+      },
+      // Dock component only: report a dock icon click to
+      // the host, which validates it against the current
+      // dock view and dispatches to the owning app (or
+      // opens the fallback shell component). The host
+      // denies this from any other component, logged.
+      dockClick: function (id) {
+        return shellAction("dock-click", String(id));
+      },
       // shell.onState(function (state) {...}) -- called on every
       // __rtShellState push. State shape:
       // {open:[names], focused:name, cursor, ghost,
@@ -1152,6 +1229,14 @@
   // Returns the same {name, services, ui, shell} object every time.
   globalThis.__rtCtx = function (name, jsPath) {
     var ctx = getCtx(name);
+    // a dock state pushed before the dock component loaded
+    // applies to its props now (template registration then
+    // renders the host view, not the fallback)
+    if (ctx.name === "dock" && dockState) {
+      ctx.props.app = dockState.app;
+      ctx.props.icons = dockState.icons;
+      ctx.props.source = dockState.source;
+    }
     if (jsPath) {
       var base = stripComponentExt(canonicalPath(String(jsPath)));
       ctx.baseDir = dirnameOf(base);
@@ -1388,6 +1473,36 @@
     return count;
   };
 
+  // __rtDockState(jsonString): host dock view push
+  // {app, source:"app"|"fallback", icons:[...]}. Sets the
+  // dock component's props (app/icons/source) and
+  // re-renders it; stashed so a dock component that loads
+  // later starts from the host view. Returns 1 when a dock
+  // ctx received it, 0 when only stashed / bad input.
+  globalThis.__rtDockState = function (json) {
+    var state = json;
+    if (typeof json === "string") {
+      try { state = JSON.parse(json); }
+      catch (e) {
+        console.error("dock state: " + errText(e));
+        return 0;
+      }
+    }
+    if (!state || typeof state !== "object" ||
+        !Array.isArray(state.icons)) {
+      console.error("dock state: not {app, source, icons[]}");
+      return 0;
+    }
+    dockState = state;
+    var ctx = ctxs.dock;
+    if (!ctx) return 0;
+    ctx.props.app = state.app;
+    ctx.props.icons = state.icons;
+    ctx.props.source = state.source;
+    ctx.rerender();
+    return 1;
+  };
+
   function parsePayload(p) {
     if (p == null || p === "") return {};
     if (typeof p !== "string") return p;
@@ -1454,6 +1569,20 @@
         catch (e) {
           console.error("handler " + ctx.name + " " + id + ":" + event +
                         ": " + errText(e));
+        }
+      }
+      // dock clicks routed by the host arrive as dispatch
+      // id "dock:<app>:<icon>"; shell.onDockClick handlers
+      // get the intent payload without naming every icon
+      if (event === "click" && typeof id === "string" &&
+          id.indexOf("dock:") === 0) {
+        for (var d = 0; d < ctx.dockHandlers.length; d++) {
+          count++;
+          try { ctx.dockHandlers[d](payload); }
+          catch (e) {
+            console.error("dock handler " + ctx.name + ": " +
+                          errText(e));
+          }
         }
       }
       if (event === "input") {

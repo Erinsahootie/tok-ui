@@ -1,6 +1,6 @@
 # ● tok-ui
 
-> Version 0.40.1 (VERSION file; tokui --version;
+> Version 0.99.99 (VERSION file; tokui --version;
 > tu_version()/tokui_version()). Packaged library:
 > bash build.sh install [PREFIX] -> bin/tokui,
 > lib/libtokui.a+.so, include/tokui.h, share/tok-ui/
@@ -74,8 +74,11 @@
   #737382 muted text #BEBEC9). White text on dark, dark
   #101014 on light; AA pairings in SPEC. Legacy Pluto
   palette documented in SPEC/PLUTO-PALETTE.md. Window
-  controls RIGHT, Windows order: vibrant blue line minimize,
-  violet square outline maximize, red ring O close (no X, no fill).
+  controls RIGHT, Windows order, settled 2026-12-22
+  evening: solid blue rocket #3366FF minimize, Violet
+  square maximize, blue-front/Violet-back double-ring
+  restore, red pixel-delete B close. rustos animates
+  launch/orbit/dissolve (wm-model controlAnimation).
 - Form widgets: checkbox "Label" on / radio "Label" sel
   name=group value=v / select "Label" { item "Dark" sel
   item "Light" } (value= picks an option, placeholder=
@@ -393,11 +396,376 @@ Round 35 (0.39.0): Greek + Cyrillic glyphs native
 Cyrillic lowercase small-cap, tonos/diaeresis/breve
 + combining compose; CJK/Arabic/Hebrew placeholder).
 examples/round35.tui; suite 830, Tok lib 188, C 86.
-Round 36 (0.40.1): OpenType seam (tu_ot_features/
+Round 36 (0.40.0): OpenType seam (tu_ot_features/
 tu_ot_feature_supported/tu_text_kern/tu_text_ot
 JSON shaping plan liga/dlig/kern/frac/smcp/case/
 tnum/onum/zero Tok/C/Rust; ligature glyphs
 U+FB00..FB04 paint; kern plan-only, no GSUB/GPOS
 parsing). examples/round36.tui; suite 839, Tok
-lib 193, C 88, wgpu 14. Next queue scoped not
-built: lossy VP8 WebP, OS a11y host integration.
+lib 193, C 88, wgpu 14.
+rustos UI R5 (0.45.0): settled controls rocket #3366FF/
+Violet square/double-ring restore/pixel-delete B close,
+wm-model controlAnimation launch/orbit/dissolve, core
+native+HTML + wgpu examples glyphs.
+R6 (0.46.0): dock-visibility-model (edge reveal/hide
+delay/pin/overlap) + window-switcher-model (Alt-Tab MRU).
+R7 (0.47.0): notifications-model (priority/TTL/DND/
+actions) + clipboard-model (dedupe/pin/search, no OS
+clipboard claim).
+R8 (0.48.0): workspaces-model (switch/move, tile
+halves/quarters/center, restore, shortcuts).
+R9 (0.49.0): shell-controller-model (one dispatch door
+over WM/dock-vis/switcher/workspaces/notifications,
+precedence + focus sync intents, no host claim).
+R10 (0.50.0): tray-clock-model (status priority/cap,
+battery/network/volume states, pure clock, calendar
+grid/week-start, popover).
+R11 (0.51.0): session-power-model (lock/unlock host
+verifier seam, backoff, idle, power confirm intents).
+R12 (0.52.0): screenshot-model (region clamp/aspect,
+capture intent only) + a11y-model (scale/contrast/
+reduced-motion/focus-ring, presets, persist seam).
+R13 (0.53.0): launcher-grid-model (frecency decay,
+recent/frequent/suggested+pins, folders/grid order).
+R14 (0.54.0): files-ops-model (copy/move/trash/rename
+queue intents, conflict policies, undo/redo, no FS).
+R15 (0.55.0): terminal-tabs-model (tabs/split tree
+geometry, focus direction, scrollback search).
+R16 (0.56.0): settings-permissions-model (settings
+search, per-app permission ledger + ask prompts,
+not-requested deny, audit; host enforces).
+R17 (0.57.0): media-player-model (queue/seek/repeat/
+seeded shuffle/volume, media intents, host decodes).
+R18 (0.58.0): calendar-model (recurrence/agenda/
+conflicts, reminder fire-once + snooze, no sync claim).
+R19 (0.59.0): contacts-messages-model (unique handles/
+merge, threads/drafts/unread/send-state, no service).
+R20 (0.60.0): software-store-model (catalog/semver
+updates, dep-first job queue/progress/held/rollback).
+R21 (0.61.0): gallery-model (photos/albums/smart
+views/months/selection/soft trash/viewer; host files).
+R22 (0.62.0): notes-tasks-model (notes pin/archive/
+search, tasks due/recurrence/reminders, quick capture).
+R23 (0.63.0): weather-clock-model (host forecast seam,
+units/stale/refresh, world clock, alarms/timer).
+R24 (0.64.0): browser-model (generic tabs/bookmarks/
+history, unsafe-scheme refusal, private excluded;
+not Pluto).
+R25 (0.65.0): maps-places-model (places/collections,
+viewport/bounds, nearby, route/location host seams;
+precise location never snapshotted).
+R26 (0.66.0): mail-model (folders/threads/search,
+drafts/reply/forward, send-state queue; no service).
+R27 (0.67.0): health-activity-model (daily goals/
+streaks, workouts/sleep/vitals, sync seam; no sensor
+or medical claim).
+R28 (0.68.0): finance-budget-model (accounts,
+integer-cent txns/splits/import dedupe, budgets/
+forecast, recurring due tick, goals; no bank claim).
+R29 (0.69.0): camera-capture-model (host devices/
+permission, settings clamped to device, photo timer,
+video pause/resume/cap, recent; no camera claim).
+R30 (0.70.0): voice-recorder-model (record/save/
+playback seams, transcription queue/segments/retry;
+no mic/ASR claim).
+R31 (0.71.0): ebook-library-model (ISBN import
+dedupe, collections, progress/marks/typography,
+goal/streak; host files).
+R32 (0.72.0): games-library-model (install/session
+seams, achievements secret/progress, scores; no
+store claim).
+R33 (0.73.0): document-editor-model (blocks/runs,
+selection marks, find/replace, comments, outline,
+Markdown/HTML export seam, undo; host files).
+R34 (0.74.0): spreadsheet-model (sparse sheets, safe
+formulas/ranges/functions, cycle errors, ref rewriting,
+sort, CSV, undo; host files).
+R35 (0.75.0): presentation-model (layouts/elements/
+theme/notes/hidden, presenter + timed tick, undo;
+host paints/presents).
+R36 (0.76.0): drawing-paint-model (layers visible/
+locked/opacity/blend, strokes/shapes, hit-test,
+merge-down, flatten, undo; host paints pixels).
+R37 (0.77.0): code-editor-model (files/tabs, edits,
+indent/comment, find/replace, diagnostics, outline,
+undo; host disk/LSP).
+R38 (0.78.0): database-table-model (typed schema,
+PK/unique/FK, query/aggregate, CSV, transactions,
+read-only SQL guard, undo; host storage).
+R39 (0.79.0): pdf-viewer-model (nav/zoom/outline,
+host-text search, annotations/bookmarks/form, undo;
+host parses/renders).
+R40 (0.80.0): video-editor-model (tracks/clips ms
+timeline, split/trim/snap, playhead/loop, markers/
+cues, export seam, undo; host media/render).
+R41 (0.81.0): audio-editor-model (waveform peaks,
+downsample/fades, normalise/mix-peak, solo, labels,
+record/export seams, undo; host audio).
+R42 (0.82.0): scene-editor-model (3D hierarchy,
+transforms/snap, materials/lights, camera, keyframe
+sampling, import/export/render seams, undo; host GPU).
+R43 (0.83.0): chat-feed-model (channels/roles,
+posts/threads/reactions/polls, moderation, unread/
+mentions, typing/presence, send queue, undo; no
+service claim).
+R44 (0.84.0): password-vault-model (metadata only,
+secret fields refused, health/age, lock/auto-lock/
+backoff, audit, host-crypto intents, restores locked;
+no crypto claim).
+R45 (0.85.0): file-manager-model (dual panes/tabs/
+history, host listings, sort/search/range select,
+bookmarks/places, transfer conflict preview;
+host filesystem).
+R46 (0.86.0): system-monitor-model (host samples/
+processes/services, series, reset-safe rates,
+alerts, protected action intents; restores stale).
+R47 (0.87.0): network-wifi-vpn-model (interfaces/
+default route, scan/saved wifi, VPN kill switch,
+usage/diagnostics; credentials refused).
+R48 (0.88.0): backup-sync-model (jobs/schedules/
+retention, run queue/progress, restore points/
+prune, conflicts; credentials refused).
+R49 (0.89.0): bluetooth-devices-model (adapters/
+devices, scan, pairing confirmation, preferences;
+PINs/passkeys refused).
+R50 (0.90.0): display-monitors-model (outputs/modes,
+layout validation, staged mirror/extend, apply
+keep-changes revert; host modesets).
+R51 (0.91.0): printers-scanners-model (capabilities/
+supplies, validated print queue + scan jobs;
+host drivers/spooler).
+R52 (0.92.0): a11y-assist-model (magnifier rect
+maths, reader speech queue/assertive preemption,
+braille line; host/AT speaks).
+R53 (0.93.0): input-devices-model (host devices,
+layout active set/switching, input settings, chord
+bindings/conflicts; host seat/keymaps).
+R54 (0.94.0): sound-audio-model (devices/profiles,
+default fallback, master+stream mixer dB/clipping,
+routing rules, speaker/mic tests; host mixing).
+R55 (0.95.0): users-accounts-model (metadata only,
+users/groups/sessions/policy/audit, host-prompt
+credential intents; secrets refused, no auth claim).
+R56 (0.96.0): updates-firmware-model (components/
+updates, version ordering, check throttle, install
+power/signature gates, no cancel flashing, rollback;
+host fetches/verifies/flashes).
+R57 (0.97.0): storage-disks-model (disks/partitions,
+usage/health, mount/format/partition gates, job
+queue; host block devices, secrets refused).
+R58 (0.98.0): virtualization-model (VMs/containers,
+capacity/overcommit, lifecycle, snapshots,
+autostart; host hypervisor/runtime).
+R59 (0.99.0): remote-desktop-model (sharing policy,
+approval subset, invite expiry, saved hosts;
+host transport/auth, credentials refused,
+sharing restores off).
+R60 (0.99.0, shares the minor): model-registry-
+model (R1-R60 index, consistency audit, 1.0
+readiness checklist; verdict NOT ready --
+host-wiring/on-box-proof/api-stability owed;
+packed version cannot encode 0.100.0).
+All pure JS ES5 in runtime/shell,
+docs/rustos-shell-models.md,
+examples/shell-models-demo.mjs; shell tests
+516/516 (shell; core suite also 843/843,
+counted separately).
+0.99.1-0.99.99 patches: host-adapter + fake host,
+persistence-adapter, view-descriptors (.tui
+generator; dock/notifications/tray/launcher/windows/
+workspaces/clipboard), proof-shell-host.sh + API
+audit, snapshot/restore (all models; wm.restore(snap)
+vs restore(id) un-minimize), intent-registry (810
+types, auditSources scan), version-compat + encoding
+proposal, runtime-host-harness (prelude publishDock
+routing simulation), stress-harness (seeded 10k
+events, caps/checksum/restore round-trip),
+fuzz-harness (snapshot/intent mutation properties;
+caught __proto__ intent throw, fixed),
+descriptor-a11y-audit, i18n-catalog (fallback/
+plurals/coverage), theme-tokens-editor (Bright &
+Cool overrides/undo/contrast/CSS export),
+keyboard-navigation (descriptor focus order, trap,
+typeahead, reconcile), drag-drop-surfaces (typed
+items, effect negotiation, transfer plans, keyboard
+pickup), undo-history (global serializable undo,
+groups/coalescing/blockers), command-palette
+(registry+apps+settings ranked search, prefixes,
+usage, action descriptors), gesture-touch
+(tap/swipe/pan/pinch/rotate, palm rejection),
+pen-tablet (mapping, pressure curves, stroke
+intents), gamepad-navigation (grid focus, repeat,
+deadzone, rumble requests), voice-control (host
+speech seam, no recording; phrase grammar,
+confirmation, wake posture), animation-timeline
+(easing/keyframes/reduced motion, caller clock),
+layout-constraints (required/strong/weak linear
+solver, named conflicts), data-grid (virtualized
+windows, local sort/filter/selection, remote fetch),
+form-wizard (validators, gated steps, async checks,
+passwords never stored), chart-graph (axes/ticks/
+downsampling/stacking/pie, crosshair/zoom),
+tree-outline (rows/keyboard/range/tri-state/filter/
+moves/lazy load), rich-text-input (marked runs,
+pending marks, undo coalescing, IME composition,
+link allowlist), date-time-picker (civil maths,
+month grid, bounds/step, range swap, segments),
+color-picker (hex/rgb/hsl/hsv, preview/commit,
+Bright & Cool swatches, WCAG contrast, eyedropper
+seam), emoji-symbol-picker (ranked search, skin
+tones, grid cursor), font-picker (host families,
+missing fallback, variable axes, CSS export,
+modular scale), icon-picker (Bright & Cool
+gradient/orbit dot, style pinned by category,
+window-control glyphs, safe custom paths),
+menu-context (submenu trees, toggle/radio,
+typeahead, context target, flip/clamp placement),
+dialog-modal (stack+queue, top-only interactive,
+focus trap/return, non-dismissible refused,
+passwords never stored), tooltip-popover
+(delay tick, one tooltip, stacked popovers,
+flip/clamp/arrow placement), tabs-accordion-
+carousel (activation modes, close survivor,
+single/multiple accordion, autoplay pause,
+swipe), slider-range-stepper (snap/marks,
+preview/commit/cancel, min-gap clamp/push, typed
+input/hold repeat), progress-spinner-skeleton
+(percent/ETA, complete/error once, show-delay/
+angle, blocks/timeout), badge-avatar-presence
+(99+ cap, initials/palette, image allowlist,
+presence expiry, group overflow), pagination-
+breadcrumb-stepper-nav (page window/ellipsis,
+resize anchor, trail truncation, linear gate/
+finish), toast-snackbar-queue (priority stack+
+queue, dedupe coalesce, pause/expiry, overflow),
+rating-review (half-step/hover/toggle ratings,
+draft validation, helpful votes, flag-hidden
+summary), tag-chip-token-input (slug/email
+validators, paste split, suggestions, two-step
+backspace), search-filter-sort-bar (debounced
+query/history, typed filters, sort toggle, saved
+views, pure apply), kanban-board (WIP columns,
+drag preview/drop, keyboard moves, archive),
+timeline-activity-feed (day groups, relative
+times, unread/pin, reactions, cursor paging),
+map-pins-clustering (viewport bounds, antimeridian
+wrap, grid clusters/expansion, fit/nearest),
+calendar-scheduler-drag (slot snap, lanes, repeat
+expansion, named conflicts, drag move/resize),
+gantt-project-timeline (dependencies/lag, cascade,
+critical path, baseline), mind-map-graph (rooted
+tree, collapse, cross-links, tidy layout),
+flowchart-diagram (typed nodes, validation,
+auto-layout), whiteboard-collaboration (presence,
+sequenced cursors, follow, locks; no service),
+spreadsheet-chart-pivot (aggregations, filters,
+drill-down, chart spec, CSV export),
+terminal-multiplexer-panes (split tree, layouts,
+directional focus, sync send; host seam),
+debugger-ui (state machine, breakpoints,
+watches, request correlation; host seam),
+profiler-flame-graph (folded stacks, flame
+layout, baseline compare; no sampler), git-ui
+(host seam: status/log/diff in, stage/commit/
+branch/sync/stash intents out, confirm-gated
+destructive acts, credentialed remotes
+refused), package-manager-ui (catalog, updates,
+dependency plan, transaction progress),
+log-viewer (parse/redact/filter/follow/
+histogram/export, entries never snapshot),
+api-client (collections/environments, request
+building, assertions; secret values refused,
+auth by vault ref only), markdown-editor
+(parse/outline/tasks/diagnostics/edit/export;
+raw HTML escaped, unsafe URLs refused),
+regex-tester (matches/groups/cases/replace/
+export; catastrophic patterns refused before
+compile, subject never snapshots),
+json-xml-editor (own parsers, tree, JSONPath/
+XPath subsets, path edits, schema-lite,
+conversion losses named; DOCTYPE entities
+refused), diff-merge-editor (LCS hunks, word
+pairing, strict patch apply, three-way merge
+conflicts), hex-editor (capped bytes, rows,
+resize-guarded edits+undo, search, inspector
+ints/float/entropy/CRC, hexdump/base64 export),
+archive-manager (host-fed entries, traversal/
+symlink refusal, extract/create plans, ratio
+guard, password values refused), disk-image
+(partition validation + dry-run plans, ISO
+read-only mount, confirm-gated burn, system
+targets refused), font-icon-asset-manager
+(library, coverage/fallback preview, install
+plans, license-aware export, audit),
+calculator-converter (own parser no eval, units/
+temperature/host currency rates/base),
+translator-dictionary (host seam, placeholder/
+glossary checks, dictionary packs), qr-barcode
+(payloads, check digits, QR capacity/render
+plan, bars; secrets redacted), clipboard-ocr-
+queue (host seam, priority/dedupe queue, result
+validation, entities, redaction; keepText-only
+text snapshot), rss-feed-reader (host seam,
+canonical dedupe, refresh plan/backoff, ingest/
+read/retention, OPML; private metadata-only),
+podcast-audiobook (host seam, chapters, caller-
+clock playback, queue, download budget; paused
+restore), video-call-meeting (host seam,
+recurrence, roster/waiting room, layout,
+recording consent, quality; passcodes refused),
+screen-recording-stream (host seam, sources/
+scenes, record clock/markers, stream ladder/
+health; stream keys refused, interrupted
+restore), shopping-cart (host seam, catalog/
+cart/wishlist, integer-cent totals, checkout/
+order; card secrets refused), travel-itinerary
+(host seam, segments/layovers/alerts/budget/
+checklists/ICS; paused restore), home-automation (host
+seam, rooms/devices, command/scene diff plans,
+rules/cooldowns; health
+records refused, paused restore), habit-streak
+(scheduled check-ins, grace/freeze streaks,
+quiet-hours reminder plan), study-flashcards
+(bounded SRS, capped review queue/undo, focus
+clock; answer never restores revealed),
+language-learning (lessons/prerequisites,
+normalised answers, host-scored speaking only,
+XP anti-farming, no proficiency claim),
+music-practice (pieces/sections, metronome
+schedule, tuner cents from host frequency,
+attempt log), drawing-animation (frames/layers/
+holds/onion skin, caller-clock playback, render
+plan), game-quest-inventory (collect from real
+inventory, stacks/equipment, rewards once,
+shop), simulation-particle (seeded deterministic
+emitters/attractors, fixed-step clock, presets,
+checksum), circuit-electronics (DC nodal solver,
+wire aliases, probes, warnings, netlist),
+astronomy-planetarium (approximate Kepler sky,
+alt/az, almanac, tours), chemistry-periodic
+(118 elements, formula/molar-mass, exact
+balancing, stoichiometry, lab), geography-quiz-
+atlas (56-place snapshot, routes, seeded quiz,
+mastery), physics-mechanics (point masses,
+springs, elastic collisions, energy), math-graph-
+explorer (safe parser, sampling, numeric
+derivative/integral/roots), history-timeline-
+atlas (53-event snapshot, lanes, tours),
+art-color-studio (HSL/Lab, contrast, harmonies,
+palettes/gradients), biology-cell-explorer
+(cells/organelles, DNA/Punnett, osmosis),
+geology-earth-explorer (layers, rocks/Mohs,
+plates, quake/time), weather-simulation-lab
+(fronts, seeded grid sim, trend toy; not for flight), marine-
+navigation (snapshot ports, set/drift, DR, tide; not
+welfare advice), interior-room-designer
+(furniture, paint/flooring, layout walkway,
+palettes/lighting/budget;
+last four hundred and forty-nine share the ceiling patch, no bump.
+0.99.99 is the legacy packed ceiling (9999); 0.99.100 would pack to
+10000 = 1.0.0 and was not shipped.
+Demo:
+examples/shell-ui-demo.mjs.
+Real host wiring + on-box proof still owed.
+Next queue scoped not built: lossy VP8 WebP, OS a11y
+host integration.
