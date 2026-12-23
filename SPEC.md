@@ -165,10 +165,15 @@ Defaults that carry the opinion:
   (`row`, `dock`, `tabs` are rows; `grid` is a grid; `stack`
   overlaps children full-box, paint order = source order).
 - `window`/`dialog` get a 40px title bar (title text left,
-  controls right in Windows order: vibrant blue
-  horizontal line = minimize, violet square outline =
-  maximize/unmaximize,
-  red ring (just an O, no X, no fill) = close; centres x+w-60/-40/-20, y+20)
+  controls right in Windows order, settled 2026-12-22
+  evening: horizontal solid blue rocket #3366FF =
+  minimize, Violet square = maximize, double-ring
+  (blue front/Violet back) = restore when maximized,
+  red pixel-delete B (sparse/almost-gone, 7 pixels) =
+  close; centres x+w-60/-40/-20, y+20. Native + HTML
+  paint the resting glyph; rustos animates launch /
+  planet-orbit / pixel-dissolve from wm-model
+  controlAnimation() frames)
   and padded content. `dock` is a 56px centred bar.
   `menu`/`list` are tight columns of `item`s. `scroll` is a
   column that clips (native) / scrolls (web).
@@ -757,8 +762,8 @@ visible; authority is the session principal until A3.
 
 ## Library: tokui in-process (for the rustos host)
 
-Version: `tu_version()` / `tokui_version()` report 0.40.1
-(packed 4000 = major*10000+minor*100+patch); `VERSION` is
+Version: `tu_version()` / `tokui_version()` report 0.99.99
+(packed 9999 = major*10000+minor*100+patch); `VERSION` is
 the source of truth. Public API: every `tu_*` function in
 tokui.tok; all other symbols are private. Packaging
 (install layout, pkg-config, Rust crate, dist tarball):
@@ -1913,7 +1918,7 @@ Example: `examples/round4.tui` (+ html/png).
   Tok lib 186 -> 188, C 85 -> 86. Partial: no
   CJK/Arabic/Hebrew/Armenian/Georgian/polytonic.
 
-## Round 36 additions (0.40.1)
+## Round 36 additions (0.40.0)
 
 - **OpenType seam**: `tu_ot_features()` ->
   `{format:"tok-ui-ot-features",version:1,
@@ -1937,6 +1942,775 @@ Example: `examples/round4.tui` (+ html/png).
   Tok lib 188 -> 193, C 86 -> 88. Partial: no
   GSUB/GPOS table parsing or font-file reading;
   kern is plan-only, native paint monospace.
+
+## rustos UI R5-R60 additions (0.45.0-0.99.99)
+
+- **R5 controls**: settled glyphs (rocket/square/
+  double-ring/pixel-delete B) in wm-model descriptors,
+  core native + HTML, both wgpu examples;
+  `controlAnimation()` deterministic launch (360ms) /
+  planet-orbit (1600ms loop) / pixel-dissolve (320ms)
+  frames, reduced-motion resting/instant. Launch and
+  dissolve action animation not yet host-wired.
+- **R6**: `dock-visibility-model.js` (edge reveal, hide/
+  reveal delay, pin, focused-window-overlap intelligent
+  hide) + `window-switcher-model.js` (Alt-Tab MRU cycle
+  commit/cancel). Pure JS ES5, caller-passed time.
+- **R7**: `notifications-model.js` (priority queue/caps,
+  TTL-while-visible expiry, actions, DND) +
+  `clipboard-model.js` (dedupe/pin/cap/search, sensitive
+  refused; history only, no OS clipboard claim).
+- **R8**: `workspaces-model.js` (1-9 workspaces switch/
+  move, tile halves/quarters/center/maximize, restore
+  geometry, shortcut seam, caps/validation).
+- **R9**: `shell-controller-model.js` (one dispatch
+  door over WM/dock-visibility/switcher/workspaces/
+  notifications, injected instances, fixed pointer/key
+  precedence, focus/MRU/overlap sync, apply-rect +
+  workspace-visibility intents; no host claim).
+- **R10**: `tray-clock-model.js` (status priority/cap/
+  overflow, battery/network/volume validation + derived
+  states, pure epoch+offset clock, 6x7 calendar/week
+  start, single popover).
+- **R11**: `session-power-model.js` (lock/unlock host
+  verifier seam, no auth claim, failure backoff, idle
+  warn/lock/suspend, power confirm intents).
+- **R12**: `screenshot-model.js` (region clamp/aspect,
+  capture intent only) + `a11y-model.js` (scale/
+  contrast/reduced-motion/focus-ring validation,
+  presets, persist seam, paint tokens).
+- **R13**: `launcher-grid-model.js` (frecency decay
+  over a capped launch-event log, recent/frequent/
+  suggested+pins, app-grid folders with explicit
+  top-level order + paging, folder-aware search).
+- **R14**: `files-ops-model.js` (sequential copy/move/
+  trash/rename intent queue, root containment,
+  conflict policies fail/skip/replace/rename-keep-both,
+  progress, partial-aware undo/redo; no FS touched).
+- **R15**: `terminal-tabs-model.js` (tabs + split tree
+  geometry/dividers, focus-direction, activity/bell/
+  exit, plain-text scrollback search with match walk;
+  spawn/close intents, host owns PTYs).
+- **R16**: `settings-permissions-model.js` (categorised
+  settings search + R3 validation, per-app permission
+  ledger, ask-prompt queue allow/deny once/always,
+  not-requested deny, audit; host enforces).
+- **R17**: `media-player-model.js` (queue/play-next,
+  repeat off/all/one, seeded deterministic shuffle,
+  caller-tick position, seek clamp/fraction, rate,
+  volume/mute; media intents, host decodes).
+- **R18**: `calendar-model.js` (events, daily/weekly/
+  monthly recurrence expansion, agenda/conflicts/
+  search, reminder tick fire-once + per-reminder
+  snooze; fixed tz offset, no DST/sync claim).
+- **R19**: `contacts-messages-model.js` (contacts with
+  validated unique handles, merge, threads/drafts/
+  unread/badge-muted, send-state + capped retry;
+  message-send intents, no service claim).
+- **R20**: `software-store-model.js` (catalog/search,
+  semver updates, dependency-first install/update/
+  uninstall intent queue, progress, held updates,
+  previous-version rollback seam; host fetches).
+- **R21**: `gallery-model.js` (photo metadata, smart
+  views/month buckets/search/paging, albums with
+  cover, selection batch ops, soft trash + host
+  delete intent, viewer/rotate; host owns files).
+- **R22**: `notes-tasks-model.js` (notes pin/archive/
+  search/trash, tasks lists/priority/due buckets/
+  recurrence/reminder tick, quick-capture parser;
+  host persists).
+- **R23**: `weather-clock-model.js` (locations/fixed
+  offsets, host forecast seam with units/staleness/
+  throttled refresh intent, world clock day-offset/
+  daylight, alarms/timer; no fetch/DST claim).
+- **R24**: `browser-model.js` (generic tabs with
+  back/forward stacks, pinned cluster, closed-tab
+  reopen, omnibox unsafe-scheme refusal, bookmarks/
+  folders, history/most-visited/suggestions, private
+  excluded; not Pluto, host loads pages).
+- **R25**: `maps-places-model.js` (saved places/
+  collections, viewport/bounds, ranked search, nearby
+  haversine/bearing, recents, route + location host
+  seams; precise location/route never snapshotted).
+- **R26**: `mail-model.js` (folders/threads/search/
+  badge/batch, drafts, reply-all/forward prefill,
+  attachment metadata caps, send-state queue with
+  capped retry; no service claim, queued restores
+  failed).
+- **R27**: `health-activity-model.js` (daily aggregates
+  replace-not-add, goals/streaks/averages, workouts,
+  sleep efficiency, vitals range validation + trend,
+  throttled sync seam; no sensor/medical claim).
+- **R28**: `finance-budget-model.js` (accounts,
+  integer-cent income/expense/transfer + splits,
+  host import dedupe by externalId, month summary,
+  category budgets + forecast, recurring due tick
+  fire-once, savings goals; no bank claim).
+- **R29**: `camera-capture-model.js` (host device/
+  permission seam, mode/flash/torch/zoom/exposure/
+  resolution/aspect/timer settings clamped to the
+  device, tap-focus, photo countdown + video
+  pause/resume/cap auto-stop, recent captures;
+  permission + live state never restore, no camera
+  or location claim).
+- **R30**: `voice-recorder-model.js` (record/pause/
+  level peaks, host save seam, library search/tags/
+  trash/trim/export intents, playback speed/seek,
+  transcription queue one-at-a-time with validated
+  segments + capped retry; running work restores
+  queued/interrupted, no mic/ASR claim).
+- **R31**: `ebook-library-model.js` (ISBN-10/13
+  checksum import dedupe by externalId/ISBN,
+  collections, ranked search/sorts, download seam,
+  reader progress + minutes-left pace, bookmarks/
+  highlights, typography settings, daily goal/
+  streak; downloading restores failed, host files).
+- **R32**: `games-library-model.js` (library/
+  collections/search, semver update detection,
+  install/update/uninstall + launch/session playtime
+  seams, achievements progress/secret/points,
+  personal-best scores, throttled save-sync;
+  installing restores failed, no store claim).
+- **R33**: `document-editor-model.js` (blocks/styled
+  runs, selection marks, split/merge, find/replace,
+  comments, outline/stats, Markdown/HTML export seam,
+  undo/redo; host owns files/rendering).
+- **R34**: `spreadsheet-model.js` (sparse sheets, A1
+  refs, safe formulas/ranges/functions with cycle and
+  error values, copy/insert reference rewriting, sort,
+  CSV in/out, undo/redo; host owns files).
+- **R35**: `presentation-model.js` (layouts/elements/
+  theme/notes/hidden/transitions, presenter skipping
+  hidden + timed tick, undo/redo; host paints/presents).
+- **R36**: `drawing-paint-model.js` (layer stack
+  visible/locked/opacity/blend, strokes/shapes,
+  hit-test, merge-down, flatten view, undo/redo; host
+  paints pixels, no raster claim).
+- **R37**: `code-editor-model.js` (files/tabs,
+  cursor/selection edits, indent/comment/duplicate/
+  move lines, find/replace, host diagnostics, outline,
+  breakpoints/bookmarks, undo/redo; host owns disk/LSP).
+- **R38**: `database-table-model.js` (typed tables,
+  PK/unique/not-null/FK checks, filtered/sorted/paged
+  query, aggregates/group-by, CSV in/out, transaction
+  seam, read-only SQL intent guard, undo/redo; host
+  owns storage, no SQL engine claim).
+- **R39**: `pdf-viewer-model.js` (host-supplied page
+  geometry/outline/text, navigation/zoom/rotation,
+  search hits, annotations/bookmarks/form values,
+  undo/redo; host parses/renders, no PDF claim).
+- **R40**: `video-editor-model.js` (assets/tracks/
+  clips in integer ms, overlap refusal, move/trim/
+  split/snap, playhead/in-out/loop tick, transitions/
+  effects, markers/cues, export/render seam, undo/
+  redo; host owns media/render, no codec claim).
+- **R41**: `audio-editor-model.js` (tracks/clips in
+  integer ms, host-supplied waveform peaks with
+  downsample + fade envelope, normalise/mix-peak
+  clipping check, gain/pan/mute/solo, markers/labels,
+  selection loop tick, record/level/export seams,
+  undo/redo; host owns audio, no codec/DSP claim).
+- **R42**: `scene-editor-model.js` (object hierarchy
+  with cycle/depth refusal, transforms + grid/angle
+  snap, materials/lights, selection, camera
+  orbit/zoom/frame, keyframe interpolation sampling,
+  bounds, import/export/render seams, undo/redo;
+  host owns meshes/GPU, no geometry claim).
+- **R43**: `chat-feed-model.js` (channels/members/
+  roles, posts/threads/reactions/likes/polls,
+  hashtags/mentions, edit/tombstone, report/hide
+  moderation, mute/block filtering, unread, typing/
+  presence expiry, drafts, send queue with capped
+  retry, undo/redo; no service claim).
+- **R44**: `password-vault-model.js` (metadata only:
+  entries/folders/tags/search, host-reported
+  strength/reuse/breach health + age/expiry views,
+  lock/auto-lock/unlock backoff, audit log; secret-
+  shaped fields are refused outright, reveal/copy/
+  generate/import/export are host-crypto intents,
+  snapshot always restores locked; no crypto claim).
+- **R45**: `file-manager-model.js` (dual panes with
+  tabs/history, host listings, sort/filter/search,
+  range selection, bookmarks/places, transfer
+  conflict preview + trash/rename/open intents;
+  host owns filesystem, loading restores stale).
+- **R46**: `system-monitor-model.js` (host samples/
+  processes/services, history series, reset-safe
+  network rates, threshold alerts hysteresis/
+  cooldown, process tree/top, protected action
+  intents; restored readings stale).
+- **R47**: `network-wifi-vpn-model.js` (interfaces/
+  default route, scan grouping, saved networks, VPN
+  profiles + kill switch, usage/diagnostics;
+  credentials refused, host owns radios/tunnels,
+  connections restore disconnected).
+- **R48**: `backup-sync-model.js` (jobs/schedules/
+  retention, run queue/progress/ETA, restore points
+  + prune plan, sync conflicts, restore intents;
+  credentials refused, host owns storage, running
+  restores interrupted).
+- **R49**: `bluetooth-devices-model.js` (adapters/
+  devices, scan session, pairing confirmation,
+  preferences/auto-connect; PINs/passkeys refused,
+  host owns radios, connections restore
+  disconnected).
+- **R50**: `display-monitors-model.js` (outputs/
+  modes, logical-rect layout validation, staged
+  mirror/extend, apply keep-changes revert window;
+  host modesets, pending apply never restores).
+- **R51**: `printers-scanners-model.js`
+  (capabilities/trays/supplies, capability-validated
+  print queue + scan jobs; host drivers/spooler,
+  printing restores interrupted, queued held).
+- **R52**: `a11y-assist-model.js` (magnifier rect
+  maths, reader speech queue with assertive
+  preemption, braille line, navigate intents;
+  host/AT speaks, pending speech never restores).
+- **R53**: `input-devices-model.js` (host input
+  devices/preferences, layout catalog + active set/
+  switching, keyboard/pointer/touchpad/pen/gamepad
+  settings, chord bindings/conflicts, event view;
+  host seat/keymaps, devices restore disconnected).
+- **R54**: `sound-audio-model.js` (output/input
+  devices/profiles, default fallback, master +
+  per-app mixer effective dB/clipping, routing
+  rules, speaker/mic tests; host drivers/mixing,
+  devices restore unavailable, streams never).
+- **R55**: `users-accounts-model.js` (metadata
+  only: users/groups/sessions/policy/audit/health,
+  create/delete/password intents host-prompt;
+  secrets refused outright, sessions never restore,
+  no auth claim).
+- **R56**: `updates-firmware-model.js` (components/
+  available updates, version ordering, check
+  throttle, download/install power+signature gates,
+  no cancel while flashing, rollback/reboot; host
+  fetches/verifies/flashes, in-progress restores
+  interrupted).
+- **R57**: `storage-disks-model.js` (disks/partitions,
+  usage/health, mount/format/partition gates, no
+  cancel running format; host owns block devices,
+  encryption secrets refused).
+- **R58**: `virtualization-model.js` (VMs/containers,
+  capacity/overcommit, lifecycle, port/share
+  conflicts, snapshots, autostart plan; host owns
+  hypervisor/runtime, guest secrets refused).
+- **R59**: `remote-desktop-model.js` (sharing policy,
+  approval permission-subset, invite expiry, saved
+  hosts/connect/transfer gates; host owns transport
+  and auth, credentials/codes refused, sharing
+  restores off).
+- **R60**: `model-registry-model.js` (R1-R60 index,
+  catalog/tree/docs consistency audit, 1.0 readiness
+  checklist). Verdict: NOT ready for 1.0.0 --
+  host wiring, on-box proof and the API-freeze
+  commitment are owed; packed version encoding
+  cannot represent 0.100.0, so 0.99.x patches stand until
+  that decision is made deliberately.
+- **0.99.5-0.99.99 patches**: snapshot/restore for
+  dock-visibility/screenshot/window-switcher/shell
+  controller, then apps/dock/notifications/
+  workspaces/wm (asymmetry closed; wm.restore(snap)
+  by argument type, restore(id) un-minimize);
+  intent-registry.js (35 core types + all 775
+  app/input/UI intents, auditSources completeness
+  scan over 61 models + 4 input adapters + 80 adapter/UI files = 145 audited sources);
+  version-compat.js + packed-encoding proposal
+  (additive v2, no breaking change);
+  runtime-host-harness.js (sandbox prelude
+  publishDock routing simulation, not the runtime
+  host); view descriptors for windows/workspaces/
+  clipboard; stress-harness.js (seeded 10k events,
+  caps/checksum/restore round-trip);
+  fuzz-harness.js (seeded snapshot/intent mutation,
+  never-throw + fixed-point properties);
+  descriptor-a11y-audit.js (focus order, names,
+  ids, icons); i18n-catalog.js (fallback chain,
+  plurals, coverage/audit); theme-tokens-editor.js
+  (Bright & Cool overrides, undo/redo, WCAG
+  contrast audit, CSS/JSON export);
+  keyboard-navigation.js (descriptor focus order,
+  Tab/arrows/Home/End/Page/typeahead, trap +
+  restore, surface memory, reconcile);
+  drag-drop-surfaces.js (surface accept/effect
+  negotiation, typed items, partial-accept transfer
+  plans + inverse, keyboard pickup, expiry);
+  undo-history.js (global serializable undo/redo,
+  groups, coalescing, checkpoint, owner blockers);
+  command-palette.js (registry+apps+settings ranked
+  search, source prefixes, usage, action
+  descriptors; host routes);
+  gesture-touch.js (tap/double-tap/long-press/swipe/
+  pan/pinch/rotate intents, palm rejection);
+  pen-tablet.js (area/display mapping, pressure
+  curves, tilt/eraser/buttons, stroke intents);
+  gamepad-navigation.js (d-pad/stick grid focus,
+  repeat/deadzone, remap, rumble requests);
+  voice-control.js (host speech seam, no recording;
+  phrase grammar, slot capture, confirmation,
+  wake/push-to-talk posture);
+  animation-timeline.js (easing/keyframes/direction/
+  fill/iterations, reduced motion, caller clock);
+  layout-constraints.js (linear constraints at
+  required/strong/weak strength, hierarchical
+  projection, named conflicts/overflow);
+  data-grid.js (window virtualization, local stable
+  sort/filter/selection, remote fetch to 10M rows,
+  measured heights); form-wizard.js (named
+  validators, gated/branching steps, async-check
+  seam, password values never stored);
+  chart-graph.js (series/axes/ticks/downsampling/
+  stacking/pie, crosshair/zoom, data never
+  snapshots); tree-outline.js (visible rows,
+  keyboard/range selection, tri-state checks,
+  filter, cycle-refused moves, lazy-load seam);
+  rich-text-input.js (marked runs, pending marks,
+  coalescing undo, IME composition, link
+  allowlist); date-time-picker.js (civil-date
+  maths, month grid, bounds/disabled/step,
+  range swap, segment editing);
+  color-picker.js (hex/rgb/hsl/hsv, preview/commit,
+  Bright & Cool swatches, WCAG contrast,
+  eyedropper seam); emoji-symbol-picker.js (ranked
+  search, skin tones, grid cursor, capped custom
+  entries); font-picker.js (host families,
+  missing-family fallback, typography validation,
+  variable axes, CSS export, modular scale);
+  icon-picker.js (Bright & Cool gradient/orbit dot,
+  full-colour vs symbolic style pinned by category,
+  settled window-control glyphs, safe custom paths);
+  menu-context.js (submenu trees to depth 4,
+  toggle/radio/separator/header rows, typeahead,
+  context target, flip/clamp placement);
+  dialog-modal.js (capped stack + queue behind
+  modal, only top interactive, focus trap/return,
+  non-dismissible escape/backdrop refused,
+  prompt/form validation, password values never
+  stored); tooltip-popover.js (caller-clock
+  show/hide delays, one tooltip, stacked popovers
+  with actions, flip/clamp/arrow placement);
+  tabs-accordion-carousel.js (tab activation modes/
+  close survivor/reorder, single/multiple
+  accordion, carousel loop/clamp + autoplay pause
+  seams + swipe threshold);
+  slider-range-stepper.js (step-grid snap/marks,
+  preview/commit/cancel drag, dual-thumb min-gap
+  clamp/push, stepper wrap/typed input/hold repeat);
+  progress-spinner-skeleton.js (determinate percent
+  + rate/ETA, indeterminate, complete/error once,
+  spinner show-delay/angle/reduced motion, skeleton
+  blocks/shimmer/timeout);
+  badge-avatar-presence.js (count/dot/text badges
+  with display cap, initials + palette hash, image
+  URI allowlist, presence expiry, group overflow);
+  pagination-breadcrumb-stepper-nav.js (page window
+  with boundary/sibling/ellipsis, resize anchor,
+  breadcrumb truncation/navigate/append/pop, linear
+  stepper gate/blocked/finish);
+  toast-snackbar-queue.js (priority visible stack +
+  queue, dedupe coalescing, caller-clock expiry,
+  hover/focus pause, action, overflow drop,
+  snackbar one-slot mode); rating-review.js
+  (whole/half ratings, hover preview, toggle clear,
+  validated review drafts, one helpful vote per
+  voter, flag-hidden summaries/distribution);
+  tag-chip-token-input.js (any/slug/email
+  validators, normalisation + duplicate refusal,
+  paste split with per-item verdicts, ranked
+  suggestions, chip focus/two-step backspace,
+  rename/move/clear, +N overflow);
+  search-filter-sort-bar.js (debounced query, MRU
+  history + suggestions, typed text/select/number/
+  bool filters, sort toggle, saved views, pure
+  stable apply over capped rows, nulls last);
+  kanban-board.js (WIP-limited columns, cards with
+  priority/labels/assignees/due/points, drag
+  preview/drop, keyboard moves, archive, transient
+  filter); timeline-activity-feed.js (newest-first
+  capped entries, UTC day groups, caller-clock
+  relative times, unread/pin, one reaction per
+  actor/kind, kind/actor/query filter, cursor
+  paging, pinned-aware eviction);
+  map-pins-clustering.js (capped pins, centre/zoom
+  viewport with antimeridian-aware bounds, zoom-
+  scaled grid clustering + expansion, selection,
+  category/query filter, fit-to-pins, haversine
+  nearest); calendar-scheduler-drag.js (resource
+  lanes, slot-grid snap, day/week ranges, daily/
+  weekly repeat expansion, per-resource conflict
+  naming, drag move/resize previews);
+  gantt-project-timeline.js (day-grid tasks/
+  milestones, fs/ss/ff/sf dependencies with lag,
+  cycle refusal, auto-schedule cascade or named
+  violations, CPM slack/critical path, baseline
+  variance, drag previews); mind-map-graph.js
+  (rooted tree, depth cap, reparent-cycle refusal,
+  collapse, cross-links, tidy layout, keyboard
+  navigation); flowchart-diagram.js (typed nodes
+  on a snapped grid, labelled port edges,
+  validation naming every problem, layered
+  auto-layout, orthogonal routes);
+  whiteboard-collaboration.js (no service:
+  presence on the caller clock, sequenced cursors
+  with stale-drop and local coalescing, follow,
+  viewport, strokes/objects, expiring locks);
+  spreadsheet-chart-pivot.js (capped rows, row/
+  column fields, sum/count/avg/min/max, filters,
+  sort/top-N/totals/percent-of, drill-down,
+  chart spec, CSV/TSV export);
+  terminal-multiplexer-panes.js (host seam:
+  sessions/windows/panes, split tree + rects,
+  directional focus, layouts, zoom, sync
+  send-keys; never spawns/writes a PTY);
+  debugger-ui.js (host seam: checked state
+  machine, breakpoints, watches/evaluations by
+  request id, stale-drop, env names only);
+  profiler-flame-graph.js (no sampler: folded
+  stacks, call tree, flame rects, zoom/search,
+  top/hot path, baseline compare, export);
+  git-ui.js (host seam: capped repos/changes/
+  branches/commits/stashes, diff parse, stage/
+  commit/branch/sync/stash intents, confirm-gated
+  destructive acts, force-with-lease only,
+  credentialed remotes refused, drafts snapshot,
+  host state never); package-manager-ui.js (no
+  package manager: capped catalog/sources,
+  update compare, dependency-closure plan with
+  conflicts/held/needed-by named, transaction
+  state machine + monotonic host progress);
+  log-viewer.js (no source: capped ring with
+  eviction counted, JSON/level/syslog parse,
+  stack continuations, secret redaction on
+  ingest, level/source/query/time filter, follow
+  pause, bookmarks, histogram, export, entries
+  never snapshot); api-client.js (no HTTP:
+  collections/requests/environments capped,
+  {{var}} building, response assertions,
+  secret-free history; credential values refused
+  by name -- auth is a vault ref, secret headers/
+  params/body/env values and credentialed URLs
+  never stored, Set-Cookie dropped);
+  markdown-editor.js (capped docs, deterministic
+  block/inline parse, frontmatter, outline slugs,
+  tasks, table/code/quote, diagnostics, edit ops
+  with undo, scroll-sync block, HTML/text/TOC
+  export; raw HTML escaped, unsafe URL schemes
+  refused, derived blocks never snapshot);
+  regex-tester.js (pattern/flags/subject caps,
+  matches with groups/named/line-col, explain
+  tokens, replace/split, library, assertion
+  cases, JS/Python/Rust literal export;
+  catastrophic shapes -- nested quantifiers,
+  overlapping alternation, adjacent wildcards,
+  backreferences -- refused before compile,
+  subject/results never snapshot);
+  json-xml-editor.js (own JSON/XML parsers with
+  line/col errors, duplicate keys/attrs and
+  mismatched tags named, tree rows, JSONPath/
+  XPath subsets, JSON path edits with undo,
+  pretty/minify/sort-keys, schema-lite
+  validation, JSON<->XML conversion with losses
+  named; DOCTYPE entities refused, predefined
+  + numeric entities only, derived trees never
+  snapshot); diff-merge-editor.js (LCS line
+  diff with named cell cap, context hunks, word
+  pairing, unified patch export + strict
+  context-exact apply, three-way merge:
+  one-sided changes auto-merge, overlapping
+  changes are named conflicts resolved
+  ours/theirs/base/custom; derived hunks never
+  snapshot); hex-editor.js (capped byte documents
+  from array/hex/latin-1 text, offset/hex/ASCII
+  rows, overwrite/insert/delete/fill/xor with
+  undo/redo -- resize refused unless opted in,
+  overwrite past EOF refused -- byte/text search,
+  data inspector: ints both endians, float32,
+  entropy, CRC32/FNV-1a, printable strings,
+  bookmarks, hexdump/hex/C-array/base64 export;
+  derived rows/hits/inspector never snapshot,
+  bytes do as hex); archive-manager.js (no
+  decompression: host-fed entries validated --
+  traversal/absolute/drive/backslash paths,
+  symlink escape and duplicates flagged unsafe
+  and barred from extract plans -- browse/filter,
+  extract plans with overwrite policy and
+  flatten-collision checks, create plans with
+  named size estimate and split volumes,
+  zip-bomb ratio guard, extract job fed by
+  monotonic host progress; password values
+  refused, vault ref only; metadata snapshots,
+  job progress never does); disk-image.js (no
+  mounting/burning: partition bounds/overlap/
+  alignment validation, aligned free extents,
+  dry-run partition plans -- boot/system/ESP
+  partitions protected, shrink below used
+  refused -- ISO9660 label/boot-catalog checks,
+  mount/eject state with ISO always read-only,
+  burn plan/job confirm-gated, system targets
+  and undersized media refused, checksum
+  verified on complete; metadata snapshots,
+  mount/burn state never does);
+  font-icon-asset-manager.js (no parsing/render/
+  install: font library with weight/style/
+  variable axes/coverage ranges/license and icon
+  themes with per-size symbolic/full-color
+  variants, duplicates refused, preview planning
+  with missing codepoints and deterministic
+  fallback chain, nearest icon size/variant,
+  install plans -- system scope confirm-gated --
+  CSS/fontconfig/icon-theme/manifest export with
+  non-redistributable assets excluded and named,
+  audit for missing sizes/variants, unknown
+  licenses, basic-Latin gaps, oversize and
+  naming; library snapshots, previews/findings
+  never do); calculator-converter.js (own capped
+  parser, no eval; domain errors named, unit
+  table with affine temperature, host-fed currency
+  rates refused when missing/stale, custom units,
+  base conversion, tape/memory snapshot);
+  translator-dictionary.js (host seam only;
+  language/script/segmentation, placeholder and
+  glossary checks on host results, pending queue
+  timeout/cancel/retry, dictionary packs with
+  exact/prefix/fuzzy lookup; pending/sensitive
+  text never snapshots); qr-barcode.js (payload
+  builders/parsers, EAN/UPC/ISBN/Code39 check
+  digits, QR capacity version 1-10 + contrast
+  render plan, EAN/UPC bars/SVG, host decode
+  validation; Wi-Fi/otpauth secrets redacted or
+  refused); clipboard-ocr-queue.js (host seam
+  only; image refs queue with priority/dedupe/
+  concurrency, preprocessing plan, block/bbox/
+  confidence validation, cleanup, entities,
+  redaction; text snapshots only on keepText);
+  rss-feed-reader.js (host seam; canonical-URL
+  dedupe, refresh plan + backoff, ingest/read/
+  retention, OPML in/out; private feeds
+  metadata-only, needsUrl); podcast-audiobook.js
+  (host seam; shows/books, monotonic chapters,
+  caller-clock playback + sleep timer, queue,
+  download budget; restored player paused,
+  downloads needsHostCheck); video-call-meeting.js
+  (host seam; recurrence, join plan, roster/
+  waiting room, tile layout, recording consent,
+  quality grade; passcodes refused, chat
+  keepChat-only, needsRejoin);
+  screen-recording-stream.js (host seam; sources
+  with sensitive refused, scene bounds, record
+  clock/markers/finalize, stream ladder/health;
+  stream keys refused, live state restores
+  interrupted); shopping-cart.js (host seam;
+  catalog search, cart/wishlist, integer-cent
+  coupon/tax/shipping totals, checkout plan,
+  order transitions/returns; card/CVV/password
+  refused, payment by ref, pending checkout
+  restores needsHostCheck); travel-itinerary.js
+  (host seam; trips/segments, overlap/layover
+  warnings, day grouping at stated UTC offset,
+  check-in alerts, integer-cent budget, packing
+  checklists, text/ICS/JSON export; passport/
+  payment refused, booking refs keepRefs-only,
+  live status restores needsHostCheck); nutrition host-fed only, cook
+  restores paused); home-automation.js (host
+  seam; rooms/devices/capabilities, command and
+  scene diff plans, automation rules with
+  conditions/cooldowns, energy estimate, history;
+  PINs/codes/passwords refused, unlock/disarm/
+  camera-privacy confirm-gated and barred from
+  rules, device state restores stale); diagnoses/medication refused,
+  live session restores paused);
+  habit-streak.js (build/quit habits on scheduled
+  weekdays, amount check-ins, grace/freeze streak
+  maths as of a stated date, quiet-hours reminder
+  plan the host delivers);
+  study-flashcards.js (decks, TSV import/dedupe,
+  bounded ease/interval SRS, daily-capped review
+  queue, reveal/grade/undo, retention/forecast,
+  focus clock; revealed answer never restores);
+  language-learning.js (courses/lessons with
+  prerequisites, choice/type/order answers
+  normalised, speaking only host-scored, mistakes
+  queue, vocab schedule, XP anti-farming/daily
+  goal, skill mastery, no proficiency claim);
+  music-practice.js (pieces/sections, metronome
+  count-in/subdivision/swing/ramp/tap schedule,
+  tuner cents from host frequency, attempt log;
+  host plays/measures); drawing-animation.js
+  (projects/layers/frames/holds/strokes, onion
+  skin, loop/ping-pong caller-clock playback,
+  render plan; host paints/encodes);
+  game-quest-inventory.js (quests with
+  prerequisites, collect from real inventory,
+  stacks/weight/equipment, rewards once,
+  level/XP/currency, host-fed shop);
+  simulation-particle.js (seeded deterministic
+  emitters/attractors, fixed-step caller clock,
+  edge modes, presets, checksum; host paints);
+  circuit-electronics.js (DC modified nodal
+  analysis, wire node aliases, probes, presets,
+  short/floating/overcurrent warnings, netlist
+  export; linearised LED, no transient/AC);
+  astronomy-planetarium.js (simplified Kepler
+  elements, observer RA/Dec/alt/az, elongation/
+  phase, rise/set scan, watchlist, tours;
+  approximate, not navigation-grade);
+  chemistry-periodic.js (118 elements, generated
+  electron config, formula parser with hydrates/
+  charge, molar mass/composition/empirical,
+  exact-rational balancing, stoichiometry,
+  dilution/pH, lab inventory);
+  geography-quiz-atlas.js (56-place snapshot
+  atlas, haversine distance/bearing/nearest,
+  collections, routes, seeded capital/country/
+  region/nearest quizzes, mastery);
+  physics-mechanics.js (point masses, gravity/
+  drag/springs, bounds bounce, elastic pairwise
+  collisions, energy/momentum measures; no
+  rigid-body claim); math-graph-explorer.js
+  (safe recursive-descent parser, no eval,
+  implicit multiplication, params a-d, sampling
+  with discontinuity breaks, numeric derivative/
+  Simpson integral/scan+bisection roots/extrema;
+  numeric not CAS); history-timeline-atlas.js
+  (53-event rounded snapshot, circa flags, lane
+  layout, density, contemporaries, tours);
+  art-color-studio.js (hex/rgb/hsl parsing,
+  HSL/HSV/Lab, WCAG contrast, harmonies,
+  palettes, RGB/HSL/Lab gradients, approximate
+  colour-vision simulation);
+  biology-cell-explorer.js (cells/organelles,
+  DNA/translation/ORF/Punnett, growth/enzyme/
+  osmosis); geology-earth-explorer.js (layers,
+  rocks/Mohs/cycle, plates, quake/time/dating);
+  weather-simulation-lab.js (atmosphere/fronts,
+  seeded grid sim, trend toy, not a forecast);
+  robotics-arm-simulator.js (planar FK, analytic +
+  CCD IK, Jacobian, gravity torque, waypoint
+  programs, obstacle checks; not robot control); not for flight);
+  marine-navigation.js (snapshot ports, set/drift,
+  dead reckoning, bearing fix, tide/clearance;
+  not for navigation); not grid
+  operations); not
+  navigation); not code advice); not agronomy); not welfare advice);
+  interior-room-designer.js (furniture catalogue,
+  paint/flooring quantities, layout walkway BFS,
+  palettes/lighting/budget; sketch only); not camera
+  control); make a toile); not a load rating); no G-code);
+  not EDA/DRC); no G-code/control); no food-safety claim); no health claim); no blood-alcohol estimate);
+  not veterinary advice, no dosing); no guest
+  contacts); no
+  addresses); no contacts
+  or legal advice); no attendee data); no
+  contacts, no auto-apply); no exam answers);
+  not financial advice); no customer data); sketch only, no
+  permit/code advice, no address); reminders only, no
+  diagnosis/repair, no VIN/plate); no
+  location/route, no live weather advice); planning only, no medical/
+  official advice, no contacts); not
+  medical/feeding advice, no child data); not
+  medical advice, no personal data); safeguarding refused, no
+  volunteer data); legal/tax refused, no donor
+  data); safeguarding/assessment
+  refused, no pupil data);
+  copyright/legal refused, no member data); medical/
+  selection refused, no player data);
+  licensing/safety refused, no performer
+  data); licensing/safety refused,
+  no performer data); contract/safety refused, no fan
+  data); copyright/legal refused, no guest
+  data);
+  licensing/legal refused, no player data);
+  never builds, signs or publishes, no signing
+  key stored); never connects or
+  executes, no connection string or row data); no scanning, credential testing or
+  secret storage, not a compliance claim); no
+  conformance certification, no user data); never pages or notifies,
+  no incident contents stored);
+  never backs up or restores, no key stored); never profiles or tunes,
+  no profile contents stored);
+  never writes or publishes, no document
+  contents stored);
+  never publishes or commits a date, no
+  customer data stored); never
+  recruits or identifies anyone, no personal
+  data stored);
+  never sends, publishes or buys ads, no
+  audience data stored); never
+  contacts anyone, no customer data stored);
+  never sends a reply or closes a ticket, no
+  customer data stored); never contacts,
+  identifies or rejects anyone, counts only); never orders or
+  ships, no supplier data stored); distinct from inventory-warehouse and
+  small-business, never orders, signs or pays,
+  no vendor data stored);
+  never sets or publishes a price, no customer
+  data stored); distinct from user-research, never
+  launches, stops or ships, no personal data);
+  distinct from documentation and marketing-
+  campaign, never publishes or sends, no draft
+  contents stored); distinct
+  from sales-pipeline and finance/budget, never
+  cancels, charges, refunds or contacts, counts
+  only, no customer data stored); distinct
+  from moving/relocation and travel itinerary,
+  never books, ships or tracks live, no exact
+  addresses or tracking data stored);
+  distinct from hiring-pipeline pre-offer and
+  classroom, never hires, fires or contacts,
+  counts only, no employee data stored); distinct from architecture
+  floor sketch and home renovation, never books,
+  contracts or certifies, no access codes or
+  security layouts stored); arithmetic only,
+  no advice claim, never buys, cancels or files
+  a claim, no policy numbers, health or payment
+  data stored); caller numbers only, no valuation
+  claim, never buys, sells or lists, no exact
+  addresses or owner/tenant data stored); explicitly not tax
+  advice, never files or pays, no tax ids,
+  document contents or bank details stored); distinct from
+  finance/budget and retirement-savings,
+  arithmetic only, never borrows, pays or
+  applies, no account or creditor data stored);
+  distinct from shopping cart and inventory-
+  warehouse, never sells, orders or pays, no
+  customer names, payment data or security
+  details stored); distinct from home
+  renovation and architecture floor, no
+  engineering claim, never contracts or
+  permits, no site-address, client or
+  security data stored); distinct from
+  vehicle maintenance and logistics delivery,
+  no safety claim, never dispatches or
+  drives, no location, driver, plate or VIN
+  data stored);
+  distinct from health/activity and senior/
+  baby care, counts only, explicitly not
+  medical advice, never diagnoses, treats,
+  prescribes or books, no patient, health
+  or insurance data stored); counts only, not legal advice, never
+  files or signs, no client-name, case-
+  content, privileged or account data stored); distinct from
+  system-monitor and package-manager
+  models, counts only, never repairs or
+  charges, no customer-name, device-
+  content, password/credential, payment
+  or exact-address data stored); distinct from voice-
+  recorder model, counts only, never
+  transcribes or charges, no customer-
+  name, audio/transcript-content, contact
+  or payment data stored); distinct from interior room
+  designer, counts only, never designs
+  or charges, no client-name, exact-
+  address, contact or payment data
+  stored)
+
+ 0.99.100 packs to
+  10000 = 1.0.0 and was not shipped.
+- Contracts: docs/rustos-shell-models.md. Tests: shell
+  models 516/516 (shell), core suite 843/843
+  (core, counted separately), rustos_shell
+  selftest 46/46, drag_window 29/29. Partials: models not yet host-wired (pointer/
+  keys/paint/persistence), on-box proof owed.
 
 Next queue: run the Round 18 proofs on real hardware
 (HD 4600 first); lossy WebP (VP8 intra decoder —

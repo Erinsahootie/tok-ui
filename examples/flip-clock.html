@@ -1,0 +1,91 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>tok-ui flip clock</title>
+<style>
+  body{background:#000;color:#f4f4f8;font-family:"Tok Mono",ui-monospace,monospace;
+    display:flex;flex-direction:column;align-items:center;gap:18px;padding:36px 12px}
+  #clock{display:flex;align-items:center;gap:8px}
+  .card{position:relative;width:92px;height:128px;background:#1a1a1a;border-radius:10px;
+    overflow:hidden;font-size:92px;font-weight:700;line-height:128px;text-align:center}
+  .half{position:absolute;left:0;width:100%;height:50%;overflow:hidden;background:#1a1a1a}
+  .half span{display:block;height:128px;line-height:128px}
+  .top{top:0}.bottom{bottom:0}.bottom span{transform:translateY(-64px)}
+  .flap{z-index:2;transform-origin:bottom}
+  .flap.bottom{transform-origin:top}
+  .split{position:absolute;left:0;top:50%;width:100%;height:2px;background:#000;z-index:3}
+  .colon{display:flex;flex-direction:column;gap:26px;padding:0 4px}
+  .colon i{width:9px;height:9px;border-radius:50%;background:#d8d8d8}
+  body.bc .card,body.bc .half{background:#101014}
+  body.bc .colon i{background:#40e0d0}
+  button{background:#1b1b22;color:#f4f4f8;border:1px solid #3c40c6;border-radius:8px;
+    padding:8px 14px;font:inherit;cursor:pointer}
+  .row{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
+</style>
+<h1>tok-ui flip clock</h1>
+<div id="clock" role="timer" aria-label="clock"></div>
+<div class="row">
+  <button id="theme">Bright &amp; Cool</button>
+  <button id="h12">12h</button>
+  <button id="secs">No seconds</button>
+  <button id="motion">Reduced motion</button>
+</div>
+<script src="../runtime/shell/flip-clock.js"></script>
+<script>
+  var clock = FlipClock.createFlipClock({});
+  var el = document.getElementById("clock");
+  function half(cls, digit) {
+    return '<div class="half ' + cls + '"><span>' +
+      (digit === " " ? "&nbsp;" : digit) + "</span></div>";
+  }
+  function frame() {
+    var now = Date.now();
+    clock.setTime(now, -new Date().getTimezoneOffset(), now);
+    var v = clock.view(now);
+    el.setAttribute("aria-label", v.label);
+    var html = "";
+    v.cards.forEach(function (c, i) {
+      html += '<div class="card">' +
+        half("top", c.staticTop) + half("bottom", c.staticBottom);
+      if (c.flipping) {
+        var deg = c.phase === "top"
+          ? c.progress * 180 : 180 - (c.progress - 0.5) * 360;
+        html += '<div class="half flap ' + c.phase +
+          '" style="transform:rotateX(' +
+          (c.phase === "top" ? -c.progress * 180
+            : (1 - c.progress) * 180) + 'deg)"><span>' +
+          (c.phase === "top" ? c.topDigit : c.bottomDigit) +
+          "</span></div>";
+      }
+      html += '<div class="split"></div></div>';
+      if (v.colons.indexOf(i) >= 0)
+        html += '<div class="colon"><i></i><i></i></div>';
+    });
+    if (v.suffix) html += "<div>" + v.suffix + "</div>";
+    el.innerHTML = html;
+    requestAnimationFrame(frame);
+  }
+  frame();
+  var prefs = {};
+  function toggle(id, key, label) {
+    document.getElementById(id).onclick = function () {
+      prefs[key] = !prefs[key];
+      if (key === "theme") {
+        prefs.theme = prefs.theme === "bright-cool"
+          ? "reference" : "bright-cool";
+        document.body.classList.toggle("bc",
+          prefs.theme === "bright-cool");
+      }
+      if (key === "seconds") prefs.seconds = !prefs.seconds;
+      clock.setPrefs(prefs);
+      this.textContent = label(prefs);
+    };
+  }
+  toggle("theme", "theme", function (p) {
+    return p.theme === "bright-cool" ? "Reference" : "Bright & Cool"; });
+  toggle("h12", "hour12", function (p) {
+    return p.hour12 ? "24h" : "12h"; });
+  toggle("secs", "seconds", function (p) {
+    return p.seconds === false ? "Seconds" : "No seconds"; });
+  toggle("motion", "reducedMotion", function (p) {
+    return p.reducedMotion ? "Full motion" : "Reduced motion"; });
+</script>

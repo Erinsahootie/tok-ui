@@ -4,7 +4,7 @@ GPU painter for tok-ui draw lists (`.tdl` v1/v2) via wgpu:
 one instanced-quad pipeline, fragment-shader SDF coverage
 matching the Tok CPU rasterizer's formula. Identity colours
 are Erin's Bright & Cool set; this crate only paints ops, it
-does not choose colours. Version 0.40.1, MIT.
+does not choose colours. Version 0.99.99, MIT.
 
 ```rust
 let draw = tokui_wgpu::parse_tdl(&tdl_bytes)?;

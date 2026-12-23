@@ -396,11 +396,6 @@ fn border(ops: &mut Vec<Op>, r: Rect, fillc: [u8; 3], ring: [u8; 3], width: i16,
     o.r = rad;
     ops.push(o);
 }
-fn line(ops: &mut Vec<Op>, x1: f32, y1: f32, x2: f32, y2: f32, col: [u8; 3], width: i16) {
-    let mut o = op(5, x1, y1, x2, y2, col); // w/h = 2nd endpoint
-    o.aux = width;
-    ops.push(o);
-}
 fn circle(ops: &mut Vec<Op>, cx: f32, cy: f32, r: u16, col: [u8; 3], alpha: u8) {
     let mut o = op(6, cx, cy, 0.0, 0.0, col);
     o.r = r;
@@ -412,6 +407,72 @@ fn ring(ops: &mut Vec<Op>, cx: f32, cy: f32, r: u16, col: [u8; 3], width: i16) {
     o.r = r;
     o.aux = width;
     ops.push(o);
+}
+
+/// Settled window controls (Erin, 2026-12-22 evening):
+/// minimize = horizontal solid blue rocket #3366FF,
+/// maximize = Violet square, restore (maximized) =
+/// double ring (blue front / Violet back) orbiting like
+/// two planets (period 1.6s, from frame time `t` seconds,
+/// matching wm-model.js controlAnimation), close = red
+/// pixel-delete B (sparse/almost-gone, same 7 pixel
+/// offsets as wm-model PIXEL_DELETE_B, scaled x1.5 for
+/// these 36px cells). Rocket-launch / pixel-dissolve
+/// action animation is NOT wired here (no per-control
+/// action clock in this demo) -- the JS model carries
+/// those frames; this paints resting glyphs + orbit.
+const ROCKET: [u8; 3] = [0x33, 0x66, 0xFF];
+fn window_controls(
+    ops: &mut Vec<Op>,
+    min_c: (f32, f32),
+    max_c: (f32, f32),
+    close_c: (f32, f32),
+    maximized: bool,
+    t: f32,
+) {
+    // rocket, nose right
+    let (cx, cy) = min_c;
+    for (dx, dy, w, h, rad) in [
+        (-12.0, -10.0, 7.0, 5.0, 2u16), // top fin
+        (-12.0, 5.0, 7.0, 5.0, 2),      // bottom fin
+        (-14.0, -3.0, 4.0, 6.0, 1),     // tail
+        (-10.0, -5.0, 16.0, 10.0, 5),   // body
+        (6.0, -3.0, 4.0, 6.0, 1),       // nose
+        (10.0, -2.0, 4.0, 4.0, 0),      // nose tip
+    ] {
+        fill(ops, Rect { x: cx + dx, y: cy + dy, w, h }, ROCKET, 255, rad);
+    }
+    circle(ops, cx + 3.0, cy, 2, INDIGO_DEEP, 255); // porthole
+    // square / orbiting double-ring
+    let (cx, cy) = max_c;
+    if maximized {
+        let ang = (135.0 + t / 1.6 * 360.0).to_radians();
+        let (ox, oy) = (5.5 * ang.cos(), 5.5 * ang.sin());
+        ring(ops, cx - ox, cy - oy, 8, VIOLET, 3); // back
+        ring(ops, cx + ox, cy + oy, 8, ROCKET, 3); // front
+    } else {
+        fill(
+            ops,
+            Rect { x: cx - 9.0, y: cy - 9.0, w: 18.0, h: 18.0 },
+            VIOLET,
+            255,
+            3,
+        );
+    }
+    // pixel-delete B
+    let (cx, cy) = close_c;
+    for (dx, dy) in [
+        (-10.5, -9.0), (-6.0, -4.5), (-1.5, 0.0),
+        (4.5, -9.0), (4.5, 4.5), (-10.5, 6.0), (9.0, 1.5),
+    ] {
+        fill(
+            ops,
+            Rect { x: cx + dx, y: cy + dy, w: 3.0, h: 3.0 },
+            RED,
+            255,
+            0,
+        );
+    }
 }
 
 fn lerp_col(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {
@@ -608,26 +669,16 @@ fn build_ops(st: &State, dw: f32, dh: f32, t: f32, info: &FrameInfo) -> DrawList
         0,
     );
     text(&mut ops, f.x + 16.0, f.y + 13.0, "TOK-UI GPU 3D - DRAG ME", WHITE, 2.4);
-    // window controls, Erin's spec: minimize Vibrant Blue
-    // line, maximize Violet outline, close red ring O
-    // (no X, no fill). Light discs keep blue/violet
-    // legible on the indigo titlebar.
-    let (mcx, mcy) = st.control(0).centre();
-    circle(&mut ops, mcx, mcy, 13, DIM, 255);
-    line(&mut ops, mcx - 8.0, mcy + 3.0, mcx + 8.0, mcy + 3.0, BLUE, 4);
-    let (xcx, xcy) = st.control(1).centre();
-    circle(&mut ops, xcx, xcy, 13, DIM, 255);
-    border(
+    // Settled controls (2026-12-22 evening): rocket /
+    // square-or-orbiting double-ring / pixel-delete B.
+    window_controls(
         &mut ops,
-        Rect { x: xcx - 8.0, y: xcy - 8.0, w: 16.0, h: 16.0 },
-        DIM,
-        VIOLET,
-        3,
-        2,
+        st.control(0).centre(),
+        st.control(1).centre(),
+        st.control(2).centre(),
+        st.maximized,
+        t,
     );
-    let (ccx, ccy) = st.control(2).centre();
-    circle(&mut ops, ccx, ccy, 13, DEEP, 255);
-    ring(&mut ops, ccx, ccy, 9, RED, 4);
 
     if !st.minimized {
         if let Some(v) = st.viewport() {
@@ -1654,15 +1705,38 @@ fn selftest() -> i32 {
     for (kind, name) in [
         (2u8, "fill_rect"),
         (3, "border_rect"),
-        (5, "line (minimize)"),
         (6, "fill_circle"),
-        (7, "ring (close O)"),
     ] {
         check(
             &format!("ops contain {name}"),
             plain.ops.iter().any(|o| o.kind == kind),
         );
     }
+    // settled glyphs: rocket-blue + Violet square fills,
+    // exactly 7 red pixel-delete pixels; maximized build
+    // swaps square for orbiting blue/Violet double-ring
+    check(
+        "glyphs rocket-blue + violet square + 7 red pixels",
+        plain.ops.iter().any(|o| o.kind == 2 && o.col == ROCKET)
+            && plain.ops.iter().any(|o| o.kind == 2 && o.col == VIOLET)
+            && plain.ops.iter()
+                .filter(|o| o.kind == 2 && o.col == RED && o.w == 3 && o.h == 3)
+                .count() == 7,
+    );
+    let mut smax = st.clone();
+    smax.maximized = true;
+    let d0 = build_ops(&smax, dw, dh, 0.0, &info);
+    let d1 = build_ops(&smax, dw, dh, 0.4, &info);
+    let ring_at = |d: &DrawList, col: [u8; 3]| {
+        d.ops.iter().filter(|o| o.kind == 7 && o.col == col)
+            .map(|o| (o.x, o.y)).collect::<Vec<_>>()
+    };
+    check(
+        "maximized double-ring blue front + violet back, orbits",
+        !ring_at(&d0, ROCKET).is_empty()
+            && !ring_at(&d0, VIOLET).is_empty()
+            && ring_at(&d0, ROCKET) != ring_at(&d1, ROCKET),
+    );
     let (insts, batches) = tokui_wgpu::lower(&plain);
     check(
         "lower() instances+batches non-empty",

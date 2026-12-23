@@ -1,8 +1,82 @@
 # ● tok-ui examples — embedding by audience
 
-Version 0.40.1. Install first (`bash build.sh install`, default
+Version 0.99.99. Install first (`bash build.sh install`, default
 `~/.local`), or work from the source tree. Full contract:
 `../SPEC.md`; packaging: `../PACKAGING.md`.
+
+## Shell models (rustos UI R1-R56)
+
+- `shell-models-demo.mjs` — deterministic walkthrough of
+  the pure-JS shell models (settled controls/animation,
+  dock auto-hide, Alt-Tab, notifications, clipboard
+  history, workspaces/tiling, controller routing,
+  tray/clock/calendar, lock/session/power,
+  screenshot region, a11y settings, launcher
+  frecency/folders, files ops queue, terminal
+  tabs/splits/search, settings search/permissions, media queue/seek,
+  calendar/reminders, contacts/messages, store/updates,
+  gallery/albums, notes/tasks, weather/world clock,
+  generic browser tabs/bookmarks/history, maps/places,
+  mail inbox/compose, health/activity, finance/budget,
+  camera capture, voice recorder/transcription,
+  ebook library/reader, games library/achievements,
+  document editor, spreadsheet, presentation,
+  drawing/paint layers, code editor,
+  database/table browser, PDF viewer/annotations,
+  video editor timeline, audio editor waveform,
+  3D scene editor, chat/social feed, password vault
+  metadata, file manager dual-pane, system monitor/
+  process, network/Wi-Fi/VPN, backup/sync, bluetooth/devices, display/
+  monitors, printers/scanners, a11y assist
+  magnifier/reader queue, input devices/layouts,
+  sound/audio mixer, users/accounts metadata,
+  updates/firmware):
+  `node shell-models-demo.mjs` (contracts:
+  `../docs/rustos-shell-models.md`; tests:
+  `node ../runtime/shell/shell-models.test.mjs`)
+- `host-harness-demo.mjs` / `runtime-host-harness-demo.mjs`
+  — fake-host + simulated runtime publishDock routing
+  (sandbox seam proof, not on-box proof)
+- `stress-harness-demo.mjs` — seeded 10k-event model
+  stress: caps, deterministic checksum, restore
+  round-trip, timing report
+- `fuzz-harness-demo.mjs` — seeded snapshot/intent
+  mutation properties (never-throw, fixed point)
+- `shell-quality-demo.mjs` — descriptor a11y audit,
+  i18n catalog, Bright & Cool theme editor demo
+- `shell-interaction-demo.mjs` — keyboard focus over
+  a shell descriptor, drag-drop between surfaces
+  feeding global undo, command palette over
+  registry+apps+settings
+- `shell-input-demo.mjs` — gesture/touch, pen/tablet,
+  gamepad navigation, voice control (host speech
+  seam) feeding one registry-validated intent stream
+- `shell-ui-demo.mjs` — animation timeline, layout
+  constraints, data-grid virtualization, form
+  wizard, chart/tree/rich-text/date/color/emoji/
+  font/icon models, menu/context menu, dialog/
+  modal stack, tooltip/popover, tabs/accordion/
+  carousel, slider/range/stepper, progress/spinner/
+  skeleton, badge/avatar/presence, pagination/
+  breadcrumb/stepper-nav, toast/snackbar queue,
+  rating/review, tag/chip/token input,
+  search/filter/sort bar, kanban board,
+  timeline/activity feed, map pins/clustering,
+  calendar scheduler drag, gantt/project timeline,
+  mind map/graph editor, flowchart/diagram,
+  whiteboard collaboration, spreadsheet chart/
+  pivot, terminal multiplexer panes, debugger UI
+  profiler/flame graph, git UI, package manager
+  UI, log viewer, API client, markdown/regex/
+  JSON-XML/diff/hex/archive/disk/asset editors,
+  calculator, translator, QR/barcode, OCR queue,
+  RSS reader, podcast/audiobook, video meeting,
+  screen recording/stream, shopping/cart, travel/
+  itinerary, home
+  automation, biology/cell, geology/earth,
+  weather lab feeding
+  one registry-validated
+  intent stream
 
 ## Component authors (.tui + JS)
 

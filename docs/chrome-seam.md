@@ -105,9 +105,33 @@ ui.embed("chrome.tui", {
   declarative children block for dynamic content);
   a real host paints the page itself and would not
   use the slot at all.
-- Window controls (blue line / violet outline / red
-  ring O) belong to the host window, not chrome;
+- Window controls (settled 2026-12-22 evening: blue
+  rocket / Violet square / double-ring restore / red
+  pixel-delete B) belong to the host window, not chrome;
   the demo's `window` primitive already paints them.
+
+## Host adapter: pluto-chrome.js (2026-12-23)
+
+Erin priority: Pluto onto tok-ui, chrome (tabs/
+toolbar) first, canvas later. `runtime/shell/
+pluto-chrome.js` is the host side of this seam,
+wiring `BrowserModel` (tabs/history/bookmarks/
+loading truth) to the chrome component:
+`props()` shapes model truth into the props above
+(plus `overflow` counting tabs/bookmarks beyond
+chrome's 12-handler dispatch cap, so the cap is
+visible, not silent), the `on*` handlers answer
+chrome intents by mutating the model and forwarding
+page-load intents (`browser-navigate`/`browser-stop`)
+to the real host via `opts.onIntent`, and
+`reportLoad(tabId, {title, progress, done})` takes
+host truth back. Refusals (unsafe scheme, unknown
+tab, no active tab) return `{ok:false, error}` and
+set `status()`/`lastError()` — never a silent
+nothing, never forwarded to the host. Tests:
+`runtime/shell/pluto-chrome.test.mjs` (30 checks).
+Still not Pluto: no Pluto tree touched, no page
+fetch, dock remains mockup-only there.
 
 ## If Erin orders real Pluto chrome later
 

@@ -250,7 +250,7 @@ mod ffi {
 
 static LOCK: Mutex<()> = Mutex::new(());
 
-/// Library version string, e.g. `"0.40.1"`.
+/// Library version string, e.g. `"0.99.99"`.
 pub fn version() -> String {
     // SAFETY: static string in the library object, never freed.
     unsafe {
@@ -1273,8 +1273,8 @@ mod tests {
     // One test fn: the library is single-instance by design.
     #[test]
     fn compile_paint_composite() {
-        assert_eq!(version(), "0.40.1");
-        assert_eq!(version_packed(), 4000);
+        assert_eq!(version(), "0.99.99");
+        assert_eq!(version_packed(), 9999);
         let mut ui = Tokui::new().unwrap();
         assert!(matches!(Tokui::new(), Err(Error::Busy)));
         ui.compile(
@@ -1472,6 +1472,13 @@ mod tests {
         // Round 35/36: Greek/Cyrillic + OpenType seam
         assert!(ui.glyph_supported(1046));
         assert!(ui.glyph_supported(0xFB01));
+        // Armenian + Georgian glyphs
+        assert!(ui.glyph_supported(0x531));
+        assert!(ui.glyph_supported(0x587));
+        assert!(ui.glyph_supported(0x10D0));
+        assert!(ui.glyph_supported(0x1C90));
+        assert!(!ui.glyph_supported(0x10F1));
+        assert_eq!(ui.text_missing("Երևան თბილისი"), 0);
         assert!(ui.ot_feature_supported("liga"));
         assert!(!ui.ot_feature_supported("zzzz"));
         assert_eq!(ui.text_kern(65, 86), -90);

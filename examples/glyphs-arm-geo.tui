@@ -1,0 +1,20 @@
+// Armenian + Georgian glyphs: Tok Mono paints both
+// scripts natively (stroke tables; Mtavruli capitals
+// share the Mkhedruli letterforms at cap height).
+// CJK/Arabic/Hebrew still placeholder + counted by
+// tu_text_missing.
+window "tok-ui Armenian + Georgian" {
+  col gap=3 pad=3 {
+    heading "Երևան — თბილისი ✓"
+    label "ԱԲԳԴԵԶԷԸԹԺԻԼԽԾԿՀՁՂՃՄՅՆՇՈՉՊՋՌՍՎՏՐՑՒՓՔՕՖ" id=arm-cap
+    label "աբգդեզէըթժիլխծկհձղճմյնշոչպջռսվտրցւփքօֆ և"
+    label "Բարև աշխարհ։ Ինչպե՞ս ես։"
+    label "აბგდევზთიკლმნოპჟრსტუფქღყშჩცძწჭხჯჰ" id=geo
+    label "ᲐᲑᲒᲓᲔᲕᲖᲗᲘᲙᲚᲛᲜᲝᲞᲟᲠᲡᲢᲣᲤᲥᲦᲧᲨᲩᲪᲫᲬᲭᲮᲯᲰ"
+    label "გამარჯობა მსოფლიო"
+    row gap=3 {
+      button "Լավ" primary id=arm-go
+      badge "კარგი ✓"
+    }
+  }
+}

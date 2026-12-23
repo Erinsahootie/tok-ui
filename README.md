@@ -1,6 +1,6 @@
 # ● tok-ui
 
-Version **0.40.1** — reusable library packaging: CLI,
+Version **0.99.99** — reusable library packaging: CLI,
 `libtokui` (C ABI), Tok module, safe Rust crate
 (`crates/tokui`), install layout + source tarball.
 
@@ -16,9 +16,13 @@ Turquoise #40E0D0, Vibrant Blue #0339F8, Vibrant Indigo
 #3C40C6 over cool greys (#101014..#FFFFFF); active =
 Vibrant Indigo fill, hover = Violet, focus/secondary =
 muted turquoise #2EB8A8, titlebar depth = Indigo. Window
-title controls sit right, Windows order: vibrant blue
-line = minimize, violet square outline = maximize, red ring
-(just an O, no X, no fill) = close.
+title controls sit right, Windows order (settled
+2026-12-22 evening): horizontal solid blue rocket
+#3366FF = minimize, Violet square = maximize, blue-front/
+Violet-back double-ring = restore, red pixel-delete B
+(sparse/almost-gone) = close. In rustos they animate
+(rocket launches, rings orbit like two planets, pixels
+dissolve); static hosts paint the resting glyph.
 
 One source file compiles at build time to:
 
@@ -59,11 +63,418 @@ webfont yet — it is stroke data + bitmaps, not a TTF) so text
 measures the same in both outputs. Full design in
 [SPEC.md](SPEC.md).
 
+## rustos UI rounds (0.41.0-0.99.99)
+
+R1 dynamic dock (`runtime/shell/dock*`, app-published icons,
+in-app fallback), R2 WM chrome model (`wm-model.js`), R3 app
+shells model (`apps-model.js`: launcher/terminal/files/
+settings), R4 GPU shell demo
+(`crates/tokui-wgpu/examples/rustos_shell.rs`, FPS + adapter
+shown, loud software labelling), R5 settled window controls
+(rocket/square/double-ring/pixel-delete B native + HTML +
+both wgpu examples; `controlAnimation()` launch/orbit/
+dissolve frames), R6 dock auto-hide + Alt-Tab MRU models,
+R7 notifications + clipboard-history models, R8 workspaces
++ tiling shortcuts model, R9 shell controller integration
+(one pointer/key/tick door over the R2/R6/R7/R8 models),
+R10 tray/status + clock/calendar popover, R11 lock/session/
+power intents (host verifier seam, no auth claim), R12
+screenshot-region + accessibility settings models, R13
+launcher frecency/recent + app-grid folders, R14 files
+operations queue (copy/move/trash/rename intents,
+conflicts, undo/redo), R15 terminal tabs/splits/search,
+R16 settings search + per-app permissions (ask prompts,
+not-requested deny), R17 media player queue/seek
+(repeat/seeded shuffle, host decodes), R18 calendar
+events/reminders (recurrence, agenda, snooze), R19
+contacts/messages threads (drafts/unread/send-state,
+no service claim), R20 software store/updates
+(install intents, progress, held updates, rollback
+seam), R21 photo gallery/albums (smart views/months,
+selection batch, soft trash, viewer; host owns
+files), R22 notes/tasks (pin/archive/search, due
+buckets/recurrence/reminders, quick capture), R23
+weather/clock world model (host forecast seam,
+staleness/refresh intent, world clock, alarms/timer;
+no fetch/DST claim), R24 generic browser
+tabs/bookmarks/history (back/forward stacks, pinned,
+unsafe-scheme refusal, private excluded; not Pluto,
+host loads pages), R25 maps/places (saved places/
+collections, viewport/bounds, nearby haversine, route +
+location host seams; precise location never saved),
+R26 mail inbox/compose (folders/threads/search, drafts,
+reply/forward, send-state queue; no service claim),
+R27 health/activity (daily goals/streaks, workouts,
+sleep, vitals, sync seam; no sensor/medical claim),
+R28 finance/budget (accounts, integer-cent transactions
++ splits/import dedupe, category budgets/forecast,
+recurring due tick, savings goals; no bank claim),
+R29 camera capture (host devices/permission seam,
+photo timer + video pause/resume, recent captures;
+no camera claim), R30 voice recorder (record/save/
+playback seams, transcription queue with segments +
+capped retry; no mic/ASR claim), R31 ebook library/
+reader (ISBN-checked import dedupe, collections,
+progress/bookmarks/highlights, typography, reading
+goal/streak; host owns files), R32 games library
+(install/update/session seams, achievements with
+secret + progress, personal-best scores; no store
+claim), R33 document editor (blocks/styled runs,
+selection marks, split/merge, find/replace, comments,
+outline, Markdown/HTML export seam; host owns files),
+R34 spreadsheet (sparse sheets, safe formulas with
+ranges/functions/cycle errors, copy/insert reference
+rewriting, sort, CSV; host owns files), R35
+presentation (layouts/elements/theme/notes, hidden
+slides, presenter skipping hidden + timed tick; host
+paints/presents), R36 drawing/paint layers (layer
+stack visible/locked/opacity/blend, strokes/shapes,
+hit-test, merge-down, flatten view; host paints
+pixels), R37 code editor (files/tabs, cursor/selection
+edits, indent/comment, find/replace, host diagnostics,
+outline/breakpoints; host owns disk/LSP), R38
+database/table browser (typed schema, PK/unique/FK,
+query/aggregate, CSV, transaction seam, read-only SQL
+intent guard; host owns storage), R39 PDF
+viewer/annotations (navigation/zoom/outline, host-text
+search, highlight/note annotations, bookmarks, form
+values; host parses/renders), R40 video editor
+timeline (assets/tracks/clips, overlap refusal,
+split/trim/snap, playhead/range/loop tick, markers/
+cues, export intent; host owns media/render), R41
+audio editor waveform (host peaks, downsample/fade
+envelope, normalise/mix-peak, solo/mute, selection
+loop, record/export seams; host owns audio), R42 3D
+scene editor (hierarchy/cycle refusal, transforms/
+snap, materials/lights, camera orbit/zoom/frame,
+keyframe sampling, import/export/render seams; host
+owns meshes/GPU), R43 chat/social feed (channels/
+roles, posts/threads/reactions/polls, moderation,
+mute/block, unread/mentions, typing/presence expiry,
+drafts + send queue; no service claim), R44 password
+vault metadata (folders/tags/search, health/age
+views, lock/auto-lock/backoff, audit; secrets are
+refused outright and only ever move through host
+crypto intents — never stored here), R45 file
+manager dual-pane (tabs/history per pane, host
+listings, sort/filter/search, range selection,
+bookmarks/places, copy/move-to-other-pane conflict
+preview, trash/rename/open intents; host owns the
+filesystem), R46 system monitor/process (host
+samples + process/service lists, history series,
+counter-delta network rates, threshold alerts with
+hysteresis/cooldown, process tree/top consumers,
+protected-process action intents), R47 network/
+Wi-Fi/VPN (interfaces/default-route pick, scan
+grouping, saved networks, VPN profiles + kill
+switch, usage/diagnostics; credentials refused,
+host owns radios/tunnels), R48 backup/sync (jobs/
+schedules/retention, run queue + progress/ETA,
+restore points + prune plan, sync conflicts,
+restore/verify intents; credentials refused, host
+owns storage/transport)., R49 bluetooth/devices
+(adapters/devices, scan session, pairing
+confirmation, preferences; PINs/passkeys refused,
+host owns radios), R50 display/monitors (outputs/
+modes, logical-rect layout validation, staged
+mirror/extend, apply + keep-changes revert window,
+brightness/night-light; host modesets), R51
+printers/scanners (capabilities/trays/supplies,
+capability-validated print queue + scan jobs,
+hold/cancel/retry; host owns drivers/spooler),
+R52 accessibility assist (magnifier rect maths,
+screen-reader speech queue with assertive
+preemption, braille line, navigate intents; host/AT
+speaks), R53 input devices/keyboard layouts
+(host devices, active layout set + switching,
+keyboard/pointer/touchpad/pen/gamepad settings,
+chord bindings with conflict refusal; host owns
+seat/keymaps), R54 sound/audio mixer (devices/
+profiles, default fallback, master + per-app
+streams with effective dB, routing rules, speaker/
+mic test seams; host owns drivers/mixing), R55
+users/accounts metadata only (users/groups/
+sessions/policy/audit, create/delete/password
+intents with host-prompt credential setup; secrets
+refused outright, no auth claim), R56 updates/
+firmware (components/available updates, version
+ordering, check throttle, download/install queue
+with power + signature gates, no cancel while
+flashing, rollback/reboot seams; host fetches/
+verifies/flashes), R57 storage/disks (partitions,
+usage/health, mount/format/partition gates, no
+cancel running format; host owns block devices,
+encryption secrets refused), R58 virtual
+machines/containers (capacity/overcommit,
+lifecycle, port/share conflicts, snapshots,
+autostart plan; host owns hypervisor/runtime),
+R59 remote desktop/sharing (approval permission
+subset, invite expiry, saved hosts/connect/
+transfer gates; host owns transport/auth,
+credentials refused, sharing restores off), R60
+model registry/integration audit (R1-R60 index,
+catalog/tree/docs consistency, 1.0 readiness
+checklist — verdict not ready: host wiring,
+on-box proof and API-freeze commitment owed;
+packed version cannot encode 0.100.0, so 0.99.x patches
+stand until 1.0 is decided deliberately).
+Contracts/seams:
+[docs/rustos-shell-models.md](docs/rustos-shell-models.md);
+walkthrough `node examples/shell-models-demo.mjs`.
+Tests: `node runtime/shell/shell-models.test.mjs`
+(516/516 shell; core suite also 843/843,
+counted separately),
+`cargo run --example rustos_shell -- --selftest` (46/46),
+`cargo run --example drag_window -- --selftest` (29/29).
+Patch rounds 0.99.1-0.99.99: host adapter + fake-host
+harness, persistence adapter, view descriptors/.tui
+generator, on-box proof script + API audit
+(docs/api-stability-audit.md), snapshot/restore for
+dock-visibility/screenshot/switcher/controller,
+intent vocabulary registry/validation, packed-version
+proposal + compat helper (no breaking change), and a
+sandbox runtime-host harness simulating prelude
+publishDock routing, snapshot restore for the last
+snapshot-only models (apps/dock/notifications/
+workspaces/wm), complete app-intent registrations
+with a source audit (810 types), view descriptors
+for windows/workspaces/clipboard, a seeded
+10k-event stress harness (caps + deterministic
+checksum + restore round-trip), a fuzz/property
+harness for snapshot restore + intent validation
+(which caught and fixed a `__proto__` intent-type
+throw), a descriptor accessibility audit, an
+i18n string-catalog model, and a Bright & Cool
+theme tokens editor model, a keyboard navigation/
+focus-order model for descriptors (Tab/arrows/Home/
+End/typeahead, dialog trap, per-surface focus memory,
+nearest-survivor reconcile), drag-and-drop between
+shell surfaces (typed items, effect negotiation,
+partial-accept plans, keyboard pickup), a global
+shell undo history (serializable payloads, groups,
+coalescing, owner-blocker refusal), and a search/
+command palette across the model registry, apps and
+settings (ranked multi-token + source prefixes,
+usage-aware, action descriptors), a gesture/touch
+recogniser (tap/double-tap/long-press/swipe/pan/
+pinch/rotate, palm rejection), a pen/tablet seam
+(area-to-display mapping, pressure curves, tilt,
+eraser, strokes as intents, palm rejection), gamepad
+navigation (d-pad/stick grid focus, repeat, deadzone,
+remappable buttons, capped rumble requests) and a
+voice-control command grammar over a host speech seam
+(no recording: host reports transcripts, exact +
+trailing-slot matching, confirmation for destructive
+commands, wake/push-to-talk posture), an animation/
+timeline easing model (keyframes, cubic-bezier,
+direction/fill/iterations, reduced motion, caller
+clock), a layout constraint solver (linear eq/lte/gte
+at required/strong/weak strength, hierarchical
+projection, conflicts named), a data table/grid
+virtualization model (local stable sort/filter/
+selection, remote fetch windows to 10M rows, measured
+row heights), a form validation/wizard model
+(named validators, gated steps, branching, async-check
+seam, password values never stored), a chart/graph
+data model (line/bar/scatter/area/pie, linear/log/
+time/category axes, nice ticks, min-max downsampling,
+stacking, crosshair/zoom), a tree/outline editor
+model (expand/collapse, range selection, tri-state
+checks, filter, cycle-refused moves, rename sessions,
+lazy-load seam), a rich text input/IME model
+(normalized marked runs, pending marks, coalescing
+undo, composition sessions, link allowlist) and a
+date/time picker model (civil-date maths, month grid,
+bounds/disabled/step validation, range swap, segment
+editing), a color picker model (hex/rgb/hsl/hsv,
+preview/commit, Bright & Cool swatches, WCAG
+contrast, eyedropper seam), an emoji/symbol picker
+model (ranked search, skin tones, grid cursor,
+recents/favourites), a font picker/typography model
+(host families, missing-family fallback, variable
+axes, CSS export, modular scale) and a Bright &
+Cool icon picker/library model (gradient + orbit
+dot, full-colour apps/places/devices vs symbolic
+tray/status pinned, settled window-control glyphs),
+a menu/context-menu model (submenu trees, toggles/
+radio groups, typeahead, viewport-flipped
+placement), a dialog/modal stack model (only the
+top interactive, queue behind modal, focus trap +
+return, non-dismissible refused by name, password
+values never stored), a tooltip/popover model
+(caller-clock show/hide delays, one tooltip,
+stacked popovers, flip/clamp/arrow placement
+solver), a tabs/accordion/carousel model
+(manual/automatic activation, close survivor,
+single/multiple accordion, autoplay pause on
+hover/focus/hidden/reduced-motion, swipe), a
+slider/range/stepper model (step-grid snap,
+preview/commit drag with cancel revert, dual-thumb
+min-gap clamp/push, typed input, hold repeat), a
+progress/spinner/skeleton model (percent + ETA,
+complete/error once, spinner show-delay and
+caller-clock angle, skeleton blocks + timeout), a
+badge/avatar/presence model (99+ cap, deterministic
+initials/palette, image allowlist, presence expiry
+ladder, group overflow) and a pagination/
+breadcrumb/stepper-nav model (deterministic page
+window, resize anchor, trail truncation, linear
+step gate + finish), a toast/snackbar queue model
+(priority stack + queue, dedupe coalescing,
+hover-pause expiry, overflow drop), a rating/
+review model (half-step ratings, hover preview,
+validated drafts, helpful votes, flag-hidden
+summaries), a tag/chip/token input model (slug/
+email validators, paste split, ranked suggestions,
+two-step backspace), a search/filter/sort bar
+model (debounced query + MRU history, typed
+filters, sort toggle, saved views, pure apply), a
+kanban board model (WIP-limited columns, drag
+preview/drop, keyboard moves, archive, filter), a
+timeline/activity feed model (day groups, relative
+times, unread/pin, reactions, cursor paging), a
+map pins/clustering model (viewport bounds,
+antimeridian wrap, grid clusters + expansion,
+fit/nearest), a calendar scheduler drag model
+(slot snap, resource lanes, repeat expansion,
+named conflicts, drag move/resize), a gantt/
+project timeline model (dependencies with lag,
+auto-schedule cascade, critical path, baseline
+variance), a mind map/graph editor model (rooted
+tree, collapse, cross-links, tidy layout), a
+flowchart/diagram model (typed nodes, validation
+naming every problem, layered auto-layout) and a
+whiteboard collaboration cursor model (presence,
+sequenced cursors, follow, locks; no service), a
+spreadsheet chart/pivot model (aggregations,
+filters, drill-down, chart spec, CSV export), a
+terminal multiplexer panes model (split tree,
+layouts, directional focus, sync send; host
+seam), a debugger UI model (state machine,
+breakpoints, watches, request correlation; host
+seam), a profiler/flame graph model (folded
+stacks, flame layout, baseline compare; no
+sampler), a git UI model (status/branches/log/
+diff in, stage/commit/branch/sync/stash intents
+out; host seam, credentialed remotes refused), a
+package manager UI model (catalog, updates,
+dependency-closure plan, transaction progress;
+no package manager), a log viewer model (parse,
+redact, filter, follow, histogram, export;
+entries never snapshot), an API client model
+(collections/environments, deterministic request
+building, assertions; secret values refused,
+auth by vault reference only), a markdown
+editor/preview model (block/inline parse, outline,
+tasks, diagnostics; raw HTML escaped and unsafe
+link schemes refused), a regex tester model
+(matches/groups/cases/replace/export; catastrophic
+pattern shapes refused before compile), a
+JSON/XML viewer-editor model (own parsers with
+positions, duplicate-key/mismatched-tag errors,
+path query/edit, schema-lite validation,
+conversion losses named; DOCTYPE entities
+refused), a diff/merge editor model (LCS
+hunks, word pairing, strict patch apply,
+three-way merge with named conflicts), a hex
+editor model (capped bytes, rows/search/data
+inspector, resize-guarded edits with undo,
+hexdump/base64/C-array export), an archive
+manager model (host-fed entries, traversal/
+symlink-escape refusal, extract/create plans,
+ratio guard, password values refused), a disk
+image/ISO model (partition validation and
+dry-run plans, protected partitions, ISO
+read-only mount, confirm-gated burn refusing
+system targets), a font/icon asset manager
+model (library, coverage/fallback preview,
+install plans, license-aware export, audit), a
+calculator/converter model (own parser, no eval;
+units, affine temperature, host-fed currency
+rates, base conversion), a translator/dictionary
+model (host seam; placeholder/glossary checks,
+dictionary packs), a QR/barcode model (payloads,
+check digits, QR capacity/render plan, EAN/UPC
+bars; secrets redacted), a clipboard OCR queue
+model (host seam; priority/dedupe queue, result
+validation, entity extraction, redaction), an
+RSS/feed reader model (host seam; subscriptions,
+refresh plan, ingest dedupe, OPML; private feeds
+metadata-only), a podcast/audiobook model (host
+seam; chapters, caller-clock playback, queue,
+download budget), a video call/meeting model
+(host seam; recurrence, roster/waiting room,
+tile layout, recording consent, quality grade)
+a screen recording/stream model (host seam;
+sources/scenes, record clock + markers, stream
+ladder/health; stream keys refused), a shopping/
+cart model (host seam; catalog/cart/wishlist,
+integer-cent coupon/tax/shipping totals, checkout
+plan + order flow; card secrets refused), a
+travel/itinerary model (host seam; segments with
+layover warnings, check-in alerts, budget,
+checklists, ICS export; rooms/devices,
+command/scene diff plans, rules with cooldowns; health records refused), a
+habit/streak model (scheduled check-ins, grace/
+freeze streaks, quiet-hours reminder plan), a
+study/flashcards model (bounded SRS schedule,
+review queue/undo, focus clock), a language
+learning model (lessons/prerequisites, normalised
+answers, host-scored speaking, XP anti-farming;
+no proficiency claim), a music practice model
+(pieces/sections, metronome schedule with
+count-in/subdivisions/ramp/tap tempo, tuner
+cents from host-reported frequency, attempt
+logging; host plays and measures), a drawing
+animation model (frame-by-frame projects,
+layers, holds, onion skin, caller-clock
+loop/ping-pong playback, render plan; host
+paints/encodes), a game quest/inventory model
+(collect objectives from real inventory,
+stacks/weight/equipment, rewards once,
+level/XP, host-fed shop) and a simulation/
+particle playground model (seeded deterministic
+emitters/attractors, fixed-step caller clock,
+presets, checksum; host paints), a circuit/
+electronics model (DC nodal solver, wire aliases,
+probes, short/overcurrent warnings; host paints),
+an astronomy/planetarium model (approximate
+Kepler sky, observer alt/az, almanac scan, tours;
+not navigation-grade), a chemistry/periodic
+model (118 elements, formula/molar-mass,
+exact-rational equation balancing, stoichiometry,
+lab inventory) and a geography/quiz atlas model
+(56-place snapshot atlas, haversine routes,
+seeded quizzes, mastery), a physics/mechanics
+model (point masses, springs, elastic collisions,
+energy/momentum; no rigid-body claim), a math
+graph/function model (safe expression parser,
+sampling, derivative/integral/roots; numeric not
+CAS), a history timeline atlas model (53-event
+snapshot, lane layout, tours), an art/color
+theory model (HSL/Lab, WCAG contrast, harmonies,
+palettes/gradients), a biology/cell explorer
+(organelles, DNA/Punnett, growth/enzyme/osmosis),
+a geology/earth explorer (layers, rocks/Mohs,
+plates, quake/time maths), a weather simulation
+lab (dew point/fronts, seeded grid sim, trend toy;
+educational, not flight dynamics), a robotics/arm
+simulator (planar FK/IK, Jacobian, gravity torque,
+waypoint programs; not for
+flight), a marine navigation model (snapshot
+ports, set/drift, dead reckoning, tide/clearance; not welfare advice)
+an interior room designer (paint/flooring
+quantities, layout overlap/clearance/walkway
+validation, palettes, lighting, budget; the next version needs Erin's
+packed-v2 or 1.0 decision.
+Real host wiring and on-box
+HD 4600 shell run still owed; not 1.0.
+
 ## Install / quickstart
 
 ```sh
 bash build.sh install          # -> ~/.local (or: install PREFIX)
-~/.local/bin/tokui --version   # tokui 0.40.1
+~/.local/bin/tokui --version   # tokui 0.99.99
 ~/.local/bin/tokui examples/hello.tui --html hello.html --ppm hello.ppm --w 480 --h 320
 cc examples/hello.c -o hello \
   $(PKG_CONFIG_PATH=~/.local/lib/pkgconfig pkg-config --cflags --libs tokui)
@@ -498,6 +909,16 @@ advance and `kern_after` per cluster for a host
 shaper; ligature glyphs U+FB00..FB04 paint
 natively. Example `examples/round36.tui`
 (`round36.png`).
+
+Armenian + Georgian glyphs (0.99.99 ceiling patch):
+Tok Mono paints Armenian (capitals, small, և
+ligature, punctuation) and Georgian Mkhedruli +
+Mtavruli capitals natively from stroke tables —
+both LTR alphabets, no joining/shaping needed;
+combining marks compose onto them. Example
+`examples/glyphs-arm-geo.tui`. Still placeholder:
+CJK, Arabic, Hebrew, Indic, Georgian archaic /
+Asomtavruli / Nuskhuri.
 
 ## Honest limits
 
