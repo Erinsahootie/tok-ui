@@ -1,0 +1,25 @@
+// Dynamic dock initial structure: left vertical column,
+// shell fallback set, shown before dock.js first renders.
+// Mirrors dock.js render() with no props; ids match.
+panel pad=2 {
+  col gap=2 w=88 {
+    tooltip "Dock (edit)" delay=600 {
+      button "Star" icon=star ghost id=dock-edit
+    }
+    label "shell" dim nowrap shrink=1 id=dock-app
+    tooltip "Apps - Open the launcher" delay=600 {
+      button "A" icon=home ghost id=dock-0
+    }
+    tooltip "Files - Browse files" delay=600 {
+      button "F" icon=folder ghost id=dock-1
+    }
+    tooltip "Terminal - Shell" delay=600 {
+      button "T" icon=term ghost id=dock-2
+    }
+    tooltip "Settings - Agents and grants" delay=600 {
+      button "S" icon=gear ghost id=dock-3
+    }
+    spacer
+    label "fallback dock" dim wrap id=dock-status
+  }
+}

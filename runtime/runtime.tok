@@ -208,6 +208,40 @@ g_jsonbuf2 := alloc(u8, 2048)
 g_roots := alloc(u8, 1024)
 g_rootsn := 0
 g_nroots := 0
+// Dynamic dock (rustos R1): per-component published icon
+// sets, normalised to canonical JSON in fixed slots (one
+// per component slot, so at most MAXC remembered apps --
+// dock-model.js caps 32, the host component cap is the
+// tighter bound). The dock view follows g_focus: focused
+// app's set, else the shell fallback. g_dock_ver bumps on
+// every accepted publish/unpublish so rt_dock_sync can
+// tell a view change from a repeat broadcast.
+g_dock_pub := alloc(i64, 8)
+g_dock_n := alloc(i64, 8)
+g_dock_json := alloc(u8, 24576)
+g_dock_jsonlen := alloc(i64, 8)
+g_dock_ver := 0
+g_dock_sent_ver := 0 - 1
+g_dock_sent_focus := 0 - 2
+g_dock_nodock_ver := 0 - 1
+// publish-dock JSON parser scratch (static: no arena growth
+// in the settle loop)
+g_dk_src := ""
+g_dk_pos := 0
+g_dk_trunc := 0
+g_dk_app := alloc(u8, 128)
+g_dk_key := alloc(u8, 64)
+g_dk_id := alloc(u8, 128)
+g_dk_title := alloc(u8, 256)
+g_dk_desc := alloc(u8, 512)
+g_dk_icon := alloc(u8, 64)
+g_dk_badge := alloc(u8, 64)
+g_dk_ids := alloc(u8, 1560)
+g_dk_idlen := alloc(i64, 24)
+g_dk_out := alloc(u8, 4096)
+g_dk_outn := 0
+g_dk_count := 0
+g_dk_dropped := 0
 
 fn rt_reset() { g_rtbufn = 0 }
 fn rt_c(c:u8) {
@@ -333,7 +367,11 @@ fn rt_clamp(v:i64, lo:i64, hi:i64) -> i64 {
   ret v
 }
 fn rt_is_window(i:i64) -> bool {
-  ret g_rtsingle == 0 && !rt_eq(c_name_of(i), "taskbar")
+  // taskbar and dock are shell chrome, never windows: no
+  // titlebar controls, never the focused/active app (the
+  // dock shows the focused app's icons, it is not one).
+  ret g_rtsingle == 0 && !rt_eq(c_name_of(i), "taskbar") &&
+    !rt_eq(c_name_of(i), "dock")
 }
 fn rt_visible(i:i64) -> bool {
   ret c_open[i] == 1 && c_min[i] == 0
@@ -578,7 +616,17 @@ fn rt_drain_requests() -> i64 !io {
 
 // ---- shell state: open / focus / z-order (host-owned) ----
 fn rt_pin_taskbar() {
-  // taskbar always paints last (top), whatever got raised
+  // dock paints above windows, taskbar last (top), whatever
+  // got raised (shell chrome is never buried by a window)
+  dk := rt_find_comp("dock")
+  if dk >= 0 {
+    pos := 0 - 1
+    for i in 0..g_ncomp { if c_z[i] == dk { pos = i } }
+    if pos >= 0 && pos != g_ncomp - 1 {
+      for i in pos..g_ncomp - 1 { c_z[i] = c_z[i + 1] }
+      c_z[g_ncomp - 1] = dk
+    }
+  }
   tb := rt_find_comp("taskbar")
   if tb < 0 { ret }
   pos := 0 - 1
@@ -686,8 +734,11 @@ fn rt_broadcast_state() !io {
   rt_s("}}')")
   rt_eval(rt_slice(), "shell state")
   rt_shell_log()
+  // dock view follows focus (no-op when unchanged)
+  rt_dock_sync()
 }
-// Focus falls to the topmost visible window (never taskbar).
+// Focus falls to the topmost visible window (never
+// taskbar/dock chrome).
 fn rt_focus_fallback() {
   g_focus = 0 - 1
   zi := g_ncomp - 1
@@ -754,17 +805,689 @@ fn rt_close_window(idx:i64) -> bool {
   if g_focus == idx { rt_focus_fallback() }
   ret true
 }
+// ---- dynamic dock host routing (rustos R1) ----
+// shell.publishDock(icons) queues "publish-dock" with JSON
+// {app, icons}; shell.unpublishDock() queues
+// "unpublish-dock". The queue source component (from) is
+// the only trusted app id: a payload app field that
+// disagrees is a spoof attempt, denied and logged, and the
+// previous set is kept. Validation mirrors dock-model.js:
+// 24 icons/app, id 1..64 [A-Za-z0-9][A-Za-z0-9_.-]*, title
+// 48 / desc 120 / badge 8 (bytes here, chars in the model;
+// same for ASCII), control chars stripped, first duplicate
+// wins, unknown icon name normalised to "star" with a log
+// note. Bad entries drop with a logged reason, good ones
+// land; a malformed payload denies the whole publish and
+// keeps the previous set. Nothing here is silent.
+// The dock component (when present) is driven by
+// __rtDockState({app, source, icons}) prop pushes on
+// publish/unpublish/focus change; clicks come back as the
+// "dock-click" shell action from the dock component only,
+// are validated against the current view, and dispatch to
+// the owning app as __rtDispatch(app, "dock:<app>:<id>",
+// "click", intent) -- the existing dispatch door. Fallback
+// clicks open the named shell component. Edit-mode
+// remove/add intents are not routed yet (dock.js shows
+// them unrouted, visibly).
+fn dk_valid_id(s:[]u8) -> bool {
+  if len(s) == 0 || len(s) > 64 { ret false }
+  c := s[0]
+  if !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+       (c >= '0' && c <= '9')) { ret false }
+  for i in 1..len(s) {
+    c = s[i]
+    if !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+         (c >= '0' && c <= '9') || c == '_' || c == '.' ||
+         c == '-') { ret false }
+  }
+  ret true
+}
+fn dk_is_icon(s:[]u8) -> bool {
+  // tok-ui fixed icon set (SPEC.md); unknown = star
+  if rt_eq(s, "folder") || rt_eq(s, "file") ||
+     rt_eq(s, "term") || rt_eq(s, "clock") ||
+     rt_eq(s, "wifi") || rt_eq(s, "gear") ||
+     rt_eq(s, "search") || rt_eq(s, "home") ||
+     rt_eq(s, "star") || rt_eq(s, "plus") ||
+     rt_eq(s, "x") || rt_eq(s, "check") ||
+     rt_eq(s, "trash") || rt_eq(s, "music") ||
+     rt_eq(s, "image") || rt_eq(s, "user") ||
+     rt_eq(s, "bell") || rt_eq(s, "power") ||
+     rt_eq(s, "arrow") { ret true }
+  ret false
+}
+// Clean buf[0..n] in place: controls -> space, trim, cap.
+fn dk_clean(buf:[]u8, n:i64, max:i64) -> i64 {
+  for i in 0..n {
+    if buf[i] < 32 || buf[i] == 127 { buf[i] = ' ' }
+  }
+  lo := 0
+  for lo < n && buf[lo] == ' ' { lo += 1 }
+  hi := n
+  for hi > lo && buf[hi - 1] == ' ' { hi -= 1 }
+  if hi - lo > max { hi = lo + max }
+  // re-trim after cap (model slices then keeps as-is; a
+  // trailing space from the cap is harmless either way)
+  out := 0
+  for i in lo..hi { buf[out] = buf[i]; out += 1 }
+  ret out
+}
+fn dk_ws() {
+  for g_dk_pos < len(g_dk_src) {
+    c := g_dk_src[g_dk_pos]
+    if c == ' ' || c == 9 || c == 10 || c == 13 {
+      g_dk_pos += 1
+    } else { ret }
+  }
+}
+fn dk_peek() -> i64 {
+  dk_ws()
+  if g_dk_pos >= len(g_dk_src) { ret 0 - 1 }
+  ret i64(g_dk_src[g_dk_pos])
+}
+fn dk_hex(c:u8) -> i64 {
+  if c >= '0' && c <= '9' { ret i64(c - '0') }
+  if c >= 'a' && c <= 'f' { ret i64(c - 'a') + 10 }
+  if c >= 'A' && c <= 'F' { ret i64(c - 'A') + 10 }
+  ret 0 - 1
+}
+// Parse a JSON string into buf; returns length, or -1 if
+// malformed. Overlong values truncate (g_dk_trunc=1) but
+// are still consumed; caps are applied by the caller.
+fn dk_str(buf:[]u8) -> i64 {
+  dk_ws()
+  if g_dk_pos >= len(g_dk_src) ||
+     g_dk_src[g_dk_pos] != '"' { ret 0 - 1 }
+  g_dk_pos += 1
+  g_dk_trunc = 0
+  n := 0
+  for g_dk_pos < len(g_dk_src) {
+    c := g_dk_src[g_dk_pos]
+    g_dk_pos += 1
+    if c == '"' { ret n }
+    if c == 92 {
+      if g_dk_pos >= len(g_dk_src) { ret 0 - 1 }
+      e := g_dk_src[g_dk_pos]
+      g_dk_pos += 1
+      if e == 'n' { c = 10 }
+      else if e == 't' { c = 9 }
+      else if e == 'r' { c = 13 }
+      else if e == 'b' { c = 8 }
+      else if e == 'f' { c = 12 }
+      else if e == 'u' {
+        v := 0
+        for k in 0..4 {
+          if g_dk_pos >= len(g_dk_src) { ret 0 - 1 }
+          h := dk_hex(g_dk_src[g_dk_pos])
+          if h < 0 { ret 0 - 1 }
+          v = v * 16 + h
+          g_dk_pos += 1
+        }
+        // BMP only; surrogates become a space (cleaned)
+        if v >= 55296 && v <= 57343 { v = 32 }
+        if v < 128 {
+          c = u8(v)
+        } else if v < 2048 {
+          if n < len(buf) {
+            buf[n] = u8(192 + v / 64); n += 1
+          } else { g_dk_trunc = 1 }
+          c = u8(128 + v % 64)
+        } else {
+          if n < len(buf) {
+            buf[n] = u8(224 + v / 4096); n += 1
+          } else { g_dk_trunc = 1 }
+          if n < len(buf) {
+            buf[n] = u8(128 + (v / 64) % 64); n += 1
+          } else { g_dk_trunc = 1 }
+          c = u8(128 + v % 64)
+        }
+      } else { c = e }
+    }
+    if n < len(buf) { buf[n] = c; n += 1 }
+    else { g_dk_trunc = 1 }
+  }
+  ret 0 - 1
+}
+fn dk_skip_value(depth:i64) -> bool {
+  if depth > 16 { ret false }
+  p := dk_peek()
+  if p < 0 { ret false }
+  if p == 34 {
+    ret dk_str(g_dk_key) >= 0
+  }
+  if p == 123 || p == 91 {
+    close_c := 125
+    if p == 91 { close_c = 93 }
+    g_dk_pos += 1
+    if dk_peek() == close_c { g_dk_pos += 1; ret true }
+    for true {
+      if close_c == 125 {
+        if dk_str(g_dk_key) < 0 { ret false }
+        if dk_peek() != 58 { ret false }
+        g_dk_pos += 1
+      }
+      if !dk_skip_value(depth + 1) { ret false }
+      q := dk_peek()
+      if q == 44 { g_dk_pos += 1; continue }
+      if q == close_c { g_dk_pos += 1; ret true }
+      ret false
+    }
+  }
+  // number / true / false / null: consume the token
+  start := g_dk_pos
+  for g_dk_pos < len(g_dk_src) {
+    c := g_dk_src[g_dk_pos]
+    if c == ',' || c == '}' || c == ']' || c == ' ' ||
+       c == 9 || c == 10 || c == 13 { break }
+    g_dk_pos += 1
+  }
+  ret g_dk_pos > start
+}
+// true=1, false=0, anything else skipped -> -1
+fn dk_bool() -> i64 {
+  dk_ws()
+  rest := sub(g_dk_src, g_dk_pos, len(g_dk_src))
+  if len(rest) >= 4 && rt_eq(sub(rest, 0, 4), "true") {
+    g_dk_pos += 4
+    ret 1
+  }
+  if len(rest) >= 5 && rt_eq(sub(rest, 0, 5), "false") {
+    g_dk_pos += 5
+    ret 0
+  }
+  if dk_skip_value(0) { ret 0 - 1 }
+  ret 0 - 2
+}
+fn dk_o_c(c:u8) {
+  if g_dk_outn < 4096 {
+    g_dk_out[g_dk_outn] = c
+    g_dk_outn += 1
+  }
+}
+fn dk_o_s(s:[]u8) { for i in 0..len(s) { dk_o_c(s[i]) } }
+fn dk_o_esc(buf:[]u8, n:i64) {
+  for i in 0..n {
+    c := buf[i]
+    if c == '"' || c == 92 { dk_o_c(92); dk_o_c(c) }
+    else if c < 32 { dk_o_c(' ') }
+    else { dk_o_c(c) }
+  }
+}
+// Parse + validate one icon object at g_dk_pos ('{').
+// Accepted icons append to g_dk_out JSON; dropped ones log
+// a reason. Returns false only on malformed JSON.
+fn dk_icon_obj(from:[]u8) -> bool !io {
+  idn := 0 - 1
+  titlen := 0
+  descn := 0
+  iconn := 0
+  badgen := 0
+  disabled := 0
+  active := 0
+  g_dk_pos += 1
+  if dk_peek() == 125 { g_dk_pos += 1 }
+  else {
+    for true {
+      kn := dk_str(g_dk_key)
+      if kn < 0 { ret false }
+      if dk_peek() != 58 { ret false }
+      g_dk_pos += 1
+      key := sub(g_dk_key, 0, kn)
+      if rt_eq(key, "id") {
+        idn = dk_str(g_dk_id)
+        if idn < 0 { ret false }
+        if g_dk_trunc == 1 { idn = 65 }
+      } else if rt_eq(key, "title") {
+        titlen = dk_str(g_dk_title)
+        if titlen < 0 { ret false }
+      } else if rt_eq(key, "desc") {
+        descn = dk_str(g_dk_desc)
+        if descn < 0 { ret false }
+      } else if rt_eq(key, "icon") {
+        iconn = dk_str(g_dk_icon)
+        if iconn < 0 { ret false }
+      } else if rt_eq(key, "badge") {
+        badgen = dk_str(g_dk_badge)
+        if badgen < 0 { ret false }
+      } else if rt_eq(key, "disabled") {
+        b := dk_bool()
+        if b == 0 - 2 { ret false }
+        if b == 1 { disabled = 1 }
+      } else if rt_eq(key, "active") {
+        b := dk_bool()
+        if b == 0 - 2 { ret false }
+        if b == 1 { active = 1 }
+      } else {
+        if !dk_skip_value(0) { ret false }
+      }
+      q := dk_peek()
+      if q == 44 { g_dk_pos += 1; continue }
+      if q == 125 { g_dk_pos += 1; break }
+      ret false
+    }
+  }
+  id := sub(g_dk_id, 0, 0)
+  if idn > 0 && idn <= 64 { id = sub(g_dk_id, 0, idn) }
+  if idn < 0 || !dk_valid_id(id) {
+    eprint("runtime: publish-dock ")
+    eprint(from)
+    eprint(": dropped icon with bad id\n")
+    g_dk_dropped += 1
+    ret true
+  }
+  titlen = dk_clean(g_dk_title, titlen, 48)
+  if titlen == 0 {
+    eprint("runtime: publish-dock ")
+    eprint(from)
+    eprint(": dropped icon ")
+    eprint(id)
+    eprint(" with no title\n")
+    g_dk_dropped += 1
+    ret true
+  }
+  for i in 0..g_dk_count {
+    if rt_eq(sub(g_dk_ids, i * 65, i * 65 + g_dk_idlen[i]),
+             id) {
+      eprint("runtime: publish-dock ")
+      eprint(from)
+      eprint(": dropped duplicate icon id ")
+      eprint(id)
+      eprint("\n")
+      g_dk_dropped += 1
+      ret true
+    }
+  }
+  if g_dk_count >= 24 {
+    g_dk_dropped += 1
+    ret true
+  }
+  descn = dk_clean(g_dk_desc, descn, 120)
+  badgen = dk_clean(g_dk_badge, badgen, 8)
+  icon := sub(g_dk_icon, 0, iconn)
+  if iconn == 0 || !dk_is_icon(icon) {
+    if iconn > 0 {
+      eprint("runtime: publish-dock ")
+      eprint(from)
+      eprint(": icon ")
+      eprint(id)
+      eprint(" unknown icon name ")
+      eprint(icon)
+      eprint(", using star\n")
+    }
+    icon = "star"
+  }
+  if g_dk_count > 0 { dk_o_c(',') }
+  dk_o_s("{\"id\":\"")
+  dk_o_esc(g_dk_id, idn)
+  dk_o_s("\",\"title\":\"")
+  dk_o_esc(g_dk_title, titlen)
+  dk_o_s("\",\"desc\":\"")
+  dk_o_esc(g_dk_desc, descn)
+  dk_o_s("\",\"icon\":\"")
+  dk_o_s(icon)
+  dk_o_s("\",\"badge\":\"")
+  dk_o_esc(g_dk_badge, badgen)
+  dk_o_s("\",\"disabled\":")
+  if disabled == 1 { dk_o_s("true") } else { dk_o_s("false") }
+  dk_o_s(",\"active\":")
+  if active == 1 { dk_o_s("true") } else { dk_o_s("false") }
+  dk_o_c('}')
+  g_dk_idlen[g_dk_count] = idn
+  for i in 0..idn {
+    g_dk_ids[g_dk_count * 65 + i] = g_dk_id[i]
+  }
+  g_dk_count += 1
+  ret true
+}
+fn rt_dock_deny(from:[]u8, why:[]u8) -> bool !io {
+  eprint("runtime: publish-dock denied for ")
+  eprint(from)
+  eprint(": ")
+  eprint(why)
+  eprint(" (previous dock set kept)\n")
+  ret false
+}
+fn rt_dock_publish(from:[]u8, target:[]u8) -> bool !io {
+  idx := rt_find_comp(from)
+  if idx < 0 {
+    ret rt_dock_deny(from, "unknown source component")
+  }
+  if rt_eq(from, "dock") || rt_eq(from, "taskbar") {
+    ret rt_dock_deny(from, "shell chrome cannot publish")
+  }
+  if !dk_valid_id(from) {
+    ret rt_dock_deny(from, "bad app id")
+  }
+  if len(target) > 3000 {
+    ret rt_dock_deny(from, "payload over 3000 byte cap")
+  }
+  g_dk_src = target
+  g_dk_pos = 0
+  g_dk_count = 0
+  g_dk_dropped = 0
+  g_dk_outn = 0
+  appn := 0 - 1
+  seen_icons := false
+  if dk_peek() != 123 {
+    ret rt_dock_deny(from, "payload is not a JSON object")
+  }
+  g_dk_pos += 1
+  dk_o_c('[')
+  if dk_peek() == 125 { g_dk_pos += 1 }
+  else {
+    for true {
+      kn := dk_str(g_dk_key)
+      if kn < 0 {
+        ret rt_dock_deny(from, "malformed JSON")
+      }
+      if dk_peek() != 58 {
+        ret rt_dock_deny(from, "malformed JSON")
+      }
+      g_dk_pos += 1
+      key := sub(g_dk_key, 0, kn)
+      if rt_eq(key, "app") {
+        appn = dk_str(g_dk_app)
+        if appn < 0 {
+          ret rt_dock_deny(from, "malformed JSON")
+        }
+        if g_dk_trunc == 1 { appn = 65 }
+      } else if rt_eq(key, "icons") {
+        if dk_peek() != 91 {
+          ret rt_dock_deny(from, "icons is not a list")
+        }
+        seen_icons = true
+        g_dk_pos += 1
+        if dk_peek() == 93 { g_dk_pos += 1 }
+        else {
+          for true {
+            if dk_peek() == 123 {
+              if !dk_icon_obj(from) {
+                ret rt_dock_deny(from, "malformed JSON")
+              }
+            } else {
+              if !dk_skip_value(0) {
+                ret rt_dock_deny(from, "malformed JSON")
+              }
+              eprint("runtime: publish-dock ")
+              eprint(from)
+              eprint(": dropped icon that is not an object\n")
+              g_dk_dropped += 1
+            }
+            q := dk_peek()
+            if q == 44 { g_dk_pos += 1; continue }
+            if q == 93 { g_dk_pos += 1; break }
+            ret rt_dock_deny(from, "malformed JSON")
+          }
+        }
+      } else {
+        if !dk_skip_value(0) {
+          ret rt_dock_deny(from, "malformed JSON")
+        }
+      }
+      q := dk_peek()
+      if q == 44 { g_dk_pos += 1; continue }
+      if q == 125 { g_dk_pos += 1; break }
+      ret rt_dock_deny(from, "malformed JSON")
+    }
+  }
+  dk_o_c(']')
+  dk_ws()
+  if g_dk_pos != len(g_dk_src) {
+    ret rt_dock_deny(from, "trailing data after JSON")
+  }
+  if !seen_icons {
+    ret rt_dock_deny(from, "no icons list")
+  }
+  if appn >= 0 && !rt_eq(sub(g_dk_app, 0, appn), from) {
+    ret rt_dock_deny(from,
+      "payload app does not match source component")
+  }
+  if g_dk_outn > 3072 {
+    ret rt_dock_deny(from, "normalised dock set too large")
+  }
+  for i in 0..g_dk_outn {
+    g_dock_json[idx * 3072 + i] = g_dk_out[i]
+  }
+  g_dock_jsonlen[idx] = g_dk_outn
+  g_dock_pub[idx] = 1
+  g_dock_n[idx] = g_dk_count
+  g_dock_ver += 1
+  print("dock: publish ")
+  print(from)
+  print(" icons=")
+  print(g_dk_count)
+  print(" dropped=")
+  print(g_dk_dropped)
+  print("\n")
+  ret true
+}
+fn rt_dock_unpublish(from:[]u8, target:[]u8) -> bool !io {
+  if !rt_eq(target, from) {
+    eprint("runtime: unpublish-dock denied for ")
+    eprint(from)
+    eprint(": target does not match source component\n")
+    ret false
+  }
+  idx := rt_find_comp(from)
+  if idx < 0 || g_dock_pub[idx] == 0 {
+    print("dock: unpublish ")
+    print(from)
+    print(" (nothing published)\n")
+    ret false
+  }
+  g_dock_pub[idx] = 0
+  g_dock_n[idx] = 0
+  g_dock_jsonlen[idx] = 0
+  g_dock_ver += 1
+  print("dock: unpublish ")
+  print(from)
+  print("\n")
+  ret true
+}
+// Focused app's published set, or -1 for the shell fallback.
+fn rt_dock_view_idx() -> i64 {
+  if g_focus >= 0 && g_dock_pub[g_focus] == 1 {
+    ret g_focus
+  }
+  ret 0 - 1
+}
+// Push the current dock view to the dock component when it
+// changed (publish/unpublish/focus). Called from
+// rt_broadcast_state, the focus-change funnel.
+fn rt_dock_sync() !io {
+  if g_dock_sent_ver == g_dock_ver &&
+     g_dock_sent_focus == g_focus { ret }
+  g_dock_sent_ver = g_dock_ver
+  g_dock_sent_focus = g_focus
+  view := rt_dock_view_idx()
+  if rt_find_comp("dock") < 0 {
+    // no dock to paint: say so once per publish version,
+    // not on every focus change
+    if g_dock_nodock_ver != g_dock_ver {
+      g_dock_nodock_ver = g_dock_ver
+      print("dock: no dock component; published sets ")
+      print("stored, nothing painted\n")
+    }
+    ret
+  }
+  print("dock: view app=")
+  if view >= 0 { print(c_name_of(view)) } else { print("shell") }
+  print(" source=")
+  if view >= 0 { print("app") } else { print("fallback") }
+  print(" icons=")
+  if view >= 0 { print(g_dock_n[view]) } else { print(4) }
+  print("\n")
+  rt_reset()
+  rt_s("__rtDockState('{")
+  rt_s("\"app\":\"")
+  if view >= 0 { rt_json_esc(c_name_of(view)) }
+  else { rt_s("shell") }
+  rt_s("\",\"source\":\"")
+  if view >= 0 { rt_s("app") } else { rt_s("fallback") }
+  rt_s("\",\"icons\":")
+  if view >= 0 {
+    // canonical JSON into a JS single-quoted string:
+    // escape backslash (JSON escapes survive) and quote
+    src := sub(g_dock_json, view * 3072,
+               view * 3072 + g_dock_jsonlen[view])
+    for i in 0..len(src) {
+      if src[i] == 92 || src[i] == 39 { rt_c(92) }
+      rt_c(src[i])
+    }
+  } else {
+    // shell fallback (dock-model DEFAULT_FALLBACK)
+    rt_s("[{\"id\":\"launcher\",\"title\":\"Apps\",")
+    rt_s("\"desc\":\"Open the launcher\",\"icon\":\"home\",")
+    rt_s("\"badge\":\"\",\"disabled\":false,\"active\":false},")
+    rt_s("{\"id\":\"files\",\"title\":\"Files\",")
+    rt_s("\"desc\":\"Browse files\",\"icon\":\"folder\",")
+    rt_s("\"badge\":\"\",\"disabled\":false,\"active\":false},")
+    rt_s("{\"id\":\"terminal\",\"title\":\"Terminal\",")
+    rt_s("\"desc\":\"Shell\",\"icon\":\"term\",")
+    rt_s("\"badge\":\"\",\"disabled\":false,\"active\":false},")
+    rt_s("{\"id\":\"settings\",\"title\":\"Settings\",")
+    rt_s("\"desc\":\"Agents and grants\",\"icon\":\"gear\",")
+    rt_s("\"badge\":\"\",\"disabled\":false,\"active\":false}]")
+  }
+  rt_s("}')")
+  rt_eval(rt_slice(), "dock state")
+  g_rtneed_frame = 1
+}
+fn dk_find(s:[]u8, needle:[]u8, from:i64) -> i64 {
+  if len(needle) == 0 { ret from }
+  i := from
+  for i + len(needle) <= len(s) {
+    ok := true
+    for j in 0..len(needle) {
+      if s[i + j] != needle[j] { ok = false }
+    }
+    if ok { ret i }
+    i += 1
+  }
+  ret 0 - 1
+}
+fn rt_dock_click(from:[]u8, id:[]u8) -> bool !io {
+  if !rt_eq(from, "dock") {
+    eprint("runtime: dock-click denied for ")
+    eprint(from)
+    eprint(": only the dock component routes dock clicks\n")
+    ret false
+  }
+  if !dk_valid_id(id) {
+    eprint("runtime: dock-click denied: bad icon id ")
+    eprint(id)
+    eprint("\n")
+    ret false
+  }
+  view := rt_dock_view_idx()
+  if view < 0 {
+    // fallback set: open the named shell component
+    if rt_eq(id, "launcher") || rt_eq(id, "files") ||
+       rt_eq(id, "terminal") || rt_eq(id, "settings") {
+      print("dock: click fallback:")
+      print(id)
+      print(" -> open\n")
+      changed := rt_shell_action("dock", "open", id)
+      if changed { g_rtneed_frame = 1 }
+      ret true
+    }
+    eprint("runtime: dock-click denied: unknown ")
+    eprint("fallback icon ")
+    eprint(id)
+    eprint("\n")
+    ret false
+  }
+  app := c_name_of(view)
+  src := sub(g_dock_json, view * 3072,
+             view * 3072 + g_dock_jsonlen[view])
+  // canonical JSON: {"id":"<id>",...,"disabled":<bool>,...}
+  // (quotes inside titles are JSON-escaped, so the bare
+  // pattern cannot match inside a string value)
+  pat := g_dk_id  // 128B scratch, idle here
+  pn := 0
+  pre := "\"id\":\""
+  for i in 0..len(pre) { pat[pn] = pre[i]; pn += 1 }
+  for i in 0..len(id) { pat[pn] = id[i]; pn += 1 }
+  pat[pn] = '"'
+  pn += 1
+  at := dk_find(src, sub(pat, 0, pn), 0)
+  if at < 0 {
+    eprint("runtime: dock-click denied: icon ")
+    eprint(id)
+    eprint(" not in ")
+    eprint(app)
+    eprint(" published set\n")
+    ret false
+  }
+  dis := dk_find(src, "\"disabled\":true", at)
+  nxt := dk_find(src, "\"id\":\"", at + pn)
+  if dis >= 0 && (nxt < 0 || dis < nxt) {
+    eprint("runtime: dock-click denied: icon ")
+    eprint(id)
+    eprint(" is disabled\n")
+    ret false
+  }
+  print("dock: click dock:")
+  print(app)
+  print(":")
+  print(id)
+  print(" -> dispatch\n")
+  rt_reset()
+  rt_s("__rtDispatch('")
+  rt_js_esc(app)
+  rt_s("','dock:")
+  rt_js_esc(app)
+  rt_c(':')
+  rt_js_esc(id)
+  rt_s("','click','{\"type\":\"dock-click\",\"app\":\"")
+  rt_json_esc(app)
+  rt_s("\",\"id\":\"")
+  rt_json_esc(id)
+  rt_s("\",\"dispatchId\":\"dock:")
+  rt_json_esc(app)
+  rt_c(':')
+  rt_json_esc(id)
+  rt_s("\",\"source\":\"app\"}')")
+  rt_eval(rt_slice(), "dock click dispatch")
+  ret true
+}
 // Apply one shell action; returns true if state changed.
-fn rt_shell_action(action:[]u8, target:[]u8) -> bool !io {
+// `from` is the queue source component ("" for the agent
+// window door, which therefore cannot publish a dock or
+// route dock clicks for an app).
+fn rt_shell_action(from:[]u8, action:[]u8,
+                   target:[]u8) -> bool !io {
+  // dock actions first: their target is JSON / an icon id,
+  // not a component name
+  if rt_eq(action, "publish-dock") {
+    ret rt_dock_publish(from, target)
+  }
+  if rt_eq(action, "unpublish-dock") {
+    ret rt_dock_unpublish(from, target)
+  }
+  if rt_eq(action, "dock-click") {
+    ret rt_dock_click(from, target)
+  }
   idx := rt_find_comp(target)
   if idx < 0 {
-    eprint("runtime: shell action for unknown component ")
+    eprint("runtime: shell action ")
+    eprint(action)
+    eprint(" for unknown component ")
     eprint(target)
     eprint("\n")
     ret false
   }
   if rt_eq(action, "open") || rt_eq(action, "focus") ||
      rt_eq(action, "restore") {
+    if rt_eq(target, "dock") {
+      // shell chrome: show it, never focus it (focus is
+      // the active app whose dock icons are showing)
+      changed := c_open[idx] == 0
+      c_open[idx] = 1
+      c_min[idx] = 0
+      rt_pin_taskbar()
+      ret changed
+    }
     changed := c_open[idx] == 0 || c_min[idx] == 1 ||
       g_focus != idx
     rt_focus_window(idx)
@@ -805,9 +1528,10 @@ fn rt_drain_shell() -> i64 !io {
       }
     }
     if t1 < 0 || t2 < 0 { ret n_actions }
+    from := sub(req, 0, t1)
     action := sub(req, t1 + 1, t2)
     target := sub(req, t2 + 1, len(req))
-    if rt_shell_action(action, target) {
+    if rt_shell_action(from, action, target) {
       g_rtneed_frame = 1
       rt_broadcast_state()
     }
@@ -1469,8 +2193,9 @@ fn rt_drain_render() -> bool !io {
 // 2 title, 3 close, 4 minimize, 5 maximize (title-bar
 // controls), 6 resize edge (handle bits 1 L, 2 R, 4 T,
 // 8 B), 7 taskbar. Controls sit on the RIGHT in Windows
-// order minimize/maximize/close (green line, yellow square
-// outline, red ring O, no X/fill), centres x+w-60/-40/-20, y+20 in
+// order minimize/maximize/close (settled 2026-12-22
+// evening: blue rocket, Violet square / double-ring
+// restore, red pixel-delete B), centres x+w-60/-40/-20, y+20 in
 // the 40px title bar -- the window primitive paints them,
 // the host hit-tests the same centres.
 fn rt_abs(v:i64) -> i64 {
@@ -1485,10 +2210,12 @@ fn rt_zone_name(zone:i64) -> []u8 {
   if zone == 5 { ret "maximize" }
   if zone == 6 { ret "edge" }
   if zone == 7 { ret "taskbar" }
+  if zone == 8 { ret "dock" }
   ret "none"
 }
 fn rt_cursor_for(zone:i64, handle:i64) -> i64 {
-  if zone == 3 || zone == 4 || zone == 5 || zone == 7 {
+  if zone == 3 || zone == 4 || zone == 5 || zone == 7 ||
+     zone == 8 {
     ret 1
   }
   if zone == 2 { ret 2 }
@@ -1516,6 +2243,14 @@ fn rt_hit(x:i64, y:i64) {
      y >= c_y[tb] && y < c_y[tb] + c_h[tb] {
     g_hit_comp = tb
     g_hit_zone = 7
+    ret
+  }
+  dk := rt_find_comp("dock")
+  if dk >= 0 && rt_visible(dk) &&
+     x >= c_x[dk] && x < c_x[dk] + c_w[dk] &&
+     y >= c_y[dk] && y < c_y[dk] + c_h[dk] {
+    g_hit_comp = dk
+    g_hit_zone = 8
     ret
   }
   zi := g_ncomp - 1
@@ -1875,7 +2610,9 @@ fn rt_pointer(kind:i64, x:i64, y:i64) !io {
     ret
   }
   i := g_hit_comp
-  if g_hit_zone == 7 {
+  if g_hit_zone == 7 || g_hit_zone == 8 {
+    // shell chrome: click dispatches, focus stays with
+    // the active app (dock icons are that app's)
     rt_dispatch_click(i, x, y)
     ret
   }
@@ -2921,7 +3658,7 @@ fn ag_window(id:i64, line:[]u8) !io {
     g_focus = idx
     changed = true
   } else {
-    changed = rt_shell_action(action, comp)
+    changed = rt_shell_action("", action, comp)
   }
   if changed {
     g_rtneed_frame = 1
@@ -4899,6 +5636,7 @@ fn rt_colon(s:[]u8, from:i64) -> i64 {
 }
 fn rt_title_for(name:[]u8) -> []u8 {
   if rt_eq(name, "taskbar") { ret "Taskbar" }
+  if rt_eq(name, "dock") { ret "Dock" }
   if rt_eq(name, "launcher") { ret "Apps" }
   if rt_eq(name, "terminal") { ret "Terminal" }
   if rt_eq(name, "files") { ret "Files" }
