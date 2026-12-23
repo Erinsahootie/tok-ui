@@ -565,6 +565,11 @@ int main(void) {
               && tokui_glyph_supported(0x10D0) == 1
               && tokui_glyph_supported(0x1C90) == 1
               && tokui_glyph_supported(0x10F1) == 0);
+        /* Hebrew glyphs */
+        check("hebrew-glyphs",
+              tokui_glyph_supported(0x5D0) == 1
+              && tokui_glyph_supported(0x5EA) == 1
+              && tokui_glyph_supported(0x5EB) == 0);
         check("r36-ot",
               tokui_ot_feature_supported("liga", 4) == 1
               && tokui_ot_feature_supported("zzzz", 4) == 0

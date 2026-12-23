@@ -1,0 +1,15 @@
+// Hebrew glyphs: Tok Mono paints all 22 letters + 5
+// final forms natively (stroke tables, strong-RTL,
+// bidi seam reverses runs). CJK/Arabic/Indic still
+// placeholder + counted by tu_text_missing.
+window "tok-ui Hebrew" {
+  col gap=3 pad=3 {
+    heading "שלום — ירושלים ✓"
+    label "אבגדהוזחטיךכלםמןנסעףפץצקרשת" id=heb
+    label "שלום עולם"
+    row gap=3 {
+      button "טוב" primary id=heb-go
+      badge "יפה ✓"
+    }
+  }
+}

@@ -62,6 +62,14 @@ are patch rounds against the 1.0 blockers.
   paint rects, timer a11y (live off). Interactive
   `examples/flip-clock.html`. Shell tests +3.
 - 0.99.99 ceiling patch, shared again (no bump):
+  Hebrew glyphs in the Tok Mono painter
+  (`tokui.tok` stroke tables): 22 letters + 5
+  final forms paint natively, strong-RTL, bidi
+  seam reverses runs, niqqud marks compose;
+  `tu_glyph_supported`/`tu_text_missing` agree.
+  Example `examples/glyphs-hebrew.tui`. CJK,
+  Arabic and Indic remain placeholder.
+- 0.99.99 ceiling patch, shared again (no bump):
   Armenian + Georgian glyphs in the Tok Mono
   painter (`tokui.tok` stroke tables): Armenian
   capitals/small/և/punctuation and Georgian
@@ -69,7 +77,7 @@ are patch rounds against the 1.0 blockers.
   strong-LTR direction, combining marks compose;
   `tu_glyph_supported`/`tu_text_missing` agree.
   Example `examples/glyphs-arm-geo.tui`. CJK,
-  Arabic, Hebrew, Indic and Georgian archaic /
+  Arabic, Indic and Georgian archaic /
   Asomtavruli / Nuskhuri remain placeholder.
 - 0.99.99 ceiling patch, shared again (no bump):
   Pluto chrome priority (Erin 2026-12-23, tabs/

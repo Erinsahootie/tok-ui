@@ -1010,6 +1010,7 @@ fn cp_glyph_supported(cp:i64) -> bool {
   if cp_decomp(cp) > 0 { ret true }
   if cp_greek_cyrillic(cp) { ret true }
   if cp_arm_geo(cp) { ret true }
+  if cp_hebrew(cp) { ret true }
   if cp >= 0xFB00 && cp <= 0xFB04 { ret true }
   ret cp_symbol(cp) || cp_special_letter(cp)
 }
@@ -1034,7 +1035,8 @@ fn cluster_glyph_key(off:i64, ln:i64) -> i64 {
     if base >= 32 && base <= 126 {
       ret 0x110000 + base * 16 + mark
     }
-    if cp_greek_cyrillic(base) || cp_arm_geo(base) {
+    if cp_greek_cyrillic(base) || cp_arm_geo(base) ||
+       cp_hebrew(base) {
       ret 0x120000 + base * 16 + mark
     }
   }
@@ -1157,6 +1159,8 @@ fn glyph_bit_key(key:i64, scale:i64, x:i64, y:i64) -> i64 {
        (base >= 0x1C90 && base <= 0x1CB0) { upper = 1 }
     if cp_arm_geo(base) {
       if arm_geo_bit(base, cx, cy) == 1 { ret 1 }
+    } else if cp_hebrew(base) {
+      if hebrew_bit(base, cx, cy) == 1 { ret 1 }
     } else if script_bit(base, scale, x, y, cx, cy) == 1 {
       ret 1
     }
@@ -1696,7 +1700,7 @@ fn script_bit(cp:i64, scale:i64, x:i64, y:i64,
 // (a=0..t=19), ';' starts a stroke, 'O' + two points
 // is an oval outline, '|' separates glyphs. Strokes
 // paint 2px wide (Tok Mono stem weight). Still
-// placeholder: CJK, Arabic, Hebrew, Indic, Armenian
+// placeholder: CJK, Arabic, Indic, Armenian
 // eternity/dram-adjacent archaic forms, Georgian
 // archaic (U+10F1..) and Asomtavruli/Nuskhuri --
 // tu_text_missing counts them.
@@ -1787,6 +1791,21 @@ fn arm_geo_bit(cp:i64, cx:i64, cy:i64) -> i64 {
   if idx < 0 { ret 0 }
   ret stroke_table_bit(
     "2d2l3o5p7p8o8k;8p9p|2d2p;2d4c7c8e8g7i2i;2i8i|O2d8k;7k7p;5k9k|2k3e5c7c8e8p;6p9p|7d2d2p8p;2k6k|O3d8k;5k5p;2p8p|2d8d;2d2p5p7o7q|8p2p2e4c7c8e8k;5p8p|2d2p;O2e8n;1i9i|O2h8p;7h7d;5i9i|2d2p;2h5g7h7p|3d3p8p|2d2p;2i5h7h8j8n7p2p|2c8g;8c2g;O2i8p|2d2p;8d8p;2k8k|2p2e4c7c8e8l9o;6p9p|O2d8l;3l2p8p|2p2e4c7c8e8p;5p9p|2c8g;8c2g;2p2k4i7i8k8p|2d2l3o5p7p8o8d;5d9d|2d7c8e7h4i7j8l7o4p2o|2d2p;5d7c8e8p|2c8e;2e4l3o5p7p8o8l|2p2e4c7c8e8p|3e5c7c8e7i4l2p8p|2p2e4c7c8e8p;1k9k|O2d8l;2p8p;5l5p|2p2e4c7c8e8p;6k9k|2d2l3o5p7p8o8d|2o2e4c7c8e8o;1p9p|8e6c3c2e3h6j8l8o6p3p2o|2p2e4c7c8e8i|2d2p;2d6c8e7h4i7j8l7o4p2p|8d8p;8h5g3h3p|O1e9o;5c5q|2d2p;O2d8k;1p9p|O2d8p|5d5p;O2d8k;2k8k|2h2n3p5p7n7h;7p8p|2d2p;O2h8n;2n9n|O2h8n;7n7s;5q9q|2n2j4h7h8j8s;6q9q|7h2h2p8p;2l6l|O3h8n;5n5s;2s8s|2h8h;2h2p5p7o7q|8p2p2j4h7h8j8n;5p8p|2d2p;O2j8o;1l9l|O2k8p;7k7d;5l9l|2d2p;2l5k7l7p|3h3p8p|2d2s;2l5k7k8m8o7p2p|3g7k;7g3k;O2l8p|2h2s;8h8p;2n8n|2p2j4h7h8j8n9o;6p9p|O2h8n;3n2s8s|2p2j4h7h8j8s;5q9q|3g7k;7g3k;2p2n4l7l8n8p|2h2n3p5p7p8n8h;5h9h|7h7o6q4s2q|2h2p;5h7g8h8p|3j5h7h8j7l4n2p8p|2p2j4h7h8j8p|2o2j4h7h8j8o;1p9p|2p2j4h7h8j8s|O2h8n;5n5s;2s8s|2p2j4h7h8j8p;6n9n|2h2n3p5p7p8n8h|2d2p;8h8n;2n8n|2p2j4h7h8j8p;8p8s;6s9s|2h2s;2l5k7l7p|O2h8n;8n8q7s4s2q|8h8p;8l5k3l3p|O1h9p;5d5s|2h2s;O2h8n;1q9q|O2h8p|5h5s;O2h8n;2n8n|6h2h2p7p;2l5l;8h8p|5d5g4i|4d6f4i|5c5k|5n5q4s|6d4e3g5i6k|3k7k;5i5m|4k4l;4o4p|2k8k|5h5s;O2h8n;2l8l;2q8q", idx, cx, cy)
+}
+
+// Hebrew letters U+05D0..05EA (22 letters + 5 final
+// forms) natively. Non-joining, strong-RTL (cp_dir
+// already classifies the block); bidi seam reverses
+// runs for visual order. Niqqud combining marks
+// compose via the 0x120000 key path. Still
+// placeholder: Arabic, CJK, Indic.
+fn cp_hebrew(cp:i64) -> bool {
+  ret cp >= 0x5D0 && cp <= 0x5EA
+}
+fn hebrew_bit(cp:i64, cx:i64, cy:i64) -> i64 {
+  if !cp_hebrew(cp) { ret 0 }
+  ret stroke_table_bit(
+    "2p8e;2e5h;5l8p|2e8e8p2p|2e8e8k5p2p|2e8e8p|2e8e8p;2e2k|5e8e8p|2e8e;5e5p|2e8e;2e2p;8e8p|8e3e2g2l4p8p8e;8e5h3j3n|3e7e7j5k3j|2e8e8s|8e3e2g2l4p8p|5c8e8p2p|2e8e8p2p2e|8e3e2g2l5p8p;2e5h5p|2e8e8s;2e2k|8e3e2g2l4p8p2p|O2e8p|2e5j8e;5j5p2p|2e8e8s;8e5h3j|2e8e8p;8e5h3j3n|2e5j8e;5j8s|2e5j8e;5j5p8p|8e3e2g2l4p8p;8e8s|2e8e8l7p|2e2p8p;5e5p8p;8e8p|2e8e;2e2p8p;8e8k5p", cp - 0x5D0, cx, cy)
 }
 
 fn symbol_bit(cp:i64, scale:i64, x:i64, y:i64,
@@ -2209,6 +2228,9 @@ fn symbol_bit(cp:i64, scale:i64, x:i64, y:i64,
   }
   if cp_arm_geo(cp) {
     ret arm_geo_bit(cp, cx, cy)
+  }
+  if cp_hebrew(cp) {
+    ret hebrew_bit(cp, cx, cy)
   }
   if cp_greek_cyrillic(cp) {
     ret script_bit(cp, scale, x, y, cx, cy)
@@ -16795,7 +16817,8 @@ fn cluster_key_slice(s:[]u8, i:i64, ln:i64) -> i64 {
     if base >= 32 && base <= 126 {
       ret 0x110000 + base * 16 + mark
     }
-    if cp_greek_cyrillic(base) || cp_arm_geo(base) {
+    if cp_greek_cyrillic(base) || cp_arm_geo(base) ||
+       cp_hebrew(base) {
       ret 0x120000 + base * 16 + mark
     }
   }

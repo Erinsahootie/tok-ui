@@ -1006,11 +1006,20 @@ fn main() -> i64 !io {
            tu_glyph_supported(0x1C90) == 1 &&
            tu_glyph_supported(0x1CB0) == 1 &&
            tu_glyph_supported(0x10F1) == 0 &&
-           tu_glyph_supported(0x5D0) == 0)
+           tu_glyph_supported(0x5D0) == 1)
   lt_check("arm-geo-text-missing",
            tu_text_missing("Երևան თბილისი") == 0 &&
            tu_text_missing("Բարև։ გამარჯობა") == 0 &&
            tu_text_missing("აბ中") == 1)
+  // Hebrew glyphs
+  lt_check("hebrew-glyph-supported",
+           tu_glyph_supported(0x5D0) == 1 &&
+           tu_glyph_supported(0x5EA) == 1 &&
+           tu_glyph_supported(0x5CF) == 0 &&
+           tu_glyph_supported(0x5EB) == 0 &&
+           tu_text_dir("שלום") == 1 &&
+           tu_text_missing("שלום עולם") == 0 &&
+           tu_text_missing("אב中") == 1)
   // Round 36: OpenType seam
   lt_check("r36-ot-features",
            tu_ot_feature_supported("liga") == 1 &&

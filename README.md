@@ -917,8 +917,16 @@ Mtavruli capitals natively from stroke tables —
 both LTR alphabets, no joining/shaping needed;
 combining marks compose onto them. Example
 `examples/glyphs-arm-geo.tui`. Still placeholder:
-CJK, Arabic, Hebrew, Indic, Georgian archaic /
+CJK, Arabic, Indic, Georgian archaic /
 Asomtavruli / Nuskhuri.
+
+Hebrew glyphs (0.99.99 ceiling patch): Tok Mono
+paints the 22 Hebrew letters + 5 final forms
+(U+05D0..05EA) natively from stroke tables —
+non-joining, strong-RTL, bidi seam reverses runs,
+niqqud marks compose. Example
+`examples/glyphs-hebrew.tui`. Still placeholder:
+CJK, Arabic, Indic.
 
 ## Honest limits
 

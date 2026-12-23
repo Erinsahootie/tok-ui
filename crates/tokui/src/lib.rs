@@ -1479,6 +1479,11 @@ mod tests {
         assert!(ui.glyph_supported(0x1C90));
         assert!(!ui.glyph_supported(0x10F1));
         assert_eq!(ui.text_missing("Երևան თბილისი"), 0);
+        // Hebrew glyphs
+        assert!(ui.glyph_supported(0x5D0));
+        assert!(ui.glyph_supported(0x5EA));
+        assert!(!ui.glyph_supported(0x5EB));
+        assert_eq!(ui.text_missing("שלום עולם"), 0);
         assert!(ui.ot_feature_supported("liga"));
         assert!(!ui.ot_feature_supported("zzzz"));
         assert_eq!(ui.text_kern(65, 86), -90);
