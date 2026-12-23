@@ -53,7 +53,8 @@ void tok_init(void);
 tokui_i64 tokui_init(void);
 
 /* Library version: packed major*10000+minor*100+patch
- * (600 = 0.6.0); string form (not NUL-terminated) at
+ * (9999 = 0.99.99, the legacy-packed
+ * ceiling: 0.99.100 would pack to 10000 = 1.0.0); string form (not NUL-terminated) at
  * tokui_version_addr()/tokui_version_len(). */
 tokui_i64 tokui_version(void);
 tokui_i64 tokui_version_addr(void);

@@ -558,6 +558,13 @@ int main(void) {
               tokui_glyph_supported(913) == 1
               && tokui_glyph_supported(1103) == 1
               && tokui_glyph_supported(0x4E2D) == 0);
+        /* Armenian + Georgian glyphs */
+        check("arm-geo-glyphs",
+              tokui_glyph_supported(0x531) == 1
+              && tokui_glyph_supported(0x587) == 1
+              && tokui_glyph_supported(0x10D0) == 1
+              && tokui_glyph_supported(0x1C90) == 1
+              && tokui_glyph_supported(0x10F1) == 0);
         check("r36-ot",
               tokui_ot_feature_supported("liga", 4) == 1
               && tokui_ot_feature_supported("zzzz", 4) == 0

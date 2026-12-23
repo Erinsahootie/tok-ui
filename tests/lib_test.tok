@@ -994,6 +994,23 @@ fn main() -> i64 !io {
   lt_check("r35-text-missing",
            tu_text_missing("Αθήνα Привет Київ") == 0 &&
            tu_text_missing("中") == 1)
+  // Armenian + Georgian glyphs
+  lt_check("arm-geo-glyph-supported",
+           tu_glyph_supported(0x531) == 1 &&
+           tu_glyph_supported(0x556) == 1 &&
+           tu_glyph_supported(0x561) == 1 &&
+           tu_glyph_supported(0x587) == 1 &&
+           tu_glyph_supported(0x589) == 1 &&
+           tu_glyph_supported(0x10D0) == 1 &&
+           tu_glyph_supported(0x10F0) == 1 &&
+           tu_glyph_supported(0x1C90) == 1 &&
+           tu_glyph_supported(0x1CB0) == 1 &&
+           tu_glyph_supported(0x10F1) == 0 &&
+           tu_glyph_supported(0x5D0) == 0)
+  lt_check("arm-geo-text-missing",
+           tu_text_missing("Երևան თბილისი") == 0 &&
+           tu_text_missing("Բարև։ გამარჯობა") == 0 &&
+           tu_text_missing("აბ中") == 1)
   // Round 36: OpenType seam
   lt_check("r36-ot-features",
            tu_ot_feature_supported("liga") == 1 &&

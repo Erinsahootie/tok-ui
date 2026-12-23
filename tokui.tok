@@ -137,6 +137,9 @@ C_ON_LIGHT := 0x101014
 // Window-control/status hues unchanged (identity silent);
 // dark text on them (AA: danger 4.85, ok 6.26, warn 10.99).
 C_DANGER := 0xE5484D
+// Window-control rocket/restore-front blue (Erin,
+// 2026-12-22 evening settled controls).
+C_ROCKET := 0x3366FF
 C_OK := 0x46A758
 C_WARN := 0xE5C07B
 C_WHITE := 0xFFFFFF
@@ -782,6 +785,9 @@ fn cp_dir(cp:i64) -> i64 {
      (cp >= 0xC0 && cp <= 0x24F) ||
      (cp >= 0x370 && cp <= 0x3FF) ||
      (cp >= 0x400 && cp <= 0x4FF) ||
+     (cp >= 0x530 && cp <= 0x58F) ||
+     (cp >= 0x10A0 && cp <= 0x10FF) ||
+     (cp >= 0x1C90 && cp <= 0x1CBF) ||
      (cp >= 0x3040 && cp <= 0x30FF) ||
      (cp >= 0x4E00 && cp <= 0x9FFF) ||
      (cp >= 0xAC00 && cp <= 0xD7A3) { ret 0 }
@@ -851,7 +857,7 @@ fn cluster_cells(off:i64, ln:i64, i:i64) -> i64 {
 // glyph as precomposed e-acute. Glyph key = codepoint
 // for precomposed/symbol, 0x110000 + base*16 + mark
 // for a composed cluster, 127 placeholder otherwise
-// (Greek/Cyrillic/CJK/Arabic/Hebrew still placeholder
+// (CJK/Arabic/Hebrew still placeholder
 // natively; hosts shape those from scene text + dir,
 // HTML/browser shapes for real). Marks: 1 grave
 // 2 acute 3 circumflex 4 tilde 5 diaeresis 6 ring
@@ -1003,6 +1009,7 @@ fn cp_glyph_supported(cp:i64) -> bool {
   if cp == 0x25CF { ret true }
   if cp_decomp(cp) > 0 { ret true }
   if cp_greek_cyrillic(cp) { ret true }
+  if cp_arm_geo(cp) { ret true }
   if cp >= 0xFB00 && cp <= 0xFB04 { ret true }
   ret cp_symbol(cp) || cp_special_letter(cp)
 }
@@ -1027,7 +1034,7 @@ fn cluster_glyph_key(off:i64, ln:i64) -> i64 {
     if base >= 32 && base <= 126 {
       ret 0x110000 + base * 16 + mark
     }
-    if cp_greek_cyrillic(base) {
+    if cp_greek_cyrillic(base) || cp_arm_geo(base) {
       ret 0x120000 + base * 16 + mark
     }
   }
@@ -1145,8 +1152,12 @@ fn glyph_bit_key(key:i64, scale:i64, x:i64, y:i64) -> i64 {
     mark := (key - 0x120000) % 16
     upper := 0
     if (base >= 913 && base <= 937) ||
-       (base >= 1024 && base <= 1071) { upper = 1 }
-    if script_bit(base, scale, x, y, cx, cy) == 1 {
+       (base >= 1024 && base <= 1071) ||
+       (base >= 0x531 && base <= 0x556) ||
+       (base >= 0x1C90 && base <= 0x1CB0) { upper = 1 }
+    if cp_arm_geo(base) {
+      if arm_geo_bit(base, cx, cy) == 1 { ret 1 }
+    } else if script_bit(base, scale, x, y, cx, cy) == 1 {
       ret 1
     }
     ret mark_bit(mark, upper, cx, cy)
@@ -1228,8 +1239,9 @@ fn ring_bit(cx:i64, cy:i64, x0:i64, y0:i64,
 // compose base+mark via cp_decomp; a combining mark
 // on a Greek/Cyrillic base composes the same way
 // (key 0x120000+base*16+mark). Still placeholder:
-// CJK, Arabic, Hebrew, Armenian, Georgian, Greek
-// Extended polytonic -- tu_text_missing counts them.
+// CJK, Arabic, Hebrew, Greek Extended polytonic --
+// tu_text_missing counts them. Armenian + Georgian
+// paint natively (stroke tables below script_bit).
 fn line_bit(cx:i64, cy:i64, x0:i64, y0:i64,
             x1:i64, y1:i64) -> i64 {
   dx := x1 - x0
@@ -1671,6 +1683,112 @@ fn script_bit(cp:i64, scale:i64, x:i64, y:i64,
   ret glyph_bit(127, scale, x, y)
 }
 
+// ---- Armenian + Georgian glyphs ----
+// Tok Mono paints Armenian (capitals U+0531..0556,
+// small U+0561..0586, ligature U+0587, punctuation
+// U+055A..055F/0589/058A/058F) and Georgian Mkhedruli
+// (U+10D0..10F0) + Mtavruli capitals (U+1C90..1CB0,
+// same letterforms at cap height) natively. Both are
+// LTR alphabets with no joining, so no shaping is
+// needed; combining marks compose onto them like
+// Greek/Cyrillic. Glyphs are stroke tables in
+// canonical 10x20 coords: point = x digit + y letter
+// (a=0..t=19), ';' starts a stroke, 'O' + two points
+// is an oval outline, '|' separates glyphs. Strokes
+// paint 2px wide (Tok Mono stem weight). Still
+// placeholder: CJK, Arabic, Hebrew, Indic, Armenian
+// eternity/dram-adjacent archaic forms, Georgian
+// archaic (U+10F1..) and Asomtavruli/Nuskhuri --
+// tu_text_missing counts them.
+fn cp_arm_geo(cp:i64) -> bool {
+  ret (cp >= 0x531 && cp <= 0x556) ||
+    (cp >= 0x55A && cp <= 0x55F) ||
+    (cp >= 0x561 && cp <= 0x587) ||
+    cp == 0x589 || cp == 0x58A || cp == 0x58F ||
+    (cp >= 0x10D0 && cp <= 0x10F0) ||
+    (cp >= 0x1C90 && cp <= 0x1CB0)
+}
+fn stroke_raw_bit(t:[]u8, a:i64, b:i64,
+                  cx:i64, cy:i64) -> i64 {
+  i := a
+  for i < b {
+    if i64(t[i]) == 79 { // 'O' oval outline
+      x0 := i64(t[i + 1]) - 48
+      y0 := i64(t[i + 2]) - 97
+      x1 := i64(t[i + 3]) - 48
+      y1 := i64(t[i + 4]) - 97
+      if line_bit(cx, cy, x0 + 1, y0, x1 - 1, y0) == 1 { ret 1 }
+      if line_bit(cx, cy, x1 - 1, y0, x1, y0 + 2) == 1 { ret 1 }
+      if line_bit(cx, cy, x1, y0 + 2, x1, y1 - 2) == 1 { ret 1 }
+      if line_bit(cx, cy, x1, y1 - 2, x1 - 1, y1) == 1 { ret 1 }
+      if line_bit(cx, cy, x1 - 1, y1, x0 + 1, y1) == 1 { ret 1 }
+      if line_bit(cx, cy, x0 + 1, y1, x0, y1 - 2) == 1 { ret 1 }
+      if line_bit(cx, cy, x0, y1 - 2, x0, y0 + 2) == 1 { ret 1 }
+      if line_bit(cx, cy, x0, y0 + 2, x0 + 1, y0) == 1 { ret 1 }
+      i += 5
+    } else {
+      // polyline stroke until ';' or segment end
+      px := i64(t[i]) - 48
+      py := i64(t[i + 1]) - 97
+      if cx == px && cy == py { ret 1 }
+      i += 2
+      for i < b && i64(t[i]) != 59 {
+        qx := i64(t[i]) - 48
+        qy := i64(t[i + 1]) - 97
+        if line_bit(cx, cy, px, py, qx, qy) == 1 { ret 1 }
+        px = qx
+        py = qy
+        i += 2
+      }
+      i += 1 // skip ';' (or step past end)
+    }
+  }
+  ret 0
+}
+fn stroke_table_bit(t:[]u8, idx:i64,
+                    cx:i64, cy:i64) -> i64 {
+  // find idx-th '|'-separated segment
+  seg := 0
+  a := 0
+  i := 0
+  for i < len(t) && seg < idx {
+    if i64(t[i]) == 124 { seg += 1; a = i + 1 }
+    i += 1
+  }
+  if seg != idx { ret 0 }
+  b := a
+  for b < len(t) && i64(t[b]) != 124 { b += 1 }
+  if stroke_raw_bit(t, a, b, cx, cy) == 1 { ret 1 }
+  if cx > 0 {
+    ret stroke_raw_bit(t, a, b, cx - 1, cy)
+  }
+  ret 0
+}
+fn arm_geo_bit(cp:i64, cx:i64, cy:i64) -> i64 {
+  if cp >= 0x10D0 && cp <= 0x10F0 {
+    ret stroke_table_bit(
+      "3h2j2n4p7p8n8j6h4h|3d3p;O3j8p;3j6h|6h4g3i4k6k;O3k8p|2j3h5j7h8j8n6p3p2n;2n1q3s6s|7h8l7o5p3p2o2l3j5j|3h6g8i7k4l7m8o6p3p|O3d7j;O2j8p|O1h5p;5h8h8p|2p2j4h7h8j8p|3h6g8i7k4l7m8o6p3p;7p7s4s|2p2j4h5j5p;5j7h8j8n6q3s1q|2p2j4h7h8j8p;8h8p|O2j8p;8j8h6g3h|2d2p;2j4h7h8j8p|3j6h8j7l4m7n8o6p3p;3j3p|2h8h;7h7o6q4p3o|3h6g8h8p;3p3j|2d2p;O2j8p|O1h9p;5e5q|7h8l7o5p3p2o2l;8l8s6s|O2h8n;O3n7s;5h5s|7d7s;O2j8p;7p4s|O2h8n;8n8q6s3s|2h2n3p5p7p8n8h;8n8s5s|2p2j4h7h8j8p;5h6g8g|2p2j4h7h8j8p;8p8d6c|2h2n3p6p8n8h;O2n8s|O2j7p;7d7p|O2j8p;8j8h6g3h;3p3s6s|5d5s;O2j8p;2l8l|2d2p;O2j8p;2j5h|5d5p;O2j8p;8p9q7s|3h6g8i7k4l7m8o6p3p;2l8l", cp - 0x10D0, cx, cy)
+  }
+  if cp >= 0x1C90 && cp <= 0x1CB0 {
+    ret stroke_table_bit(
+      "3h2j2n4p7p8n8j6h4h|3d3p;O3j8p;3j6h|6h4g3i4k6k;O3k8p|2j3h5j7h8j8n6p3p2n;2n1q3s6s|7h8l7o5p3p2o2l3j5j|3h6g8i7k4l7m8o6p3p|O3d7j;O2j8p|O1h5p;5h8h8p|2p2j4h7h8j8p|3h6g8i7k4l7m8o6p3p;7p7s4s|2p2j4h5j5p;5j7h8j8n6q3s1q|2p2j4h7h8j8p;8h8p|O2j8p;8j8h6g3h|2d2p;2j4h7h8j8p|3j6h8j7l4m7n8o6p3p;3j3p|2h8h;7h7o6q4p3o|3h6g8h8p;3p3j|2d2p;O2j8p|O1h9p;5e5q|7h8l7o5p3p2o2l;8l8s6s|O2h8n;O3n7s;5h5s|7d7s;O2j8p;7p4s|O2h8n;8n8q6s3s|2h2n3p5p7p8n8h;8n8s5s|2p2j4h7h8j8p;5h6g8g|2p2j4h7h8j8p;8p8d6c|2h2n3p6p8n8h;O2n8s|O2j7p;7d7p|O2j8p;8j8h6g3h;3p3s6s|5d5s;O2j8p;2l8l|2d2p;O2j8p;2j5h|5d5p;O2j8p;8p9q7s|3h6g8i7k4l7m8o6p3p;2l8l", cp - 0x1C90, cx, cy)
+  }
+  idx := -1
+  if cp >= 0x531 && cp <= 0x556 { idx = cp - 0x531 }
+  if cp >= 0x561 && cp <= 0x587 {
+    idx = 38 + cp - 0x561
+  }
+  if cp >= 0x55A && cp <= 0x55F {
+    idx = 77 + cp - 0x55A
+  }
+  if cp == 0x589 { idx = 83 }
+  if cp == 0x58A { idx = 84 }
+  if cp == 0x58F { idx = 85 }
+  if idx < 0 { ret 0 }
+  ret stroke_table_bit(
+    "2d2l3o5p7p8o8k;8p9p|2d2p;2d4c7c8e8g7i2i;2i8i|O2d8k;7k7p;5k9k|2k3e5c7c8e8p;6p9p|7d2d2p8p;2k6k|O3d8k;5k5p;2p8p|2d8d;2d2p5p7o7q|8p2p2e4c7c8e8k;5p8p|2d2p;O2e8n;1i9i|O2h8p;7h7d;5i9i|2d2p;2h5g7h7p|3d3p8p|2d2p;2i5h7h8j8n7p2p|2c8g;8c2g;O2i8p|2d2p;8d8p;2k8k|2p2e4c7c8e8l9o;6p9p|O2d8l;3l2p8p|2p2e4c7c8e8p;5p9p|2c8g;8c2g;2p2k4i7i8k8p|2d2l3o5p7p8o8d;5d9d|2d7c8e7h4i7j8l7o4p2o|2d2p;5d7c8e8p|2c8e;2e4l3o5p7p8o8l|2p2e4c7c8e8p|3e5c7c8e7i4l2p8p|2p2e4c7c8e8p;1k9k|O2d8l;2p8p;5l5p|2p2e4c7c8e8p;6k9k|2d2l3o5p7p8o8d|2o2e4c7c8e8o;1p9p|8e6c3c2e3h6j8l8o6p3p2o|2p2e4c7c8e8i|2d2p;2d6c8e7h4i7j8l7o4p2p|8d8p;8h5g3h3p|O1e9o;5c5q|2d2p;O2d8k;1p9p|O2d8p|5d5p;O2d8k;2k8k|2h2n3p5p7n7h;7p8p|2d2p;O2h8n;2n9n|O2h8n;7n7s;5q9q|2n2j4h7h8j8s;6q9q|7h2h2p8p;2l6l|O3h8n;5n5s;2s8s|2h8h;2h2p5p7o7q|8p2p2j4h7h8j8n;5p8p|2d2p;O2j8o;1l9l|O2k8p;7k7d;5l9l|2d2p;2l5k7l7p|3h3p8p|2d2s;2l5k7k8m8o7p2p|3g7k;7g3k;O2l8p|2h2s;8h8p;2n8n|2p2j4h7h8j8n9o;6p9p|O2h8n;3n2s8s|2p2j4h7h8j8s;5q9q|3g7k;7g3k;2p2n4l7l8n8p|2h2n3p5p7p8n8h;5h9h|7h7o6q4s2q|2h2p;5h7g8h8p|3j5h7h8j7l4n2p8p|2p2j4h7h8j8p|2o2j4h7h8j8o;1p9p|2p2j4h7h8j8s|O2h8n;5n5s;2s8s|2p2j4h7h8j8p;6n9n|2h2n3p5p7p8n8h|2d2p;8h8n;2n8n|2p2j4h7h8j8p;8p8s;6s9s|2h2s;2l5k7l7p|O2h8n;8n8q7s4s2q|8h8p;8l5k3l3p|O1h9p;5d5s|2h2s;O2h8n;1q9q|O2h8p|5h5s;O2h8n;2n8n|6h2h2p7p;2l5l;8h8p|5d5g4i|4d6f4i|5c5k|5n5q4s|6d4e3g5i6k|3k7k;5i5m|4k4l;4o4p|2k8k|5h5s;O2h8n;2l8l;2q8q", idx, cx, cy)
+}
+
 fn symbol_bit(cp:i64, scale:i64, x:i64, y:i64,
               cx:i64, cy:i64) -> i64 {
   // composed from a base glyph + overlay
@@ -2088,6 +2206,9 @@ fn symbol_bit(cp:i64, scale:i64, x:i64, y:i64,
   if cp == 0x17F { // long s: f without crossbar
     if cy == 9 { ret 0 }
     ret glyph_bit(102, scale, x, y)
+  }
+  if cp_arm_geo(cp) {
+    ret arm_geo_bit(cp, cx, cy)
   }
   if cp_greek_cyrillic(cp) {
     ret script_bit(cp, scale, x, y, cx, cy)
@@ -9993,7 +10114,7 @@ fn op_border_clear(x:i64, y:i64, w:i64, h:i64, r:i64) {
     if i >= 0 { o_aux[i] = -1; o_scale[i] = 1 }
   }
 }
-// Square outline (transparent fill): window maximize glyph.
+// Outline rect (transparent fill), e.g. focus/selection.
 fn op_outline(x:i64, y:i64, w:i64, h:i64, col:i64, width:i64) {
   if w > 0 && h > 0 {
     i := add_op(6, x, y, w, h, col)
@@ -10011,9 +10132,9 @@ fn op_line(x1:i64, y1:i64, x2:i64, y2:i64, col:i64) {
 fn op_circle(cx:i64, cy:i64, r:i64, col:i64) {
   add_op(4, cx, cy, r, r, col)
 }
-// Full ring (transparent centre): window close glyph.
-// Kind 5 is shared with the spinner arc; o_aux=1 marks a
-// complete ring and o_scale carries the stroke width.
+// Full ring (transparent centre): restore double-ring
+// glyph. Kind 5 is shared with the spinner arc; o_aux=1
+// marks a complete ring and o_scale carries stroke width.
 fn op_ring(cx:i64, cy:i64, r:i64, col:i64, width:i64) {
   i := add_op(5, cx - r - 1, cy - r - 1,
     (r + 1) * 2, (r + 1) * 2, col)
@@ -10066,6 +10187,47 @@ fn window_radius(x:i64, y:i64, w:i64, h:i64) -> i64 {
 // Maximized = fills the whole viewport (HTML `max` class).
 fn window_maximized(x:i64, y:i64, w:i64, h:i64) -> bool {
   ret x <= 0 && y <= 0 && x + w >= g_vw && y + h >= g_vh
+}
+// Window title controls, settled 2026-12-22 evening
+// (Erin): right side, Windows order, centres
+// x+w-60/-40/-20, y+20. Minimize = horizontal solid blue
+// rocket #3366FF (nose right, fins top/bottom, titlebar-
+// colour porthole), maximize = Violet square, restore
+// (maximized) = double ring (Violet back upper-right,
+// blue front lower-left), close = red pixel-delete B
+// variant (sparse/almost-gone: the 7 pixels below, same
+// offsets as wm-model.js PIXEL_DELETE_B). Approximated
+// with the existing rect/circle/ring ops only -- no new
+// draw op. Static here; rustos animates launch/orbit/
+// dissolve from wm-model controlAnimation() frames.
+fn emit_window_controls(x:i64, y:i64, w:i64, maxed:bool) {
+  cy := y + 20
+  // minimize rocket, centre x+w-60
+  cx := x + w - 60
+  op_rect(cx - 7, cy - 6, 4, 3, C_ROCKET, 1)
+  op_rect(cx - 7, cy + 3, 4, 3, C_ROCKET, 1)
+  op_rect(cx - 8, cy - 2, 2, 4, C_ROCKET, 1)
+  op_rect(cx - 6, cy - 3, 10, 6, C_ROCKET, 3)
+  op_rect(cx + 4, cy - 2, 2, 4, C_ROCKET, 0)
+  op_rect(cx + 6, cy - 1, 2, 2, C_ROCKET, 0)
+  op_circle(cx + 2, cy, 1, C_DEPTH)
+  // maximize square / restore double-ring, centre x+w-40
+  cx = x + w - 40
+  if maxed {
+    op_ring(cx + 3, cy - 3, 5, C_PURPLE, 2)
+    op_ring(cx - 3, cy + 3, 5, C_ROCKET, 2)
+  } else {
+    op_rect(cx - 6, cy - 6, 12, 12, C_PURPLE, 2)
+  }
+  // close pixel-delete B, centre x+w-20
+  cx = x + w - 20
+  op_rect(cx - 7, cy - 6, 2, 2, C_DANGER, 0)
+  op_rect(cx - 4, cy - 3, 2, 2, C_DANGER, 0)
+  op_rect(cx - 1, cy, 2, 2, C_DANGER, 0)
+  op_rect(cx + 3, cy - 6, 2, 2, C_DANGER, 0)
+  op_rect(cx + 3, cy + 3, 2, 2, C_DANGER, 0)
+  op_rect(cx - 7, cy + 4, 2, 2, C_DANGER, 0)
+  op_rect(cx + 6, cy + 1, 2, 2, C_DANGER, 0)
 }
 fn state_of(node:i64) -> i64 {
   if has_flag(node, F_DISABLED) { ret 0 }
@@ -10320,17 +10482,14 @@ fn emit_node(node:i64) {
     op_rect(bx + 1, by + 1, bw - 2, 39, C_DEPTH,
       imax(wr - 1, 0))
     op_rect(bx + 1, by + 28, bw - 2, 12, C_DEPTH, 0)
-    // title controls on the RIGHT, Windows order (Erin,
-    // 2026-12-16; colours Erin 2026-12-19): vibrant blue
-    // horizontal line = minimize, violet square outline =
-    // maximize/unmaximize,
-    // red ring (just an O: no X, no fill) = close
-    // (rightmost, Erin 2026-12-18). Centres
-    // x+w-60/-40/-20, y+20; title text left, ellipsized
-    // before the controls (text_avail reserves the space).
-    op_rect(x + w - 66, y + 19, 12, 3, P_VIBRANT_BLUE, 0)
-    op_outline(x + w - 46, y + 14, 12, 12, C_PURPLE, 2)
-    op_ring(x + w - 20, y + 20, 6, C_DANGER, 2)
+    // Title controls right, Windows order, settled
+    // 2026-12-22 evening: blue rocket minimize, Violet
+    // square maximize / double-ring restore, red
+    // pixel-delete B close (emit_window_controls).
+    // Centres x+w-60/-40/-20, y+20; title text left,
+    // ellipsized before the controls.
+    emit_window_controls(x, y, w,
+      window_maximized(x, y, w, h))
     emit_text(node, x + 14, y + 10, text_avail(node, w),
       fg_or(node, C_TEXT), 0)
   } else if k == K_BUTTON {
@@ -12493,7 +12652,17 @@ fn html_node(node:i64, is_root:bool) {
     html_attrs(node, is_root)
     out_s("><div class=\"t-titlebar\"><span class=\"t-title\">")
     html_text(node)
-    out_s("</span><span class=\"t-ctl min\" title=\"minimize\" aria-hidden=\"true\">–</span><span class=\"t-ctl max\" title=\"maximize\" aria-hidden=\"true\">□</span><span class=\"t-ctl close\" title=\"close\" aria-hidden=\"true\"></span></div><div class=\"t-winbody\" style=\"gap:")
+    // Settled controls (2026-12-22 evening), CSS glyphs
+    // in html_page: rocket / square-or-double-ring /
+    // pixel-delete B. Maximized windows say restore.
+    out_s("</span><span class=\"t-ctl min\" title=\"minimize\" aria-hidden=\"true\"></span>")
+    if window_maximized(n_x[node], n_y[node], n_rw[node],
+         n_rh[node]) {
+      out_s("<span class=\"t-ctl max restore\" title=\"restore\" aria-hidden=\"true\"></span>")
+    } else {
+      out_s("<span class=\"t-ctl max\" title=\"maximize\" aria-hidden=\"true\"></span>")
+    }
+    out_s("<span class=\"t-ctl close\" title=\"close\" aria-hidden=\"true\"></span></div><div class=\"t-winbody\" style=\"gap:")
     out_i(def_gap(node))
     out_s("px;padding:")
     out_i(def_pad(node))
@@ -12941,8 +13110,14 @@ fn html_page() {
   out_s(".t-dock{background:var(--surface);border:1px solid var(--border);border-radius:16px;min-height:56px}\n")
   out_s(".t-menu,.t-list{list-style:none;margin:0}.t-menu{background:var(--surface);border:1px solid var(--border);border-radius:12px;min-width:180px}\n")
   out_s(".t-window,.t-dialog{background:var(--bg);border:1px solid var(--border);border-radius:12px;box-shadow:inset 0 0 0 1px var(--border);display:flex;flex-direction:column;overflow:hidden}.t-window.max,.t-dialog.max{border-radius:12px;margin:2px}\n")
-  out_s(".t-titlebar{height:40px;background:var(--depth);color:#fff;display:flex;align-items:center;gap:8px;padding:0 14px;flex:none}\n")
-  out_s(".t-title{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.t-ctl{width:14px;height:14px;line-height:12px;text-align:center;font-size:14px;flex:none}.t-ctl.min{margin-left:auto;color:#0339F8}.t-ctl.max{color:var(--purple)}.t-ctl.close{background:transparent;border:2px solid var(--danger);border-radius:50%}\n")
+  out_s(".t-titlebar{height:40px;background:var(--depth);color:#fff;display:flex;align-items:center;padding:0 10px 0 14px;flex:none}\n")
+  // Settled window controls (2026-12-22 evening), 20px
+  // cells matching native centres: solid blue rocket
+  // (clip-path silhouette + porthole), Violet square,
+  // restore double-ring (Violet back, blue front), red
+  // pixel-delete B (box-shadow pixels, same offsets as
+  // native). Static in HTML; rustos animates.
+  out_s(".t-title{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-right:8px}.t-ctl{width:20px;height:20px;flex:none;position:relative}.t-ctl.min{margin-left:auto;background:#3366FF;clip-path:polygon(8% 12%,28% 34%,58% 30%,95% 50%,58% 70%,28% 66%,8% 88%,15% 50%)}.t-ctl.min::after{content:'';position:absolute;left:12px;top:9px;width:3px;height:3px;border-radius:50%;background:var(--depth)}.t-ctl.max::before{content:'';position:absolute;inset:4px;background:var(--purple);border-radius:2px}.t-ctl.max.restore::before{inset:auto;left:9px;top:2px;width:9px;height:9px;background:transparent;border:2px solid var(--purple);border-radius:50%}.t-ctl.max.restore::after{content:'';position:absolute;left:2px;top:9px;width:9px;height:9px;border:2px solid #3366FF;border-radius:50%}.t-ctl.close::before{content:'';position:absolute;left:3px;top:4px;width:2px;height:2px;background:var(--danger);box-shadow:3px 3px var(--danger),6px 6px var(--danger),10px 0 var(--danger),10px 9px var(--danger),0 10px var(--danger),13px 7px var(--danger)}\n")
   out_s(".t-winbody{flex:1;min-height:0}\n")
   out_s(".t-button{height:36px;padding:0 14px;border:0;border-radius:8px;background:var(--hover);color:var(--text);font:inherit;display:inline-flex;align-items:center;justify-content:center;gap:6px;cursor:pointer}\n")
   out_s(".t-button{border:1px solid var(--outline)}.t-button:hover{background:var(--hover-purple);color:var(--on-hover)}.t-button.primary{background:var(--accent);color:#fff}.t-button.danger{background:var(--danger);color:var(--on-light)}.t-button.ghost{background:transparent}\n")
@@ -14120,9 +14295,10 @@ g_foc_seen := 0
 g_foc_node := -1
 // Library version (semver; VERSION file is source of truth,
 // checked by tests/run_tests.py packaging checks).
-fn tu_version() -> []u8 { ret "0.40.1" }
-// Packed: major*10000 + minor*100 + patch.
-fn tu_version_packed() -> i64 { ret 4000 }
+fn tu_version() -> []u8 { ret "0.99.99" }
+// Packed: major*10000 + minor*100 + patch. 9999 is
+// the ceiling: 0.99.100 would pack to 10000 = 1.0.0.
+fn tu_version_packed() -> i64 { ret 9999 }
 fn tu_init() { font_init() }
 fn tu_error() -> []u8 { ret g_tu_err }
 fn tu_error_line() -> i64 { ret g_tu_err_line }
@@ -16619,7 +16795,7 @@ fn cluster_key_slice(s:[]u8, i:i64, ln:i64) -> i64 {
     if base >= 32 && base <= 126 {
       ret 0x110000 + base * 16 + mark
     }
-    if cp_greek_cyrillic(base) {
+    if cp_greek_cyrillic(base) || cp_arm_geo(base) {
       ret 0x120000 + base * 16 + mark
     }
   }

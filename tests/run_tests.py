@@ -175,43 +175,72 @@ def main():
     white = sum(1 for i in range(0, len(pix), 3)
                 if pix[i] > 230 and pix[i+1] > 230 and pix[i+2] > 230)
     check("raster/text-pixels", white > 50, str(white))
-    # window title controls RIGHT, Windows order (Erin):
-    # vibrant blue line minimize, violet square outline maximize,
-    # red ring O close (no X, no fill). Window 320 wide: centres
-    # 260/280/300, y=20.
-    check("controls/minimize-vibrant-blue-line",
-          px(260, 20) == (0x03, 0x39, 0xF8)
+    # Window title controls RIGHT, Windows order, settled
+    # 2026-12-22 evening (Erin): solid blue rocket #3366FF
+    # minimize, Violet square maximize / blue-front
+    # Violet-back double-ring restore, red pixel-delete B
+    # close. This window fills the viewport = maximized,
+    # so the middle glyph is restore. Centres 260/280/300.
+    check("controls/minimize-blue-rocket",
+          px(260, 20) == (0x33, 0x66, 0xFF)
+          and px(254, 15) == (0x33, 0x66, 0xFF)   # top fin
+          and px(254, 25) == (0x33, 0x66, 0xFF)   # bottom fin
+          and px(267, 20) == (0x33, 0x66, 0xFF)   # nose tip
           and px(260, 14) == (0x4B, 0x00, 0x82)
           and px(260, 26) == (0x4B, 0x00, 0x82),
-          f"{px(260,20)} {px(260,14)} {px(260,26)}")
-    check("controls/maximize-violet-outline",
-          px(274, 14) == (0x8F, 0x00, 0xFF)
-          and px(285, 25) == (0x8F, 0x00, 0xFF)
-          and px(280, 20) == (0x4B, 0x00, 0x82),
-          f"{px(274,14)} {px(285,25)} {px(280,20)}")
-    check("controls/close-red-ring-only",
-          px(300, 14) == (0xE5, 0x48, 0x4D)
-          and px(294, 20) == (0xE5, 0x48, 0x4D)
-          and px(300, 20) == (0x4B, 0x00, 0x82),
-          f"{px(300,14)} {px(294,20)} {px(300,20)}")
+          f"{px(260,20)} {px(254,15)} {px(267,20)}")
+    check("controls/restore-double-ring",
+          px(283, 12) == (0x8F, 0x00, 0xFF)       # Violet back
+          and px(277, 28) == (0x33, 0x66, 0xFF),  # blue front
+          f"{px(283,12)} {px(277,28)}")
+    check("controls/close-pixel-delete-b",
+          px(293, 14) == (0xE5, 0x48, 0x4D)
+          and px(299, 20) == (0xE5, 0x48, 0x4D)
+          and px(306, 21) == (0xE5, 0x48, 0x4D)   # stray pixel
+          and px(300, 14) == (0x4B, 0x00, 0x82)   # sparse gaps
+          and px(300, 26) == (0x4B, 0x00, 0x82),
+          f"{px(293,14)} {px(299,20)} {px(300,14)}")
     check("controls/none-on-left",
           px(20, 20) == (0x4B, 0x00, 0x82)
           or px(20, 20)[0] > 200, str(px(20, 20)))
     check("controls/html-right-order",
-          't-ctl min" title="minimize" aria-hidden="true"' in html
-          and 't-ctl max" title="maximize" aria-hidden="true"' in html
+          't-ctl min" title="minimize" aria-hidden="true"></span>'
+              in html
+          and 't-ctl max restore" title="restore"' in html
           and 't-ctl close" title="close" aria-hidden="true"></span>'
               in html
-          and '.t-ctl.min{margin-left:auto;color:#0339F8}' in html
-          and '.t-ctl.max{color:var(--purple)}' in html
-          and '.t-ctl.close{background:transparent;'
-              'border:2px solid var(--danger)' in html
+          and '.t-ctl.min{margin-left:auto;background:#3366FF;'
+              'clip-path:polygon(' in html
+          and '.t-ctl.max::before{' in html
+          and 'background:var(--purple)' in html
+          and '.t-ctl.max.restore::after{' in html
+          and 'border:2px solid #3366FF' in html
+          and '.t-ctl.close::before{' in html
+          and 'box-shadow:3px 3px var(--danger)' in html
           and html.index('title="minimize"')
-          < html.index('title="maximize"')
+          < html.index('title="restore"')
           < html.index('title="close"')
           and html.index('class="t-title"')
           < html.index('title="minimize"'),
           html[:600])
+    # Non-maximized window: middle glyph is the Violet
+    # square (solid), HTML says maximize, not restore.
+    r, scene, html2, ppm2 = run(
+        'col pad=0 { window "S" w=320 h=120 { label "x" } }',
+        w=400, h=300)
+    parts2 = ppm2.split(b"\n", 3)
+    pix2 = parts2[3]
+    def px2(x, y):
+        i = (y * 400 + x) * 3
+        return tuple(pix2[i:i+3])
+    check("controls/maximize-violet-square",
+          r.returncode == 0
+          and px2(280, 20) == (0x8F, 0x00, 0xFF)
+          and px2(275, 15) == (0x8F, 0x00, 0xFF)
+          and px2(260, 20) == (0x33, 0x66, 0xFF)
+          and 't-ctl max" title="maximize"' in html2
+          and 'title="restore"' not in html2,
+          f"rc={r.returncode} {px2(280,20)} {r.stderr.strip()}")
     # vibrant identity exact hexes (Erin 2026-12-18)
     for var, hexv in (("--bg", "#23232C"), ("--hover", "#3D3D4A"),
                       ("--divider", "#3D3D4A"),
