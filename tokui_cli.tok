@@ -20,7 +20,7 @@ fn parse_i64(s:[]u8) -> i64 {
 }
 fn usage() !io {
   eprint("usage: tokui --version\n")
-  eprint("       tokui FILE.tui [--html OUT] [--scene OUT] [--draw OUT.json] [--drawbin OUT.tdl] [--canvas OUT.html] [--a11y OUT.json] [--a11y-bridge OUT.json] [--a11y-platform atspi|uia|ax|generic] [--ppm OUT] [--w N] [--h N] [--time MS] [--check] [--bench-paint N]\n")
+  eprint("       tokui FILE.tui [--html OUT] [--scene OUT] [--draw OUT.json] [--drawbin OUT.tdl] [--canvas OUT.html] [--a11y OUT.json] [--a11y-bridge OUT.json] [--a11y-platform atspi|uia|ax|generic] [--font tok-mono|sightline] [--ppm OUT] [--w N] [--h N] [--time MS] [--check] [--bench-paint N]\n")
   eprint("       tokui --paint FILE.tdl [--ppm OUT] [--time MS] [--check] [--bench-paint N]\n")
   eprint("       tokui --composite OUT.tdl --w W --h H --layer PATH@X,Y,W,H [--layer ...] [--rect X,Y,W,H,RRGGBB,ALPHA,RADIUS] [--ring X,Y,W,H,RRGGBB,ALPHA,RADIUS,WIDTH] [--ppm OUT] [--draw OUT.json] [--check]\n")
   exit(2)
@@ -382,6 +382,12 @@ fn main() -> i64 !io {
     else if eq(a, "--time") && i + 1 < nargs() {
       time_ms = parse_i64(arg(i + 1))
       has_time = true
+      i += 2
+    }
+    else if eq(a, "--font") && i + 1 < nargs() {
+      if eq(arg(i + 1), "sightline") { tu_set_font(1) }
+      else if eq(arg(i + 1), "tok-mono") { tu_set_font(0) }
+      else { usage() }
       i += 2
     }
     else if eq(a, "--check") { check = true; i += 1 }

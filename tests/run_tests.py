@@ -272,13 +272,13 @@ def main():
 
     # ---- Stage 2: draw list ----
     def run_draw(src, w=960, h=640, tag="draw", src_path=None,
-                 tms=None):
+                 tms=None, extra=()):
         inp = src_path or os.path.join(TMP, tag + ".tui")
         if not src_path:
             open(inp, "w").write(src)
         paths = {f: os.path.join(TMP, tag + f.replace("--", "."))
                  for f in ("--draw", "--drawbin", "--canvas", "--ppm", "--scene")}
-        args = [BIN, inp, "--w", str(w), "--h", str(h)]
+        args = [BIN, inp, "--w", str(w), "--h", str(h)] + list(extra)
         if tms is not None:
             args += ["--time", str(tms)]
         for f, p in paths.items():
@@ -331,7 +331,7 @@ def main():
     # Every printable glyph at both scales, reconstructed from
     # the draw-list atlas: pairwise distinct bitmaps, confusable
     # features present, placeholder/dot extras distinct too.
-    def glyph_bitmaps(kind, scale, wpx, hpx):
+    def glyph_bitmaps(kind, scale, wpx, hpx, font=None):
         chars = "".join(chr(c) for c in range(33, 127))
         esc = chars.replace("\\", "\\\\").replace('"', '\\"')
         half = len(esc) // 2
@@ -340,7 +340,9 @@ def main():
             half += 1
         src = (f'col {{ {kind} "{esc[:half]}" nowrap w=1200 '
                f'{kind} "{esc[half:]}" nowrap w=1200 }}')
-        r, o = run_draw(src, w=1400, h=200, tag=f"font{scale}")
+        r, o = run_draw(src, w=1400, h=200,
+                        tag=f"font{scale}" + (font or ""),
+                        extra=("--font", font) if font else ())
         at = o["draw"]["atlas"]
         raw = base64.b64decode(at["alpha_b64"])
         bl = [b for b in o["draw"]["ops"] if b["op"] == "glyph_blit"]
@@ -356,6 +358,8 @@ def main():
     for kind, scale, wpx, hpx in (("label", 2, 10, 20),
                                   ("heading", 3, 15, 30)):
         bm = glyph_bitmaps(kind, scale, wpx, hpx)
+        if scale == 2:
+            bm2 = bm
         check(f"font/distinct-scale{scale}",
               len(bm) == 94 and len(set(bm.values())) == 94,
               f"glyphs={len(bm)} distinct={len(set(bm.values()))}")
@@ -394,7 +398,25 @@ def main():
           f"blits={len(bl)} (dot + 6 letters, no placeholder bytes)")
     r, scene, html, _ = run('label "hi"')
     check("font/html-stack",
-          '"Tok Mono",ui-monospace' in html, html[html.find("font:"):][:80])
+          '"Tok Mono","Sightline",ui-monospace' in html,
+          html[html.find("font:"):][:80])
+    # ---- Sightline (Dr. Useful): second house font, same cells ----
+    for kind, scale, wpx, hpx in (("label", 2, 10, 20),
+                                  ("heading", 3, 15, 30)):
+        sbm = glyph_bitmaps(kind, scale, wpx, hpx, font="sightline")
+        check(f"font/sightline-distinct-scale{scale}",
+              len(sbm) == 94 and len(set(sbm.values())) == 94,
+              f"glyphs={len(sbm)} distinct={len(set(sbm.values()))}")
+        if scale == 2:
+            check("font/sightline-confusables",
+                  len({sbm[c] for c in "1lI|"}) == 4
+                  and len({sbm[c] for c in "0Oo"}) == 3
+                  and sbm["5"] != sbm["S"] and sbm["8"] != sbm["B"]
+                  and sbm["r"] != sbm["m"],
+                  "1/l/I/|, 0/O/o, 5/S, 8/B, r/m all unlike")
+            check("font/sightline-differs-tok-mono",
+                  sbm["0"] != bm2["0"] and sbm["a"] != bm2["a"],
+                  "Sightline bitmaps are its own, not Tok Mono copies")
 
     # clip push/pop from scroll, balanced
     r, out2 = run_draw('col { scroll h=50 { col { label "a" label "b" label "c" } } }',

@@ -10305,7 +10305,12 @@ check("font: missing family fallback, search, scale",
     ["Missing Serif", "System Serif", "serif"]);
   assert.deepEqual(f.setQuery({ query: "mono" })
     .families.map((x) => x.id),
-    ["tok-mono", "system-mono"]);
+    ["tok-mono", "sightline", "system-mono"]);
+  // Both house fonts are defaults and selectable.
+  assert.deepEqual(FontPicker.DEFAULT_FAMILIES.slice(0, 2),
+    ["tok-mono", "sightline"]);
+  assert.equal(f.selectFamily({ id: "sightline" }).ok, true);
+  assert.ok(f.css().includes("Sightline"));
   assert.equal(f.setQuery({ category: "plaid" })
     .error, "bad-category");
   assert.deepEqual(f.scale({ base: 16, ratio: 1.25,

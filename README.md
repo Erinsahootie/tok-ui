@@ -57,10 +57,12 @@ dialog/tabs, button/label/input/toggle/slider/progress/badge/
 icon/image/checkbox/radio/select/textarea, list/item,
 heading/avatar/spinner/toast, table/cell/tree/tnode/tooltip/
 contextmenu/sep), a 4px
-spacing scale, vibrant identity tokens, Tok Mono type (our own
-font, from RustyIDE; HTML names it first in the mono stack, no
-webfont yet — it is stroke data + bitmaps, not a TTF) so text
-measures the same in both outputs. Full design in
+spacing scale, vibrant identity tokens, and two house fonts:
+Tok Mono (our own font, from RustyIDE; stroke data + bitmaps)
+and Sightline (Dr. Useful's screenshot-readable mono,
+`fonts/Sightline.ttf`), selectable via `tu_set_font(0|1)` /
+`--font tok-mono|sightline` at identical cells/advance so text
+measures the same in both outputs and either font. Full design in
 [SPEC.md](SPEC.md).
 
 ## rustos UI rounds (0.41.0-0.99.99)

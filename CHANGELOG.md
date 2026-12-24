@@ -36,6 +36,21 @@ are patch rounds against the 1.0 blockers.
 
 ## 0.99.97-0.99.99 — 1.0-blocker patch rounds (2026-12-23)
 
+- 0.99.99 ceiling patch, shared again (no bump): both house
+  fonts in tok-ui (Erin 2026-12-24: "add em both"). Tok Mono
+  stays default (id 0); Sightline (Dr. Useful, 2026-12-16)
+  added as id 1: `fonts/Sightline.ttf` v1.1 +
+  `fonts/SIGHTLINE-NOTES.md`, `gen_sightline.py` rasterizes
+  it into `sightline.tok` at Tok Mono's cells/advance
+  (10x20/15x30, 12/18px) so layout never moves. Select via
+  `tu_set_font(0|1)` / `font_select(id)` / CLI
+  `--font tok-mono|sightline`; atlas resets on switch.
+  Shell font-picker defaults list both; HTML mono stack is
+  `"Tok Mono","Sightline",ui-monospace,...`. Tests: Sightline
+  94 printable distinct at both scales, confusables unlike,
+  bitmaps differ from Tok Mono. Specimen:
+  `examples/fonts-specimen.png`. Local only, nothing pushed.
+
 - 0.99.99 ceiling patch, shared again (no bump):
   REMOVED all 445 non-visual domain "planner" models
   from runtime/shell (Erin 2026-12-23: venue/retreat

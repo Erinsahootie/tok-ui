@@ -1,3 +1,4 @@
+use "sightline.tok"
 use "font.tok"
 
 // tokui — compiler for the tok-ui framework (see SPEC.md),
@@ -13120,7 +13121,7 @@ fn html_page() {
   out_s("<title>tok-ui</title><style>\n")
   out_s(":root{--bg:#23232C;--surface:#2E2E38;--hover:#3D3D4A;--border:#737382;--divider:#3D3D4A;--text:#FFFFFF;--dim:#BEBEC9;--accent:#3C40C6;--secondary:#2EB8A8;--purple:#8F00FF;--depth:#4B0082;--highlight:#40E0D0;--link:#40E0D0;--danger:#E5484D;--ok:#46A758;--warn:#E5C07B;--deep:#101014;--outline:#737382;--hover-purple:#8F00FF;--on-hover:#FFFFFF;--on-light:#101014}\n")
   out_s("@media (prefers-color-scheme:light){:root{--bg:#F4F4F8;--surface:#E8E8EE;--hover:#D6D6DE;--border:#737382;--divider:#D6D6DE;--text:#23232C;--dim:#555562;--accent:#3C40C6;--secondary:#0E7C72;--purple:#8F00FF;--depth:#4B0082;--highlight:#0339F8;--link:#0E7C72;--deep:#FFFFFF;--outline:#737382;--hover-purple:#8F00FF;--on-hover:#FFFFFF;--on-light:#101014}}\n")
-  out_s("*{box-sizing:border-box}html,body{margin:0;height:100%}body{background:var(--bg);color:var(--text);font:14px/1.4 \"Tok Mono\",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}\n")
+  out_s("*{box-sizing:border-box}html,body{margin:0;height:100%}body{background:var(--bg);color:var(--text);font:14px/1.4 \"Tok Mono\",\"Sightline\",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}\n")
   out_s(".t-row,.t-dock,.t-tabs{display:flex;flex-direction:row}.t-col,.t-panel,.t-card,.t-menu,.t-list,.t-scroll,.t-toast,.t-winbody{display:flex;flex-direction:column}\n")
   out_s(".t-grid{display:grid}.t-stack{position:relative}.t-stack>*{position:absolute;inset:0}.t-scroll{overflow-y:auto;overflow-x:hidden}\n")
   // Lane D scrollbar: cool-grey track, Vibrant Indigo
@@ -14192,7 +14193,7 @@ fn canvas_page() {
   out_s("<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">")
   out_s("<title>tok-ui draw list on canvas</title>")
   out_s("<style>body{margin:0;background:#23232C;color:#FFFFFF;")
-  out_s("font:14px \"Tok Mono\",ui-monospace,Menlo,Consolas,monospace}")
+  out_s("font:14px \"Tok Mono\",\"Sightline\",ui-monospace,Menlo,Consolas,monospace}")
   out_s("p{margin:12px}canvas{display:block;margin:0 auto}</style>")
   out_s("</head><body>")
   out_s("<p>tok-ui draw list replayed on canvas (same ops the Tok ")
@@ -14321,7 +14322,17 @@ fn tu_version() -> []u8 { ret "0.99.99" }
 // Packed: major*10000 + minor*100 + patch. 9999 is
 // the ceiling: 0.99.100 would pack to 10000 = 1.0.0.
 fn tu_version_packed() -> i64 { ret 9999 }
-fn tu_init() { font_init() }
+fn tu_init() { font_init(); sightline_init() }
+// House fonts: 0 = Tok Mono (default), 1 = Sightline.
+// Same cells/advance, so layout never moves; the glyph
+// atlas resets so cached bitmaps repaint in the new font.
+// Returns the active id, or -1 (unchanged) if invalid.
+fn tu_set_font(id:i64) -> i64 {
+  r := font_select(id)
+  if r >= 0 { atlas_reset() }
+  ret r
+}
+fn tu_font() -> i64 { ret font_current() }
 fn tu_error() -> []u8 { ret g_tu_err }
 fn tu_error_line() -> i64 { ret g_tu_err_line }
 fn tu_nodes() -> i64 { ret g_nnodes }

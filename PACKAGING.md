@@ -43,7 +43,7 @@ PREFIX/
   lib/pkgconfig/tokui.pc
   include/tokui.h
   share/tok-ui/
-    tokui.tok tokui_lib.tok tokui_cli.tok font.tok gen_font.py  (Tok module + Tok Mono generator)
+    tokui.tok tokui_lib.tok tokui_cli.tok font.tok sightline.tok gen_font.py gen_sightline.py fonts/  (Tok module + house-font generators/TTF)
     components/  files demo component
     shell/       taskbar/launcher/terminal/files/sysinfo/settings
     prelude.js   component runtime prelude

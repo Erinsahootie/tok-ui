@@ -71,8 +71,11 @@ install_all() {
   install -m 644 tokui.h "$PREFIX/include/tokui.h"
   write_pc "$PREFIX" "$PREFIX/lib/pkgconfig/tokui.pc"
   # Tok module sources (use "tokui.tok" from a Tok host)
-  install -m 644 tokui.tok tokui_lib.tok tokui_cli.tok font.tok gen_font.py \
+  install -m 644 tokui.tok tokui_lib.tok tokui_cli.tok font.tok sightline.tok gen_font.py gen_sightline.py \
     VERSION LICENSE "$PREFIX/share/tok-ui/"
+  mkdir -p "$PREFIX/share/tok-ui/fonts"
+  install -m 644 fonts/Sightline.ttf fonts/SIGHTLINE-NOTES.md \
+    "$PREFIX/share/tok-ui/fonts/"
   # components + shell + runtime prelude/agent client
   cp runtime/demo/*.tui runtime/demo/*.js \
     "$PREFIX/share/tok-ui/components/"
@@ -122,8 +125,8 @@ dist_all() {
   # source only: no binaries, no generated demo outputs
   for f in VERSION LICENSE README.md SPEC.md CHANGELOG.md \
            PACKAGING.md PLUTO-PALETTE.md llms.txt build.sh tokui.tok \
-           tokui_cli.tok tokui_lib.tok tokui.h font.tok \
-           demo.tui make_demo_image.py gen_font.py tokui.pc.in .gitignore; do
+           tokui_cli.tok tokui_lib.tok tokui.h font.tok sightline.tok \
+           demo.tui make_demo_image.py gen_font.py gen_sightline.py tokui.pc.in .gitignore; do
     cp "$f" "$STAGE/"
   done
   mkdir -p "$STAGE/runtime/demo" "$STAGE/runtime/shell" \
@@ -131,6 +134,8 @@ dist_all() {
     "$STAGE/tests" "$STAGE/examples" "$STAGE/crates" \
     "$STAGE/docs" "$STAGE/hosts/proof" "$STAGE/hosts/tests"
   cp docs/wgpu-painter.md docs/chrome-seam.md "$STAGE/docs/"
+  mkdir -p "$STAGE/fonts"
+  cp fonts/Sightline.ttf fonts/SIGHTLINE-NOTES.md "$STAGE/fonts/"
   cp hosts/README.md "$STAGE/hosts/"
   cp hosts/proof/* "$STAGE/hosts/proof/"
   cp hosts/tests/test_proof_prep.py "$STAGE/hosts/tests/"
