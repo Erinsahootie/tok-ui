@@ -1054,3 +1054,7 @@ iPhone/iPadOS (UIKit) hosts behind one small contract
 sandbox harness and iOS proof a stub-header syntax check —
 neither is a device yet, see
 [hosts/README.md](hosts/README.md).
+
+## Licence
+
+GPL-3.0-or-later (see LICENSE). Dependencies keep their own licences.

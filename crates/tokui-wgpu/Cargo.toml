@@ -2,7 +2,7 @@
 name = "tokui-wgpu"
 version = "0.99.99"
 edition = "2021"
-license = "MIT"
+license = "GPL-3.0-or-later"
 description = "wgpu (GPU) painter for tok-ui draw lists (.tdl); CPU rasterizer in tokui.tok remains the reference/fallback"
 homepage = "https://github.com/Erinsahootie/tok-ui"
 
