@@ -4,14 +4,17 @@ Version **0.99.99** — reusable library packaging: CLI,
 `libtokui` (C ABI), Tok module, safe Rust crate
 (`crates/tokui`), install layout + source tarball.
 
-A small, opinionated UI framework written in Tok, for the web AND
+A small UI framework written in Tok, for the web AND
 for rustos. Grid/flex/Tailwind/Bootstrap-style, but ours: fast,
-simple, token-lean. Stage 1: structure + style + layout.
+simple, token-lean. Defaults, not locks: sensible defaults
+out of the box, every theme token overridable. Stage 1: structure + style + layout.
 Stage 2: a formal draw list + CPU rasterizer. Stage 3: text
 wrap/shrink + real images. Stage 4: component runtime +
 shell with window management, rendering in-process through
-the tokui library. Identity colours are Erin's vibrant set
-(2026-12-18, Bright & Cool): Violet #8F00FF, Indigo #4B0082,
+the tokui library. The default theme is neutral. Bright & Cool — Erin's
+vibrant set (2026-12-18) — is the opt-in house theme
+(`--theme bright-cool` / `tu_theme(1)`), never required:
+ Violet #8F00FF, Indigo #4B0082,
 Turquoise #40E0D0, Vibrant Blue #0339F8, Vibrant Indigo
 #3C40C6 over cool greys (#101014..#FFFFFF); active =
 Vibrant Indigo fill, hover = Violet, focus/secondary =
@@ -27,7 +30,8 @@ dissolve); static hosts paint the resting glyph.
 One source file compiles at build time to:
 
 - **HTML + CSS** for the browser (semantic HTML, one stylesheet,
-  vibrant identity as CSS custom properties, dark + light)
+  theme tokens as CSS custom properties (neutral default;
+  Bright & Cool opt-in; `--token name=#RRGGBB` overrides), dark + light)
 - **A native scene** (JSON, layout resolved) for rustos/Pluto
 - **A draw list** (JSON + compact binary `.tdl`): paint-only ops
   — `clip_push/pop`, `fill_rect`, `border_rect`, `glyph_blit`
@@ -57,7 +61,7 @@ dialog/tabs, button/label/input/toggle/slider/progress/badge/
 icon/image/checkbox/radio/select/textarea, list/item,
 heading/avatar/spinner/toast, table/cell/tree/tnode/tooltip/
 contextmenu/sep), a 4px
-spacing scale, vibrant identity tokens, and two house fonts:
+spacing scale, neutral theme tokens (Bright & Cool opt-in), and two bundled fonts:
 Tok Mono (our own font, from RustyIDE; stroke data + bitmaps)
 and Sightline (Dr. Useful's screenshot-readable mono,
 `fonts/Sightline.ttf`), selectable via `tu_set_font(0|1)` /
@@ -1060,3 +1064,18 @@ neither is a device yet, see
 ## Licence
 
 GPL-3.0-or-later (see LICENSE). Dependencies keep their own licences.
+
+## Rocky shell pieces (2026-12-28, unreleased, 0.99.99 ceiling)
+
+`runtime/shell/rocky-shell-pieces.js` (+ test, 6 checks):
+jiggle/heartbeat/fill/jump/spin/squish animation primitives
+(deterministic sampling, lowFx + reduced-motion), click-cycle
+window loop (minimize 1/2/3, restore one per click), guardian
+warnings quiet presentation (badge first, jiggle urgent only,
+ignore-list, fullscreen queue, never modal/focus-steal), touch
+mode morph (content king: dock + window controls autohide,
+56px targets, touch is mouse), universal-amd64 engine badges
+(native/Wine/Darling/DOS/web/Tok/Android/ARM, VM last resort).
+Host paints/enforces; model decides. Existing R1-R60 shell
+(dock, launcher grid, window controls, badges, progress,
+autohide, menus, toast, gesture-touch) unchanged.

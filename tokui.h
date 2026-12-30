@@ -57,6 +57,12 @@ tokui_i64 tokui_init(void);
  * ceiling: 0.99.100 would pack to 10000 = 1.0.0); string form (not NUL-terminated) at
  * tokui_version_addr()/tokui_version_len(). */
 tokui_i64 tokui_version(void);
+/* Theme: 0 neutral default, 1 Bright & Cool house (opt-in).
+   Defaults, not locks: override any token by CSS-var name. */
+tokui_i64 tokui_theme(tokui_i64 id);
+tokui_i64 tokui_theme_id(void);
+tokui_i64 tokui_token(const unsigned char *name, tokui_i64 len,
+                      tokui_i64 rgb);
 tokui_i64 tokui_version_addr(void);
 tokui_i64 tokui_version_len(void);
 

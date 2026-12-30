@@ -1,9 +1,10 @@
 # ● tok-ui — SPEC (Stages 1–4 + library, v0.32.0)
 
-A small, opinionated UI framework written in Tok, for the web AND
+A small UI framework written in Tok, for the web AND
 for rustos. Grid/flex/Tailwind/Bootstrap-style, but ours: fast,
-simple, token-lean. Not a Tailwind copy — a fixed kit of 34
-primitives with opinionated defaults, so a screen reads in a
+simple, token-lean. Not a Tailwind copy — a compact kit of
+primitives with overridable defaults (defaults, not locks),
+so a screen reads in a
 handful of lines and an AI (or a human) spends few tokens writing
 it.
 
@@ -87,7 +88,7 @@ flag  ::= IDENT                      (from the flag set below)
   children on a leaf primitive, unclosed brace: clean compile
   error `tokui: FILE: line N: MESSAGE`, exit 1. Never a crash.
 
-### Props (all optional, opinionated defaults)
+### Props (all optional; defaults are starting points, not locks)
 
 | Prop | Values | Meaning |
 |---|---|---|
@@ -159,7 +160,7 @@ Every primitive compiles in both outputs.
 | Collections (2) | `list` `item` |
 | Extras (4) | `heading` `avatar` `spinner` `toast` |
 
-Defaults that carry the opinion:
+Default behaviours (all overridable):
 
 - Containers lay out as a column unless named otherwise
   (`row`, `dock`, `tabs` are rows; `grid` is a grid; `stack`
@@ -204,9 +205,17 @@ Defaults that carry the opinion:
 
 ## Design tokens
 
-Identity colours are Erin's vibrant set (Bright & Cool,
-tok-ui-identity Space; adopted 2026-12-18, replacing the
-Pluto palette). Three layers: primitives -> semantics ->
+Defaults, not locks (Erin, 2026-12-29): the default theme
+is neutral (accent `#2563EB`, hover `#3B82F6`, depth
+`#1F2937`, secondary `#0F766E`, highlight `#38BDF8` over
+the cool-grey ramp). Bright & Cool — Erin's vibrant set
+(tok-ui-identity Space; adopted 2026-12-18) — is the
+opt-in house theme (`--theme bright-cool` / `tu_theme(1)` /
+`tokui_theme(1)`), selected explicitly by rustos/Pluto,
+never required to use tok-ui. Any token is overridable
+(`--token name=#RRGGBB` / `tu_token(name, rgb)`); unknown
+tokens/themes are refused. The vibrant values and state
+rules below describe the Bright & Cool theme. Three layers: primitives -> semantics ->
 components. Same values native + CSS vars; shell is dark by
 default, light defined for HTML (`prefers-color-scheme`).
 
@@ -648,7 +657,9 @@ snap ghost, so chrome needs no extra component compiles.
   and HTML
   embeds BMP data URIs (uncompressed — a large image
   makes a large page).
-- No themes beyond the Pluto tokens; no per-node colour props.
+- Theming is tokens, not locks: neutral default theme,
+  Bright & Cool opt-in house theme, per-token overrides
+  (above); per-node `fg=`/`bg=` colour props also exist.
 - No responsive breakpoints: the native scene is resolved for
   one viewport; the web page uses the same flex/grid rules and
   reflows, but there is no breakpoint syntax.

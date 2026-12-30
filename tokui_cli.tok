@@ -18,9 +18,27 @@ fn parse_i64(s:[]u8) -> i64 {
   if neg { ret 0 - n }
   ret n
 }
+fn cli_token(spec:[]u8) -> bool {
+  // name=#RRGGBB ; name slice via pool-free compare below
+  eqpos := -1
+  for i in 0..len(spec) { if spec[i] == '=' { eqpos = i } }
+  if eqpos < 1 || eqpos + 8 != len(spec) { ret false }
+  if spec[eqpos + 1] != '#' { ret false }
+  v := 0
+  for i in eqpos + 2..len(spec) {
+    c := spec[i]
+    d := -1
+    if c >= '0' && c <= '9' { d = i64(c - '0') }
+    else if c >= 'a' && c <= 'f' { d = i64(c - 'a') + 10 }
+    else if c >= 'A' && c <= 'F' { d = i64(c - 'A') + 10 }
+    if d < 0 { ret false }
+    v = v * 16 + d
+  }
+  ret tu_token(sub(spec, 0, eqpos), v) == 1
+}
 fn usage() !io {
   eprint("usage: tokui --version\n")
-  eprint("       tokui FILE.tui [--html OUT] [--scene OUT] [--draw OUT.json] [--drawbin OUT.tdl] [--canvas OUT.html] [--a11y OUT.json] [--a11y-bridge OUT.json] [--a11y-platform atspi|uia|ax|generic] [--font tok-mono|sightline] [--ppm OUT] [--w N] [--h N] [--time MS] [--check] [--bench-paint N]\n")
+  eprint("       tokui FILE.tui [--html OUT] [--scene OUT] [--draw OUT.json] [--drawbin OUT.tdl] [--canvas OUT.html] [--a11y OUT.json] [--a11y-bridge OUT.json] [--a11y-platform atspi|uia|ax|generic] [--font tok-mono|sightline] [--theme neutral|bright-cool] [--token name=#RRGGBB] [--ppm OUT] [--w N] [--h N] [--time MS] [--check] [--bench-paint N]\n")
   eprint("       tokui --paint FILE.tdl [--ppm OUT] [--time MS] [--check] [--bench-paint N]\n")
   eprint("       tokui --composite OUT.tdl --w W --h H --layer PATH@X,Y,W,H [--layer ...] [--rect X,Y,W,H,RRGGBB,ALPHA,RADIUS] [--ring X,Y,W,H,RRGGBB,ALPHA,RADIUS,WIDTH] [--ppm OUT] [--draw OUT.json] [--check]\n")
   exit(2)
@@ -388,6 +406,16 @@ fn main() -> i64 !io {
       if eq(arg(i + 1), "sightline") { tu_set_font(1) }
       else if eq(arg(i + 1), "tok-mono") { tu_set_font(0) }
       else { usage() }
+      i += 2
+    }
+    else if eq(a, "--theme") && i + 1 < nargs() {
+      if eq(arg(i + 1), "bright-cool") { tu_theme(1) }
+      else if eq(arg(i + 1), "neutral") { tu_theme(0) }
+      else { usage() }
+      i += 2
+    }
+    else if eq(a, "--token") && i + 1 < nargs() {
+      if !cli_token(arg(i + 1)) { usage() }
       i += 2
     }
     else if eq(a, "--check") { check = true; i += 1 }

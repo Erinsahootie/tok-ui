@@ -122,10 +122,32 @@ def main():
           scene["ops"][0] == {"op": "rect", "x": 0, "y": 0, "w": 100, "h": 64,
                               "r": 0, "color": "#23232C"} and
           ops(scene, "text", text="Hi")[0]["scale"] == 2, str(scene)[:200])
-    check("golden/html-tokens", "--accent:#3C40C6" in html and "--bg:#23232C" in html
+    check("golden/html-tokens", "--accent:#2563EB" in html and "--bg:#23232C" in html
           and 'data-kind="label"' in html, html[:200])
 
     r, scene, html, _ = run('button "Go" primary id=go-btn')
+    # Defaults, not locks: neutral default, Bright & Cool
+    # opt-in, per-token override (Erin, 2026-12-29).
+    def themed(*flags):
+        inp = os.path.join(TMP, "theme.tui")
+        open(inp, "w").write('window "T" { button "Go" primary }')
+        out = os.path.join(TMP, "theme.html")
+        r = subprocess.run([BIN, inp, "--html", out, *flags],
+                           capture_output=True, text=True)
+        return r, open(out).read() if r.returncode == 0 else ""
+    r, h = themed()
+    check("theme/neutral-default", "--accent:#2563EB" in h
+          and "#3C40C6" not in h and "#8F00FF" not in h, h[:200])
+    r, h = themed("--theme", "bright-cool")
+    check("theme/bright-cool-opt-in", "--accent:#3C40C6" in h
+          and "--purple:#8F00FF" in h, h[:200])
+    r, h = themed("--theme", "bright-cool",
+                  "--token", "accent=#FF0000")
+    check("theme/token-override", "--accent:#FF0000" in h, h[:200])
+    r, h = themed("--token", "nope=#FF0000")
+    check("theme/token-unknown-refused", r.returncode != 0)
+    r, h = themed("--theme", "bogus")
+    check("theme/unknown-refused", r.returncode != 0)
     check("golden/html-button", '<button class="t-button primary nowrap" data-kind="button" id="go-btn"' in html, html[-300:])
     check("golden/scene-id", any(o.get("id") == "go-btn" for o in scene["ops"]), str(scene)[:200])
 
@@ -169,39 +191,39 @@ def main():
     check("raster/bg-corner", px(0, 60) == (0x23, 0x23, 0x2C)
           and px(2, 60) == (0x73, 0x73, 0x82),
           f"{px(0, 60)} {px(2, 60)}")
-    btn = ops(scene, "rect", color="#3C40C6")[0]
+    btn = ops(scene, "rect", color="#2563EB")[0]
     cx, cy = btn["x"] + 4, btn["y"] + btn["h"] // 2
-    check("raster/button-accent", px(cx, cy) == (0x3C, 0x40, 0xC6), str(px(cx, cy)))
+    check("raster/button-accent", px(cx, cy) == (0x25, 0x63, 0xEB), str(px(cx, cy)))
     white = sum(1 for i in range(0, len(pix), 3)
                 if pix[i] > 230 and pix[i+1] > 230 and pix[i+2] > 230)
     check("raster/text-pixels", white > 50, str(white))
     # Window title controls RIGHT, Windows order, settled
-    # 2026-12-22 evening (Erin): solid blue rocket #3366FF
+    # 2026-12-22 evening (Erin): solid blue rocket #2563EB
     # minimize, Violet square maximize / blue-front
     # Violet-back double-ring restore, red pixel-delete B
     # close. This window fills the viewport = maximized,
     # so the middle glyph is restore. Centres 260/280/300.
     check("controls/minimize-blue-rocket",
-          px(260, 20) == (0x33, 0x66, 0xFF)
-          and px(254, 15) == (0x33, 0x66, 0xFF)   # top fin
-          and px(254, 25) == (0x33, 0x66, 0xFF)   # bottom fin
-          and px(267, 20) == (0x33, 0x66, 0xFF)   # nose tip
-          and px(260, 14) == (0x4B, 0x00, 0x82)
-          and px(260, 26) == (0x4B, 0x00, 0x82),
+          px(260, 20) == (0x60, 0xA5, 0xFA)
+          and px(254, 15) == (0x60, 0xA5, 0xFA)   # top fin
+          and px(254, 25) == (0x60, 0xA5, 0xFA)   # bottom fin
+          and px(267, 20) == (0x60, 0xA5, 0xFA)   # nose tip
+          and px(260, 14) == (0x1F, 0x29, 0x37)
+          and px(260, 26) == (0x1F, 0x29, 0x37),
           f"{px(260,20)} {px(254,15)} {px(267,20)}")
     check("controls/restore-double-ring",
-          px(283, 12) == (0x8F, 0x00, 0xFF)       # Violet back
-          and px(277, 28) == (0x33, 0x66, 0xFF),  # blue front
+          px(283, 12) == (0x3B, 0x82, 0xF6)       # Violet back
+          and px(277, 28) == (0x60, 0xA5, 0xFA),  # blue front
           f"{px(283,12)} {px(277,28)}")
     check("controls/close-pixel-delete-b",
           px(293, 14) == (0xE5, 0x48, 0x4D)
           and px(299, 20) == (0xE5, 0x48, 0x4D)
           and px(306, 21) == (0xE5, 0x48, 0x4D)   # stray pixel
-          and px(300, 14) == (0x4B, 0x00, 0x82)   # sparse gaps
-          and px(300, 26) == (0x4B, 0x00, 0x82),
+          and px(300, 14) == (0x1F, 0x29, 0x37)   # sparse gaps
+          and px(300, 26) == (0x1F, 0x29, 0x37),
           f"{px(293,14)} {px(299,20)} {px(300,14)}")
     check("controls/none-on-left",
-          px(20, 20) == (0x4B, 0x00, 0x82)
+          px(20, 20) == (0x1F, 0x29, 0x37)
           or px(20, 20)[0] > 200, str(px(20, 20)))
     check("controls/html-right-order",
           't-ctl min" title="minimize" aria-hidden="true"></span>'
@@ -209,12 +231,12 @@ def main():
           and 't-ctl max restore" title="restore"' in html
           and 't-ctl close" title="close" aria-hidden="true"></span>'
               in html
-          and '.t-ctl.min{margin-left:auto;background:#3366FF;'
+          and '.t-ctl.min{margin-left:auto;background:var(--accent);'
               'clip-path:polygon(' in html
           and '.t-ctl.max::before{' in html
           and 'background:var(--purple)' in html
           and '.t-ctl.max.restore::after{' in html
-          and 'border:2px solid #3366FF' in html
+          and 'border:2px solid var(--accent)' in html
           and '.t-ctl.close::before{' in html
           and 'box-shadow:3px 3px var(--danger)' in html
           and html.index('title="minimize"')
@@ -235,9 +257,9 @@ def main():
         return tuple(pix2[i:i+3])
     check("controls/maximize-violet-square",
           r.returncode == 0
-          and px2(280, 20) == (0x8F, 0x00, 0xFF)
-          and px2(275, 15) == (0x8F, 0x00, 0xFF)
-          and px2(260, 20) == (0x33, 0x66, 0xFF)
+          and px2(280, 20) == (0x3B, 0x82, 0xF6)
+          and px2(275, 15) == (0x3B, 0x82, 0xF6)
+          and px2(260, 20) == (0x60, 0xA5, 0xFA)
           and 't-ctl max" title="maximize"' in html2
           and 'title="restore"' not in html2,
           f"rc={r.returncode} {px2(280,20)} {r.stderr.strip()}")
@@ -245,18 +267,18 @@ def main():
     for var, hexv in (("--bg", "#23232C"), ("--hover", "#3D3D4A"),
                       ("--divider", "#3D3D4A"),
                       ("--text", "#FFFFFF"),
-                      ("--accent", "#3C40C6"),
-                      ("--secondary", "#2EB8A8"),
-                      ("--purple", "#8F00FF"),
-                      ("--depth", "#4B0082"),
-                      ("--highlight", "#40E0D0")):
+                      ("--accent", "#2563EB"),
+                      ("--secondary", "#0F766E"),
+                      ("--purple", "#3B82F6"),
+                      ("--depth", "#1F2937"),
+                      ("--highlight", "#38BDF8")):
         check(f"palette/{var}", f"{var}:{hexv}" in html, html[:300])
     r, scene, html, ppm = run(
         'col { label "hi" label "muted" dim divider '
         'avatar "E" button "Go" primary }', w=320, h=300)
     cols = {o.get("color") for o in scene["ops"]}
     check("palette/scene-hexes",
-          {"#FFFFFF", "#BEBEC9", "#8F00FF", "#3C40C6"} <= cols,
+          {"#FFFFFF", "#BEBEC9", "#3B82F6", "#2563EB"} <= cols,
           str(sorted(c for c in cols if c)))
 
     # ---- demo compiles ----
@@ -580,8 +602,8 @@ console.log(JSON.stringify(calls));
         (1, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255),                   # clip pop
         (2, 255, 0, 88, 48, 8, 8, 0xFF00FF, 0, 0, 0, 0, 255),          # after pop
         (4, 255, 0, 88, 8, 4, 4, 0x00FFFF, 0, 0, 0, 0, 255),           # glyph
-        (6, 255, 10, 104, 72, 0, 0, 0x8F00FF, 0, 0, 0, 0, 255),        # circle
-        (7, 255, 10, 24, 80, 0, 0, 0x3C40C6, 0, 3, 0, 0, 255),         # ring
+        (6, 255, 10, 104, 72, 0, 0, 0x3B82F6, 0, 0, 0, 0, 255),        # circle
+        (7, 255, 10, 24, 80, 0, 0, 0x2563EB, 0, 3, 0, 0, 255),         # ring
         (5, 255, 0, 88, 88, 120, 88, 0xFFFFFF, 0, 2, 0, 0, 255),       # line
     ]
     craft = os.path.join(TMP, "craft.tdl")
@@ -615,8 +637,8 @@ console.log(JSON.stringify(calls));
     exp = blend((0, 255, 255), 255, 128 * 256 // 255, (0, 0, 0))
     check("pixel/glyph-alpha", cpx(89, 8) == exp, f"got {cpx(89, 8)} want {exp}")
     check("pixel/glyph-transparent", cpx(90, 8) == (0, 0, 0), str(cpx(90, 8)))
-    check("pixel/circle-centre", cpx(104, 72) == (0x8F, 0x00, 0xFF), str(cpx(104, 72)))
-    check("pixel/ring-top", cpx(24, 70) == (0x3C, 0x40, 0xC6), str(cpx(24, 70)))
+    check("pixel/circle-centre", cpx(104, 72) == (0x3B, 0x82, 0xF6), str(cpx(104, 72)))
+    check("pixel/ring-top", cpx(24, 70) == (0x25, 0x63, 0xEB), str(cpx(24, 70)))
     check("pixel/line", cpx(104, 88) == (255, 255, 255), str(cpx(104, 88)))
 
     # ---- SWAR blend: alpha sweep 0..255 vs scalar reference ----
@@ -3060,7 +3082,7 @@ console.log(JSON.stringify(calls));
     r, scene, html, ppm = run(
         'col align=start { checkbox "Wi-Fi" on name=boot id=boot-wifi }',
         w=320, h=120)
-    box = [o for o in ops(scene, "rect", color="#3C40C6")
+    box = [o for o in ops(scene, "rect", color="#2563EB")
            if o["w"] == 20 and o["h"] == 20]
     check("form/checkbox-checked-scene",
           r.returncode == 0 and len(box) == 1
@@ -3075,7 +3097,7 @@ console.log(JSON.stringify(calls));
           and 'input:checked+.t-box' in html, html[-600:])
     px = ppm_pixels(ppm, 320)
     check("form/checkbox-paint",
-          px(box[0]["x"] + 2, box[0]["y"] + 2) == (0x3C, 0x40, 0xC6),
+          px(box[0]["x"] + 2, box[0]["y"] + 2) == (0x25, 0x63, 0xEB),
           str(px(box[0]["x"] + 2, box[0]["y"] + 2)))
     # unchecked: greyed outline, no fill, no checked attr
     r, scene, html, _ = run('col { checkbox "Telemetry" }', w=320, h=120)
@@ -3098,7 +3120,7 @@ console.log(JSON.stringify(calls));
     r, scene, html, ppm = run(
         'row pad=0 gap=4 { radio "Dark" sel name=theme value=dark '
         'radio "Light" name=theme value=light }', w=400, h=120)
-    discs = [o for o in ops(scene, "circle", color="#3C40C6")
+    discs = [o for o in ops(scene, "circle", color="#2563EB")
              if o["r"] == 10]
     rings = [o for o in ops(scene, "ring") if o["partial"] == 0]
     check("form/radio-scene", len(discs) == 1 and len(rings) == 1
@@ -3114,12 +3136,12 @@ console.log(JSON.stringify(calls));
     check("form/radio-paint",
           px(discs[0]["cx"], discs[0]["cy"]) == (255, 255, 255)
           and px(discs[0]["cx"] - 8, discs[0]["cy"])
-              == (0x3C, 0x40, 0xC6),
+              == (0x25, 0x63, 0xEB),
           f"{px(discs[0]['cx'], discs[0]['cy'])}")
     r, scene, html, _ = run('col { radio "A" checked name=g }',
                             w=200, h=100)
     check("form/radio-checked-alias", "checked" in html
-          and ops(scene, "circle", color="#3C40C6"), html[-300:])
+          and ops(scene, "circle", color="#2563EB"), html[-300:])
 
     # select: closed control paints chosen option + chevron;
     # HTML is a real <select> with option values/states
@@ -3132,7 +3154,7 @@ console.log(JSON.stringify(calls));
           bord and bord[0]["h"] == 36 and bord[0]["fill"] == "#101014"
           and ops(scene, "text", text="Light")
           and not ops(scene, "text", text="Dark")
-          and len(ops(scene, "line", color="#2EB8A8")) == 2,
+          and len(ops(scene, "line", color="#0F766E")) == 2,
           str(scene["ops"]))
     check("form/select-html",
           '<select class="t-select" data-kind="select" '
@@ -3345,12 +3367,12 @@ console.log(JSON.stringify(calls));
           and "<tbody>" in html and ">Erin</td>" in html
           and 'data-kind="cell"' in html, html[-400:])
     check("laneA/table-header-indigo",
-          len(ops(scene, "rect", color="#4B0082")) >= 1
+          len(ops(scene, "rect", color="#1F2937")) >= 1
           and ops(scene, "text", text="Name")[0]["color"] == "#FFFFFF",
-          str(ops(scene, "rect", color="#4B0082")))
+          str(ops(scene, "rect", color="#1F2937")))
     zebra = [o["color"] for o in ops(scene, "rect")
              if o["h"] == 36 and o["w"] > 300]
-    check("laneA/table-zebra", zebra[:4] == ["#4B0082", "#2E2E38",
+    check("laneA/table-zebra", zebra[:4] == ["#1F2937", "#2E2E38",
           "#23232C", "#2E2E38"], str(zebra))
     name_x = ops(scene, "text", text="Name")[0]["x"]
     erin_x = ops(scene, "text", text="Erin")[0]["x"]
@@ -3390,11 +3412,11 @@ console.log(JSON.stringify(calls));
     check("laneA/tree-indent", main_x - src_x == 20
           and deep_x - main_x == 20, f"{src_x} {main_x} {deep_x}")
     check("laneA/tree-sel-accent",
-          len(ops(scene, "rect", color="#3C40C6")) >= 1
+          len(ops(scene, "rect", color="#2563EB")) >= 1
           and ".t-tnode.sel>.t-tlabel{background:var(--accent)" in html
           and ".t-tlabel:hover{background:var(--purple)" in html)
     check("laneA/tree-chevron-lines",
-          len(ops(scene, "line", color="#2EB8A8")) >= 4,
+          len(ops(scene, "line", color="#0F766E")) >= 4,
           str(ops(scene, "line")))
 
     r, scene, html, ppm = run(
@@ -3409,7 +3431,7 @@ console.log(JSON.stringify(calls));
     btn_y = ops(scene, "text", text="Save")[0]["y"]
     check("laneA/tooltip-native-bubble-above",
           tip_y < btn_y and btn_y - tip_y >= 30
-          and len(ops(scene, "rect", color="#3C40C6")) >= 2,
+          and len(ops(scene, "rect", color="#2563EB")) >= 2,
           f"{tip_y} {btn_y}")
 
     ctx_src = ('contextmenu { item "Copy" item "Paste" sep '
@@ -3444,15 +3466,15 @@ console.log(JSON.stringify(calls));
     def px2(x, y):
         i = (y * 300 + x) * 3
         return tuple(pix[i:i+3])
-    hdr = ops(scene, "rect", color="#4B0082")[0]
+    hdr = ops(scene, "rect", color="#1F2937")[0]
     check("laneA/ppm-header-pixel",
-          px2(hdr["x"] + hdr["w"] - 4, hdr["y"] + 4) == (0x4B, 0x00, 0x82),
+          px2(hdr["x"] + hdr["w"] - 4, hdr["y"] + 4) == (0x1F, 0x29, 0x37),
           str(px2(hdr["x"] + hdr["w"] - 4, hdr["y"] + 4)))
-    bub = [o for o in ops(scene, "rect", color="#3C40C6")
+    bub = [o for o in ops(scene, "rect", color="#2563EB")
            if o["h"] == 28][0]
     check("laneA/ppm-bubble-pixel",
-          px2(bub["x"] + 10, bub["y"] + 10) == (0x3C, 0x40, 0xC6)
-          and px2(bub["x"] + 1, bub["y"] + 1) != (0x3C, 0x40, 0xC6),
+          px2(bub["x"] + 10, bub["y"] + 10) == (0x25, 0x63, 0xEB)
+          and px2(bub["x"] + 1, bub["y"] + 1) != (0x25, 0x63, 0xEB),
           str(px2(bub["x"] + 10, bub["y"] + 10)))
 
     laneA_errs = [
@@ -3501,9 +3523,9 @@ console.log(JSON.stringify(calls));
     # SW quadrant missing at t=0, painted at t=200 (NW gone)
     check("anim/spinner-pixels-rotate",
           ppm_px(ppm0, 100, 8, 40) == (0x23, 0x23, 0x2C)
-          and ppm_px(ppm2, 100, 8, 40) == (0x40, 0xE0, 0xD0)
+          and ppm_px(ppm2, 100, 8, 40) == (0x38, 0xBD, 0xF8)
           and ppm_px(ppm2, 100, 8, 8) == (0x23, 0x23, 0x2C)
-          and ppm_px(ppm0, 100, 24, 1) == (0x40, 0xE0, 0xD0),
+          and ppm_px(ppm0, 100, 24, 1) == (0x38, 0xBD, 0xF8),
           f"{ppm_px(ppm0,100,8,40)} {ppm_px(ppm2,100,8,40)} "
           f"{ppm_px(ppm2,100,8,8)}")
     check("anim/spinner-deterministic",
@@ -3531,12 +3553,12 @@ console.log(JSON.stringify(calls));
     _, _, _, ppmi12 = run(ind_src, w=320, h=60, tms=1200)
     _, _, _, ppmi24 = run(ind_src, w=320, h=60, tms=2400)
     seg = lambda sc: [o for o in sc["ops"]
-                      if o.get("color") == "#3C40C6"][0]
+                      if o.get("color") == "#2563EB"][0]
     check("anim/progress-indeterminate-slide",
           seg(sci0)["x"] == 0 and seg(sci6)["x"] == 100
-          and ppm_px(ppmi0, 320, 10, 5) == (0x3C, 0x40, 0xC6)
+          and ppm_px(ppmi0, 320, 10, 5) == (0x25, 0x63, 0xEB)
           and ppm_px(ppmi0, 320, 290, 5) == (0x3D, 0x3D, 0x4A)
-          and ppm_px(ppmi12, 320, 290, 5) == (0x3C, 0x40, 0xC6)
+          and ppm_px(ppmi12, 320, 290, 5) == (0x25, 0x63, 0xEB)
           and ppmi0 == ppmi24 and ppmi0 != ppmi6,
           f"{seg(sci0)} {seg(sci6)}")
     check("anim/progress-indeterminate-html",
@@ -3558,10 +3580,10 @@ console.log(JSON.stringify(calls));
     _, _, html_b, ppm_b = run(btn_src, w=200, h=220)
     check("state/button-pixels",
           ppm_px(ppm_b, 200, 4, 18) == (0x3D, 0x3D, 0x4A)
-          and ppm_px(ppm_b, 200, 4, 54) == (0x8F, 0x00, 0xFF)
-          and ppm_px(ppm_b, 200, 4, 90) == (0x3C, 0x40, 0xC6)
+          and ppm_px(ppm_b, 200, 4, 54) == (0x3B, 0x82, 0xF6)
+          and ppm_px(ppm_b, 200, 4, 90) == (0x25, 0x63, 0xEB)
           and ppm_px(ppm_b, 200, 4, 126) == (0x2E, 0x2E, 0x38)
-          and ppm_px(ppm_b, 200, 4, 162) == (0x3C, 0x40, 0xC6),
+          and ppm_px(ppm_b, 200, 4, 162) == (0x25, 0x63, 0xEB),
           " ".join(str(ppm_px(ppm_b, 200, 4, y))
                    for y in (18, 54, 90, 126, 162)))
     check("state/button-html-classes",
@@ -3582,20 +3604,20 @@ console.log(JSON.stringify(calls));
     # rows: item36 item36 tab36 toggle28 toggle28 check28
     # check28 radio28 radio28; sample left edge of each
     check("state/item-tab-pixels",
-          ppm_px(ppm_c, 220, 4, 18) == (0x8F, 0x00, 0xFF)
-          and ppm_px(ppm_c, 220, 4, 54) == (0x3C, 0x40, 0xC6)
-          and ppm_px(ppm_c, 220, 4, 90) == (0x8F, 0x00, 0xFF),
+          ppm_px(ppm_c, 220, 4, 18) == (0x3B, 0x82, 0xF6)
+          and ppm_px(ppm_c, 220, 4, 54) == (0x25, 0x63, 0xEB)
+          and ppm_px(ppm_c, 220, 4, 90) == (0x3B, 0x82, 0xF6),
           " ".join(str(ppm_px(ppm_c, 220, 4, y))
                    for y in (18, 54, 90)))
     check("state/toggle-pixels",
-          ppm_px(ppm_c, 220, 36, 122) == (0x8F, 0x00, 0xFF)
-          and ppm_px(ppm_c, 220, 36, 150) == (0x3C, 0x40, 0xC6),
+          ppm_px(ppm_c, 220, 36, 122) == (0x3B, 0x82, 0xF6)
+          and ppm_px(ppm_c, 220, 36, 150) == (0x25, 0x63, 0xEB),
           f"{ppm_px(ppm_c,220,36,122)} {ppm_px(ppm_c,220,36,150)}")
     check("state/checkbox-radio-pixels",
-          ppm_px(ppm_c, 220, 1, 178) == (0x8F, 0x00, 0xFF)
-          and ppm_px(ppm_c, 220, 4, 206) == (0x3C, 0x40, 0xC6)
-          and ppm_px(ppm_c, 220, 1, 234) == (0x8F, 0x00, 0xFF)
-          and ppm_px(ppm_c, 220, 4, 262) == (0x3C, 0x40, 0xC6),
+          ppm_px(ppm_c, 220, 1, 178) == (0x3B, 0x82, 0xF6)
+          and ppm_px(ppm_c, 220, 4, 206) == (0x25, 0x63, 0xEB)
+          and ppm_px(ppm_c, 220, 1, 234) == (0x3B, 0x82, 0xF6)
+          and ppm_px(ppm_c, 220, 4, 262) == (0x25, 0x63, 0xEB),
           " ".join(str(ppm_px(ppm_c, 220, x, y)) for x, y in
                    ((1, 178), (4, 206), (1, 234), (4, 262))))
     check("state/html-classes",
@@ -3817,7 +3839,7 @@ console.log(JSON.stringify(calls));
     r, scene, html, ppm = run(
         'col pad=2 gap=0 { button "Go" id=go focused w=100 }',
         w=200, h=100)
-    ring = [o for o in ops(scene, "border", color="#2EB8A8")]
+    ring = [o for o in ops(scene, "border", color="#0F766E")]
     parts = ppm.split(b"\n", 3)
     pix = parts[3]
     i = (25 * 200 + 6) * 3
@@ -3826,7 +3848,7 @@ console.log(JSON.stringify(calls));
           and ring[0]["w"] == 104 and ring[0]["h"] == 40
           and ring[0]["width"] == 2
           and ring[0].get("id") == "go"
-          and tuple(pix[i:i + 3]) == (0x2E, 0xB8, 0xA8)
+          and tuple(pix[i:i + 3]) == (0x0F, 0x76, 0x6E)
           and 'class="t-button focused nowrap"' in html
           and ".focused{outline:2px solid var(--secondary)" in html
           and ".t-slider:focus-visible" in html,
@@ -3904,30 +3926,30 @@ console.log(JSON.stringify(calls));
           and "SecretChild" in html, str(texts(scene)))
     # fg/bg: native scene colours + HTML inline style
     r, scene, html, _ = run(
-        'col { label "Mint" fg=#40E0D0 '
+        'col { label "Mint" fg=#38BDF8 '
         'button "Go" fg=#FF0000 bg=#00FF00 '
-        'panel bg=#4B0082 { label "In" fg=#FFFFFF } }', h=400)
+        'panel bg=#1F2937 { label "In" fg=#FFFFFF } }', h=400)
     check("laneB/fg-bg-scene",
-          ops(scene, "text", text="Mint")[0]["color"] == "#40E0D0"
+          ops(scene, "text", text="Mint")[0]["color"] == "#38BDF8"
           and ops(scene, "text", text="Go")[0]["color"] == "#FF0000"
           and ops(scene, "rect", color="#00FF00")
           and [o for o in ops(scene, "border")
-               if o.get("fill") == "#4B0082"]
+               if o.get("fill") == "#1F2937"]
           and ops(scene, "text", text="In")[0]["color"] == "#FFFFFF",
           str(scene["ops"])[:400])
     check("laneB/fg-bg-html",
-          "color:#40E0D0;" in html
+          "color:#38BDF8;" in html
           and "color:#FF0000;background-color:#00FF00;" in html
-          and "background-color:#4B0082;" in html, html[-700:])
+          and "background-color:#1F2937;" in html, html[-700:])
     r, scene, html, _ = run(
-        'col { slider 50 fg=#40E0D0 bg=#101014 '
+        'col { slider 50 fg=#38BDF8 bg=#101014 '
         'progress 50 fg=#FF0000 bg=#101014 }')
     check("laneB/fg-bg-slider-progress",
-          ops(scene, "rect", color="#40E0D0")
+          ops(scene, "rect", color="#38BDF8")
           and ops(scene, "rect", color="#FF0000")
           and len(ops(scene, "rect", color="#101014")) == 2
           and "--t-track:#101014;" in html
-          and "background-color:#40E0D0;" in html, html[-500:])
+          and "background-color:#38BDF8;" in html, html[-500:])
     for name, src, frag in [
             ("bad-fg", 'label "x" fg=#ZZZ', "fg must be #RRGGBB"),
             ("bad-bg", 'panel bg=red { label "x" }',
@@ -3990,7 +4012,7 @@ console.log(JSON.stringify(calls));
 
     # ---- Lane D: scroll offset + scrollbar + virtual list ----
     def thumb(scene):
-        t = [o for o in ops(scene, "rect", color="#3C40C6")
+        t = [o for o in ops(scene, "rect", color="#2563EB")
              if o["w"] == 8]
         return t[0] if t else None
     def track(scene):
@@ -4010,7 +4032,7 @@ console.log(JSON.stringify(calls));
           and ("r0", -49) in texts(scene), str(texts(scene)))
     check("laneD/scrollbar-geometry",
           thumb(scene) == {"op": "rect", "x": 390, "y": 26, "w": 8,
-                           "h": 46, "r": 4, "color": "#3C40C6",
+                           "h": 46, "r": 4, "color": "#2563EB",
                            "id": "feed"}
           and track(scene)["y"] == 2 and track(scene)["h"] == 96,
           str([thumb(scene), track(scene)]))
@@ -4053,12 +4075,12 @@ console.log(JSON.stringify(calls));
             'button "B" danger h=60 } } }')
     r, scene, html, ppm = run(btns % 0, w=200, h=120)
     check("laneD/clipped-not-painted",
-          ppm_px(ppm, 200, 10, 30) == (0x3C, 0x40, 0xC6)
+          ppm_px(ppm, 200, 10, 30) == (0x25, 0x63, 0xEB)
           and ppm_px(ppm, 200, 10, 90) == (0x23, 0x23, 0x2C),
           str([ppm_px(ppm, 200, 10, 30), ppm_px(ppm, 200, 10, 90)]))
     # scrollbar thumb pixel: accent at top of the gutter
     check("laneD/thumb-pixel",
-          ppm_px(ppm, 200, 194, 10) == (0x3C, 0x40, 0xC6)
+          ppm_px(ppm, 200, 194, 10) == (0x25, 0x63, 0xEB)
           and ppm_px(ppm, 200, 194, 55) == (0x3D, 0x3D, 0x4A),
           str([ppm_px(ppm, 200, 194, 10), ppm_px(ppm, 200, 194, 55)]))
     r, scene, html, ppm = run(btns % 60, w=200, h=120)
@@ -4075,8 +4097,8 @@ console.log(JSON.stringify(calls));
     check("laneD/html-scroll",
           'data-scroll-y="52"' in html
           and "overflow-y:auto" in html
-          and "scrollbar-color:#3C40C6 #3D3D4A" in html
-          and "scrollbar-thumb:hover{background:#8F00FF}" in html
+          and "scrollbar-color:var(--accent) var(--hover)" in html
+          and "scrollbar-thumb:hover{background:var(--hover-purple)}" in html
           and "e.scrollTop=+e.dataset.scrollY" in html,
           html[-400:])
     # virtual list: only viewport rows emit
@@ -4157,7 +4179,7 @@ console.log(JSON.stringify(calls));
     borders = [o for o in ops(scene, "border") if o["h"] == 200]
     handle = [o for o in ops(scene, "rect", color="#3D3D4A")
               if o["w"] == 8 and o["h"] == 200]
-    grips = ops(scene, "circle", color="#40E0D0")
+    grips = ops(scene, "circle", color="#38BDF8")
     check("round3/split-geometry",
           r.returncode == 0 and borders[0]["w"] == 117
           and borders[1]["x"] == 125 and len(handle) == 1
@@ -4183,8 +4205,8 @@ console.log(JSON.stringify(calls));
     r, scene, html, _ = run(
         'input value="hello world" caret=5 sel-start=0 '
         'sel-end=5 focused id=who', w=400, h=100)
-    sel = [o for o in ops(scene, "rect", color="#3C40C6")]
-    caret = [o for o in ops(scene, "rect", color="#40E0D0")
+    sel = [o for o in ops(scene, "rect", color="#2563EB")]
+    caret = [o for o in ops(scene, "rect", color="#38BDF8")
              if o["w"] == 2]
     check("round3/caret-selection-scene",
           sel and sel[0]["x"] == 12 and sel[0]["w"] == 60
@@ -4199,13 +4221,13 @@ console.log(JSON.stringify(calls));
     r, scene, _, _ = run(
         'input value="hi" caret=2 focused', w=200, h=100,
         tms=600)
-    caret = [o for o in ops(scene, "rect", color="#40E0D0")
+    caret = [o for o in ops(scene, "rect", color="#38BDF8")
              if o["w"] == 2]
     check("round3/caret-blink-off", caret == [], str(scene["ops"]))
     r, scene, html, _ = run(
         'textarea value="one\\ntwo three" rows=3 caret=8 '
         'sel-start=4 sel-end=11', w=400, h=200)
-    sel = [o for o in ops(scene, "rect", color="#3C40C6")]
+    sel = [o for o in ops(scene, "rect", color="#2563EB")]
     check("round3/textarea-selection-line2",
           len(sel) == 1 and sel[0]["x"] == 12
           and sel[0]["w"] == 84 and sel[0]["y"] > 20,
@@ -4235,7 +4257,7 @@ console.log(JSON.stringify(calls));
     # delayed tooltip: no bubble until hover; layout reserved
     tip_src = 'tooltip "Save it" delay=600 { button "Save" }'
     r, scene, html, _ = run(tip_src, w=300, h=200)
-    bubble = [o for o in ops(scene, "rect", color="#3C40C6")
+    bubble = [o for o in ops(scene, "rect", color="#2563EB")
               if o["h"] == 28]
     btn = ops(scene, "text", text="Save")
     check("round3/tooltip-delay-hidden",
@@ -4248,7 +4270,7 @@ console.log(JSON.stringify(calls));
     r, scene, _, _ = run(
         'tooltip "Save it" delay=600 hover { button "Save" }',
         w=300, h=200)
-    bubble = [o for o in ops(scene, "rect", color="#3C40C6")
+    bubble = [o for o in ops(scene, "rect", color="#2563EB")
               if o["h"] == 28]
     check("round3/tooltip-hover-flag-shows", len(bubble) == 1,
           str(scene["ops"]))
@@ -4295,9 +4317,9 @@ console.log(JSON.stringify(calls));
                 'panel id=files dropzone accept=file h=60 '
                 '{ label "files" } }')
     r, scene, html, _ = run(drag_src, w=500, h=400)
-    grips = ops(scene, "circle", color="#40E0D0")
+    grips = ops(scene, "circle", color="#38BDF8")
     zones = [o for o in ops(scene, "border")
-             if o.get("color") == "#2EB8A8"]
+             if o.get("color") == "#0F766E"]
     check("drag/paint-grips-zones",
           r.returncode == 0 and len(grips) == 12
           and len(zones) >= 2, str(scene["ops"]))
@@ -4365,7 +4387,7 @@ console.log(JSON.stringify(calls));
         'row { cell "solo" cell "Max" cell "7" } } }',
         w=600, h=300)
     texts = {o["text"]: o for o in ops(scene, "text")}
-    sel = [o for o in ops(scene, "rect", color="#3C40C6")
+    sel = [o for o in ops(scene, "rect", color="#2563EB")
            if o.get("id") == "core"]
     check("r6/rowspan-html", 'rowspan="2"' in html, html[:1500])
     # Joel shifts into Name's column; core spans both rows
@@ -4457,7 +4479,7 @@ console.log(JSON.stringify(calls));
         'row { cell "Joel" } '
         'row { cell "Max" } } }', w=600, h=300)
     texts = {o["text"]: o for o in ops(scene, "text")}
-    sel = [o for o in ops(scene, "rect", color="#3C40C6")
+    sel = [o for o in ops(scene, "rect", color="#2563EB")
            if o.get("id") == "core"]
     check("r19/rowspan0-html", 'rowspan="0"' in html,
           html[:1500])
@@ -4479,7 +4501,7 @@ console.log(JSON.stringify(calls));
         'row head { cell "B" } '
         'row { cell "x" cell "y" } } }', w=600, h=300)
     texts = {o["text"]: o for o in ops(scene, "text")}
-    sel = [o for o in ops(scene, "rect", color="#3C40C6")
+    sel = [o for o in ops(scene, "rect", color="#2563EB")
            if o.get("id") == "h"]
     check("r19/rowspan0-head-section",
           r.returncode == 0

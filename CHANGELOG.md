@@ -34,6 +34,21 @@ the packed version encoding cannot represent
 0.100.0), like tok-tools on 0.4.0). 0.99.1-0.99.99
 are patch rounds against the 1.0 blockers.
 
+## Unreleased — defaults, not locks (2026-12-29)
+
+Erin: "the ui itself doesnt need to be bright and cool
+those colors are for us" / "how do we take opinionated
+out". Neutral default theme; Bright & Cool becomes the
+opt-in house theme (`--theme bright-cool`, `tu_theme(1)`,
+`tokui_theme(1)`); any token overridable
+(`--token name=#RRGGBB`, `tu_token`, `tokui_token`);
+unknown theme/token refused. HTML CSS vars, scrollbar
+and window-control colours now emit from live tokens.
+Docs drop "opinionated"/identity-required wording;
+historical Bright & Cool entries below are superseded
+as the default, kept as history. Version stays 0.99.99
+(ceiling).
+
 ## 0.99.97-0.99.99 — 1.0-blocker patch rounds (2026-12-23)
 
 - 0.99.99 ceiling patch, shared again (no bump): both house
