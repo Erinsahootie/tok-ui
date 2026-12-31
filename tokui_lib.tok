@@ -18,6 +18,14 @@ export fn tokui_theme_id() -> i64 { ret tu_theme_id() }
 export fn tokui_token(name:[]u8, rgb:i64) -> i64 {
   ret tu_token(name, rgb)
 }
+export fn tokui_mode(id:i64) -> i64 { ret tu_mode(id) }
+export fn tokui_mode_id() -> i64 { ret tu_mode_id() }
+export fn tokui_metric(name:[]u8, px:i64) -> i64 {
+  ret tu_metric(name, px)
+}
+export fn tokui_controls(side:i64, style:i64) -> i64 {
+  ret tu_controls(side, style)
+}
 // Packed version: major*10000 + minor*100 + patch (9999 =
 // 0.99.99, the legacy-packed ceiling). String form at tokui_version_addr/len.
 export fn tokui_version() -> i64 { ret tu_version_packed() }

@@ -148,6 +148,26 @@ def main():
     check("theme/token-unknown-refused", r.returncode != 0)
     r, h = themed("--theme", "bogus")
     check("theme/unknown-refused", r.returncode != 0)
+    # Remaining locks: light mode, metrics, control side/style.
+    r, h = themed("--mode", "light")
+    check("locks/light-mode", "--bg:#F4F4F8" in h
+          and "--text:#23232C" in h
+          and "prefers-color-scheme" not in h, h[:200])
+    r, h = themed("--metric", "radius-window=0",
+                  "--metric", "titlebar-height=56",
+                  "--metric", "spacing=6")
+    check("locks/metrics", "--radius-window:0px" in h
+          and "--titlebar-height:56px" in h
+          and "--spacing:6px" in h, h[:200])
+    r, h = themed("--metric", "nope=3")
+    check("locks/metric-unknown-refused", r.returncode != 0)
+    r, h = themed("--metric", "titlebar-height=4")
+    check("locks/metric-range-refused", r.returncode != 0)
+    r, h = themed("--controls", "left,plain")
+    check("locks/controls-left-plain",
+          "ctl-left ctl-plain" in h, h[-400:])
+    r, h = themed("--controls", "middle")
+    check("locks/controls-unknown-refused", r.returncode != 0)
     check("golden/html-button", '<button class="t-button primary nowrap" data-kind="button" id="go-btn"' in html, html[-300:])
     check("golden/scene-id", any(o.get("id") == "go-btn" for o in scene["ops"]), str(scene)[:200])
 
@@ -3865,9 +3885,9 @@ console.log(JSON.stringify(calls));
     check("radius/default-scale",
           r.returncode == 0 and {6, 8, 10, 12} <= radii
           and ".t-panel,.t-card{" in html
-          and "border-radius:12px" in html
-          and "border-radius:8px" in html
-          and "border-radius:16px" in html,
+          and "--radius-panel:12px" in html
+          and "--radius-control:8px" in html
+          and "--radius-dock:16px" in html,
           f"radii={sorted(x for x in radii if x is not None)}")
     # maximized (viewport-filling) window: 12px curve, grey
     # outline inset 2px + re-stroked after titlebar/children
@@ -3878,7 +3898,7 @@ console.log(JSON.stringify(calls));
     check("radius/maximized-window-12px-outline-restroked",
           len(win) == 2 and all(o.get("r") == 12 for o in win)
           and 'class="t-window max"' in html
-          and ".t-window.max,.t-dialog.max{border-radius:12px;margin:2px}" in html
+          and ".t-window.max,.t-dialog.max{border-radius:var(--radius-window);margin:2px}" in html and "--radius-window:12px" in html
           and "box-shadow:inset 0 0 0 1px var(--border)" in html,
           f"win={win}")
     r, scene, html, _ = run(

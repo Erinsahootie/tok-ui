@@ -7,7 +7,7 @@ Version **0.99.99** — reusable library packaging: CLI,
 A small UI framework written in Tok, for the web AND
 for rustos. Grid/flex/Tailwind/Bootstrap-style, but ours: fast,
 simple, token-lean. Defaults, not locks: sensible defaults
-out of the box, every theme token overridable. Stage 1: structure + style + layout.
+out of the box, every theme token overridable, plus light mode, radius/titlebar/spacing metrics and window-control side/style (`--mode`, `--metric`, `--controls`). Stage 1: structure + style + layout.
 Stage 2: a formal draw list + CPU rasterizer. Stage 3: text
 wrap/shrink + real images. Stage 4: component runtime +
 shell with window management, rendering in-process through

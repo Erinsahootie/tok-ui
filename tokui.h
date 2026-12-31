@@ -63,6 +63,14 @@ tokui_i64 tokui_theme(tokui_i64 id);
 tokui_i64 tokui_theme_id(void);
 tokui_i64 tokui_token(const unsigned char *name, tokui_i64 len,
                       tokui_i64 rgb);
+/* Mode 0 dark default / 1 light; metric px tokens
+   (radius-*, titlebar-height, spacing); controls
+   side 0 right/1 left, style 0 house/1 plain. */
+tokui_i64 tokui_mode(tokui_i64 id);
+tokui_i64 tokui_mode_id(void);
+tokui_i64 tokui_metric(const unsigned char *name,
+                       tokui_i64 len, tokui_i64 px);
+tokui_i64 tokui_controls(tokui_i64 side, tokui_i64 style);
 tokui_i64 tokui_version_addr(void);
 tokui_i64 tokui_version_len(void);
 

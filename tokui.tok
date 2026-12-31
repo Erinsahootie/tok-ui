@@ -160,6 +160,14 @@ R_CONTROL := 8
 R_PANEL := 12
 R_WINDOW := 12
 R_DOCK := 16
+// Remaining defaults, not locks: mode/titlebar/spacing/
+// control side+style are overridable (tu_mode/tu_metric/
+// tu_controls); values here are only the defaults.
+g_mode := 0
+g_titlebar_h := 40
+g_spacing := 4
+g_ctl_side := 0
+g_ctl_style := 0
 C_ON_HOVER := 0xFFFFFF
 // Legacy Pluto palette (pre-2026-12-18), documented only:
 // bg 2E2E2E surface 383838 hover 434343 border 4A4A4A
@@ -8640,7 +8648,7 @@ fn load_images(node:i64) !io {
 
 // ---- layout ----
 fn def_gap(node:i64) -> i64 {
-  if n_gap[node] >= 0 { ret n_gap[node] * 4 }
+  if n_gap[node] >= 0 { ret n_gap[node] * g_spacing }
   k := n_kind[node]
   if k == K_LIST || k == K_MENU { ret 0 }
   if k == K_TABLE || k == K_TREE || k == K_TNODE ||
@@ -8648,19 +8656,19 @@ fn def_gap(node:i64) -> i64 {
   if is_table_row(node) { ret 0 }
   if k == K_TOOLTIP { ret 6 }
   if k == K_SPLIT { ret 0 }
-  if k == K_TABS { ret 4 }
-  ret 8
+  if k == K_TABS { ret g_spacing }
+  ret g_spacing * 2
 }
 fn def_pad(node:i64) -> i64 {
-  if n_pad[node] >= 0 { ret n_pad[node] * 4 }
+  if n_pad[node] >= 0 { ret n_pad[node] * g_spacing }
   k := n_kind[node]
   if k == K_PANEL || k == K_CARD || k == K_WINDOW || k == K_DIALOG {
-    ret 16
+    ret g_spacing * 4
   }
-  if k == K_DOCK { ret 8 }
-  if k == K_MENU || k == K_CONTEXTMENU { ret 4 }
+  if k == K_DOCK { ret g_spacing * 2 }
+  if k == K_MENU || k == K_CONTEXTMENU { ret g_spacing }
   if k == K_TABLE { ret 1 }
-  if k == K_TOAST { ret 12 }
+  if k == K_TOAST { ret g_spacing * 3 }
   ret 0
 }
 fn dir_of(node:i64) -> i64 {
@@ -8910,7 +8918,7 @@ fn min_h(node:i64) -> i64 {
   c := n_first[node]
   for c >= 0 { total += min_h(c); c = n_next[c] }
   if cnt > 1 { total += g * (cnt - 1) }
-  if k == K_WINDOW || k == K_DIALOG { total += 40 }
+  if k == K_WINDOW || k == K_DIALOG { total += g_titlebar_h }
   ret total
 }
 fn plan_get(c:i64, mode:i64) -> i64 {
@@ -9182,7 +9190,7 @@ fn height_at(node:i64, w:i64) -> i64 {
     c = n_next[c]
   }
   if cnt > 1 { total += g * (cnt - 1) }
-  if k == K_WINDOW || k == K_DIALOG { total += 40 }
+  if k == K_WINDOW || k == K_DIALOG { total += g_titlebar_h }
   ret total
 }
 
@@ -9375,7 +9383,7 @@ fn measure(node:i64) {
       if cnt > 1 { h += g * (cnt - 1) }
       w += p * 2
       h += p * 2
-      if k == K_WINDOW || k == K_DIALOG { h += 40 }
+      if k == K_WINDOW || k == K_DIALOG { h += g_titlebar_h }
       if k == K_MENU { w = imax(w, 180) }
       if k == K_CONTEXTMENU { w = imax(w, 200) }
       if k == K_TOAST { w = imax(w, 240) }
@@ -9494,8 +9502,8 @@ fn arrange(node:i64, x:i64, y:i64, w:i64, h:i64) {
   cw := w - p * 2
   ch := h - p * 2
   if n_kind[node] == K_WINDOW || n_kind[node] == K_DIALOG {
-    cy = y + 40 + p
-    ch = h - 40 - p * 2
+    cy = y + g_titlebar_h + p
+    ch = h - g_titlebar_h - p * 2
   }
   if cw < 0 { cw = 0 }
   if ch < 0 { ch = 0 }
@@ -10226,10 +10234,31 @@ fn window_maximized(x:i64, y:i64, w:i64, h:i64) -> bool {
 // with the existing rect/circle/ring ops only -- no new
 // draw op. Static here; rustos animates launch/orbit/
 // dissolve from wm-model controlAnimation() frames.
+fn ctl_cx(x:i64, w:i64, which:i64) -> i64 {
+  // which 0 min 1 max 2 close. Right default order
+  // min,max,close; left mirrors to close,min,max.
+  if g_ctl_side == 1 {
+    if which == 2 { ret x + 20 }
+    if which == 0 { ret x + 40 }
+    ret x + 60
+  }
+  ret x + w - 60 + which * 20
+}
 fn emit_window_controls(x:i64, y:i64, w:i64, maxed:bool) {
-  cy := y + 20
-  // minimize rocket, centre x+w-60
-  cx := x + w - 60
+  cy := y + g_titlebar_h / 2
+  cx := ctl_cx(x, w, 0)
+  if g_ctl_style == 1 {
+    // plain glyphs: line / square outline / X, text colour
+    op_rect(cx - 6, cy, 12, 2, C_WHITE, 0)
+    cx = ctl_cx(x, w, 1)
+    op_border(cx - 6, cy - 6, 12, 12, C_WHITE, 0)
+    cx = ctl_cx(x, w, 2)
+    for d in 0..6 {
+      op_rect(cx - 6 + d * 2, cy - 6 + d * 2, 2, 2, C_WHITE, 0)
+      op_rect(cx + 4 - d * 2, cy - 6 + d * 2, 2, 2, C_WHITE, 0)
+    }
+    ret
+  }
   op_rect(cx - 7, cy - 6, 4, 3, C_ROCKET, 1)
   op_rect(cx - 7, cy + 3, 4, 3, C_ROCKET, 1)
   op_rect(cx - 8, cy - 2, 2, 4, C_ROCKET, 1)
@@ -10237,16 +10266,14 @@ fn emit_window_controls(x:i64, y:i64, w:i64, maxed:bool) {
   op_rect(cx + 4, cy - 2, 2, 4, C_ROCKET, 0)
   op_rect(cx + 6, cy - 1, 2, 2, C_ROCKET, 0)
   op_circle(cx + 2, cy, 1, C_DEPTH)
-  // maximize square / restore double-ring, centre x+w-40
-  cx = x + w - 40
+  cx = ctl_cx(x, w, 1)
   if maxed {
     op_ring(cx + 3, cy - 3, 5, C_PURPLE, 2)
     op_ring(cx - 3, cy + 3, 5, C_ROCKET, 2)
   } else {
     op_rect(cx - 6, cy - 6, 12, 12, C_PURPLE, 2)
   }
-  // close pixel-delete B, centre x+w-20
-  cx = x + w - 20
+  cx = ctl_cx(x, w, 2)
   op_rect(cx - 7, cy - 6, 2, 2, C_DANGER, 0)
   op_rect(cx - 4, cy - 3, 2, 2, C_DANGER, 0)
   op_rect(cx - 1, cy, 2, 2, C_DANGER, 0)
@@ -10505,9 +10532,9 @@ fn emit_node(node:i64) {
       bh = h - 4
     }
     op_border(bx, by, bw, bh, bg_or(node, C_BG), wr)
-    op_rect(bx + 1, by + 1, bw - 2, 39, C_DEPTH,
+    op_rect(bx + 1, by + 1, bw - 2, g_titlebar_h - 1, C_DEPTH,
       imax(wr - 1, 0))
-    op_rect(bx + 1, by + 28, bw - 2, 12, C_DEPTH, 0)
+    op_rect(bx + 1, by + g_titlebar_h - 12, bw - 2, 12, C_DEPTH, 0)
     // Title controls right, Windows order, settled
     // 2026-12-22 evening: blue rocket minimize, Violet
     // square maximize / double-ring restore, red
@@ -10516,7 +10543,7 @@ fn emit_node(node:i64) {
     // ellipsized before the controls.
     emit_window_controls(x, y, w,
       window_maximized(x, y, w, h))
-    emit_text(node, x + 14, y + 10, text_avail(node, w),
+    emit_text(node, x + 14 + g_ctl_side * 60, y + (g_titlebar_h - 20) / 2, text_avail(node, w),
       fg_or(node, C_TEXT), 0)
   } else if k == K_BUTTON {
     bg := C_HOVER
@@ -12676,7 +12703,10 @@ fn html_node(node:i64, is_root:bool) {
   if k == K_WINDOW || k == K_DIALOG {
     out_s("<div")
     html_attrs(node, is_root)
-    out_s("><div class=\"t-titlebar\"><span class=\"t-title\">")
+    out_s("><div class=\"t-titlebar")
+    if g_ctl_side == 1 { out_s(" ctl-left") }
+    if g_ctl_style == 1 { out_s(" ctl-plain") }
+    out_s("\"><span class=\"t-title\">")
     html_text(node)
     // Settled controls (2026-12-22 evening), CSS glyphs
     // in html_page: rocket / square-or-double-ring /
@@ -13143,8 +13173,15 @@ fn html_page() {
   out_s(";--hover-purple:"); out_col(C_HOVER_PURPLE)
   out_s(";--on-hover:"); out_col(C_ON_HOVER)
   out_s(";--on-light:"); out_col(C_ON_LIGHT)
+  out_s(";--radius-small:"); out_i(R_SMALL); out_s("px")
+  out_s(";--radius-control:"); out_i(R_CONTROL); out_s("px")
+  out_s(";--radius-panel:"); out_i(R_PANEL); out_s("px")
+  out_s(";--radius-window:"); out_i(R_WINDOW); out_s("px")
+  out_s(";--radius-dock:"); out_i(R_DOCK); out_s("px")
+  out_s(";--titlebar-height:"); out_i(g_titlebar_h); out_s("px")
+  out_s(";--spacing:"); out_i(g_spacing); out_s("px")
   out_s("}\n")
-  out_s("@media (prefers-color-scheme:light){:root{--bg:#F4F4F8;--surface:#E8E8EE;--hover:#D6D6DE;--border:#737382;--divider:#D6D6DE;--text:#23232C;--dim:#555562;--deep:#FFFFFF;--outline:#737382;--on-hover:#FFFFFF;--on-light:#101014}}\n")
+  if g_mode == 0 { out_s("@media (prefers-color-scheme:light){:root{--bg:#F4F4F8;--surface:#E8E8EE;--hover:#D6D6DE;--border:#737382;--divider:#D6D6DE;--text:#23232C;--dim:#555562;--deep:#FFFFFF;--outline:#737382;--on-hover:#FFFFFF;--on-light:#101014}}\n") }
   out_s("*{box-sizing:border-box}html,body{margin:0;height:100%}body{background:var(--bg);color:var(--text);font:14px/1.4 \"Tok Mono\",\"Sightline\",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}\n")
   out_s(".t-row,.t-dock,.t-tabs{display:flex;flex-direction:row}.t-col,.t-panel,.t-card,.t-menu,.t-list,.t-scroll,.t-toast,.t-winbody{display:flex;flex-direction:column}\n")
   out_s(".t-grid{display:grid}.t-stack{position:relative}.t-stack>*{position:absolute;inset:0}.t-scroll{overflow-y:auto;overflow-x:hidden}\n")
@@ -13153,11 +13190,11 @@ fn html_page() {
   // children keep natural height instead of flex-shrinking
   out_s(".t-scroll,.t-vlist{scrollbar-width:thin;scrollbar-color:var(--accent) var(--hover)}.t-scroll::-webkit-scrollbar,.t-vlist::-webkit-scrollbar{width:10px}.t-scroll::-webkit-scrollbar-track,.t-vlist::-webkit-scrollbar-track{background:var(--hover);border-radius:6px}.t-scroll::-webkit-scrollbar-thumb,.t-vlist::-webkit-scrollbar-thumb{background:var(--accent);border-radius:6px}.t-scroll::-webkit-scrollbar-thumb:hover,.t-vlist::-webkit-scrollbar-thumb:hover{background:var(--hover-purple)}\n")
   out_s(".t-scroll>*,.t-vlist>*{flex:none}.t-vspacer{list-style:none;padding:0}\n")
-  out_s(".t-panel,.t-card{background:var(--surface);border:1px solid var(--border);border-radius:12px}\n")
-  out_s(".t-dock{background:var(--surface);border:1px solid var(--border);border-radius:16px;min-height:56px}\n")
-  out_s(".t-menu,.t-list{list-style:none;margin:0}.t-menu{background:var(--surface);border:1px solid var(--border);border-radius:12px;min-width:180px}\n")
-  out_s(".t-window,.t-dialog{background:var(--bg);border:1px solid var(--border);border-radius:12px;box-shadow:inset 0 0 0 1px var(--border);display:flex;flex-direction:column;overflow:hidden}.t-window.max,.t-dialog.max{border-radius:12px;margin:2px}\n")
-  out_s(".t-titlebar{height:40px;background:var(--depth);color:#fff;display:flex;align-items:center;padding:0 10px 0 14px;flex:none}\n")
+  out_s(".t-panel,.t-card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-panel)}\n")
+  out_s(".t-dock{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-dock);min-height:56px}\n")
+  out_s(".t-menu,.t-list{list-style:none;margin:0}.t-menu{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-panel);min-width:180px}\n")
+  out_s(".t-window,.t-dialog{background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-window);box-shadow:inset 0 0 0 1px var(--border);display:flex;flex-direction:column;overflow:hidden}.t-window.max,.t-dialog.max{border-radius:var(--radius-window);margin:2px}\n")
+  out_s(".t-titlebar{height:var(--titlebar-height);background:var(--depth);color:#fff;display:flex;align-items:center;padding:0 10px 0 14px;flex:none}\n")
   // Settled window controls (2026-12-22 evening), 20px
   // cells matching native centres: solid blue rocket
   // (clip-path silhouette + porthole), Violet square,
@@ -13165,14 +13202,16 @@ fn html_page() {
   // pixel-delete B (box-shadow pixels, same offsets as
   // native). Static in HTML; rustos animates.
   out_s(".t-title{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-right:8px}.t-ctl{width:20px;height:20px;flex:none;position:relative}.t-ctl.min{margin-left:auto;background:var(--accent);clip-path:polygon(8% 12%,28% 34%,58% 30%,95% 50%,58% 70%,28% 66%,8% 88%,15% 50%)}.t-ctl.min::after{content:'';position:absolute;left:12px;top:9px;width:3px;height:3px;border-radius:50%;background:var(--depth)}.t-ctl.max::before{content:'';position:absolute;inset:4px;background:var(--purple);border-radius:2px}.t-ctl.max.restore::before{inset:auto;left:9px;top:2px;width:9px;height:9px;background:transparent;border:2px solid var(--purple);border-radius:50%}.t-ctl.max.restore::after{content:'';position:absolute;left:2px;top:9px;width:9px;height:9px;border:2px solid var(--accent);border-radius:50%}.t-ctl.close::before{content:'';position:absolute;left:3px;top:4px;width:2px;height:2px;background:var(--danger);box-shadow:3px 3px var(--danger),6px 6px var(--danger),10px 0 var(--danger),10px 9px var(--danger),0 10px var(--danger),13px 7px var(--danger)}\n")
+  out_s(".t-titlebar.ctl-left .t-title{order:4;margin-left:8px}.t-titlebar.ctl-left .t-ctl.close{order:1}.t-titlebar.ctl-left .t-ctl.min{order:2;margin-left:0}.t-titlebar.ctl-left .t-ctl.max{order:3}\n")
+  out_s(".t-titlebar.ctl-plain .t-ctl.min{background:var(--on-hover);clip-path:none;height:2px}.t-titlebar.ctl-plain .t-ctl.min::after{display:none}.t-titlebar.ctl-plain .t-ctl.max::before{background:transparent;border:2px solid var(--on-hover);border-radius:0}.t-titlebar.ctl-plain .t-ctl.close::before{background:var(--on-hover);box-shadow:3px 3px var(--on-hover),6px 6px var(--on-hover),10px 0 var(--on-hover),7px 3px var(--on-hover),4px 6px var(--on-hover),0 10px var(--on-hover),13px 7px var(--on-hover)}\n")
   out_s(".t-winbody{flex:1;min-height:0}\n")
-  out_s(".t-button{height:36px;padding:0 14px;border:0;border-radius:8px;background:var(--hover);color:var(--text);font:inherit;display:inline-flex;align-items:center;justify-content:center;gap:6px;cursor:pointer}\n")
+  out_s(".t-button{height:36px;padding:0 14px;border:0;border-radius:var(--radius-control);background:var(--hover);color:var(--text);font:inherit;display:inline-flex;align-items:center;justify-content:center;gap:6px;cursor:pointer}\n")
   out_s(".t-button{border:1px solid var(--outline)}.t-button:hover{background:var(--hover-purple);color:var(--on-hover)}.t-button.primary{background:var(--accent);color:#fff}.t-button.danger{background:var(--danger);color:var(--on-light)}.t-button.ghost{background:transparent}\n")
   out_s(".t-tab{height:36px;padding:0 12px;border:0;background:transparent;color:var(--dim);font:inherit;display:inline-flex;align-items:center;gap:6px;cursor:pointer;border-bottom:3px solid transparent}\n")
   out_s(".t-tab.sel{color:var(--text);border-bottom-color:var(--secondary)}\n")
   out_s(".t-label{display:inline-flex;align-items:center;gap:6px;min-height:18px}.t-label.dim,.dim{color:var(--dim)}.bold{font-weight:700}\n")
   out_s(".t-heading{font-size:20px;margin:0;font-weight:700}\n")
-  out_s(".t-input{height:36px;width:180px;background:var(--deep);border:1px solid var(--border);border-radius:8px;color:var(--text);font:inherit;padding:0 12px}\n")
+  out_s(".t-input{height:36px;width:180px;background:var(--deep);border:1px solid var(--border);border-radius:var(--radius-control);color:var(--text);font:inherit;padding:0 12px}\n")
   out_s(".t-item{height:36px;padding:0 12px;display:flex;align-items:center;gap:8px;border-radius:8px;cursor:pointer}.t-item:hover{background:var(--hover)}.t-item.sel{background:var(--accent);color:#fff}\n")
   out_s(".t-toggle{display:inline-flex;align-items:center;gap:8px;min-height:28px;cursor:pointer}.t-track{width:40px;height:22px;border-radius:11px;background:var(--hover);position:relative;flex:none}\n")
   out_s(".t-toggle .t-knob{position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:#fff}.t-toggle.on .t-track{background:var(--accent)}.t-toggle.on .t-knob{left:21px}\n")
@@ -14406,7 +14445,57 @@ fn tu_token(name:[]u8, rgb:i64) -> i64 {
   else if eq(name, "on-light") { C_ON_LIGHT = v }
   else if eq(name, "on-hover") { C_ON_HOVER = v }
   else if eq(name, "rocket") { C_ROCKET = v }
+  else if eq(name, "white") { C_WHITE = v }
   else { ret 0 }
+  ret 1
+}
+// Mode: 0 dark (default), 1 light native. Sets only the
+// neutral ramp; accent/theme/token overrides survive.
+fn tu_mode(id:i64) -> i64 {
+  if id == 1 {
+    g_mode = 1
+    C_BG = 0xF4F4F8; C_SURFACE = 0xE8E8EE; C_HOVER = 0xD6D6DE
+    C_DIVIDER = 0xD6D6DE; C_TEXT = 0x23232C; C_DIM = 0x555562
+    C_DEEP = 0xFFFFFF
+    ret 1
+  }
+  if id == 0 {
+    g_mode = 0
+    C_BG = 0x23232C; C_SURFACE = 0x2E2E38; C_HOVER = 0x3D3D4A
+    C_DIVIDER = 0x3D3D4A; C_TEXT = 0xFFFFFF; C_DIM = 0xBEBEC9
+    C_DEEP = 0x101014
+    ret 1
+  }
+  ret 0
+}
+fn tu_mode_id() -> i64 { ret g_mode }
+// Metric tokens (px): radius-*, titlebar-height, spacing
+// (density unit; gap/pad/defaults scale from it).
+fn tu_metric(name:[]u8, px:i64) -> i64 {
+  if px < 0 || px > 200 { ret 0 }
+  if eq(name, "radius-small") { R_SMALL = px }
+  else if eq(name, "radius-control") { R_CONTROL = px }
+  else if eq(name, "radius-panel") { R_PANEL = px }
+  else if eq(name, "radius-window") { R_WINDOW = px }
+  else if eq(name, "radius-dock") { R_DOCK = px }
+  else if eq(name, "titlebar-height") {
+    if px < 20 { ret 0 }
+    g_titlebar_h = px
+  }
+  else if eq(name, "spacing") {
+    if px < 1 || px > 16 { ret 0 }
+    g_spacing = px
+  }
+  else { ret 0 }
+  ret 1
+}
+// Window controls: side 0 right (default) / 1 left;
+// style 0 house glyphs (default) / 1 plain.
+fn tu_controls(side:i64, style:i64) -> i64 {
+  if side < 0 || side > 1 || style < 0 || style > 1 {
+    ret 0
+  }
+  g_ctl_side = side; g_ctl_style = style
   ret 1
 }
 fn tu_error() -> []u8 { ret g_tu_err }
@@ -15775,9 +15864,9 @@ fn hit_walk(node:i64, cx:i64, cy:i64, cw:i64, ch:i64) {
     if n_kind[node] == K_WINDOW ||
        n_kind[node] == K_DIALOG {
       for d in 0..3 {
-        ccx := x + w - 60 + d * 20
+        ccx := ctl_cx(x, w, d)
         if iabs(px - ccx) <= 10 &&
-           iabs(py - (y + 20)) <= 11 {
+           iabs(py - (y + g_titlebar_h / 2)) <= 11 {
           hit_record(node, d + 1, ccx - 10, y + 9,
                      21, 23)
         }

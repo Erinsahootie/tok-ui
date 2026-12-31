@@ -214,7 +214,7 @@ opt-in house theme (`--theme bright-cool` / `tu_theme(1)` /
 `tokui_theme(1)`), selected explicitly by rustos/Pluto,
 never required to use tok-ui. Any token is overridable
 (`--token name=#RRGGBB` / `tu_token(name, rgb)`); unknown
-tokens/themes are refused. The vibrant values and state
+tokens/themes are refused. Remaining defaults likewise: native light mode (`tu_mode(1)`/`--mode light`, dark default), metric tokens (`tu_metric`/`--metric`: radius-small/control/panel/window/dock, titlebar-height, spacing density unit), window controls side/style (`tu_controls`/`--controls left,plain`; right/house default). The vibrant values and state
 rules below describe the Bright & Cool theme. Three layers: primitives -> semantics ->
 components. Same values native + CSS vars; shell is dark by
 default, light defined for HTML (`prefers-color-scheme`).

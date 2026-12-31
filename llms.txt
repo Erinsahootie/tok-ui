@@ -11,7 +11,7 @@
 > seams (runtime arena sed workaround -> tokc --arena-mib)
 > in PACKAGING.md; stages in CHANGELOG.md.
 
-> A small UI framework (defaults, not locks; neutral default theme, Bright & Cool opt-in house theme) written in Tok, for the web
+> A small UI framework (defaults, not locks; neutral default theme, Bright & Cool opt-in house theme; light mode, metric tokens, control side/style overridable) written in Tok, for the web
 > AND for rustos. A compiler/library (tokui.tok, in Tok;
 > tokui_cli.tok is the CLI wrapper, tokui_lib.tok + tokui.h
 > the C ABI) turns one

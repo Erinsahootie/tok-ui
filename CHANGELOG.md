@@ -34,6 +34,23 @@ the packed version encoding cannot represent
 0.100.0), like tok-tools on 0.4.0). 0.99.1-0.99.99
 are patch rounds against the 1.0 blockers.
 
+## Unreleased — remaining locks removed (2026-12-31)
+
+Native light mode (`--mode light`, `tu_mode(1)`,
+`tokui_mode(1)`; dark stays default, accent/token
+overrides survive), metric tokens (`--metric name=PX`,
+`tu_metric`/`tokui_metric`: radius-small/control/panel/
+window/dock, titlebar-height, spacing density unit —
+gap/pad/defaults scale), window controls side+style
+(`--controls left,plain`, `tu_controls`/`tokui_controls`;
+right+house glyphs stay default, left mirrors order),
+`white` colour token. HTML emits metric CSS vars and
+uses them; native layout/paint/hit-test follow titlebar
+height and control side. Unknown/out-of-range refused.
+Shell runtime palettes remain the house shell opting
+into Bright & Cool, not a tok-ui requirement. Version
+stays 0.99.99 (ceiling).
+
 ## Unreleased — defaults, not locks (2026-12-29)
 
 Erin: "the ui itself doesnt need to be bright and cool
