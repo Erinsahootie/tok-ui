@@ -1,63 +1,66 @@
-# API stability audit + 1.0 blockers (0.99.99)
+# API stability audit and 1.0 blockers (0.99.99)
 
 Status: **not ready for 1.0.0.** This audit is the
-0.99.1–0.99.99 patch-round record against the three
-blockers the R60 registry named. Patch rounds shrink
-blockers; they do not clear them, and nothing here is
-a 1.0 claim. The packed version encoding
+0.99.1–0.99.99 patch-release record against the three
+blockers the R60 registry named. Patch releases reduce
+blocker scope; they do not resolve them, and this document
+does not assert 1.0 readiness. The packed version encoding
 (major\*10000 + minor\*100 + patch) cannot represent
-0.100.0 — it collides with 1.0.0 (10000) — so work
-continues as 0.99.x patches until Erin decides 1.0
-deliberately. **That ceiling is now reached:**
+0.100.0 — it collides with 1.0.0 (10000) — so development
+continues as 0.99.x patches pending a maintainer
+decision on 1.0. **That ceiling has been reached:**
 0.99.99 (packed 9999) is the last representable
 0.99.x; 0.99.100 and 0.100.0 both pack to 10000 =
-1.0.0, so neither was shipped, history + art share
+1.0.0, so neither was released; history and art share
 the 0.99.99 ceiling patch, and the next release
-requires Erin's packed-v2 or 1.0 decision.
+requires a maintainer decision between packed-v2
+and 1.0.
 
-## Blocker 1: host-wiring
+## Blocker 1: host integration
 
-Before: 61 models emitted intents; every host had to
+Previous state: 61 models emitted intents; every host had to
 learn every intent vocabulary, and an unhandled intent
 was a silent no-op.
 
-Now (0.99.1, `runtime/shell/host-adapter.js`): one
-stated contract. A host implements `applyRect`,
+Current state (0.99.1, `runtime/shell/host-adapter.js`):
+one specified contract. A host implements `applyRect`,
 `setVisibility`, `focusWindow`, `repaint` (required;
-`validateHost` names what is missing) plus optional
+`validateHost` reports missing requirements) plus optional
 `dockClick`, `notificationAction`, `setDockPinned`,
 `setDnd`, `onIntent`. The adapter feeds the shell
 controller, executes intents through the host, catches
 host exceptions, and reports unrouted intents by name
-— counted, never dropped silently. `createFakeHost()`
-+ `examples/host-harness-demo.mjs` prove the seam
+— counted rather than dropped silently.
+`createFakeHost()` and `examples/host-harness-demo.mjs` validate the interface
 end-to-end (controller, dock, notifications, tray,
 launcher) in node/tok-js with no display.
 
-Still owed: a **real** host (rustos shell / wgpu
-example / tok-js prelude) driving the adapter, with
-intents visibly executed. A fake host is not that.
-0.99.8 adds `runtime-host-harness.js`: the sandbox
-simulation of the runtime host branch (real prelude
+Validation pending: a **production** host (rustos shell /
+wgpu example / tok-js prelude) driving the adapter, with
+intents visibly executed. The test double does not
+satisfy this requirement.
+0.99.8 adds `runtime-host-harness.js`: the isolated-test
+simulation of the runtime host branch (production prelude
 publishDock queue drained into the dock model, click
-dispatch routed back, app spoof refused) — it pins
-the routing contract, it is not the runtime.tok
-branch, which still drops publish-dock.
+dispatch routed back, app spoofing refused). It verifies
+the routing contract; it is not the runtime.tok branch,
+which continues to drop publish-dock actions.
 
-Paint side (0.99.3 + 0.99.11,
+Rendering (0.99.3 + 0.99.11,
 `runtime/shell/view-descriptors.js`): dock /
 notifications / tray / launcher / WM windows /
 workspaces / clipboard `view()` data
-now describes into one descriptor tree and generates
+describes into one descriptor tree and generates
 `.tui` source the existing compiler paints. Ids are
 namespaced (`dock:<id>`, `notify:<id>:<action>`,
 `tray:<id>`, `launch:<name>`, `window:<id>[:action]`,
 `workspace:<index>`, `clipboard:<id>`; `.tui` joins
 with `-`
 because the parser rejects `:` in ids). Generated
-source was compile-checked with the tokui CLI in the
-sandbox. Still owed: a host painting descriptors at
-real size, Erin's eye on it.
+source was compile-checked with the tokui CLI in an
+isolated test environment. Validation pending: a host
+rendering descriptors at production size, followed by
+maintainer visual review.
 
 Persistence (0.99.2,
 `runtime/shell/persistence-adapter.js`): one versioned
@@ -65,34 +68,37 @@ envelope (`tok-ui-snapshot` v2) over a
 `get/set/remove` storage contract, v1/bare-map
 migration on load, newer-version refusal, corrupt /
 oversize / secret-key refusal, per-model restore
-report. Still owed: a host choosing real storage
-(file/settings key) and surviving a restart on-box.
+report. Validation pending: host selection of persistent
+storage (file/settings key) and restart survival on the
+target device.
 
-## Blocker 2: on-box proof
+## Blocker 2: target-device validation
 
 `hosts/proof/proof-shell-host.sh` (0.99.4, extended
-0.99.8 with the runtime-host harness demo and
+0.99.8 with the runtime-host harness example and
 0.99.12 with the stress harness) is the one-command
-script for Joel's box: version check, shell test
-suite, fake-host harness, stress report (checksum/
-timing kept as box evidence), generated-`.tui`
-compile, verdict line inside the script. Checklist
+script for the target device: version check, shell test
+suite, test-double host harness, stress report (checksum
+and timing retained as target-device evidence),
+generated-`.tui` compile, and a result line in the script. Checklist
 section added to `hosts/proof/CHECKLISTS.md`.
-Sandbox runs of the same script prove the script, not
-the box: the box stays unticked until run there with
-evidence kept and Erin's verdict. HD 4600 GPU proof
-(`proof-linux-hd4600.sh`) is unchanged and still owed.
+Isolated test runs validate the script only, not the
+target device. This item remains incomplete until the
+script is executed on the target device with evidence
+retained and maintainer approval recorded. The HD 4600
+GPU validation requirement (`proof-linux-hd4600.sh`)
+is unchanged and remains pending.
 
-## Blocker 3: api-stability commitment
+## Blocker 3: API-stability commitment
 
-What 1.0 would freeze, audited as-is:
+Scope that 1.0 would freeze, audited in its current form:
 
 - **Surface**: 61 model files (R1–R60 catalog in
   `model-registry-model.js`, unchanged by these patch
-  rounds — adapters are deliberately not `*-model.js`),
+  releases — adapters are intentionally not `*-model.js`),
   each an ES5 IIFE global + `module.exports`, factory
   `createX`, deterministic (`nowMs` passed in, no clock
-  or RNG reads), validation never throws, explicit caps.
+  or RNG reads), validation does not throw, explicit caps.
   Plus 39 adapter/UI modules (host / persistence / view
   descriptors / intent registry / version compat /
   runtime host harness / stress harness / fuzz
@@ -139,11 +145,11 @@ What 1.0 would freeze, audited as-is:
   history-timeline-atlas / art-color-studio /
   biology-cell-explorer / geology-earth-explorer /
   with the same
-  conventions. The four interaction adapters mint
+  conventions. The four interaction adapters define
   no intent vocabulary: they return focus decisions,
   transfer plans, undo payloads and action
   descriptors for the host to route. The four input
-  adapters (0.99.21-0.99.24) do mint intents --
+  adapters (0.99.21-0.99.24) do define intents --
   gesture-*, pen-*, gamepad-*, voice-* -- registered
   and source-audited like the app models, as do the
   core UI models (0.99.25-0.99.99): animation-*,
@@ -169,12 +175,12 @@ What 1.0 would freeze, audited as-is:
   wx-*, robot-*,
   marine-*,
   interior-*,
-- **Intent vocabulary** is the real API: hosts switch
+- **Intent vocabulary** is the primary API: hosts switch
   on `intent.type`. Freezing means new types are
   additive-only in 1.x and removals/renames wait for
   2.0. The host adapter's routed set is the minimum a
-  host must handle; `onIntent` is the forward-compat
-  door. 0.99.6 `intent-registry.js` states the core
+  host must handle; `onIntent` is the forward-compatibility
+  extension point. 0.99.6 `intent-registry.js` specifies the core
   vocabulary (35 types, owner/field kinds/host
   method) with validation and a host-route audit;
   0.99.10 registers all 282 app-model intents beside
@@ -188,45 +194,47 @@ What 1.0 would freeze, audited as-is:
   145 audited sources; 7 ceiling-sharing modules).
   The
   freeze
-  promise itself is still Erin's to make.
+  commitment requires maintainer approval.
 - **Snapshot asymmetry (closed 0.99.9)**: every model
-  now exposes `snapshot()`/`restore()` — the last
+  exposes `snapshot()`/`restore()` — the last
   five (`apps`, `dock`, `notifications`, `workspaces`,
-  `wm`) landed in 0.99.9. Transient state never
+  `wm`) were introduced in 0.99.9. Transient state never
   restores (pointer/drag/cycle, dock editing, launcher
   query, terminal partial, files listing — files
   reports `needsList`); controller restore reports
-  restored/skipped/failed per sub-model and now
-  restores whole. `wm.restore(snap)` dispatches on
+  restored/skipped/failed per sub-model and restores
+  as a whole. `wm.restore(snap)` dispatches on
   argument type; `wm.restore(id)` remains un-minimize
   returning a boolean, and persistence/controller
   only count an explicit `{ok:true}`.
 - **Versioning**: semver by stage (patch = fixes,
   minor = feature stage). At 1.0 the packed encoding
-  must be decided: it cannot represent 0.100.0 today,
+  requires a decision: it cannot represent 0.100.0 in its
+  current form,
   and 1.100.0 would collide the same way. 0.99.7
-  prices it (`docs/version-encoding-proposal.md` +
+  evaluates it (`docs/version-encoding-proposal.md` +
   `version-compat.js`): recommended additive
   `tu_version_packed_v2()` beside the legacy symbol,
-  never re-meaning the legacy value. No breaking
-  change shipped; the decision is Erin's -- and it
-  is now the gating decision, since 0.99.99/9999
+  without redefining the meaning of the legacy value. No breaking
+  change has been released; the decision requires
+  maintainer approval and is the gating decision, since
+  0.99.99/9999
   is the ceiling and no further 0.99.x exists.
-- **Docs/tests as contract**: shell suite
+- **Documentation and tests as contract**: shell suite
   (516/516 shell; core suite also 843/843,
   counted separately) +
-  core suite counts, the registry audit (catalog vs
-  tree vs docs), the intent-source audit and the
+  core suite counts, the registry audit (catalog versus
+  tree versus documentation), the intent-source audit and the
   0.99.12 stress harness (seeded 10k events, caps
   reached and held, deterministic checksum, restore
   round-trip), the 0.99.13 fuzz harness (mutated
-  snapshots/intents; it caught a `__proto__`
-  intent-type throw in the registry, fixed), the
+  snapshots/intents; it identified a `__proto__`
+  intent-type throw in the registry, which was corrected), the
   0.99.14 descriptor a11y audit, the 0.99.15 i18n
   catalog audit, the 0.99.16 theme contrast
   audit, the 0.99.17-0.99.20 interaction models
   (focus order vs the a11y audit, drag negotiation,
-  global undo order, palette ranking over the real
+  global undo order, palette ranking over the actual
   registry/apps/settings), the 0.99.21-0.99.24
   input models (gesture recognition, pen mapping/
   strokes, pad grid focus/repeat, voice grammar/
@@ -282,14 +290,15 @@ What 1.0 would freeze, audited as-is:
   physics energy/collision, math parser/roots,
   history lanes/tours, art contrast/harmonies,
   biology DNA/Punnett, geology layers/rocks,
-  weather grid sim, space Hohmann/budgets,
+  weather grid simulation, space Hohmann/budgets,
   every emitted intent
   registry-valid)
-  are the drift alarms; a freeze should
-  keep them gating every release.
+  are the regression controls; after a freeze they should
+  remain release gates.
 
-Recommendation: do not freeze yet. Clear in order —
-real host wiring (runtime.tok publish-dock branch or
-rustos/wgpu host), on-box proof with Erin's verdict,
-packed-encoding decision — then 1.0.0 is a deliberate
-release, not a numbering accident.
+Recommendation: do not freeze the API at this stage.
+Resolve, in order, production host integration
+(runtime.tok publish-dock branch or rustos/wgpu host),
+target-device validation with maintainer approval, and
+the packed-encoding decision. Following those steps,
+1.0.0 can proceed as a planned release.

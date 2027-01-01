@@ -1,29 +1,33 @@
 # rustos shell models (R1–R60)
 
-Status: **models + dock component in tok-ui, local only**
-(v0.41.0–v0.99.99). Pure-JS state machines for the rustos
-shell, in Bright & Cool, with the host seams stated
-plainly. Nothing here touches the rustos repo.
+Status: **models and dock component implemented in
+tok-ui; not yet integrated into rustos**
+(v0.41.0–v0.99.99). Pure-JavaScript state machines for
+the rustos shell, using the alternate theme palette,
+with host interfaces specified. This document does not
+describe changes to the rustos repository.
 
-Why models: the existing shell components (taskbar,
-launcher, terminal, settings, sysinfo; files lives in
-`runtime/demo/files.*`) are tok-js components with no module
-loader — the prelude cannot `require()` a sibling file — and
-terminal/settings carry live service wiring (PTY, identity/
-grant/audit) that should not be churned for an extraction.
-So each round lands the logic once as an ES5 model that runs
+Rationale: the existing shell components (taskbar,
+launcher, terminal, settings, and sysinfo; the files
+component is located in `runtime/demo/files.*`) are
+tok-js components with no module loader — the prelude
+cannot `require()` an adjacent file — and
+terminal/settings carry live service integration (PTY, identity/
+grant/audit) that should not be refactored solely for
+extraction. Each phase therefore implements the logic
+once as an ES5 model that runs
 in node (tests) and tok-js unchanged, and that a Rust host
 (rustos shell, wgpu example) mirrors. Where a component
 already implements a rule, the model mirrors it and tests
-pin it.
+verify it.
 
 Tests: `node runtime/shell/shell-models.test.mjs`
-(516 checks, node `assert`, no deps; shell suite);
+(516 checks, node `assert`, no dependencies; shell suite);
 core suite `python3 tests/run_tests.py` 843/843
-(core, counted separately). Walkthrough:
+(core, counted separately). Example:
 `node examples/shell-models-demo.mjs`. Every R6–R60 model
-is deterministic: callers pass `nowMs`, nothing reads a
-clock, validation never throws, caps are explicit.
+is deterministic: callers pass `nowMs`, no model reads a
+clock, validation does not throw, and caps are explicit.
 
 ## R1 — dynamic dock
 
@@ -32,10 +36,10 @@ Files: `runtime/shell/dock-model.js`,
 `shell.publishDock`/`shell.unpublishDock` in
 `runtime/prelude.js`.
 
-Erin's paradigm (2026-12-21): left vertical dock owned by
+Specified interaction model: left vertical dock owned by
 the OS, icons published by the active app (Pluto bookmarks,
 paint brushes, risky console/debug, RustyIDE designer/code);
-switching apps swaps the whole dock. An app that published
+switching apps replaces the entire dock. An app that published
 nothing, or a host with no OS dock, falls back to in-app
 icons.
 
@@ -44,8 +48,9 @@ Model (`DockModel.createDock(opts)`):
 - `publish(app, icons)` replaces an app's set atomically;
   `unpublish(app)` withdraws it. Icon shape `{id, title,
   desc?, icon?, badge?, disabled?, active?}`. Validation
-  never throws: bad ids/titles dropped with reasons, first
-  duplicate wins, unknown icon names (`.tui` compile error
+  does not throw: invalid ids/titles are dropped with
+  reasons, the first duplicate is retained, and unknown
+  icon names (`.tui` compile error
   in the fixed set) normalised to `star` with a note, caps
   24 icons/app and 32 remembered apps (oldest non-active
   evicted), title 48 / desc 120 / badge 8 chars, control
@@ -58,50 +63,53 @@ Model (`DockModel.createDock(opts)`):
 - Tooltip is `title - desc` (or title alone).
 - `click(id)` returns an intent `{type:"dock-click", app,
   source, id, dispatchId:"dock:<app>:<id>"}` or `null`
-  (unknown/disabled/editing — edit-mode clicks hit
+  (unknown/disabled/editing — edit-mode clicks activate
   remove/add, never the app).
 - Edit mode: `setEditing`, `addIcon`/`removeIcon`/
   `moveIcon`/`updateIcon` with the same validation/caps.
 - `subscribe(fn)` change events; `snapshot()` JSON-safe.
 
 Component (`dock.js`): self-contained mirror of the caps/
-validation/tooltip rules (components cannot load the model;
-keep constants in sync). Host drives it with
+validation/tooltip rules (components cannot load the
+model; constants must remain synchronised). Host drives it with
 `ui.embed("dock.tui", {app, icons, editing, onDockClick,
 onRemove, onAdd, onEditChange})` and swaps `icons` via
 `setProps` on focus change. No `icons` prop = shell
 fallback set, clicks `shell.open()` those apps. Edit mode:
 star toggle, `x` remove per icon, `+` add; host-owned icons
-are never mutated (intents out), only the local fallback
-edits in place. 24 pre-registered click handlers.
+are never mutated (changes are emitted as intents); only
+the local fallback edits in place. 24 pre-registered click handlers.
 
-Prelude seam: `shell.publishDock(icons)` queues a
+Prelude interface: `shell.publishDock(icons)` queues a
 `publish-dock` shell action (host op 2002) whose target is
 JSON `{app, icons}`; `app` is the component's root name,
-never caller-supplied. Payload capped at 3000 bytes (host
-drains shell actions through a 4096-byte buffer); invalid/
-oversize returns `-2`, logs, queues nothing. Queue-full is
-the host's negative result. `shell.unpublishDock()` queues
+never caller-supplied. The payload is capped at 3000
+bytes (the host drains shell actions through a 4096-byte
+buffer); an invalid or oversize payload returns `-2`,
+logs the error, and queues nothing. A queue-full
+condition returns the host's negative result. `shell.unpublishDock()` queues
 `unpublish-dock`.
 
-**Honest partial:** the current runtime host
+**Known limitation:** the current runtime host
 (`runtime.tok` `rt_shell_action`) does not implement
-`publish-dock`/`unpublish-dock` — it looks the target up as
-a component, logs unknown, and drops it. Dock click routing
-back to the owning app (`dock:<app>:<id>` through the
-dispatch door) is likewise host work. Until that lands,
-publish is fire-and-forget with no ack, and the in-app
-fallback is the working path. Edge auto-hide and floating
-tooltips are host paint; in-column tooltips (`delay=600`)
-may ellipsise.
+`publish-dock`/`unpublish-dock`; it resolves the target
+as a component, logs the unknown action, and discards
+it. Dock click routing back to the owning app
+(`dock:<app>:<id>` through the dispatch interface) is
+likewise a host responsibility. Until integration is
+complete, publish has no acknowledgement and the in-app
+fallback is the supported path. Edge auto-hide and
+floating tooltips are host rendering responsibilities;
+in-column tooltips (`delay=600`) may ellipsise.
 
 ## R2 — WM chrome model
 
 File: `runtime/shell/wm-model.js`.
 
-The host WM already exists (`runtime.tok`); this is the
-same semantics as a testable machine so other hosts mirror
-identical geometry: work area above the taskbar, z-stack,
+The host WM already exists (`runtime.tok`); this model
+provides the same semantics in testable form so that
+other hosts implement identical geometry: work area
+above the taskbar, z-stack,
 focus, minimize/restore, maximize/unmaximize, snap
 left/right + unsnap, close/reopen at last geometry,
 taskbar toggle rule, titlebar clamp (reachable, never under
@@ -119,32 +127,33 @@ the grab point; pointer at a work edge arms a snap ghost
 control press acts on release over the same control, else
 cancels. Double-click title toggles maximize.
 
-Chrome paint contract (`controlRects(win)`, `TOKENS`):
+Chrome rendering contract (`controlRects(win)`, `TOKENS`):
 40px titlebar `#4B0082` white text, controls right in
 Windows order, centres `x+w-60/-40/-20`, `y+20`. Glyphs
-are the R5 settled set below (this section's original
-blue-line/square-outline/red-O set was superseded
-2026-12-22 evening). Focus ring / snap ghost muted
+are the specified R5 set below (superseding this
+section's original blue-line/square-outline/red-O set). Focus ring / snap ghost muted
 turquoise `#2EB8A8`.
 
 `snapshot()` matches the prelude `shell.state()` shape
 (`{open, focused, components:[{name,title,open,focused,z,
 minimized,maximized,snapped,x,y,w,h}]}`), so taskbar-style
-readers work against either source.
+readers can use either source.
 
-**Partials:** no multi-monitor, no window grouping/tabs, no
-drag animation or cursor sprite (host/seat owns those, as
-today), no keyboard move/resize mode yet (R6 Alt-Tab and
-R8 tiling shortcuts are separate models).
+**Known limitations:** no multi-monitor support, window
+grouping/tabs, drag animation, or cursor sprite
+(host/seat responsibilities), and no keyboard move/resize
+mode at present (R6 Alt-Tab and R8 tiling shortcuts are
+separate models).
 
 ## R3 — shell apps model
 
-File: `runtime/shell/apps-model.js`. Intent-in/intent-out;
-the host performs launch/open/navigate/persist. Existing
-components are **not** rewired (no module loader; live
-service wiring) — this is the model + seam a host or a
-future loader adopts, mirroring current component rules
-where they exist.
+File: `runtime/shell/apps-model.js`. Intent-based
+interface; the host performs launch, open, navigate, and
+persist operations. Existing components are **not**
+integrated with the model (no module loader; live service
+integration). This is the model and interface
+a host or future loader can adopt, mirroring current
+component rules where they exist.
 
 - **Launcher** (`createLauncher`): default app list matches
   `launcher.js` (no self-listing); ranked multi-token
@@ -159,12 +168,14 @@ where they exist.
   rendering; `visible(rows)`; fallback-mode input/history
   with draft preservation and consecutive-duplicate
   suppression; `submit()` → `{type:"run", argv}` with
-  quote-aware `splitArgv` (component's is space-only — the
-  model is the upgrade to adopt); `geoColsRows` same
+  quote-aware `splitArgv` (the component version is
+  space-only; the model provides the improved behaviour
+  for adoption); `geoColsRows` same
   formula as the component; `stripAnsi` pure export.
 - **Files** (`createFiles`): host supplies listings
   (`setEntries`, mirroring `files.list` entries
-  `{name,kind,size,mtime}`; model never invents entries,
+  `{name,kind,size,mtime}`; the model does not generate
+  entries,
   navigation clears the listing until the host re-lists);
   sort name/size/mtime/kind with dirs-first and desc,
   hidden-file and text filters, selection, breadcrumbs,
@@ -173,69 +184,73 @@ where they exist.
   `formatSize`. No file operations (rename/delete) — those
   are service calls with grants, not model state.
 - **Settings** (`createSettings`): toggle/choice/range
-  defs with validation (unknown id rejected, choice must be
+  definitions with validation (unknown id rejected, choice must be
   an option, range clamped + step-snapped), `toggle`/
-  `cycle`, dirty tracking vs baseline, `snapshot()`/
+  `cycle`, dirty tracking relative to baseline, `snapshot()`/
   `apply()` for host persistence (invalid entries reported
   and skipped), `reset()`. Defaults are shell preferences
-  (appearance dark/light Bright & Cool, dock auto-hide,
+  (appearance dark/light alternate-theme, dock auto-hide,
   dock edit, edge snap, clock seconds, terminal
   scrollback). The Agents panel in `settings.js` is service
-  data, not this.
+  data and is not part of this model.
 
-## R4 — GPU shell demo (0.44.0)
+## R4 — GPU shell example (0.44.0)
 
 No model file: `crates/tokui-wgpu/examples/
-rustos_shell.rs` paints the shell on wgpu with FPS
-and the adapter name shown, software rendering
-labelled loudly when no GPU adapter exists (Erin's
-hardware-GPU rule). The R60 registry lists R4 (and
-R5) as non-model rounds so the round sequence stays
-contiguous and auditable.
+rustos_shell.rs` renders the shell with wgpu, showing
+frame rate and adapter name. Software rendering is
+explicitly labelled when no GPU adapter exists, in
+accordance with the hardware-GPU requirement. The R60
+registry lists R4 and R5 as non-model phases so that the
+phase sequence remains contiguous and auditable.
 
-## R5 — settled window controls (0.45.0)
+## R5 — specified window controls (0.45.0)
 
-Erin, 2026-12-22 evening, superseding blue line / Violet
-outline / red O everywhere (KDE static, rustos animated):
+Specified design, superseding the blue line / Violet
+outline / red O on all surfaces (KDE static; rustos
+animated):
 
 - minimize: horizontal **solid blue rocket** `#3366FF`,
   nose right, fins top/bottom, porthole.
 - maximize: **Violet square** `#8F00FF` (solid).
 - restore (maximized): **double ring**, blue `#3366FF`
   front lower-left, Violet back upper-right.
-- close: **red pixel-delete B** — sparse/almost-gone,
-  7 pixels of 2×2; `WmModel.PIXEL_DELETE_B` is the one
-  offset list every surface paints.
+- close: **red pixel-delete B** — sparse, with most pixels removed,
+  7 pixels of 2×2; `WmModel.PIXEL_DELETE_B` is the single
+  offset list used by all rendering surfaces.
 
 Surfaces: `wm-model.js` `controlRects(win[, opts])`
 (shape/fill/glyph/animation descriptors; middle cell
-keeps kind `maximize` for hit-testing, `action` says
+keeps kind `maximize` for hit-testing, `action` indicates
 restore when maximized; `wm.controlRects(id)` reads the
 window's own state), core `tokui.tok` native
 (`emit_window_controls`, existing rect/circle/ring ops
 only, no new draw op) + HTML CSS (clip-path rocket,
-square/double-ring pseudos, box-shadow pixels, restore
+square/double-ring pseudo-elements, box-shadow pixels, restore
 title when maximized), and both wgpu examples
 (`rustos_shell.rs`, `drag_window.rs`, scaled ×1.5 for
 their 36px cells, restore rings orbiting from frame
-time). Runtime host comment updated; its hit-test
-centres are unchanged.
+time). The runtime host comment has been updated; its
+hit-test centres are unchanged.
 
 Animation: `WmModel.controlAnimation(kind, elapsedMs,
 opts)` — pure deterministic frames. Rocket launch 360ms
 (up-right, shrink/fade, exhaust grows), planet orbit
 1600ms loop (front starts 135°, back opposite, radius
 3.5px), pixel dissolve 320ms (per-pixel outward scatter,
-staggered vanish), square static. `reducedMotion`:
-one-shots report done instantly, orbit rests at 135°.
+staggered removal), square static. `reducedMotion`:
+one-shot animations report completion immediately; the
+orbit rests at 135°.
 
-**Honest partials:** rocket-launch and pixel-dissolve
-*action* animation is modelled but not wired into the
-wgpu examples or the runtime host (no per-control action
-clock there yet) — they paint resting glyphs, plus the
-orbit, which needs no action state. HTML is static.
-On-box visual verdict (glyph legibility at real size,
-orbit feel) is Erin's screen, owed.
+**Known limitations:** rocket-launch and pixel-dissolve
+*action* animation is modelled but not integrated into
+the wgpu examples or the runtime host, where no
+per-control action clock is currently available. Those
+surfaces render resting glyphs and the orbit, which
+requires no action state. HTML output is static.
+Target-device visual validation of glyph legibility at
+production size and orbit behaviour is pending
+maintainer review.
 
 ## R6 — dock auto-hide + Alt-Tab (0.46.0)
 
@@ -247,25 +262,28 @@ auto-hide-off hold it open, keyboard focus inside the
 dock holds it, and `hideMode: "overlap"` (intelligent)
 hides only while the focused window overlaps the dock
 rect — losing the overlap brings it back; a revealed
-dock overlays the focused window. `view()` gives state,
+dock overlays the focused window. `view()` returns state,
 reason, deadlines, dock/reveal rects and signed
-`offsetPx` for slide animation. All four edges work.
+`offsetPx` for slide animation. All four edges are supported.
 
 `runtime/shell/window-switcher-model.js`
 (`createWindowSwitcher`): MRU order from host
-`noteFocus`/`setWindows` (closed drop, minimized stay),
+`noteFocus`/`setWindows` (closed windows are removed;
+minimized windows remain),
 Alt-Tab cycle snapshots the MRU (first step = previous
 window, shift-first = last, wraps), windows closing
 mid-cycle clamp selection, `commit()` returns
-`{type:"focus-window", id, restore}` and fronts the MRU,
-`cancel()` leaves MRU untouched. Key seam:
+`{type:"focus-window", id, restore}` and moves the
+window to the front of the MRU,
+`cancel()` leaves MRU unchanged. Key interface:
 `handleKey("alt-tab"|"alt-shift-tab"|"alt-release"|
 "escape")`. Cap 32 windows.
 
-**Partial:** models only — the runtime/rustos host does
-not yet feed pointer/focus/keys into them or paint from
-`view()`; settings `dock-autohide` exists in the apps
-model but is not wired to this model yet.
+**Known limitation:** models only. The runtime/rustos host
+does not currently supply pointer, focus, or key input
+to them or render from `view()`. The settings
+`dock-autohide` option exists in the apps model but is
+not currently integrated with this model.
 
 ## R7 — notifications + clipboard history (0.47.0)
 
@@ -291,11 +309,11 @@ reason), case-insensitive substring search, oversize
 truncation flagged `truncated:true`, empty and
 `sensitive:true` refused and never stored, `select()`
 returns a `clipboard-paste` intent, snapshot/restore
-persistence seam. **No OS clipboard is read or written**
+persistence interface. **No OS clipboard is read or written**
 — the host feeds copies in and performs pastes.
 
-**Partial:** no host wiring (no notification paint/sound,
-no real clipboard source, no persistence location chosen).
+**Known limitation:** no host integration (no notification paint/sound,
+no production clipboard source, no persistence location chosen).
 
 ## R8 — workspaces + tiling (0.48.0)
 
@@ -311,7 +329,7 @@ quarters split the work area exactly (right/bottom
 absorb rounding). First tile saves `restoreRect`;
 re-tiling keeps the original; `untile()` returns to it.
 `setWorkArea()` recomputes tiled rects and clamps
-floating ones. Shortcut seam `handleShortcut(str,
+floating ones. Shortcut interface `handleShortcut(str,
 focusedId)`: `super+1..9` switch, `super+shift+1..9`
 move, `ctrl+alt+left/right` prev/next,
 `super+shift+left/right` move prev/next, `super+left/
@@ -319,15 +337,15 @@ right` halves, `super+up` maximize, `super+down`
 restore, `super+u/i/j/k` quarters, `super+c` center;
 unknown returns null.
 
-**Partial:** model only — host must apply returned
+**Known limitation:** model only — host must apply returned
 rects to the WM (wm-model snap/maximize are the older
 two-zone subset; this is the fuller geometry), and no
-workspace switcher UI/paint yet.
+workspace switcher UI or rendering at present.
 
 ## R9 — shell controller integration (0.49.0)
 
 `runtime/shell/shell-controller-model.js`
-(`createShellController`): one event door over the
+(`createShellController`): one event entry point over the
 R2/R6/R7/R8 models. The host constructs the sub-models
 (`wm`, `dockVisibility`, `switcher`, `workspaces`,
 `notifications` — any may be omitted) and hands the
@@ -348,7 +366,8 @@ feeds dock visibility and any WM drag; keys go
 switcher first (Escape only cancels a running cycle),
 then controller bindings (`super+d` dock pin,
 `super+shift+n` DND), then workspace/tiling shortcuts;
-plain keys are never eaten. Focus sync is the point:
+plain keys are not consumed. Focus synchronisation is
+the primary function:
 WM focus notes the switcher MRU and the dock-overlap
 rect, Alt-Tab commit and workspace switches focus
 through the WM (focus falls to a visible window),
@@ -357,8 +376,9 @@ step, tile geometry leaves as `apply-rect` (wm-model
 has no setRect). Deterministic `nowMs`, validation
 never throws.
 
-**Partial:** routing model only — no host feeds real
-pointer/keys into it yet, and it claims no input,
+**Known limitation:** routing model only. No host
+currently supplies production pointer or key input to
+it, and it provides no input,
 paint or focus behaviour of its own.
 
 ## R10 — tray/status + clock/calendar (0.50.0)
@@ -367,7 +387,7 @@ paint or focus behaviour of its own.
 (`createTrayClock`): status items with priority
 ordering (higher first, insertion tie-break), cap 12
 stored / `maxVisible` shown (default 6) with an
-overflow count — nothing silently vanishes.
+overflow count; no item is silently omitted.
 `setBattery`/`setNetwork`/`setVolume` validate host
 readings and maintain their built-in items (priorities
 30/20/10): battery percent 0–100 with derived
@@ -389,18 +409,17 @@ in); the popover holds shown month + selected day,
 dates. One popover at a time (`calendar` or a status
 item id); unknown ids refused, Escape/outside-click
 close, removing the open item closes it. Snapshot/
-restore cover display prefs only — readings are host
-truth, not saved.
+restore cover display preferences only — readings are host authoritative
+state and are not saved.
 
-**Partial:** no host readings, tray paint or popover
-surface wired yet.
+**Known limitation:** no host readings, tray paint or popover
+surface is integrated at present.
 
 ## R11 — lock/session/power (0.51.0)
 
 `runtime/shell/session-power-model.js`
 (`createSessionPower`): session decisions only — it
-authenticates nobody and powers nothing off. No auth
-claim: pass `opts.verify(credential)` and
+authenticates nobody and powers nothing off. Authentication is host-provided: pass `opts.verify(credential)` and
 `requestUnlock` consults it, or omit it and
 `requestUnlock` returns a `verify-credential` intent
 for the host (PAM/keyring/identity service) to answer
@@ -421,11 +440,11 @@ while locked), restart/shutdown/logout need
 confirmation inside `confirmTimeoutMs` (default 30s)
 via `confirmPower`/`cancelPower`, tick expires a
 stale confirm, locking cancels it. Snapshot holds
-prefs only — never lock state or attempt counts, so a
+preferences only — never lock state or attempt counts, so a
 restore cannot unlock anything.
 
-**Partial:** no host verifier, lock screen, idle
-source or power backend wired.
+**Known limitation:** no host verifier, lock screen, idle
+source or power backend integrated.
 
 ## R12 — screenshot region + accessibility (0.52.0)
 
@@ -449,18 +468,18 @@ intent shape; `moveBy`/`resizeTo` adjust a selection
 `reducedMotion`, `focusRing` width 1–4 + solid/double
 — with presets (default/low-vision/reduced-motion/
 high-contrast; `preset()` reports `custom` once values
-diverge). `set`/`setMany` report unknown keys and bad
-values without applying them. Persist seam:
+diverge). `set`/`setMany` report unknown keys and invalid
+values without applying them. Persistence interface:
 `snapshot`/`restore` and `serialize`/`restoreJson`
-validate on the way in, so a corrupt or future blob
-degrades to defaults + errors. `view()` derives paint
+validate input, so a corrupt or future-version payload
+falls back to defaults with errors reported. `view()` derives paint
 tokens (scaled focus-ring width, min 2px in high
 contrast, `animationScale` 0 under reduced motion —
-feeds `controlAnimation`). No AT-bridge claim; that
-stays the host OS seam.
+feeds `controlAnimation`). No AT-bridge integration is provided; that
+remains a host OS responsibility.
 
-**Partial:** no capture backend, settings storage
-location, or paint application wired yet.
+**Known limitation:** no capture backend, settings storage
+location, or rendering application is integrated at present.
 
 ## R13 — launcher frecency/recent + app-grid folders (0.53.0)
 
@@ -486,29 +505,31 @@ pages row-major with folder previews (first 4);
 plus a capped frecency boost, and a folder-title
 match surfaces its apps. `snapshot`/`restore`
 (events/pins/folders/order) validates and reports
-drops; nothing vanishes from the grid on a bad blob.
+drops; no entries are lost from the grid on an invalid
+payload.
 
-**Partial:** model only — no grid paint, drag input,
-or persistence location wired; host records launches
-from the real launcher and persists the snapshot.
+**Known limitation:** model only — no grid paint, drag input,
+or persistence location integrated; host records launches
+from the production launcher and persists the snapshot.
 
 ## R14 — files operations queue (0.54.0)
 
 `runtime/shell/files-ops-model.js`
 (`createFileOps`): copy/move/trash/rename as a
 sequential intent queue (one running; caps 64 queued,
-256 sources/op, history 32). The model touches no
+256 sources/op, history 32). The model accesses no
 filesystem: `startNext()` hands the host a
 `{type:"file-op", items:[{src,dst,replace}]}` intent,
 host reports `progress`/`complete(results)`/`fail`.
 Paths must be absolute and normalised; with
 `opts.root` everything stays inside it; dest-inside-
 source, same-path, relative and escape are refused
-with reasons, never clamped. Trash dest is
+with reasons, never clamped. Trash destination is
 `trashDir + basename`.
 
-Conflicts: host passes existing dest paths (it listed
-the dest dir). Policy `fail` (default) parks the op
+Conflicts: host passes existing destination paths (from its listing
+of the destination directory). Policy `fail` (default)
+defers the operation
 in `conflict` until `resolveConflict` picks skip/
 replace/rename per op or per item; `skip` reports
 skipped dests; `replace` flags items; `rename` keeps
@@ -527,10 +548,11 @@ clobbers); completing an undo pushes redo.
 Snapshot keeps queued ops + undo/redo stacks; a
 running op restores as queued.
 
-**Partial:** no host executor, trash metadata
+**Known limitation:** no host executor, trash metadata
 (original path/date sidecar), or cross-device
 copy-then-delete strategy yet — host owns those;
-restored queued ops need dest re-check by the host.
+restored queued operations require destination
+revalidation by the host.
 
 ## R15 — terminal tabs/splits/search (0.55.0)
 
@@ -540,7 +562,7 @@ tree of panes (cap 8/tab; `row` side-by-side, `col`
 stacked, ratio clamped 0.1–0.9). `split()` focuses
 the new pane; `closePane()` collapses the split so
 the sibling expands; last pane closes the tab, last
-tab leaves none (host decides respawn vs close).
+tab leaves none (host determines whether to respawn or close).
 Spawn/close are intents; host owns PTYs, R3 terminal
 model owns per-pane rendering/history.
 
@@ -557,8 +579,8 @@ matches carry line/col/length, `stepMatch` walks
 with wrap and focuses the owning pane. Snapshot
 keeps structure/titles/cwd/ratios, not scrollback.
 
-**Partial:** no tab-bar/split paint, drag-divider
-input, or PTY wiring; host feeds lines and applies
+**Known limitation:** no tab-bar/split paint, drag-divider
+input, or PTY integration; host feeds lines and applies
 layout rects.
 
 ## R16 — settings search + per-app permissions (0.56.0)
@@ -584,16 +606,16 @@ cannot gain a permission it never declared.
 queues one prompt per app+permission (repeats join
 as waiters) and emits a `permission-prompt` intent.
 `resolvePrompt` allow/deny once (answers waiters,
-ledger untouched) or always (writes the ledger).
+ledger unchanged) or always (writes the ledger).
 `revokeAll`/`resetApp` one-tap; re-registering keeps
 the ledger for still-requested permissions. Audit
 log (cap 128, caller timestamps). Snapshot/restore
 covers setting values + ledger; pending prompts do
 not restore.
 
-**Partial:** decisions only — host must enforce
-`check()` at its service doors, paint prompts, and
-persist the snapshot; no sandbox claim.
+**Known limitation:** decisions only — host must enforce
+`check()` at its service interfaces, paint prompts, and
+persist the snapshot; no sandboxing support.
 
 ## R17 — media player queue/seek (0.57.0)
 
@@ -612,7 +634,7 @@ when >3s in. Buffered reporting, volume/mute with
 restore. Every transport action returns a
 `{type:"media", action, id, positionMs}` intent.
 
-**Partial:** no decoding/playback claim — host owns
+**Known limitation:** no decoding/playback support — host owns
 the player, applies intents, reports buffered/ended.
 Snapshot restores paused, never auto-plays.
 
@@ -630,13 +652,14 @@ February occurrence). `eventsInRange` (≤366 days),
 excluded), ranked `search`.
 
 Reminders: caller `tick(nowMs)` fires each reminder
-once as a `{type:"reminder"}` intent — late is fine
-(missed while off), never after the event ends.
+once as a `{type:"reminder"}` intent. Late delivery is
+permitted if the device was off, but delivery does not
+occur after the event ends.
 `snooze(id, occStartMs, remindBeforeMs, minutes,
 nowMs)` re-arms only that one reminder.
 
-**Partial:** fixed offset only — no DST rules, no
-sync/service claim; host persists, paints, delivers.
+**Known limitation:** fixed offset only — no DST rules, no
+sync/service support; host persists, paints, delivers.
 
 ## R19 — contacts/messages threads (0.59.0)
 
@@ -654,11 +677,11 @@ counts with badge excluding muted, thread list
 pinned-then-recent. `send` (draft or explicit body)
 queues and returns a `{type:"message-send"}` intent;
 host reports sent/delivered/read/failed, `retry`
-capped at 3 attempts. `receive` is the host handing
-in a message; sender must be a participant.
+capped at 3 attempts. `receive` accepts a message
+supplied by the host; sender must be a participant.
 Message search across threads.
 
-**Partial:** no service claim — nothing is sent,
+**Known limitation:** no service support — nothing is sent,
 received, synced or encrypted here; host owns any
 transport. Queued messages restore as failed/
 retryable, never auto-send.
@@ -675,17 +698,17 @@ uninstall/rollback are a sequential intent queue
 `{type:"store-job"}` intent, host reports
 `progress` (downloading/installing/verifying, never
 backwards), `complete`, or `fail` — failure leaves
-the installed version untouched. Missing
+the installed version unchanged. Missing
 dependencies queue first (depth/cycle checked);
 uninstall refuses while an installed app requires
 it. Held updates are skipped by `updateAll`.
 
-Rollback seam: completing a job keeps the outgoing
+Rollback interface: completing a job keeps the outgoing
 version as `previousVersion`; `rollback` queues a
 job back to it, and completing that swaps, so a
 second rollback rolls forward.
 
-**Partial:** no network/package/signature claim —
+**Known limitation:** no network/package/signature support —
 host fetches and verifies. Snapshot requeues an
 active job, never restores mid-flight.
 
@@ -701,14 +724,14 @@ members) are ordered membership with a cover (first
 live member by default); deleting an album never
 deletes photos. Selection drives batch
 favourite/tag/add-to-album/trash. Trash is soft:
-trashed photos vanish from every view, restore brings
+trashed photos are removed from every view; restore brings
 them back, and only `emptyTrash` emits a
 `{type:"gallery-trash", ids, uris}` intent for the
 host to delete files. Viewer state over a caller list
 (next/prev clamp, zoom 0.25–8); `rotate` records the
 orientation and emits a `gallery-edit` intent.
 
-**Partial:** no decode/thumbnail/filesystem claim —
+**Known limitation:** no decode/thumbnail/filesystem support —
 host owns the files behind each `uri` and paints.
 Snapshot keeps trash + albums; selection/viewer do
 not restore.
@@ -733,7 +756,7 @@ Reminders fire once per due instance via `tick`
 (`{type:"task-reminder"}`), snooze re-arms, done
 never fires.
 
-**Partial:** no sync/storage claim — host persists
+**Known limitation:** no sync/storage support — host persists
 the snapshot and delivers reminders.
 
 ## R23 — weather/clock world model (0.63.0)
@@ -756,8 +779,8 @@ mask, home offset, next-firing computation, snooze)
 and a countdown timer fire once via `tick`
 (`alarm` / `timer-done`, late marked).
 
-**Partial:** host data seam only — no fetch,
-geolocation, DST or weather claim. Timer and snoozes
+**Known limitation:** host data interface only — no fetch,
+geolocation, DST or weather support. Timer and snoozes
 do not restore, so a restart never fires stale
 alarms unasked; `lastFiredKey` does, so a same-day
 alarm does not re-fire after restore.
@@ -786,7 +809,7 @@ most-visited, ranged clear, and omnibox suggestions
 Private tabs never enter history, bookmarks,
 closed-tab reopen or snapshots.
 
-**Partial:** no engine/network claim — host loads
+**Known limitation:** no engine/network support — host loads
 pages, applies `{type:"browser-navigate"}` /
 `browser-stop` intents and reports title/progress.
 Snapshot restores tabs (not loading), bookmarks and
@@ -802,15 +825,15 @@ near-duplicate within 25m refused) in collections
 haversine distance with bearing/compass and metric/
 imperial formatting, recents (cap 25), viewport
 pan/zoom (2–20, longitude wraps) with approximate
-bounds. Route seam: `requestRoute(from,to,mode,
+bounds. Route interface: `requestRoute(from,to,mode,
 waypoints)` emits `{type:"maps-route"}` (points are
 place ids, `"current"`, or raw coords; waypoints cap
 8), host `reportRoute` supplies distance/duration/
 steps (cap 200), ETA and step advance. Location
-seam: throttled `{type:"maps-location-request"}`,
+interface: throttled `{type:"maps-location-request"}`,
 host `reportLocation` with accuracy/heading/staleness.
 
-**Partial:** no tile/geocoding/routing/GPS claim —
+**Known limitation:** no tile/geocoding/routing/GPS support —
 host renders, resolves `maps-search` and routes.
 Precise current location and the route are never in
 a snapshot.
@@ -824,14 +847,15 @@ custom (cap 32, delete re-homes to inbox), messages
 chains folded), ranked search, unread badge, batch
 select read/star/move/archive/trash/spam, permanent
 delete only from trash. Compose: drafts with
-recipient parse/validate/dedupe (cap 50, bad ones
+recipient parsing/validation/deduplication (cap 50;
+invalid entries
 reported), attachment metadata (cap 10, 25 MiB
 total), reply/reply-all/forward prefill with capped
 quoting. Send is a state queue: `send` emits
 `{type:"mail-send"}`, host reports sending/sent/
 failed, retry capped at 3 attempts.
 
-**Partial:** no service claim — host fetches and
+**Known limitation:** no service support — host fetches and
 sends. Queued/sending mail restores as failed/
 retryable, never auto-sends.
 
@@ -850,9 +874,9 @@ awake, credited to the wake day), vitals
 (heart/resting rate, weight, blood pressure, SpO2,
 temperature; plausible-range validation, latest +
 trend vs the prior window). Throttled
-`{type:"health-sync"}` seam.
+`{type:"health-sync"}` interface.
 
-**Partial:** no sensor, medical or service claim —
+**Known limitation:** no sensor, medical or service support —
 host supplies readings; ranges are sanity checks,
 not advice. Fixed offset, no DST.
 
@@ -866,8 +890,8 @@ floats refused, string amounts parsed exactly and a
 third decimal refused rather than rounded), splits
 (cap 8, must sum to the total) fanning into category
 spend, cleared/pending, search/filter. Host import
-dedupes by `externalId` and reports bad rows;
-throttled `{type:"finance-sync"}` seam. Month
+deduplicates by `externalId` and reports invalid rows;
+throttled `{type:"finance-sync"}` interface. Month
 summary, category budgets (ok/near ≥80%/over),
 deterministic forecast (spend scaled by elapsed
 days), recurring bills/income (day-of-month clamped
@@ -875,7 +899,7 @@ to short months, `tick` fires each due occurrence
 once as `{type:"finance-due"}`, `payRecurring`
 posts it), savings goals with monthly-needed.
 
-**Partial:** no bank/service claim — host imports
+**Known limitation:** no bank/service support — host imports
 and syncs. Fixed-offset months, no DST; balances
 are derived from opening + transactions, never
 stored.
@@ -886,7 +910,7 @@ stored.
 (`createCameraCapture`): host-supplied devices
 (cap 8; facing, modes, resolutions sorted/capped,
 maxZoom, flash/torch capability) with select +
-switch-facing, and a permission seam
+switch-facing, and a permission interface
 (`camera-permission-request` intent, host reports
 granted/denied). Settings (mode, flash, torch, zoom,
 exposure EV step 0.5, resolution from the device
@@ -901,7 +925,7 @@ a max-duration auto-stop. Host reports the saved file
 into recent captures (cap 50, favourite, delete
 intent).
 
-**Partial:** no camera, preview or location claim —
+**Known limitation:** no camera, preview or location support —
 host owns sensor, permission and files; only a
 location-tag boolean is held, never coordinates.
 Snapshot keeps settings + recent metadata; permission
@@ -916,19 +940,19 @@ restore.
 validated against enums, pause-excluded elapsed,
 host level meter kept as capped peaks with clipping
 flag, max-duration auto-stop, discard) and a host
-save seam (`voice-record-stop` → `reportSaved`).
+save interface (`voice-record-stop` → `reportSaved`).
 Library (cap 500): import, ranked search over
 title/tags/transcript, rename/tags/favourite/soft
 trash/permanent delete intent, trim + export intents
-with validated ranges/formats. Playback seam with
+with validated ranges/formats. Playback interface with
 speed enum and seek, position derived from caller
 time. Transcription queue (cap 100, one at a time):
 `voice-transcribe` intent, host reports text +
-segments (order/range validated, bad segments
+segments (order/range validated, invalid segments
 dropped and counted) or failure with retry cap 3;
 cancel queued or running.
 
-**Partial:** no microphone or speech claim — host
+**Known limitation:** no microphone or speech support — host
 records, plays and transcribes. Snapshot keeps
 library + settings; a live recording restores as
 `interrupted`, a running transcription restores at
@@ -944,7 +968,7 @@ dedupe by `externalId` then ISBN. Collections
 (cap 64, delete re-homes), ranked multi-token
 search, status/format/tag/author filters and
 title/author/recent/progress/rating/series sorts.
-Download seam (`ebook-download`, progress, failed
+Download interface (`ebook-download`, progress, failed
 retry). Reader: open only when local, progress
 page/location with finish/reopen transitions and
 pace-based minutes-left, continue-reading,
@@ -955,7 +979,7 @@ validated), reading minutes/pages accounting with
 daily goal and streak (unmet today keeps
 yesterday's run) at a fixed UTC offset.
 
-**Partial:** no book-file, rendering or store claim
+**Known limitation:** no book-file, rendering or store support
 — host owns files and reports page/progress.
 Snapshot keeps library/progress/marks/settings; a
 downloading book restores `failed`, a live session
@@ -970,7 +994,7 @@ rating) with host import dedupe by `externalId`,
 collections (cap 64), ranked search and
 recent/title/playtime/rating/size sorts. Semver
 `latestVersion` ahead of `version` marks
-update-available. Install/update/uninstall seam
+update-available. Install/update/uninstall interface
 (uninstall confirm-gated, saves kept in the intent),
 launch only when installed and nothing else is
 playing, session end accrues whole-minute playtime.
@@ -980,9 +1004,9 @@ exactly once with a `game-achievement-unlocked`
 intent, secret achievements hide title/desc until
 unlocked, per-game + overall completion/points,
 recent unlocks. Personal-best scores per board with
-history; throttled `{type:"game-save-sync"}` seam.
+history; throttled `{type:"game-save-sync"}` interface.
 
-**Partial:** no store, download or game claim — host
+**Known limitation:** no store, download or game support — host
 installs, launches and reports progress. Snapshot
 keeps library/achievements/scores; installing
 restores `failed`, a running session never restores.
@@ -1004,11 +1028,12 @@ clamped, undo/redo (cap 100), `document-save` /
 `document-export` intents (md/txt/html content inline;
 pdf/docx host-rendered).
 
-**Partial:** no file, rendering or spellcheck claim —
+**Known limitation:** no file, rendering or spellcheck support —
 host paints, owns files, answers intents. Per-range
-link setting is whole-block for now (stated in code).
+link setting is whole-block at present, as documented
+in code.
 Snapshot keeps document/comments/settings/selection;
-undo history never restores, a bad restore rolls back.
+undo history never restores, an invalid restore is rolled back.
 
 ## R34 — spreadsheet (0.74.0)
 
@@ -1029,11 +1054,11 @@ rewriting formula references (deleted refs become
 column widths, find, quoted CSV import/export,
 undo/redo, `sheet-save` / `sheet-export` intents.
 
-**Partial:** no file claim — host owns xlsx/ods/pdf
+**Known limitation:** no file support — host owns xlsx/ods/pdf
 writing; CSV content is inline. Cross-sheet refs and
 string concatenation are not in the formula language.
-Snapshot keeps sheets; undo never restores, a bad
-restore rolls back.
+Snapshot keeps sheets; undo never restores, an invalid
+restore is rolled back.
 
 ## R35 — presentation (0.75.0)
 
@@ -1053,10 +1078,10 @@ via caller `tick`), undo/redo, `presentation-save` /
 `presentation-export` / `presentation-start|slide|end`
 intents.
 
-**Partial:** no rendering or file claim — host paints
+**Known limitation:** no rendering or file support — host paints
 slides, presents, writes pdf/pptx/odp. Snapshot keeps
 the deck; a live presentation and undo never restore,
-a bad restore rolls back.
+an invalid restore is rolled back.
 
 ## R36 — drawing/paint layers (0.76.0)
 
@@ -1077,11 +1102,11 @@ eyedropper, flatten view (visible layers bottom-to-
 top with effective opacity for the host painter),
 undo/redo, `drawing-save` / `drawing-export` intents.
 
-**Partial:** no raster or file claim — host paints
+**Known limitation:** no raster or file support — host paints
 pixels and writes png/svg/jpg/webp; hit-testing is
 bounding-box, not per-pixel alpha. Snapshot keeps
 canvas/layers/tool/palette/selection; undo never
-restores, a bad restore rolls back.
+restores, an invalid restore is rolled back.
 
 ## R37 — code editor (0.77.0)
 
@@ -1098,10 +1123,10 @@ settings (tab size/font/wrap/minimap), undo/redo,
 `code-save` / `code-format` / `code-goto-definition`
 intents.
 
-**Partial:** no file, LSP, compiler or run claim — host
+**Known limitation:** no file, LSP, compiler or run support — host
 owns disk and language servers and supplies diagnostics.
 Snapshot keeps files/settings; undo never restores, a
-bad restore rolls back.
+invalid restore is rolled back.
 
 ## R38 — database/table browser (0.78.0)
 
@@ -1120,11 +1145,11 @@ transaction begin/commit/rollback over model state
 (single SELECT/WITH, no separator or write keywords),
 undo/redo, `db-save` / `db-export` / `db-query` intents.
 
-**Partial:** no database or SQL engine claim — host
+**Known limitation:** no database or SQL engine support — host
 owns storage and executes `db-query`; the guard is a
 shape check, not a parser. Snapshot keeps tables; undo
-and any open transaction never restore, a bad restore
-rolls back.
+and any open transaction never restore, an invalid restore
+is rolled back.
 
 ## R39 — PDF viewer/annotations (0.79.0)
 
@@ -1143,11 +1168,11 @@ signature, required checks), undo/redo, `pdf-open` /
 `pdf-export-annotations` intents. Permission flags
 (canAnnotate/canPrint/canCopy) are honoured.
 
-**Partial:** no PDF parsing, rendering or text
-extraction claim — host owns the document and supplies
+**Known limitation:** no PDF parsing, rendering or text
+extraction support — host owns the document and supplies
 page text. Snapshot keeps meta/annotations/bookmarks/
-form values; undo and search text never restore, a bad
-restore rolls back.
+form values; undo and search text never restore, an invalid
+restore is rolled back.
 
 ## R40 — video editor timeline (0.80.0)
 
@@ -1164,12 +1189,12 @@ range with caller-driven deterministic tick (loop or
 end), markers/chapters, subtitle cues (overlap
 refused), undo/redo, `video-play` / `video-pause` /
 `video-export` / `video-save` intents and a host
-render-progress report seam.
+render-progress report interface.
 
-**Partial:** no codec, decode, render or file claim —
+**Known limitation:** no codec, decode, render or file support —
 host owns media and rendering. Snapshot keeps project/
 tracks/clips/markers/cues; undo, live playback and
-render progress never restore, a bad restore rolls
+render progress never restore, a invalid restore rolls
 back.
 
 ## R41 — audio editor waveform (0.81.0)
@@ -1192,11 +1217,11 @@ playhead with caller-driven loop tick, undo/redo,
 `audio-export` / `audio-save` intents plus host
 level + export-progress report seams.
 
-**Partial:** no codec, decode, DSP or file claim —
+**Known limitation:** no codec, decode, DSP or file support —
 host owns audio and supplies peaks. Snapshot keeps
 project/tracks/clips/markers/labels; undo, live
 playback, recording and export progress never
-restore, a bad restore rolls back.
+restore, an invalid restore is rolled back.
 
 ## R42 — 3D scene editor (0.82.0)
 
@@ -1221,11 +1246,11 @@ caller-driven loop tick, undo/redo, `scene-import` /
 intents; host-parsed imports land atomically via
 `reportImported`.
 
-**Partial:** no geometry, GPU or file claim — host
+**Known limitation:** no geometry, GPU or file support — host
 owns meshes and rendering and real matrices.
 Snapshot keeps scene/objects/keyframes/camera/
 selection; undo, live playback and render progress
-never restore, a bad restore (including a parent
+never restore, a invalid restore (including a parent
 cycle) rolls back.
 
 ## R43 — chat/social feed (0.83.0)
@@ -1245,14 +1270,14 @@ from the total), mentions view, ranked/chronological
 feed with paging, per-channel drafts, typing and
 presence with caller-time expiry, and an outgoing
 send queue (queued/sent/failed, capped retry) behind
-`chat-send` and friends. Undo/redo for local actions.
+`chat-send` and related intents. Undo/redo for local actions.
 
-**Partial:** no service, account, network or delivery
-claim — host owns transport or none; delivered posts
+**Known limitation:** no service, account, network or delivery
+support — host owns transport or none; delivered posts
 arrive via `receivePost`. Snapshot keeps channels/
 posts/drafts/mutes; undo, typing, presence and
 in-flight sends never restore (queued sends come
-back failed), a bad restore rolls back.
+back failed), an invalid restore is rolled back.
 
 ## R44 — password vault metadata (0.84.0)
 
@@ -1274,14 +1299,14 @@ caller-time auto-lock, unlock-failure backoff, and
 an audit log (action + entry id + time only).
 Unlock verification, reveal/copy, password
 generation, credential import/export and sync are
-`vault-*` intents for the host crypto seam; the host
+`vault-*` intents for the host crypto interface; the host
 reports back metadata only (`reportSecretChanged`).
 
-**Partial:** no crypto, storage or autofill claim —
+**Known limitation:** no crypto, storage or autofill support —
 the host owns secrets and must never hand one to
 this model. Snapshot keeps metadata/folders/audit
 and always restores **locked**; an unlocked session
-and undo history never restore, a bad restore rolls
+and undo history never restore, a invalid restore rolls
 back.
 
 ## R45 — file manager dual-pane (0.85.0)
@@ -1291,7 +1316,8 @@ back.
 tabs (cap 12/pane), per-tab navigation history
 (back/forward, cap 50), host-supplied listings
 (cap 5000 entries/tab, atomic validation — duplicate
-names or bad kinds refuse the whole listing,
+names or invalid kinds cause the whole listing to be
+refused,
 stale request ids refused), dirs-first sorting
 (name/size/modified/kind/extension, toggle on
 re-select), hidden-file and search filtering,
@@ -1303,20 +1329,20 @@ swap/sync panes. Operations are intents:
 `file-properties`, `file-copy`/`file-move` to the
 other pane with conflict preview against the
 destination listing (policy fail blocks, skip/
-replace/rename pass through; dest-inside-source and
+replace/rename pass through; destination-inside-source and
 same-directory refused), confirm-gated
 `file-trash`, `file-rename`, `file-new-folder`.
 Root containment is enforced on every path.
 `reportOperation` re-lists both panes. Undo/redo
 covers local state (settings/bookmarks/tabs/swap).
 
-**Partial:** no filesystem claim — host lists
+**Known limitation:** no filesystem support — host lists
 directories and executes operations (R14 files-ops
 queue is the natural executor); conflict preview is
 only as fresh as the destination listing. Snapshot
 keeps panes/tabs/listings/bookmarks/places; a
 loading listing restores stale, undo never restores,
-a bad restore rolls back.
+an invalid restore is rolled back.
 
 ## R46 — system monitor / process (0.86.0)
 
@@ -1344,12 +1370,12 @@ service. Health score from active alerts, failed
 services, zombies and staleness. Undo/redo covers
 thresholds and pins.
 
-**Partial:** no /proc, signal or service claim —
+**Known limitation:** no /proc, signal or service support —
 host owns readings and execution; command labels
 are display-only and must not carry secrets.
 Snapshot keeps thresholds/pins/history/processes/
 services/alerts; restored readings are stale,
-pending actions never restore, a bad restore rolls
+pending actions never restore, a invalid restore rolls
 back.
 
 ## R47 — network / Wi-Fi / VPN (0.87.0)
@@ -1376,13 +1402,13 @@ with bounded result log. Any record, patch or
 snapshot carrying a secret-shaped field (password,
 PSK, private key, token, ...) is refused outright.
 
-**Partial:** no radio, DHCP, DNS or tunnel claim —
+**Known limitation:** no radio, DHCP, DNS or tunnel support —
 host owns hardware and the credential store that
 answers connect intents; the model never sees a
 password or key. Snapshot keeps saved networks/VPN
 profiles/settings/interfaces; connections restore
 disconnected + stale, scan results and pending
-actions never restore, a bad restore rolls back.
+actions never restore, an invalid restore is rolled back.
 Undo/redo covers settings/saved/VPN definitions.
 
 ## R48 — backup / sync (0.88.0)
@@ -1403,7 +1429,7 @@ cancel (running cancel confirmed) and scheduled
 restore points with pinning and a retention prune
 plan (pinned and latest never pruned; prune is a
 confirmed `backup-prune` intent and pinned points
-survive even a bad host report), sync conflicts
+survive even an invalid host report), sync conflicts
 with keep-local/keep-remote/keep-both/skip
 resolution intents, `backup-restore` (replace
 confirmed) and `backup-verify` intents,
@@ -1412,12 +1438,12 @@ stale jobs, unresolved conflicts). Secret-shaped
 fields are refused outright. Undo/redo covers job
 definitions.
 
-**Partial:** no storage, transport or crypto claim
+**Known limitation:** no storage, transport or crypto support
 — host copies bytes and holds credentials.
 Snapshot keeps jobs/runs/restore points/conflicts/
 destination capacity; running/paused/queued runs
-restore interrupted (resume is explicit), a bad
-restore rolls back.
+restore interrupted (resume is explicit), an invalid
+restore is rolled back.
 
 ## R49 — bluetooth / devices (0.89.0)
 
@@ -1435,12 +1461,12 @@ survive host re-reports, auto-connect plan, stale
 prune and health. Secret-shaped fields (pin,
 passkey, link key, ...) refused outright.
 
-**Partial:** no radio, profile or audio claim —
+**Known limitation:** no radio, profile or audio support —
 host owns radios and pairing crypto and prompts
 for PINs itself. Snapshot keeps adapters/devices/
 preferences; connections restore disconnected,
-discovery and pending pairing never restore, a bad
-restore rolls back. Undo/redo covers preferences
+discovery and pending pairing never restore, an invalid
+restore is rolled back. Undo/redo covers preferences
 and adapter settings.
 
 ## R50 — display / monitors (0.90.0)
@@ -1462,11 +1488,12 @@ or `tick` reverts with a revert intent; host
 failure reverts immediately), brightness and
 night-light settings as intents.
 
-**Partial:** no modeset, EDID, colour or GPU claim
-— host modesets and paints (Bright & Cool + HD
-4600 proof stay host-side). Snapshot keeps
+**Known limitation:** no modeset, EDID, colour or GPU
+support — the host performs modesetting and rendering
+(alternate-theme rendering and HD 4600 validation remain
+host responsibilities). Snapshot keeps
 outputs/settings; staged and pending-apply state
-never restore, a bad restore rolls back. Undo/redo
+never restore, an invalid restore is rolled back. Undo/redo
 covers staged layout and brightness/night-light.
 
 ## R51 — printers / scanners (0.91.0)
@@ -1486,11 +1513,11 @@ and retry; scan jobs validated against source/DPI/
 colour with host-reported output path; test-page
 intent and health (low supplies, offline/error).
 
-**Partial:** no driver, spooler or colour claim —
+**Known limitation:** no driver, spooler or colour support —
 host prints/scans; network-printer credentials
 refused outright. Snapshot keeps devices/defaults/
 jobs; printing/scanning restore interrupted,
-queued restore held, a bad restore rolls back.
+queued restore held, an invalid restore is rolled back.
 Undo/redo covers defaults.
 
 ## R52 — accessibility assist (0.92.0)
@@ -1513,11 +1540,11 @@ volume/punctuation/verbosity settings, braille
 line windowing, host-reported reading position and
 `reader-navigate` intents.
 
-**Partial:** no AT-tree, synthesis or braille-
-hardware claim — host/AT speaks and walks the tree.
+**Known limitation:** no AT-tree, synthesis or braille-
+hardware support — host/AT speaks and walks the tree.
 Snapshot keeps magnifier/reader settings + history;
 pending speech and position never restore (stale
-utterances would be wrong), a bad restore rolls
+utterances would be wrong), a invalid restore rolls
 back. Undo/redo covers settings.
 
 ## R53 — input devices / keyboard layouts (0.93.0)
@@ -1542,11 +1569,11 @@ global in `resolveChord`; ephemeral recent events
 (cap 100) resolving a pressed chord to its binding.
 Secret-shaped fields refused deep.
 
-**Partial:** no driver, seat or keymap claim — host
+**Known limitation:** no driver, seat or keymap support — host
 owns devices and event delivery. Snapshot keeps
 devices/layouts/settings/bindings/preferences;
 devices restore disconnected, events never restore,
-a bad restore rolls back. Undo/redo covers settings,
+an invalid restore is rolled back. Undo/redo covers settings,
 active layouts, bindings and preferences.
 
 ## R54 — sound / audio devices + mixer (0.94.0)
@@ -1568,14 +1595,14 @@ default output cannot do it), per-app streams
 (cap 128) with effective volume/dB and clipping
 flags, per-app routing rules producing route
 intents on stream re-report, speaker-test and
-mic-test (host levels, peak/clipping verdict)
+mic-test (host levels, peak/clipping assessment)
 seams. Secret-shaped fields refused deep.
 
-**Partial:** no driver, mixing or DSP claim — host
+**Known limitation:** no driver, mixing or DSP support — host
 plays/records. Snapshot keeps devices/defaults/
 master/settings/rules; devices restore unavailable,
-streams and test sessions never restore, a bad
-restore rolls back. Undo/redo covers defaults,
+streams and test sessions never restore, an invalid
+restore is rolled back. Undo/redo covers defaults,
 master, settings and rules.
 
 ## R55 — users / accounts, metadata only (0.95.0)
@@ -1601,13 +1628,13 @@ user, system user, live session, confirmed delete
 with separate remove-home confirmation. Every
 secret-shaped field (password, hash, PIN, token,
 biometric template, recovery code, security
-answer, ...) is refused deep on every door,
+answer, ...) is refused at every interface boundary,
 including restore, and never echoed.
 
-**Partial:** no authentication claim — the model
+**Known limitation:** no authentication support — the model
 never verifies anyone. Snapshot keeps users/groups/
 policy/audit; sessions, current user and pending
-operations never restore, a bad restore rolls back.
+operations never restore, an invalid restore is rolled back.
 Undo/redo covers policy only; account operations
 are host actions and are not undoable here.
 
@@ -1625,7 +1652,7 @@ signature-verified flag + checksum algorithm only
 with prerelease suffixes; available = newer,
 on-channel, unheld, undeferred, severity-ordered;
 downgrades refused (rollback is its own confirmed
-door). Check throttling + metered policy, auto
+interface). Check throttling + metered policy, auto
 plan for security/all, download queue with disk
 gate, progress/pause/resume, install gated on
 ready + signature-verified + power/battery, with
@@ -1636,13 +1663,13 @@ with confirmed reboot intent; holds/defer, history
 and health (security pending, overdue check).
 Secret-shaped fields refused deep.
 
-**Partial:** no fetch, verification, flashing or
-reboot claim — host owns all four and reports
+**Known limitation:** no fetch, verification, flashing or
+reboot support — host owns all four and reports
 results. Snapshot keeps system/components/updates/
 settings/holds/history; in-progress work restores
 interrupted (resume explicit, a half-flash never
 silently continued), check/power state never
-restores, a bad restore rolls back. Undo/redo
+restores, an invalid restore is rolled back. Undo/redo
 covers settings and holds.
 
 ## R57 — storage / disks (0.97.0)
@@ -1669,11 +1696,11 @@ progress. System/boot partitions cannot be
 unmounted, formatted, deleted or resized; a
 running format/partition job cannot be cancelled.
 
-**Partial:** no block-device, mount, format or
-encryption claim — host owns all of it. Snapshot
+**Known limitation:** no block-device, mount, format or
+encryption support — host owns all of it. Snapshot
 keeps settings/history and the last report as
 stale: devices restore unavailable, mounts cleared,
-jobs interrupted, a bad restore rolls back.
+jobs interrupted, an invalid restore is rolled back.
 Undo/redo covers settings.
 
 ## R58 — virtual machines / containers (0.98.0)
@@ -1697,9 +1724,10 @@ autostart plan that names why a guest was skipped
 and stats, health (no acceleration, RAM pressure,
 guest errors, old snapshots).
 
-**Partial:** no hypervisor or container-runtime
-claim — host owns both and reports state; the model
-never claims a guest is running on its own say-so.
+**Known limitation:** no hypervisor or container-runtime
+support — host owns both and reports state; the model
+never asserts that a guest is running based solely on
+its own reported state.
 Guest passwords, SSH keys and registry credentials
 refused outright. Snapshot keeps definitions/
 settings/history; live state never restores
@@ -1709,7 +1737,7 @@ Undo/redo covers settings and guest edits.
 ## R59 — remote desktop / sharing (0.99.0)
 
 `runtime/shell/remote-desktop-model.js`
-(`createRemoteDesktop`): sharing side — enable,
+(`createRemoteDesktop`): sharing role — enable,
 view-only, require-approval, clipboard/file-
 transfer/audio policy, session cap, approval and
 idle timeouts (tick-driven), host-generated invite
@@ -1717,23 +1745,23 @@ with expiry tracked here (the code itself never
 enters the model), incoming requests approved with
 granted = requested ∩ policy ∩ chosen, so a
 permission nobody asked for or policy forbids can
-never be granted. Connecting side — saved hosts
+never be granted. Connecting role — saved hosts
 (cap 128, credential-bearing addresses like
 `user@host` or `scheme://…` refused, default ports
 per protocol), connect/disconnect/reconnect state,
 clipboard-sync, file-transfer (size cap, plain
-file names) and send-keys gates, health that
-prices an open share (no approval, control,
+file names) and send-keys gates, health assessment that
+evaluates an open share (no approval, control,
 clipboard, live sessions, outstanding invite).
 
-**Partial:** no transport, capture, input-injection
-or authentication claim — host owns all four;
+**Known limitation:** no transport, capture, input-injection
+or authentication support — host owns all four;
 passwords, pairing codes, invite codes and session
 keys are refused outright and authentication is a
 host prompt. Snapshot keeps settings/saved hosts/
 history; sharing restores **off** and sessions and
 invites never restore, so a snapshot cannot
-resurrect a live share. Undo/redo covers settings
+restore a live share. Undo/redo covers settings
 and saved hosts, never approvals, and never
 re-enables sharing by itself.
 
@@ -1752,60 +1780,64 @@ uniqueness, round contiguity, the round→minor
 version rule, files-vs-catalog, a heuristic
 ES5/determinism source scan (arrow/let/const/class,
 `Date.now`, `Math.random`; comments stripped,
-string literals a stated blind spot), catalog
-flags vs sources, docs coverage, and packed-version
-ambiguity. The shell test suite feeds it the real
-tree, so drift fails a test, not a release.
+string literals are a documented blind spot), catalog
+flags against sources, documentation coverage, and
+packed-version ambiguity. The shell test suite supplies
+the actual tree, so inconsistency fails a test rather
+than reaching a release.
 
-**1.0 readiness verdict: not ready.** Passing:
+**1.0 readiness assessment: not ready.** Passing:
 catalog consistency, shell tests 204/204, core
-840/840, docs completeness, version sweep. Owed:
-host wiring (models driven by a real host, intents
-executed), on-box proof on Joel's box with Erin's
-verdict, and the API-freeze commitment that 1.0
-means for 1.x — Erin's call, not a model round's.
+840/840, documentation completeness, and version sweep.
+Pending: host integration (models driven by a production
+host with intents executed), target-device validation
+with maintainer approval, and the API-freeze commitment
+that 1.0 establishes for 1.x. The freeze decision
+requires maintainer approval and is not determined by a
+model phase.
 Numbering finding: the packed encoding
 (major*10000+minor*100+patch) cannot represent
 0.100.0 — it collides with 1.0.0 (10000) — so R60
 shares 0.99.0 and the next minor is 1.0.0 or an
-encoding change (itself breaking), decided
-deliberately when the blockers clear.
+encoding change (itself breaking), to be decided after
+the blockers are resolved.
 
-## Patch rounds 0.99.1-0.99.99 — 1.0 blockers
+## Patch releases 0.99.1-0.99.99 — 1.0 blockers
 
-Not new model rounds: adapter modules (not
-`*-model.js`, catalog unchanged at 61) plus proof/audit
-docs, aimed at the R60 blockers. `host-adapter.js`
+These are not new model phases: adapter modules (not
+`*-model.js`; catalog unchanged at 61) plus validation
+and audit documentation addressing the R60 blockers. `host-adapter.js`
 (0.99.1) is the one intent-to-host contract with a
-recording fake host; `persistence-adapter.js` (0.99.2)
+recording test-double host; `persistence-adapter.js` (0.99.2)
 is the versioned snapshot envelope with v1 migration
 and secret refusal; `view-descriptors.js` (0.99.3)
-turns dock/notifications/tray/launcher views into
-descriptors and generated `.tui`. 0.99.4 adds
+converts dock, notifications, tray, and launcher views
+into descriptors and generated `.tui`. 0.99.4 adds
 `hosts/proof/proof-shell-host.sh`, the shell checklist
 section, and `docs/api-stability-audit.md`. 0.99.5
 adds snapshot/restore to dock-visibility, screenshot,
 window-switcher and the shell controller (aggregate,
-honest per-sub-model report; transient state never
-restores). 0.99.6 `intent-registry.js` states the
+explicit per-sub-model report; transient state never
+restores). 0.99.6 `intent-registry.js` specifies the
 core intent vocabulary (35 types) with validation,
 additive registration and a host-route audit.
 0.99.7 `version-compat.js` +
-`docs/version-encoding-proposal.md` price the packed
+`docs/version-encoding-proposal.md` evaluate the packed
 encoding (additive v2 proposal, no breaking change).
 0.99.8 `runtime-host-harness.js` simulates the
-runtime host publishDock branch in the sandbox (real
-prelude queue, dock model, click dispatch back, spoof
-refused) — simulation only, runtime.tok still drops
-publish-dock. 0.99.9 closes the snapshot asymmetry:
+runtime host publishDock branch in an isolated test
+environment (production prelude queue, dock model, click
+dispatch back, spoofing refused). This is simulation
+only; runtime.tok continues to drop publish-dock
+actions. 0.99.9 resolves the snapshot asymmetry:
 apps (launcher/terminal/files/settings), dock,
 notifications, workspaces and WM gain snapshot
 restore (`wm.restore(snap)` by argument type;
-`restore(id)` stays un-minimize; transient editing/
+`restore(id)` remains the un-minimize operation; transient editing/
 query/partial/drag/listing state never restores;
-notifications snapshot enriched with dedupeKey/
-sticky/remainingMs, legacy expired-while-away items
-drop). 0.99.10 registers every app-model intent
+notifications snapshot is extended with dedupeKey,
+sticky, and remainingMs; legacy expired-while-away items
+are discarded). 0.99.10 registers every app-model intent
 (282 beside the 35 core types, 317 total) and adds
 `auditSources()`: the shell suite scans all 61 model
 sources and fails on unregistered/stale/owner-
@@ -1819,11 +1851,11 @@ every cap with per-op counts, cap observations,
 deterministic snapshot checksum, restore round-trip
 and injected-clock timing (null without a clock).
 0.99.13 adds `fuzz-harness.js`: seeded mutations
-of real snapshots into `restore()` and of
+of actual snapshots into `restore()` and of
 generated intents into `validateIntent()`
 (never-throw, result shape, accepted-restore
 fixed point, valid/extra-field/unknown-type
-properties). It caught a real bug: an intent of
+properties). It identified an actual defect: an intent of
 type `__proto__`/`constructor` read an inherited
 registry entry and threw; `intent-registry.js`
 now own-property-checks lookups. 0.99.14 adds
@@ -1831,18 +1863,18 @@ now own-property-checks lookups. 0.99.14 adds
 descriptor trees (button ids/names, duplicate
 ids, unknown kinds/icons, depth/width caps,
 cycles) with the enabled-button focus order;
-the real seven-surface shell descriptor passes
+the actual seven-surface shell descriptor passes
 clean. 0.99.15 adds `i18n-catalog.js`: locale
 catalogs with fallback chain (pt-BR -> pt ->
 default), `{name}` placeholders, plural forms
-by stated CLDR-subset rules, coverage and
+by specified CLDR-subset rules, coverage and
 placeholder audit, en shell catalog included,
 no invented translations, number/date formatting
 stays the host's Intl. 0.99.16 adds
-`theme-tokens-editor.js`: Bright & Cool token
+`theme-tokens-editor.js`: alternate-theme token
 overrides per mode over the SPEC base values,
 undo/redo, dirty list, WCAG contrast audit of
-the design-rule pairs (both modes pass at base;
+the specified design pairs (both modes pass at base;
 ratios match SPEC), CSS/JSON export and
 all-or-nothing import. 0.99.17 adds
 `keyboard-navigation.js`: descriptor focus order
@@ -1865,7 +1897,7 @@ refusing under newer entries with blockers named.
 across the registry, apps and settings plus host
 commands, source prefixes, usage-aware ordering,
 activate returning an action descriptor. The four
-interaction adapters mint no intent vocabulary.
+interaction adapters define no intent vocabulary.
 0.99.21-0.99.24 add the input adapters, which do:
 25 new intents registered beside the app models
 (307 app/input types, 342 total; the audit now scans
@@ -1887,14 +1919,14 @@ held-direction repeat on the caller clock, disabled
 skipped), remaps buttons to activate/back/action
 intents and caps rumble requests; disconnect clears
 held state. `voice-control.js` (0.99.24) is a host
-speech seam only -- no microphone, no recording:
+speech interface only -- no microphone, no recording:
 the host reports wake/transcripts, phrases match
 exact-first then one trailing slot, low confidence
 and unknown phrases are named no-matches,
 destructive commands need a spoken yes, listening
 and confirmation expire on tick, transcripts never
 snapshot. 0.99.25-0.99.99 add the core UI models,
-which also mint intents: 468 more registered (775
+which also define intents: 468 more registered (775
 app/input/UI types, 810 total; the audit scans the
 61 models plus the four input adapters and these
 eighty files = 145 audited
@@ -1936,14 +1968,14 @@ editor: capped nodes/depth, visible-row flattening,
 keyboard cursor, single/range selection, tri-state
 checkboxes, ancestor-keeping filter, moves refused
 on cycles by name, rename edit sessions, and a
-lazy-children seam (`tree-load-request` /
+lazy-children interface (`tree-load-request` /
 `reportChildren`); editing and pending loads never
 snapshot. `rich-text-input.js` (0.99.31) keeps a
 document as normalized marked runs (bold/italic/
 underline/code/link, href scheme allowlist) with
 anchor/focus selection, pending marks at a caret,
 word/line movement, coalescing capped undo/redo,
-copy seam, and IME composition whose preedit never
+copy interface, and IME composition whose preedit never
 snapshots or enters undo until commit.
 `date-time-picker.js` (0.99.32) does civil-date
 maths only (days-from-civil, no Date/timezone):
@@ -1953,11 +1985,11 @@ editing, a 6x7 month grid with configurable week
 start, keyboard navigation, strict ISO parse, and
 range picks that swap when reversed; open state
 never snapshots. `color-picker.js` (0.99.33) parses
-hex/rgb/hsl/hsv plus named Bright & Cool colours,
+hex/rgb/hsl/hsv plus named alternate-palette colours,
 keeps preview apart from committed (cancel
 reverts), caps swatches/recents, reports WCAG
 contrast and harmonies, and samples through an
-eyedropper seam asked once while pending.
+eyedropper interface asked once while pending.
 `emoji-symbol-picker.js` (0.99.34) is a capped
 catalog (79 built in) with ranked deterministic
 search, category filter, skin-tone modifiers,
@@ -1970,11 +2002,11 @@ leading/spacing/align/decoration/transform/
 variable axes), resolves missing families to a
 same-category fallback, and exports CSS + a
 modular scale. `icon-picker.js` (0.99.36) is the
-Bright & Cool library as data: Vibrant Blue ->
+Alternate-theme icon library as data: Vibrant Blue ->
 Indigo -> Violet gradient with turquoise orbit
 dot, full-colour pinned for apps/places/devices/
 mimetypes and symbolic pinned for tray/status
-(violations coerced and named), settled
+(violations coerced and named), specified
 window-control glyphs, sizes/variants, and
 custom icons by safe relative .svg/.png path.
 `menu-context.js` (0.99.37) is menu trees as data:
@@ -2017,8 +2049,8 @@ blocks, expose shimmer phase, and name a loading
 timeout once; clocks never snapshot.
 `badge-avatar-presence.js` (0.99.43) caps badge
 counts at a 99+ style display (dot/text kinds, zero
-hides), derives avatar initials and a Bright & Cool
-palette colour from the id hash, allowlists image
+hides), derives avatar initials and an alternate-palette
+colour from the id hash, allowlists image
 URIs with initials fallback, expires presence
 online/busy -> away -> offline on the caller clock,
 and stacks avatar groups presence-first with a +N
@@ -2154,7 +2186,7 @@ layout presets, zoom, sync-panes send-keys and
 activity/bell flags, all as host intents -- the
 model never spawns or writes a PTY; activity,
 bell and zoom never snapshot. `debugger-ui.js`
-(0.99.59) is the debugger host seam: a checked
+(0.99.59) is the debugger host interface: a checked
 session state machine, host-reported threads/
 frames, breakpoints with condition/hit-count/
 logpoint, watches/evaluations correlated by
@@ -2168,10 +2200,10 @@ flame rects, zoom, search, named min-percent
 pruning, top functions, hot path, baseline
 comparison in percentage points and collapsed
 export; zoom and search never snapshot.
-`git-ui.js` (0.99.61) is the git host seam: the
+`git-ui.js` (0.99.61) is the git host interface: the
 host runs git and feeds status/branches/log/
 stashes/diff in (capped, refused whole past caps
-or on bad paths/refs, deterministic ordering);
+or on invalid paths/refs, deterministic ordering);
 stage/unstage/discard, commit (draft, amend,
 signoff), branch checkout/create/delete/merge/
 rebase, fetch/pull/push and stash are intents.
@@ -2203,7 +2235,7 @@ and unseen count, bookmarks, per-level/source
 stats, a time histogram and filtered export;
 entries never snapshot. `api-client.js`
 (0.99.64) is the request builder with no HTTP
-and secret refusal as the point: capped
+and secret refusal as the primary control: capped
 collections/requests/environments, deterministic
 {{var}} substitution (plain vars inline, secret
 vars stay placeholders for the host vault),
@@ -2245,7 +2277,7 @@ backreferences. Subject and results never
 snapshot. `json-xml-editor.js` (0.99.67) has
 its own capped parsers for both formats with
 line/col errors: duplicate JSON keys and XML
-attributes, mismatched tags, bad escapes and
+attributes, mismatched tags, invalid escapes and
 trailing content are named. It offers tree
 rows, JSONPath ($.a.b[0], [*], ..name) and
 XPath (/root/item[@id='x']/text(), //item)
@@ -2341,7 +2373,7 @@ invented), custom linear units and base
 conversion; tape/memory/settings snapshot, the
 live expression does not.
 `translator-dictionary.js` (0.99.74) is a host
-seam only -- no network, no engine: the host
+interface only -- no network, no engine: the host
 translates and reports back, the model validates
 languages/pairs, hints script by counts (named
 heuristic), segments, checks placeholders/
@@ -2354,7 +2386,7 @@ packs restore as metadata (`needsPacks`).
 `qr-barcode.js` (0.99.75) never scans or encodes
 a QR matrix: it builds/parses payloads (URL,
 Wi-Fi, vCard-lite, mailto, sms, tel, geo),
-validates real check digits (EAN-13/8, UPC-A,
+validates actual check digits (EAN-13/8, UPC-A,
 ISBN-10/13, Code 39 mod-43), plans QR capacity
 (mode, UTF-8 bytes, smallest version 1-10 per EC
 level, quiet zone, contrast-checked render
@@ -2363,7 +2395,7 @@ export, and validates host-fed decodes. Wi-Fi
 and otpauth secrets never enter intents, history
 or snapshots; otpauth secret values are refused
 (vault ref only, host substitutes at render).
-`clipboard-ocr-queue.js` (0.99.76) is a host seam
+`clipboard-ocr-queue.js` (0.99.76) is a host interface
 only -- no clipboard, no image decoding, no OCR
 engine: image refs/metadata queue by priority
 with content-hash dedupe and a concurrency cap
@@ -2375,7 +2407,7 @@ entity extraction and redaction feed text/
 markdown/JSON export. Extracted text snapshots
 only on `keepText` opt-in; otherwise restored
 jobs name `needsReextract`.
-`rss-feed-reader.js` (0.99.77) is a host seam
+`rss-feed-reader.js` (0.99.77) is a host interface
 only -- no network, XML parsing or HTML
 rendering: subscriptions carry folders/tags/
 refresh cadence, URLs canonicalize for dedupe
@@ -2391,7 +2423,7 @@ feed search/filter/sort and OPML/JSON export
 with capped OPML import. Private feeds export
 and snapshot as metadata only; restored feeds
 name `needsUrl`.
-`podcast-audiobook.js` (0.99.78) is a host seam
+`podcast-audiobook.js` (0.99.78) is a host interface
 only -- no network, no audio: shows/books ingest
 episodes with monotonic chapter validation,
 playback runs on the caller clock (rate, skip,
@@ -2399,12 +2431,13 @@ chapter nav, sleep timer, resume position,
 finished threshold), the up-next queue and
 download plans respect a byte budget with
 monotonic host progress, and bookmarks, listening
-stats and OPML/JSON/chapter export round it out.
+stats and OPML/JSON/chapter export complete the feature
+set.
 Paid-feed secrets are refused; private shows
 snapshot as metadata (`needsUrl`), in-flight
 downloads restore naming `needsHostCheck`, and a
 restored player is always paused.
-`video-call-meeting.js` (0.99.79) is a host seam
+`video-call-meeting.js` (0.99.79) is a host interface
 only -- no WebRTC, devices or network: scheduling
 expands daily/weekdays/weekly recurrence, the
 join plan names vault-ref credentials, the roster
@@ -2418,7 +2451,7 @@ passcodes and tokens are refused; chat snapshots
 only on `keepChat` opt-in and a live session
 never restores live (`needsRejoin`).
 `screen-recording-stream.js` (0.99.80) is a host
-seam only -- no capture, encoder or network:
+interface only -- no capture, encoder or network:
 host-fed sources refuse sensitive entries and
 name excluded windows, scenes validate layer
 bounds/z-order, the recording plan names its size
@@ -2431,7 +2464,7 @@ health grades deterministically, and chapters/
 manifest/ffmpeg-plan export. Stream keys are
 refused outright; live recording/stream state
 restores as `interrupted` with `needsHostCheck`.
-`shopping-cart.js` (0.99.81) is a host seam only
+`shopping-cart.js` (0.99.81) is a host interface only
 -- no network, payment or address book: the
 host-fed catalog dedupes by SKU and searches/
 filters/sorts, cart and wishlist feed
@@ -2446,12 +2479,12 @@ cancelled/returned with a returns plan. Card
 numbers, CVVs and passwords are refused; street
 lines are never stored and a pending checkout
 restores naming `needsHostCheck`.
-`travel-itinerary.js` (0.99.82) is a host seam
+`travel-itinerary.js` (0.99.82) is a host interface
 only -- no booking or maps: trips hold flight/
 train/bus/ferry/car/hotel/activity segments
 validated for overlap, tight layovers and place
-changes, grouped into days at a caller-stated
-UTC offset (no DST claim), with a check-in/
+changes, grouped into days at a caller-specified
+UTC offset (no DST support), with a check-in/
 leave-by alert plan, integer-cent expenses
 against a trip budget, packing/document
 checklists (template by segment kinds) and
@@ -2459,11 +2492,11 @@ text/ICS/JSON export. Passport/payment secrets
 are refused;
 a live cook session snapshots as paused
 progress, timers keep remaining time only.
-`home-automation.js` (0.99.84) is a host seam
+`home-automation.js` (0.99.84) is a host interface
 only -- no device control or discovery: rooms
 and a host-fed device registry validate
 per-kind capabilities, command and scene plans
-contain only real diffs from host-fed state,
+contain only actual diffs from host-fed state,
 automation rules evaluate host-fed time/motion/
 contact/temperature/sun events with conditions
 and caller-clock cooldowns, and energy is an
@@ -2486,7 +2519,7 @@ undo. Retention and a 7-day forecast come from
 the capped grade history; the focus session is
 a caller-clock pomodoro. A live review restores
 with its queue but the answer unrevealed.
-`language-learning.js` (0.99.88) is a host seam
+`language-learning.js` (0.99.88) is a host interface
 for speech only: courses and lessons with
 prerequisites, choice/type/order exercises
 checked with normalised answers (diacritic
@@ -2496,10 +2529,10 @@ repetition schedule, XP that decays on same-day
 repeats against a daily goal, and per-skill
 mastery from attempts. Speaking is scored only
 from a host-reported score -- without one the
-answer is refused, never faked -- and progress
+answer is refused, never simulated as completed -- and progress
 reports completed lessons and XP, never a
 proficiency level.
-`music-practice.js` (0.99.89) is a host seam for
+`music-practice.js` (0.99.89) is a host interface for
 sound and pitch: pieces with sections and tempo
 targets, a deterministic metronome schedule on
 the caller clock (accents, subdivisions,
@@ -2508,7 +2541,7 @@ caller drops backlog instead of bursting
 clicks), tuner maths from a host-reported
 frequency (nearest note, cents, in-tune
 stability; refused without one), and practice
-sessions logging attempts against a stated
+sessions logging attempts against a specified
 tempo goal. The host plays clicks/tones and
 measures pitch; a live metronome/session
 restores paused.
@@ -2527,7 +2560,7 @@ single-player game state: an item catalog,
 stacked inventory with slot/weight caps and
 equipment-derived stats, quests with
 prerequisites and collect/defeat/visit/talk/use
-objectives -- collect counts real inventory, so
+objectives -- collect counts actual inventory, so
 selling the quest item un-readies the quest --
 rewards granted exactly once on turn-in,
 character level/XP/currency/health, and a
@@ -2543,10 +2576,10 @@ on the caller clock with a capped accumulator
 and a reported particle cap, presets
 (fountain/rain/snow/orbit/burst/smoke), and
 summary/CSV/JSON export. The host paints
-particle descriptors; a running sim restores
+particle descriptors; a running simulation restores
 paused with particles and PRNG state.
 `circuit-electronics.js` (0.99.93) is a DC
-circuit toy solver: battery/resistor/LED/
+simplified circuit solver: battery/resistor/LED/
 switch/capacitor/inductor/lamp parts, wire
 node aliases (union-find, ground preferred),
 modified nodal analysis with partial-pivot
@@ -2555,8 +2588,9 @@ Gaussian elimination, probes, presets
 and short/floating/overcurrent/over-power
 warnings. The LED is linearised (Vf/rated
 current), capacitor open and inductor near-
-short at DC steady state -- stated, no
-transient/AC or real-wiring safety claim.
+short at DC steady state, as documented, with no
+transient/AC analysis or production-integration safety
+assurance.
 Export is summary/CSV/netlist/JSON.
 `astronomy-planetarium.js` (0.99.94) is an
 approximate deterministic sky: simplified
@@ -2584,7 +2618,7 @@ no safety-data substitute.
 `geography-quiz-atlas.js` (0.99.96) is a
 56-place rounded snapshot atlas (capital/
 region/coordinates/population/area/currency,
-labelled snapshot data, no live claim) with
+labelled snapshot data, not represented as live data) with
 search/filter, haversine distance/bearing/
 nearest, visited/wishlist/favourite marks
 with notes, routes with leg distances, and
@@ -2596,15 +2630,15 @@ restores paused with its questions.
 point-mass mechanics (semi-implicit Euler fixed
 step, gravity/drag/springs, bounds bounce,
 elastic pairwise collisions, presets, energy/
-momentum measures; no rigid-body/contact claim);
-a running sim restores paused.
+momentum measures; no rigid-body/contact support);
+a running simulation restores paused.
 `math-graph-explorer.js` (0.99.98) is a safe
 expression parser (never eval; implicit
 multiplication, params a-d, functions/constants)
 with discontinuity-breaking sampling, numeric
 derivative, Simpson integral and scan+bisection
 roots/extrema/intersections -- numeric, not CAS,
-with scan resolution stated.
+with scan resolution specified.
 `history-timeline-atlas.js` (0.99.99) is a
 53-event rounded snapshot (circa flags, BCE
 labels) with search/filter, greedy lane layout,
@@ -2616,23 +2650,24 @@ patch -- see below) owns sRGB parsing, HSL/HSV/
 XYZ/Lab conversion, WCAG contrast, harmonies,
 palettes with contrast audit, RGB/HSL/Lab
 gradient sampling, mixing and approximate
-colour-vision simulation; naive CMYK is labelled
-not-a-press-claim.
+colour-vision simulation; naive CMYK is labelled as
+not press-accurate.
 `biology-cell-explorer.js` (0.99.99, ceiling
-patch, no bump) owns 8 cells and 18 organelles
+patch, no version increment) owns 8 cells and 18 organelles
 with comparison, deterministic layout, DNA
 complement/transcription/translation/ORF,
 mutation classification, Punnett squares,
 logistic growth, Michaelis-Menten enzyme rates
-and osmosis; learning-grade, no medical or lab
-claim. `geology-earth-explorer.js` (same patch)
+and osmosis; educational scope, with no medical or laboratory
+applicability represented. `geology-earth-explorer.js` (same patch)
 owns Earth layers with depth lookup, true-scale
 cross-section and anchored pressure, 18 rocks
 with Mohs scratch sets, clue-scored identification
 and rock-cycle paths, 12 plates with boundary
 classification/drift, magnitude-energy, P/S
 distance, geologic time and half-life dating; no
-hazard claim. `weather-simulation-lab.js` (same
+hazard assessment represented.
+`weather-simulation-lab.js` (same
 patch) owns atmosphere layers, Magnus dew point/
 cloud base, wind chill/heat index/Beaufort,
 fronts/air masses/pressure systems, a seeded
@@ -2732,235 +2767,235 @@ only, explicitly not cooking-retreat, venue, legal or safety
 advice, no booking, attendance or outcome guaranteed, it
 never advises, books, hosts, publishes, contracts or charges
 anything (no serve, alcohol-licensing or food-safety action is offered
-or refused by name), Cooking-advice actions are refused by name; no food-safety advice is claimed; counts
+or refused by name), Cooking-advice actions are refused by name; no food-safety advice is represented; counts
 only, explicitly not silent-retreat, venue, legal or safety
-advice, no booking, attendance or outcome guaranteed, and no health or safety outcome claim is made, it
+advice, no booking, attendance or outcome guaranteed, and no health or safety outcome is represented, it
 never advises, books, hosts, publishes, contracts or charges
 anything (no serve, alcohol-licensing, food-safety or health action is offered
 or refused by name), Silent-advice actions are refused by name; counts
 only, explicitly not nature-retreat, venue, legal or safety
-advice, no booking, attendance or outcome guaranteed, and no health or safety outcome claim is made, it
+advice, no booking, attendance or outcome guaranteed, and no health or safety outcome is represented, it
 never advises, books, hosts, publishes, contracts or charges
 anything (no serve, alcohol-licensing, food-safety or health action is offered
 or refused by name), Nature-advice actions are refused by name; counts
 only, explicitly not mountain-retreat, venue, legal or safety
-advice, no booking, attendance or outcome guaranteed, and no health or safety outcome claim is made, it
+advice, no booking, attendance or outcome guaranteed, and no health or safety outcome is represented, it
 never advises, books, hosts, publishes, contracts or charges
 anything (no serve, alcohol-licensing, food-safety or health action is offered
 or refused by name), Mountain-advice actions are refused by name; counts
 only, explicitly not beach-retreat, venue, legal or safety
-advice, no booking, attendance or outcome guaranteed, and no health or safety outcome claim is made, it
+advice, no booking, attendance or outcome guaranteed, and no health or safety outcome is represented, it
 never advises, books, hosts, publishes, contracts or charges
 anything (no serve, alcohol-licensing, food-safety or health action is offered
 or refused by name), Beach-advice actions are refused by name; counts
 only, explicitly not forest-retreat, venue, legal or safety
-advice, no booking, attendance or outcome guaranteed, and no health or safety outcome claim is made, it
+advice, no booking, attendance or outcome guaranteed, and no health or safety outcome is represented, it
 never advises, books, hosts, publishes, contracts or charges
 anything (no serve, alcohol-licensing, food-safety or health action is offered
 or refused by name), Forest-advice actions are refused by name; counts
 only, explicitly not desert-retreat, venue, legal or safety
-advice, no booking, attendance or outcome guaranteed, and no health or safety outcome claim is made, it
+advice, no booking, attendance or outcome guaranteed, and no health or safety outcome is represented, it
 never advises, books, hosts, publishes, contracts or charges
 anything (no serve, alcohol-licensing, food-safety or health action is offered
 or refused by name), Desert-advice actions are refused by name; counts
 only, explicitly not island-retreat, venue, legal or safety
-advice, no booking, attendance or outcome guaranteed, and no health or safety outcome claim is made, it
+advice, no booking, attendance or outcome guaranteed, and no health or safety outcome is represented, it
 never advises, books, hosts, publishes, contracts or charges
 anything (no serve, alcohol-licensing, food-safety or health action is offered
 or refused by name), Island-advice actions are refused by name; counts
 only, explicitly not lake-retreat, venue, legal or safety
-advice, no booking, attendance or outcome guaranteed, and no health or safety outcome claim is made, it
+advice, no booking, attendance or outcome guaranteed, and no health or safety outcome is represented, it
 never advises, books, hosts, publishes, contracts or charges
 anything (no serve, alcohol-licensing, food-safety or health action is offered
 or refused by name), Lake-advice actions are refused by name; counts
 only, explicitly not farm-retreat, venue, legal or safety
-advice, no booking, attendance or outcome guaranteed, and no health or safety outcome claim is made, it
+advice, no booking, attendance or outcome guaranteed, and no health or safety outcome is represented, it
 never advises, books, hosts, publishes, contracts or charges
 anything (no serve, alcohol-licensing, food-safety or health action is offered
 or refused by name), Farm-advice actions are refused by name; counts
 only, explicitly not vineyard-retreat, venue, legal or safety
-advice, no booking, attendance or outcome guaranteed, and no health or safety outcome claim is made, it
+advice, no booking, attendance or outcome guaranteed, and no health or safety outcome is represented, it
 never advises, books, hosts, publishes, contracts or charges
 anything (no serve, alcohol-licensing, food-safety or health action is offered
 or refused by name), Vineyard-advice actions are refused by name; counts
 only, explicitly not garden-retreat, venue, legal or safety
-advice, no booking, attendance or outcome guaranteed, and no health or safety outcome claim is made, it
+advice, no booking, attendance or outcome guaranteed, and no health or safety outcome is represented, it
 never advises, books, hosts, publishes, contracts or charges
 anything (no serve, alcohol-licensing, food-safety or health action is offered
 or refused by name), Garden-advice actions are refused by name; counts
 only, explicitly not coastal-retreat, venue, legal or safety
-advice, no booking, attendance or outcome guaranteed, and no health or safety outcome claim is made, it
+advice, no booking, attendance or outcome guaranteed, and no health or safety outcome is represented, it
 never advises, books, hosts, publishes, contracts or charges
 anything (no serve, alcohol-licensing, food-safety or health action is offered
 or refused by name), Coastal-advice actions are refused by name; counts
 only, explicitly not alpine-retreat, venue, legal or safety
-advice, no booking, attendance or outcome guaranteed, and no health or safety outcome claim is made, it
+advice, no booking, attendance or outcome guaranteed, and no health or safety outcome is represented, it
 never advises, books, hosts, publishes, contracts or charges
 anything (no serve, alcohol-licensing, food-safety or health action is offered
 or refused by name), Alpine-advice actions are refused by name; counts
 only, explicitly not tropical-retreat, venue, legal or safety
-advice, no booking, attendance or outcome guaranteed, and no health or safety outcome claim is made, it
+advice, no booking, attendance or outcome guaranteed, and no health or safety outcome is represented, it
 never advises, books, hosts, publishes, contracts or charges
 anything (no serve, alcohol-licensing, food-safety or health action is offered
 or refused by name), Tropical-advice actions are refused by name; counts
 only, explicitly not riverside-retreat, venue, legal or safety
-advice, no booking, attendance or outcome guaranteed, and no health or safety outcome claim is made, it
+advice, no booking, attendance or outcome guaranteed, and no health or safety outcome is represented, it
 never advises, books, hosts, publishes, contracts or charges
 anything (no serve, alcohol-licensing, food-safety or health action is offered
 or refused by name), Riverside-advice actions are refused by name; counts
 only, explicitly not countryside-retreat, venue, legal or safety
-advice, no booking, attendance or outcome guaranteed, and no health or safety outcome claim is made, it
+advice, no booking, attendance or outcome guaranteed, and no health or safety outcome is represented, it
 never advises, books, hosts, publishes, contracts or charges
 anything (no serve, alcohol-licensing, food-safety or health action is offered
 or refused by name), Countryside-advice actions are refused by name; counts
 only, explicitly not woodland-retreat, venue, legal or safety
-advice, no booking, attendance or outcome guaranteed, and no health or safety outcome claim is made, it
+advice, no booking, attendance or outcome guaranteed, and no health or safety outcome is represented, it
 never advises, books, hosts, publishes, contracts or charges
 anything (no serve, alcohol-licensing, food-safety or health action is offered
 or refused by name), Woodland-advice actions are refused by name; counts
 only, explicitly not meadow-retreat, venue, legal or safety
-advice, no booking, attendance or outcome guaranteed, and no health or safety outcome claim is made, it
+advice, no booking, attendance or outcome guaranteed, and no health or safety outcome is represented, it
 never advises, books, hosts, publishes, contracts or charges
 anything (no serve, alcohol-licensing, food-safety or health action is offered
 or refused by name), Meadow-advice actions are refused by name; counts
 only, explicitly not harbour-retreat, venue, legal or safety
-advice, no booking, attendance or outcome guaranteed, and no health or safety outcome claim is made, it
+advice, no booking, attendance or outcome guaranteed, and no health or safety outcome is represented, it
 never advises, books, hosts, publishes, contracts or charges
 anything (no serve, alcohol-licensing, food-safety or health action is offered
 or refused by name), Harbour-advice actions are refused by name; counts
 only, explicitly not village-retreat, venue, legal or safety
-advice, no booking, attendance or outcome guaranteed, and no health or safety outcome claim is made, it
+advice, no booking, attendance or outcome guaranteed, and no health or safety outcome is represented, it
 never advises, books, hosts, publishes, contracts or charges
 anything (no serve, alcohol-licensing, food-safety or health action is offered
 or refused by name), Village-advice actions are refused by name; counts
 only, explicitly not urban-retreat, venue, legal or safety
-advice, no booking, attendance or outcome guaranteed, and no health or safety outcome claim is made, it
+advice, no booking, attendance or outcome guaranteed, and no health or safety outcome is represented, it
 never advises, books, hosts, publishes, contracts or charges
 anything (no serve, alcohol-licensing, food-safety or health action is offered
 or refused by name), Urban-advice actions are refused by name; counts
 only, explicitly not desert-oasis-retreat, venue, legal or safety
-advice, no booking, attendance or outcome guaranteed, and no health or safety outcome claim is made, it
+advice, no booking, attendance or outcome guaranteed, and no health or safety outcome is represented, it
 never advises, books, hosts, publishes, contracts or charges
 anything (no serve, alcohol-licensing, food-safety or health action is offered
 or refused by name), Desert-oasis-advice actions are refused by name; counts
 only, explicitly not highland-retreat, venue, legal or safety
-advice, no booking, attendance or outcome guaranteed, and no health or safety outcome claim is made, it
+advice, no booking, attendance or outcome guaranteed, and no health or safety outcome is represented, it
 never advises, books, hosts, publishes, contracts or charges
 anything (no serve, alcohol-licensing, food-safety or health action is offered
 or refused by name), Highland-advice actions are refused by name; counts
 only, explicitly not lowland-retreat, venue, legal or safety
-advice, no booking, attendance or outcome guaranteed, and no health or safety outcome claim is made, it
+advice, no booking, attendance or outcome guaranteed, and no health or safety outcome is represented, it
 never advises, books, hosts, publishes, contracts or charges
 anything (no serve, alcohol-licensing, food-safety or health action is offered
 or refused by name), Lowland-advice actions are refused by name; counts
 only, explicitly not valley-retreat, venue, legal or safety
-advice, no booking, attendance or outcome guaranteed, and no health or safety outcome claim is made, it
+advice, no booking, attendance or outcome guaranteed, and no health or safety outcome is represented, it
 never advises, books, hosts, publishes, contracts or charges
 anything (no serve, alcohol-licensing, food-safety or health action is offered
 or refused by name), Valley-advice actions are refused by name; counts
 only, explicitly not plateau-retreat, venue, legal or safety
-advice, no booking, attendance or outcome guaranteed, and no health or safety outcome claim is made, it
+advice, no booking, attendance or outcome guaranteed, and no health or safety outcome is represented, it
 never advises, books, hosts, publishes, contracts or charges
 anything (no serve, alcohol-licensing, food-safety or health action is offered
 or refused by name), Plateau-advice actions are refused by name; counts
 only, explicitly not canyon-retreat, venue, legal or safety
-advice, no booking, attendance or outcome guaranteed, and no health or safety outcome claim is made, it
+advice, no booking, attendance or outcome guaranteed, and no health or safety outcome is represented, it
 never advises, books, hosts, publishes, contracts or charges
 anything (no serve, alcohol-licensing, food-safety or health action is offered
 or refused by name), Canyon-advice actions are refused by name; counts
 only, explicitly not fjord-retreat, venue, legal or safety
-advice, no booking, attendance or outcome guaranteed, and no health or safety outcome claim is made, it
+advice, no booking, attendance or outcome guaranteed, and no health or safety outcome is represented, it
 never advises, books, hosts, publishes, contracts or charges
 anything (no serve, alcohol-licensing, food-safety or health action is offered
 or refused by name), Fjord-advice actions are refused by name; counts
 only, explicitly not lagoon-retreat, venue, legal or safety
-advice, no booking, attendance or outcome guaranteed, and no health or safety outcome claim is made, it
+advice, no booking, attendance or outcome guaranteed, and no health or safety outcome is represented, it
 never advises, books, hosts, publishes, contracts or charges
 anything (no serve, alcohol-licensing, food-safety or health action is offered
 or refused by name), Lagoon-advice actions are refused by name; counts
 only, explicitly not reef-retreat, venue, legal or safety
-advice, no booking, attendance or outcome guaranteed, and no health or safety outcome claim is made, it
+advice, no booking, attendance or outcome guaranteed, and no health or safety outcome is represented, it
 never advises, books, hosts, publishes, contracts or charges
 anything (no serve, alcohol-licensing, food-safety or health action is offered
 or refused by name), Reef-advice actions are refused by name; counts
 only, explicitly not bay-retreat, venue, legal or safety
-advice, no booking, attendance or outcome guaranteed, and no health or safety outcome claim is made, it
+advice, no booking, attendance or outcome guaranteed, and no health or safety outcome is represented, it
 never advises, books, hosts, publishes, contracts or charges
 anything (no serve, alcohol-licensing, food-safety or health action is offered
 or refused by name), Bay-advice actions are refused by name; counts
 only, explicitly not cape-retreat, venue, legal or safety
-advice, no booking, attendance or outcome guaranteed, and no health or safety outcome claim is made, it
+advice, no booking, attendance or outcome guaranteed, and no health or safety outcome is represented, it
 never advises, books, hosts, publishes, contracts or charges
 anything (no serve, alcohol-licensing, food-safety or health action is offered
 or refused by name), Cape-advice actions are refused by name; counts
 only, explicitly not delta-retreat, venue, legal or safety
-advice, no booking, attendance or outcome guaranteed, and no health or safety outcome claim is made, it
+advice, no booking, attendance or outcome guaranteed, and no health or safety outcome is represented, it
 never advises, books, hosts, publishes, contracts or charges
 anything (no serve, alcohol-licensing, food-safety or health action is offered
 or refused by name), Delta-advice actions are refused by name; counts
 only, explicitly not estuary-retreat, venue, legal or safety
-advice, no booking, attendance or outcome guaranteed, and no health or safety outcome claim is made, it
+advice, no booking, attendance or outcome guaranteed, and no health or safety outcome is represented, it
 never advises, books, hosts, publishes, contracts or charges
 anything (no serve, alcohol-licensing, food-safety or health action is offered
 or refused by name), Estuary-advice actions are refused by name; counts
 only, explicitly not wetland-retreat, venue, legal or safety
-advice, no booking, attendance or outcome guaranteed, and no health or safety outcome claim is made, it
+advice, no booking, attendance or outcome guaranteed, and no health or safety outcome is represented, it
 never advises, books, hosts, publishes, contracts or charges
 anything (no serve, alcohol-licensing, food-safety or health action is offered
 or refused by name), Wetland-advice actions are refused by name; counts
 only, explicitly not marsh-retreat, venue, legal or safety
-advice, no booking, attendance or outcome guaranteed, and no health or safety outcome claim is made, it
+advice, no booking, attendance or outcome guaranteed, and no health or safety outcome is represented, it
 never advises, books, hosts, publishes, contracts or charges
 anything (no serve, alcohol-licensing, food-safety or health action is offered
 or refused by name), Marsh-advice actions are refused by name; counts
 only, explicitly not moorland-retreat, venue, legal or safety
-advice, no booking, attendance or outcome guaranteed, and no health or safety outcome claim is made, it
+advice, no booking, attendance or outcome guaranteed, and no health or safety outcome is represented, it
 never advises, books, hosts, publishes, contracts or charges
 anything (no serve, alcohol-licensing, food-safety or health action is offered
 or refused by name), Moorland-advice actions are refused by name; counts
 only, explicitly not heathland-retreat, venue, legal or safety
-advice, no booking, attendance or outcome guaranteed, and no health or safety outcome claim is made, it
+advice, no booking, attendance or outcome guaranteed, and no health or safety outcome is represented, it
 never advises, books, hosts, publishes, contracts or charges
 anything (no serve, alcohol-licensing, food-safety or health action is offered
 or refused by name), Heathland-advice actions are refused by name; counts
 only, explicitly not grassland-retreat, venue, legal or safety
-advice, no booking, attendance or outcome guaranteed, and no health or safety outcome claim is made, it
+advice, no booking, attendance or outcome guaranteed, and no health or safety outcome is represented, it
 never advises, books, hosts, publishes, contracts or charges
 anything (no serve, alcohol-licensing, food-safety or health action is offered
 or refused by name), Grassland-advice actions are refused by name; counts
 only, explicitly not orchard-retreat, venue, legal or safety
-advice, no booking, attendance or outcome guaranteed, and no health or safety outcome claim is made, it
+advice, no booking, attendance or outcome guaranteed, and no health or safety outcome is represented, it
 never advises, books, hosts, publishes, contracts or charges
 anything (no serve, alcohol-licensing, food-safety or health action is offered
 or refused by name), Orchard-advice actions are refused by name; counts
 only, explicitly not barn-retreat, venue, legal or safety
-advice, no booking, attendance or outcome guaranteed, and no health or safety outcome claim is made, it
+advice, no booking, attendance or outcome guaranteed, and no health or safety outcome is represented, it
 never advises, books, hosts, publishes, contracts or charges
 anything (no serve, alcohol-licensing, food-safety or health action is offered
 or refused by name), Barn-advice actions are refused by name; counts
 only, explicitly not cottage-retreat, venue, legal or safety
-advice, no booking, attendance or outcome guaranteed, and no health or safety outcome claim is made, it
+advice, no booking, attendance or outcome guaranteed, and no health or safety outcome is represented, it
 never advises, books, hosts, publishes, contracts or charges
 anything (no serve, alcohol-licensing, food-safety or health action is offered
 or refused by name), Cottage-advice actions are refused by name; counts
 only, explicitly not cabin-retreat, venue, legal or safety
-advice, no booking, attendance or outcome guaranteed, and no health or safety outcome claim is made, it
+advice, no booking, attendance or outcome guaranteed, and no health or safety outcome is represented, it
 never advises, books, hosts, publishes, contracts or charges
 anything (no serve, alcohol-licensing, food-safety or health action is offered
 or refused by name), Cabin-advice actions are refused by name; counts
 only, explicitly not lodge-retreat, venue, legal or safety
-advice, no booking, attendance or outcome guaranteed, and no health or safety outcome claim is made, it
+advice, no booking, attendance or outcome guaranteed, and no health or safety outcome is represented, it
 never advises, books, hosts, publishes, contracts or charges
 anything (no serve, alcohol-licensing, food-safety or health action is offered
-or refused by name), Lodge-advice actions are refused by name; no lodge advice or outcome claim is made, and no programme contents are stored. and no client or organiser
+or refused by name), Lodge-advice actions are refused by name; no lodge advice or outcome is represented, and no programme contents are stored. and no client or organiser
 names, event or document contents, lodge-retreat or venue addresses or locations, visitor,
 customer or guest data, access codes, contact lists, contact details or payment data
 are stored.
 **Version ceiling (0.99.99):** legacy packed
-major*10000+minor*100+patch tops out at 9999.
+major*10000+minor*100+patch has a maximum of 9999.
 0.99.100 would pack to 10000, exactly 1.0.0 (and
-0.100.0 likewise), so neither was shipped and
-1.0 was not claimed. History, art, biology,
+0.100.0 likewise), so neither was released and
+1.0 readiness was not asserted. History, art, biology,
 geology, weather, space-mission, robotics,
 aviation, marine, energy, vehicle-EV,
 architecture-floor, garden, aquarium,
@@ -3141,73 +3176,79 @@ barn-retreat venue, cottage-retreat venue,
 cabin-retreat venue and lodge-retreat venue share
 the 0.99.99 ceiling patch rather than colliding (four hundred and forty-nine
 ceiling-sharing modules in all).
-The next version is Erin's decision: adopt the
+The next version requires a maintainer decision: adopt the
 additive packed-v2 symbol
 (docs/version-encoding-proposal.md) and continue
-past the ceiling, or declare 1.0.0 deliberately.
-Demos: `examples/fuzz-harness-demo.mjs`,
+past the ceiling, or approve 1.0.0 as the planned
+release.
+Examples: `examples/fuzz-harness-demo.mjs`,
 `examples/shell-quality-demo.mjs`,
 `examples/shell-interaction-demo.mjs`,
 `examples/shell-input-demo.mjs`,
 `examples/shell-ui-demo.mjs`.
-Real host wiring, on-box proof and the API-freeze
-commitment remain owed; verdict still not ready
-for 1.0.0.
+Production host integration, target-device validation,
+and the API-freeze commitment remain pending. The
+assessment remains not ready for 1.0.0.
 
-## Host integration checklist (parent/sibling)
+## Host integration checklist
 
 1. Runtime host: `publish-dock`/`unpublish-dock` branch in
    `rt_shell_action` before component lookup; store per-app
-   sets via the dock model rules; on focus change push the
+   sets using the dock model rules; on focus change, push the
    active set to the dock component (`setProps` or shell
    state); route `dock:<app>:<id>` clicks to the owner.
 2. rustos/wgpu shell: mirror WM geometry from
-   `wm-model.js` (or drive it from tok-js); paint chrome
-   from `controlRects`/`TOKENS`; composite dock column left,
-   taskbar bottom.
-3. Apps: drive launcher/files/settings from
+   `wm-model.js` (or operate it from tok-js); render chrome
+   from `controlRects`/`TOKENS`; composite the dock column
+   on the left and the taskbar at the bottom.
+3. Apps: operate launcher, files, and settings from
    `apps-model.js`; adopt quote-aware `splitArgv` in the
-   terminal fallback when touching it next.
-4. R6–R8: feed pointer/focus/keys into the models and
-   paint/apply their views/intents (dock slide, Alt-Tab
+   terminal fallback during subsequent modification.
+4. R6–R8: supply pointer, focus, and key input to the
+   models and render or apply their views and intents (dock slide, Alt-Tab
    overlay, notification stack, clipboard picker,
    workspace indicator); choose clipboard/notification
-   persistence; wire settings `dock-autohide`.
-5. R9–R12: drive the controller from the host event
-   loop and apply its intents; feed tray readings and
-   paint tray/clock/calendar popover; wire a real
-   credential verifier + lock screen + power backend
-   behind the session intents; wire capture backend
-   and a11y settings storage/paint tokens.
-6. On-box proof: settled glyphs at real size + orbit in
-   `rustos_shell`, HD 4600 FPS/adapter, Erin's verdict.
-7. R13–R16: record real launches + persist grid
-   snapshot, paint grid/folders; file-op executor +
-   trash metadata behind the queue intents; tab/split
-   paint + PTY spawn/close + line feed; enforce
-   permission `check()` at service doors + prompt UI.
+   persistence; integrate settings `dock-autohide`.
+5. R9–R12: operate the controller from the host event
+   loop and apply its intents; supply tray readings and
+   render the tray, clock, and calendar popover; integrate
+   a production credential verifier, lock screen, and power
+   backend for the session intents; integrate the capture
+   backend and accessibility settings storage and rendering
+   tokens.
+6. Target-device validation: specified glyphs at
+   production size and orbit behaviour in
+   `rustos_shell`, HD 4600 frame rate and adapter
+   identification, and maintainer approval.
+7. R13–R16: record production launches and persist the
+   grid snapshot; render grid and folders; provide a
+   file-operation executor and trash metadata for the queue
+   intents; render tabs and splits with PTY spawn/close and
+   line feed; enforce permission `check()` at service
+   interfaces and provide the prompt UI.
 8. R17–R20: media player backend behind the media
    intents; calendar persistence + reminder delivery;
-   message transport behind message-send intents (or
-   none — model stands alone); store fetch/verify +
-   install backend behind store-job intents.
+   message transport for message-send intents (or
+   none — model operates independently); store fetch/verify +
+   install backend for store-job intents.
 9. R21–R24: gallery thumbnail/file backend behind
    gallery-trash/gallery-edit intents; notes/tasks
    persistence + reminder delivery; weather fetcher
    behind weather-refresh + alarm/timer delivery;
-   browser engine behind browser-navigate intents
-   (generic model — Pluto wiring is Pluto's call).
+   browser engine for browser-navigate intents
+   (generic model; Pluto integration is subject to that
+   project's decision).
 10. R25–R28: tile/geocode/route/location backends
-    behind maps-search/maps-route/maps-location-
-    request; mail transport behind mail-send (or
-    none — model stands alone); health data source
-    behind health-sync; finance import behind
+    for maps-search/maps-route/maps-location-
+    request; mail transport for mail-send (or
+    none — model operates independently); health data source
+    for health-sync; finance import behind
     finance-sync + due-intent delivery.
 11. R29–R32: camera device/permission/capture backend
-    behind camera-* intents; mic/playback/ASR behind
+    for camera-* intents; mic/playback/ASR behind
     voice-* intents; book files/rendering behind
     ebook-open/ebook-download; game install/launch/
-    save-sync behind game-* intents.
+    save-sync for game-* intents.
 12. R33–R36: document/sheet/deck/drawing paint +
     file backends behind document-*/sheet-*/
     presentation-*/drawing-* intents; persist
@@ -3219,94 +3260,104 @@ for 1.0.0.
     intents; persist snapshots.
 14. R41–R44: audio decode/DSP + peak analysis behind
     audio-* intents; mesh/GPU renderer behind scene-*
-    intents; chat transport (or none — model stands
-    alone) behind chat-* intents; real vault crypto +
-    secret storage behind vault-* intents (the model
-    must never be handed a secret); persist snapshots.
+    intents; chat transport (or none — the model operates
+    independently) for chat-* intents; production vault
+    cryptography and
+    secret storage for vault-* intents (the model
+    must never be provided with a secret); persist snapshots.
 15. R45–R48: directory listing + file-operation
-    executor behind file-* intents (R14 queue);
+    executor for file-* intents (R14 queue);
     /proc-or-equivalent sampler + signal/service
-    backend behind process-*/service-* intents;
+    backend for process-*/service-* intents;
     radio/DHCP/VPN backend + credential store behind
-    wifi-*/vpn-*/network-* intents (never hand the
-    model a password or key); backup storage/
+    wifi-*/vpn-*/network-* intents (never provide the
+    model with a password or key); backup storage/
     transport/encryption backend behind backup-*/
     sync-* intents; persist snapshots.
 16. R49–R52: radio/pairing backend behind
-    bluetooth-* intents (never hand the model a PIN
+    bluetooth-* intents (never provide the model with a PIN
     or link key); modeset/EDID backend behind
-    display-* intents with the keep-changes window
-    honoured; driver/spooler + scanner backend
-    behind printer-*/scanner-*/print-job-* intents;
+    display-* intents, respecting the keep-changes window; driver/spooler + scanner backend
+    for printer-*/scanner-*/print-job-* intents;
     AT bridge + speech/braille backend behind
     reader-*/magnifier-* intents; persist
     snapshots.
 17. R53–R56: seat/keymap backend behind input-*
     intents; audio driver/mixer behind audio-*
     intents; account backend + credential prompt/
-    verifier behind user-*/session-* intents (never
-    hand the model a password, hash or template);
+    verifier for user-*/session-* intents (never
+    provide the model with a password, hash, or template);
     fetch/verify/flash/reboot backend behind
-    update-* intents honouring the power and
+    update-* intents, respecting the power and
     no-cancel-while-flashing gates; persist
     snapshots.
 18. R57–R60: block-device/mount/format backend
-    behind storage-* intents (never hand the model
+    for storage-* intents (never provide the model with
     an encryption passphrase); hypervisor/container
-    backend behind vm-*/container-* intents;
+    backend for vm-*/container-* intents;
     transport/capture/auth backend behind remote-*
-    intents (never hand the model a password or
-    pairing/invite code; honour sharing-off ending
-    sessions); drive the R60 registry audit from
-    the host/release script and clear its 1.0
-    blockers (host wiring, on-box proof, API
-    freeze) before any 1.0.0 bump; persist
+    intents (never provide the model with a password or
+    pairing/invite code; respect sharing-off session
+    termination); run the R60 registry audit from the host
+    or release script and resolve its 1.0
+    blockers (host integration, target-device validation,
+    and API freeze) before any 1.0.0 release; persist
     snapshots.
 
-## Web-component shell workers (2026-12-23, local only)
+## Web-component shell implementation
 
-Erin: "put workers on it" (rustos web-component shell). Three
-workers, tok-ui side only; rustos repo untouched (Dr lane).
-Version stays 0.99.99 (ceiling patch, no bump).
+Implementation is limited to tok-ui; the rustos
+repository is not modified. The version remains 0.99.99
+(ceiling patch, with no version increment).
 
 1. **Publish-dock host routing** (`runtime/runtime.tok`,
-   `runtime/prelude.js`, `runtime/shell/dock.js`): host now
+   `runtime/prelude.js`, `runtime/shell/dock.js`): host
    implements publish-dock/unpublish-dock/dock-click — per-app
    icon sets, view follows focus, fallback shell set, clicks
    dispatched `dock:<app>:<id>` to the owning app, spoofed/
-   agent-door/malformed publishes denied + logged, never
-   silent. Proof: `runtime/tests/test_publish_dock_routing.py`
-   30/30 in the real runtime binary; test_imports 47/47.
-   Honest partial: `--shell` layout has no dock component yet
-   (host logs it once); edit-mode add/remove intents unrouted.
-2. **Browser door v1** (`runtime/web/`): same shell in a
-   browser — dock/WM/launcher/terminal/files/settings via the
-   existing models, settled window glyphs, services adapter
-   with badged MOCK default + WebSocket stub speaking
-   rust-services NDJSON shapes (hello token first, user-typed,
-   never stored). 90 checks. Next seam: WebSocket door in
-   front of rust-services (rustos/Dr side, Stage 4 scope).
+   agent-interface and malformed publishes are denied and
+   logged explicitly. Validation:
+   `runtime/tests/test_publish_dock_routing.py` passes
+   30/30 in the production runtime binary; test_imports
+   passes 47/47. Known limitation: the `--shell` layout
+   has no dock component at present (the host logs this
+   once), and edit-mode add/remove intents are unrouted.
+2. **Browser interface v1** (`runtime/web/`): the same
+   shell in a browser — dock, WM, launcher, terminal,
+   files, and settings via the existing models; specified
+   window glyphs; and a services adapter with a labelled
+   test-double default and a WebSocket test double
+   implementing rust-services NDJSON shapes (initial hello
+   token supplied by the user and not stored). 90 checks.
+   Subsequent interface: a WebSocket interface in front of
+   rust-services (rustos integration scope, stage 4).
 3. **Component registry v1** (`runtime/shell/component-registry.js`):
    manifest register/search/launch-intent/publish-dock payload,
    capability vocabulary validated (registry declares, host
-   grants), seeded with taskbar/launcher/terminal/settings/
-   sysinfo/dock/files + their real declared capabilities.
-   302 checks. Host wiring (launcher/taskbar consuming it,
-   per-component enforcement) still owed.
+   grants), initialised with taskbar, launcher, terminal, settings,
+   sysinfo/dock/files and their declared capabilities.
+   302 checks. Host integration (launcher/taskbar
+   consumption and per-component enforcement) remains
+   pending.
 
-On-box proof owed: runtime build + routing test on Joel's
-box; open `runtime/web/index.html` (dock swap/drag by finger);
-registry in tok-js driving a real launcher.
+Target-device validation pending: runtime build and
+routing test on the target device; `runtime/web/index.html`
+with dock switching and drag using touch input; and the
+registry in tok-js operating a production launcher.
 
-## Flip clock element (2026-12-23, local only)
+## Flip clock element
 
-Erin reference photo (09:41:28): `runtime/shell/flip-clock.js`
+Reference design: `runtime/shell/flip-clock.js`
 split-flap digit cards — near-black rounded cards, bold white
-digits, middle split hairline, colon dot pairs. Caller feeds
-epoch + monotonic nowMs; only changed digits flip (top fold /
-bottom unfold, flapScaleY for the host painter); 12h/24h,
-seconds on/off, flipMs, reduced motion, reference +
-Bright & Cool themes, `geometry(w,h)` paint rects, timer a11y
-with live off. Interactive demo `examples/flip-clock.html`
-(theme / 12h / seconds / reduced-motion buttons). Shell
-tests +3 (516). On-box finger proof owed; nothing pushed.
+digits, middle split hairline, and colon dot pairs. The
+caller supplies epoch and monotonic nowMs; only changed
+digits flip (top fold / bottom unfold, with flapScaleY
+for the host painter). Options include 12h/24h, seconds
+on/off, flipMs, reduced motion, and reference and
+alternate themes. `geometry(w,h)` provides rendering
+rectangles, and timer accessibility is provided with live
+updates off. Interactive example:
+`examples/flip-clock.html` (theme, 12h, seconds, and
+reduced-motion controls). The shell test count increases
+by 3, to 516. Target-device touch-input validation is
+pending; the component is not yet integrated.

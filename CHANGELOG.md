@@ -1,13 +1,13 @@
 # Changelog
 
-tok-ui uses semantic versioning, bumped by stage (Tok family
-convention): patch for fixes, minor for a feature stage,
-major for breaking changes. `VERSION` is the single source
+tok-ui uses semantic versioning: patch releases for fixes,
+minor releases for feature stages, and major releases for
+breaking changes. `VERSION` is the single source
 of truth; CLI `--version`, `tu_version()` /
 `tokui_version()`, the Rust crate and pkg-config are checked
 against it in tests. The Tok family is at 0.3.0
-(2026-12-21; patch = small bugfixes, minor = bigger
-features); tok-ui moved ahead to 0.4.0 for Round 1,
+(2026-12-21; patch releases for small fixes and minor
+releases for larger features); tok-ui advanced to 0.4.0 for Round 1,
 0.5.0 for Round 2, 0.6.0 for Round 3, 0.7.0 for
 drag-and-drop, 0.8.0 for Round 4, 0.9.0 for Round 5,
 0.10.0 for Round 6, 0.11.0 for Round 7, 0.12.0 for
@@ -25,52 +25,62 @@ Round 8, 0.13.0 for Round 9, 0.14.0 for Round 10,
 0.35.0 for Round 31, 0.36.0 for Round 32,
 0.37.0 for Round 33, 0.38.0 for Round 34,
 0.39.0 for Round 35, 0.40.0 for Round 36,
-0.41.0-0.88.0 for rustos UI R1-R48 (bigger-feature rounds,
+0.41.0-0.88.0 for rustos UI R1-R48 (larger feature releases,
 0.89.0-0.92.0 for rustos UI R49-R52,
 0.93.0-0.96.0 for rustos UI R53-R56,
 0.97.0-0.99.0 for rustos UI R57-R60 (R60 shares
-0.99.0: the 1.0 audit verdict was not-ready and
+0.99.0: the 1.0 audit conclusion was not ready, and
 the packed version encoding cannot represent
-0.100.0), like tok-tools on 0.4.0). 0.99.1-0.99.99
-are patch rounds against the 1.0 blockers.
+0.100.0), as with tok-tools on 0.4.0). Releases
+0.99.1-0.99.99 are patch releases addressing the
+remaining 1.0 readiness items.
 
-## Unreleased — remaining locks removed (2026-12-31)
+## Unreleased — documentation standardization (2027-01-01)
+
+Documentation revised to remove personal attribution and
+internal terminology, standardize release-status and
+validation language, and describe the alternate theme in
+neutral terms. No API or version change; version remains
+0.99.99.
+
+## Unreleased — remaining configuration restrictions removed (2026-12-31)
 
 Native light mode (`--mode light`, `tu_mode(1)`,
-`tokui_mode(1)`; dark stays default, accent/token
-overrides survive), metric tokens (`--metric name=PX`,
+`tokui_mode(1)`; dark remains the default and
+accent/token overrides are preserved), metric tokens (`--metric name=PX`,
 `tu_metric`/`tokui_metric`: radius-small/control/panel/
 window/dock, titlebar-height, spacing density unit —
 gap/pad/defaults scale), window controls side+style
 (`--controls left,plain`, `tu_controls`/`tokui_controls`;
-right+house glyphs stay default, left mirrors order),
+right-side bundled glyphs remain the default, and the
+left option mirrors the order),
 `white` colour token. HTML emits metric CSS vars and
 uses them; native layout/paint/hit-test follow titlebar
-height and control side. Unknown/out-of-range refused.
-Shell runtime palettes remain the house shell opting
-into Bright & Cool, not a tok-ui requirement. Version
-stays 0.99.99 (ceiling).
+height and control side. Unknown or out-of-range values are rejected.
+Shell runtime palettes remain a shell-level selection of
+the alternate theme, not a tok-ui requirement. Version
+remains 0.99.99 (version-encoding maximum).
 
-## Unreleased — defaults, not locks (2026-12-29)
+## Unreleased — configurable defaults (2026-12-29)
 
-Erin: "the ui itself doesnt need to be bright and cool
-those colors are for us" / "how do we take opinionated
-out". Neutral default theme; Bright & Cool becomes the
-opt-in house theme (`--theme bright-cool`, `tu_theme(1)`,
-`tokui_theme(1)`); any token overridable
-(`--token name=#RRGGBB`, `tu_token`, `tokui_token`);
-unknown theme/token refused. HTML CSS vars, scrollbar
-and window-control colours now emit from live tokens.
-Docs drop "opinionated"/identity-required wording;
-historical Bright & Cool entries below are superseded
-as the default, kept as history. Version stays 0.99.99
-(ceiling).
+Neutral default theme introduced. The alternate theme is
+available as an opt-in selection through the numeric theme
+API (`tu_theme(1)`, `tokui_theme(1)`); any token may be
+overridden (`--token name=#RRGGBB`, `tu_token`,
+`tokui_token`), and unknown theme or token names are
+refused. HTML CSS variables, scrollbar colours, and
+window-control colours are emitted from the active tokens.
+Documentation no longer presents a specific visual identity
+as a requirement; historical entries below that describe the
+alternate theme as the default are superseded in that
+respect and retained as release history. Version remains
+0.99.99 (version-encoding maximum).
 
-## 0.99.97-0.99.99 — 1.0-blocker patch rounds (2026-12-23)
+## 0.99.97-0.99.99 — 1.0 readiness patch releases (2026-12-23)
 
-- 0.99.99 ceiling patch, shared again (no bump): both house
-  fonts in tok-ui (Erin 2026-12-24: "add em both"). Tok Mono
-  stays default (id 0); Sightline (Dr. Useful, 2026-12-16)
+- 0.99.99 maximum-version patch (no version change): both bundled
+  fonts in tok-ui. Tok Mono
+  remains the default (id 0); Sightline (2026-12-16)
   added as id 1: `fonts/Sightline.ttf` v1.1 +
   `fonts/SIGHTLINE-NOTES.md`, `gen_sightline.py` rasterizes
   it into `sightline.tok` at Tok Mono's cells/advance
@@ -81,42 +91,43 @@ as the default, kept as history. Version stays 0.99.99
   `"Tok Mono","Sightline",ui-monospace,...`. Tests: Sightline
   94 printable distinct at both scales, confusables unlike,
   bitmaps differ from Tok Mono. Specimen:
-  `examples/fonts-specimen.png`. Local only, nothing pushed.
+  `examples/fonts-specimen.png`. Release status: not yet published.
 
-- 0.99.99 ceiling patch, shared again (no bump):
-  REMOVED all 445 non-visual domain "planner" models
-  from runtime/shell (Erin 2026-12-23: venue/retreat
-  planners are not visual, no other toolkit uses
-  them; audit found all 445 *-planner.js were the
-  same counts/arithmetic template, 175 of them
-  venue/retreat). Deleted the planner files, their
-  2670 intent registrations, 1335 shell checks and
-  demo sections; docs catalogue clauses removed.
+- 0.99.99 maximum-version patch (no version change):
+  Removed all 445 non-visual domain "planner" models
+  from runtime/shell (venue/retreat planners are
+  outside the visual scope of the toolkit; audit found that
+  all 445 *-planner.js files used the same
+  counts/arithmetic template, 175 of them for
+  venue/retreat). The planner files, their
+  2670 intent registrations, 1335 shell checks, and
+  demonstration sections were removed, as were the
+  corresponding documentation catalogue clauses.
   Shell suite 1851 -> 516 checks, intent registry
   3480 -> 810 types (775 app/input/UI, 808 observed
   over 145 audited sources). Remaining 169 shell
   modules are shell/app/widget/editor models.
-  Local only, nothing pushed.
-- 0.99.99 ceiling patch, shared again (no bump):
-  digital flip clock UI element (Erin 2026-12-23,
-  reference 09:41:28) — `runtime/shell/flip-clock.js`
+  Release status: not yet published.
+- 0.99.99 maximum-version patch (no version change):
+  digital flip clock UI element (reference time
+  09:41:28) — `runtime/shell/flip-clock.js`
   split-flap digit cards (near-black cards, white
   digits, middle split hairline, colon dot pairs),
   caller-time only, only changed digits flip
   (top fold / bottom unfold phases + flapScaleY),
   12h/24h, seconds on/off, reduced motion,
-  reference + Bright & Cool themes, geometry()
-  paint rects, timer a11y (live off). Interactive
+  reference and alternate themes, geometry()
+  paint rects, timer accessibility (live announcements off). Interactive
   `examples/flip-clock.html`. Shell tests +3.
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   Hebrew glyphs in the Tok Mono painter
   (`tokui.tok` stroke tables): 22 letters + 5
-  final forms paint natively, strong-RTL, bidi
-  seam reverses runs, niqqud marks compose;
+  final forms paint natively, strong-RTL, bidirectional
+  processing reverses runs, niqqud marks compose;
   `tu_glyph_supported`/`tu_text_missing` agree.
   Example `examples/glyphs-hebrew.tui`. CJK,
   Arabic and Indic remain placeholder.
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   Armenian + Georgian glyphs in the Tok Mono
   painter (`tokui.tok` stroke tables): Armenian
   capitals/small/և/punctuation and Georgian
@@ -126,11 +137,11 @@ as the default, kept as history. Version stays 0.99.99
   Example `examples/glyphs-arm-geo.tui`. CJK,
   Arabic, Indic and Georgian archaic /
   Asomtavruli / Nuskhuri remain placeholder.
-- 0.99.99 ceiling patch, shared again (no bump):
-  Pluto chrome priority (Erin 2026-12-23, tabs/
-  toolbar first, canvas later) —
-  `runtime/shell/pluto-chrome.js` adapter wires
-  BrowserModel host truth to the chrome seam:
+- 0.99.99 maximum-version patch (no version change):
+  Pluto chrome priority (tabs and toolbar prioritized
+  over canvas) —
+  `runtime/shell/pluto-chrome.js` adapter integrates
+  BrowserModel host state to the chrome interface:
   props() (tabs/active/address/loading/canBack/
   canForward/starred/bookmarks/overflow past the
   12-handler dispatch cap) and on* intent handlers
@@ -138,8 +149,8 @@ as the default, kept as history. Version stays 0.99.99
   refusals visible via status()/lastError(), unsafe
   schemes never forwarded. Tests
   `runtime/shell/pluto-chrome.test.mjs` 30/30.
-  No Pluto tree touched; bookmark dock stays
-  mockup-only in real Pluto per Erin 2026-12-21.
+  No Pluto source files were modified; the bookmark dock
+  remains a prototype in Pluto and is not yet integrated.
 
 - 0.99.97 `runtime/shell/physics-mechanics.js`:
   physics/mechanics simulator, point masses only
@@ -149,7 +160,7 @@ as the default, kept as history. Version stays 0.99.99
   pairwise collisions, presets (projectile,
   orbit, spring oscillator, bounce box, elastic
   collision, pendulum bob), energy/momentum
-  measures; a running sim snapshots paused.
+  measures; a running simulation snapshots paused.
 - 0.99.98 `runtime/shell/math-graph-explorer.js`:
   math graph/function explorer, safe recursive-
   descent parser (never eval; implicit
@@ -160,8 +171,8 @@ as the default, kept as history. Version stays 0.99.99
   roots/extrema/intersections -- numeric, not
   CAS, scan resolution stated.
 - 0.99.99 `runtime/shell/history-timeline-atlas.js`
-  + `runtime/shell/art-color-studio.js` (ceiling
-  patch, see below): 53-event rounded history
+  + `runtime/shell/art-color-studio.js`
+  (maximum-version patch; see below): 53-event rounded history
   snapshot (circa flags, BCE labels, no scholarly
   claim) with search/filter, lane layout,
   density, contemporaries, gaps, bookmarks/notes
@@ -171,7 +182,7 @@ as the default, kept as history. Version stays 0.99.99
   palettes/audit, RGB/HSL/Lab gradients, mixing,
   approximate colour-vision simulation, naive
   CMYK labelled not-a-press-claim).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/biology-cell-explorer.js` (8 cells,
   18 organelles, compare/layout, DNA complement/
   transcription/translation/ORF, mutation effect,
@@ -187,7 +198,7 @@ as the default, kept as history. Version stays 0.99.99
   (atmosphere layers, Magnus dew point/cloud base,
   wind chill/heat index/Beaufort, fronts/air
   masses/pressure systems, seeded deterministic
-  diffusion+advection grid sim that snapshots
+  diffusion+advection grid simulation that snapshots
   paused, persistence/trend toy; explicitly not a
   forecast or warning service) and
   `runtime/shell/space-mission-planner.js`
@@ -196,7 +207,7 @@ as the default, kept as history. Version stays 0.99.99
   phase/delta-v templates with margin, consumables/
   power/light-time budgets; educational two-body
   maths, not flight dynamics).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/robotics-arm-simulator.js`
   (planar serial arm: presets/custom joints, FK,
   analytic two-link + deterministic CCD IK,
@@ -222,7 +233,7 @@ as the default, kept as history. Version stays 0.99.99
   battery storage simulation, solar/wind sizing
   and simple payback; not grid operations or
   electrical-safety tooling).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/vehicle-ev-trip-planner.js`
   (10 generic vehicle classes, consumption vs
   speed/temperature/payload/wind/elevation,
@@ -235,7 +246,7 @@ as the default, kept as history. Version stays 0.99.99
   Astronomy telescope planning was not chosen:
   astronomy-planetarium already covers the sky
   (explicitly no telescope control).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/architecture-floor-planner.js`
   (12 room types, measure/daylight heuristics,
   footprint plans with overlap/completeness
@@ -263,7 +274,7 @@ as the default, kept as history. Version stays 0.99.99
   doorway and TV-distance checks, HSL palettes,
   lighting lumens, caller-priced budget; sketch
   only, measure the real room).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/photography-exposure-planner.js`
   (8 sensors, 12 scene EVs, EV/equivalent/solve-
   any-leg, ND, bracketing, flash guide number,
@@ -290,7 +301,7 @@ as the default, kept as history. Version stays 0.99.99
   cost/energy, job queues, e-steps/flow/shrink/
   temp-tower calibration maths; estimates only --
   no mesh, toolpaths, G-code or printer control).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/electronics-pcb-planner.js`
   (8 stackups, 12 packages, panel layout,
   IPC-2221-style trace current/width, resistance,
@@ -317,7 +328,7 @@ as the default, kept as history. Version stays 0.99.99
   water maths, Q10 ferment/yeast scaling, starter
   feeding/builds, pan scaling, bake loss and
   backwards schedules; no food-safety claim).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/brewing-coffee-planner.js`
   (12 beans, 10 brew methods, ratio/dose/water,
   extraction yield from TDS, dilution, rough
@@ -342,7 +353,7 @@ as the default, kept as history. Version stays 0.99.99
   volumes, humidity vent ramps, light DLI,
   division yield and triage codes; garden owns
   beds, no toxicity claim).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/event-party-planner.js` (12
   event types, 10 venue shapes, RSVP ranges,
   catering/seating, budgets, supplies, layout
@@ -362,7 +373,7 @@ as the default, kept as history. Version stays 0.99.99
   session formats, 10 room layouts, agenda
   fit, overlap checks, capacity and catering/
   badge/wifi/power rollups; no attendee data).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/job-search-career-planner.js`
   (12 role families, 10 application channels,
   funnel/pace/follow-up cadence, skill-match
@@ -389,7 +400,7 @@ as the default, kept as history. Version stays 0.99.99
   payroll, reorder/capacity/coverage/LTV
   maths; no customer data, legal/tax questions
   refused).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/home-renovation-planner.js` (12
   project types, 10 trade/material categories,
   area/contingency estimates, paint/tile/material
@@ -412,7 +423,7 @@ as the default, kept as history. Version stays 0.99.99
   expiry arithmetic; planning only, medical and
   official-guidance questions refused, no address,
   contact or document number stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/baby-child-care-planner.js` (12
   age stages, 10 supply categories, change-supply/
   laundry/bag/budget/adult-ratio arithmetic;
@@ -433,7 +444,7 @@ as the default, kept as history. Version stays 0.99.99
   average-gift/fee/match/ticket/monthly-giver
   maths; legal/tax questions refused, no donor
   data stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/classroom-teacher-planner.js`
   (12 lesson formats, 10 resource categories,
   copies/marking-load/group/timetable-fit/
@@ -455,7 +466,7 @@ as the default, kept as history. Version stays 0.99.99
   rehearsal-slot/runtime/cast/ticket/set/
   cue maths; licensing/safety questions
   refused, no performer data stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/film-video-production-planner.js`
   (12 production formats, 10 cost categories,
   shoot-day/shooting-ratio/storage/call-sheet/
@@ -478,7 +489,7 @@ as the default, kept as history. Version stays 0.99.99
   milestone-slot/burn/build-size/frame-budget/
   playtest/localisation maths; licensing/legal
   questions refused, no player data stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/software-release-planner.js` (12
   release types, 10 gate categories, freeze-burn/
   changelog/rollout-ladder/artifact/test-matrix/
@@ -502,7 +513,7 @@ as the default, kept as history. Version stays 0.99.99
   (12 audit scopes, 10 criteria categories,
   coverage/issue-burn/severity-weighted/sample/
   WCAG contrast-ratio/retest maths; distinct from
-  a11y settings and the descriptor audit, no
+  accessibility settings and the descriptor audit, no
   conformance certification, no user data stored),
   `runtime/shell/incident-response-planner.js` (12
   incident types, 10 playbook categories, MTTR/
@@ -527,7 +538,7 @@ as the default, kept as history. Version stays 0.99.99
   freshness/review-burn/reading-time/translation/
   link-sample maths; never writes or publishes,
   no document/reader contents stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/product-roadmap-planner.js` (12
   initiative types, 10 product areas, capacity/
   RICE/milestone-burn/dependency/scope-fit/
@@ -549,7 +560,7 @@ as the default, kept as history. Version stays 0.99.99
   coverage/conversion/cycle-time/quota-gap/
   activity maths; never contacts anyone, no
   customer data stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/customer-support-planner.js`
   (12 support types, 10 channel categories,
   queue-load/first-response/SLA-breach-risk/
@@ -575,7 +586,7 @@ as the default, kept as history. Version stays 0.99.99
   accessibility/security audit planners, never
   ships, signs off or certifies, no customer
   data stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/procurement-vendor-planner.js`
   (12 purchase types, 10 vendor categories,
   total-cost-of-ownership/lead-time-risk/spend-
@@ -609,7 +620,7 @@ as the default, kept as history. Version stays 0.99.99
   campaign, never publishes or sends, no
   secret-shaped draft contents or author contact
   details stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/subscription-retention-planner.js`
   (12 plan types, 10 segment categories,
   churn-rate/cohort-survival/rough-lifetime-
@@ -647,7 +658,7 @@ as the default, kept as history. Version stays 0.99.99
   contracts or certifies safety, no exact
   addresses, access codes, security layouts or
   employee names stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/insurance-policy-planner.js`
   (12 policy types, 10 coverage categories,
   premium-annualisation/deductible-break-even/
@@ -684,7 +695,7 @@ as the default, kept as history. Version stays 0.99.99
   only, never borrows, pays or applies, no
   account numbers, names, creditor contacts or
   credentials stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/restaurant-operations-planner.js`
   (12 venue types, 10 cost categories,
   covers-per-service/table-turn-time/food-cost-
@@ -720,7 +731,7 @@ as the default, kept as history. Version stays 0.99.99
   only, no agronomy advice claim, never buys or
   sells, no exact field locations, buyer
   contacts or account numbers stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/construction-project-planner.js`
   (12 project types, 10 trade categories,
   earned-value-variance/crew-load/material-
@@ -758,7 +769,7 @@ as the default, kept as history. Version stays 0.99.99
   not medical advice, never diagnoses, treats,
   prescribes or books, no patient names, health
   data, records or insurance numbers stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/accounting-bookkeeping-planner.js`
   (12 entity types, 10 account categories,
   trial-balance/receivables-and-payables-aging/
@@ -797,7 +808,7 @@ as the default, kept as history. Version stays 0.99.99
   enrols, grades or admits, no student names,
   records, grades of individuals or contact
   details stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/legal-operations-planner.js`
   (12 matter types, 10 task categories,
   deadline-runway/document-review-load/
@@ -835,7 +846,7 @@ as the default, kept as history. Version stays 0.99.99
   never collects or contracts, no exact
   addresses, customer names, account numbers
   or security details stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/salon-barber-planner.js`
   (12 service types, 10 station categories,
   chair-utilisation/throughput/rebooking/
@@ -875,7 +886,7 @@ as the default, kept as history. Version stays 0.99.99
   never dispatches or books, no passenger
   names, exact security details,
   credentials or manifest contents stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/public-transit-operations-planner.js`
   (12 mode types, 10 route categories,
   headway-vehicles/load-factor/on-time/
@@ -919,7 +930,7 @@ as the default, kept as history. Version stays 0.99.99
   claim, never books or charges, no owner
   names, exact security details, payment
   data or vessel registration ids stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/car-dealership-planner.js`
   (12 lot types, 10 department categories,
   inventory-turn/days-supply/test-drive-
@@ -963,7 +974,7 @@ as the default, kept as history. Version stays 0.99.99
   never leases or charges, no member
   names, payment data, access codes or
   exact addresses stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/parking-operations-planner.js`
   (12 facility types, 10 space categories,
   occupancy/turnover/revenue-per-space/
@@ -1005,7 +1016,7 @@ as the default, kept as history. Version stays 0.99.99
   books or charges, no environmental
   claim, no customer names, plate numbers,
   payment data or exact addresses stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/pharmacy-operations-planner.js`
   (12 service types, 10 station
   categories, queue-throughput/wait-time/
@@ -1054,7 +1065,7 @@ as the default, kept as history. Version stays 0.99.99
   prints or charges, no customer names,
   document contents, payment data or
   exact addresses stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/florist-operations-planner.js`
   (12 arrangement types, 10 station
   categories, bench-utilisation/order-
@@ -1103,7 +1114,7 @@ as the default, kept as history. Version stays 0.99.99
   licensing claim, no customer names,
   exact addresses, access codes or
   payment data stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/cleaning-services-planner.js`
   (12 service types, 10 crew categories,
   crew-utilisation/job-throughput/supply-
@@ -1149,7 +1160,7 @@ as the default, kept as history. Version stays 0.99.99
   no client names, image contents, contact
   details, payment data or exact addresses
   stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/tutoring-centre-planner.js`
   (12 subject types, 10 tutor categories,
   tutor-utilisation/session-throughput/
@@ -1194,7 +1205,7 @@ as the default, kept as history. Version stays 0.99.99
   no medical or safety claim, no student
   names, health data, contact details or
   payment data stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/music-school-planner.js`
   (12 instrument types, 10 teacher
   categories, teacher-utilisation/lesson-
@@ -1235,7 +1246,7 @@ as the default, kept as history. Version stays 0.99.99
   counts and caller arithmetic only, never
   books or charges, no customer names,
   contact details or payment data stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/golf-course-operations-planner.js`
   (12 course types, 10 department categories,
   tee-time-utilisation/round-throughput/
@@ -1283,7 +1294,7 @@ as the default, kept as history. Version stays 0.99.99
   claim, no guest names, contact details,
   payment data or exact security details
   stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/ice-rink-operations-planner.js`
   (12 rink types, 10 programme categories,
   ice-time-utilisation/session-throughput/
@@ -1327,7 +1338,7 @@ as the default, kept as history. Version stays 0.99.99
   charges, no safety claim, no member
   names, health data, payment data or
   exact security details stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/yoga-studio-planner.js`
   (12 class types, 10 instructor categories,
   studio-utilisation/class-fill-rate/
@@ -1371,7 +1382,7 @@ as the default, kept as history. Version stays 0.99.99
   and caller arithmetic only, never books
   or charges, no customer names, payment
   data or exact security details stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/pottery-studio-planner.js`
   (12 class types, 10 station categories,
   wheel-station-utilisation/kiln-load/clay-
@@ -1414,7 +1425,7 @@ as the default, kept as history. Version stays 0.99.99
   no employment-outcome claim, no student
   names, records, contact details or
   payment data stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/tattoo-studio-planner.js`
   (12 style types, 10 station categories,
   station-utilisation/appointment-throughput/
@@ -1458,7 +1469,7 @@ as the default, kept as history. Version stays 0.99.99
   prescribes or books, no patient names,
   prescription contents, health records,
   contact details or payment data stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/locksmith-services-planner.js`
   (12 service types, 10 crew categories,
   crew-utilisation/callout-throughput/
@@ -1502,7 +1513,7 @@ as the default, kept as history. Version stays 0.99.99
   or charges, no customer names, exact
   addresses, access codes or payment
   data stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/removals-company-planner.js`
   (12 service types, 10 crew categories,
   crew-utilisation/job-throughput/
@@ -1547,7 +1558,7 @@ as the default, kept as history. Version stays 0.99.99
   rents or charges, no customer names,
   exact addresses, payment data or
   security details stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/security-services-planner.js`
   (12 service types, 10 officer
   categories, officer-utilisation/
@@ -1592,7 +1603,7 @@ as the default, kept as history. Version stays 0.99.99
   charges, no customer names, exact
   addresses, access codes or payment
   data stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/flooring-services-
   planner.js` (12 service types, 10 crew
   categories, crew-utilisation/job-
@@ -1634,7 +1645,7 @@ as the default, kept as history. Version stays 0.99.99
   books or charges, no customer names, exact
   addresses, access codes or payment data
   stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/driveway-paving-planner.js`
   (12 surface types, 10 crew categories,
   crew-utilisation/job-throughput/material-
@@ -1676,7 +1687,7 @@ as the default, kept as history. Version stays 0.99.99
   or charges, no customer names, exact
   addresses, access codes or payment data
   stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/plastering-services-
   planner.js` (12 service types, 10 crew
   categories, crew-utilisation/job-
@@ -1718,7 +1729,7 @@ as the default, kept as history. Version stays 0.99.99
   books or charges, no customer names,
   exact addresses, access codes or payment
   data stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/appliance-repair-
   planner.js` (12 appliance types, 10
   technician categories, technician-
@@ -1766,7 +1777,7 @@ as the default, kept as history. Version stays 0.99.99
   charges, no customer names, contact
   details, payment data or frame serial
   numbers stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/watch-clock-repair-
   planner.js` (12 service types, 10
   technician categories, bench-
@@ -1810,7 +1821,7 @@ as the default, kept as history. Version stays 0.99.99
   customer names, contact details,
   payment data, exact security details or
   item valuation records stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/instrument-repair-
   planner.js` (12 service types, 10
   technician categories, bench-
@@ -1859,7 +1870,7 @@ as the default, kept as history. Version stays 0.99.99
   valuation advice, no customer names,
   contact details, payment data or
   document contents stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/photo-restoration-
   planner.js` (12 service types, 10 studio
   categories, workstation-utilisation/job-
@@ -1899,7 +1910,7 @@ as the default, kept as history. Version stays 0.99.99
   prints or charges, no customer names,
   contact details, payment data or design
   contents stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/embroidery-studio-
   planner.js` (12 garment types, 10 machine
   categories, machine-utilisation/job-
@@ -1944,7 +1955,7 @@ as the default, kept as history. Version stays 0.99.99
   prints or charges, no customer names,
   contact details, payment data or design
   contents stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/promotional-products-
   planner.js` (12 product types, 10
   decoration categories, station-
@@ -1990,7 +2001,7 @@ as the default, kept as history. Version stays 0.99.99
   charges, no customer names,
   audio/transcript contents, contact
   details or payment data stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/proofreading-agency-
   planner.js` (12 service types, 10 editor
   categories, editor-utilisation/word-
@@ -2037,7 +2048,7 @@ as the default, kept as history. Version stays 0.99.99
   document numbers, contact details,
   payment data or exact itineraries
   stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/estate-agency-
   planner.js` (12 property types, 10
   negotiator categories, negotiator-
@@ -2084,7 +2095,7 @@ as the default, kept as history. Version stays 0.99.99
   charges, no client names, policy
   numbers, health data, contact details
   or payment data stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/conveyancing-practice-
   planner.js` (12 case types, 10
   conveyancer categories, conveyancer-
@@ -2134,7 +2145,7 @@ as the default, kept as history. Version stays 0.99.99
   only, never designs or charges, no
   client names, exact addresses, contact
   details or payment data stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/audit-practice-
   planner.js` (12 engagement types, 10
   auditor categories, auditor-
@@ -2185,7 +2196,7 @@ as the default, kept as history. Version stays 0.99.99
   financial records, account numbers,
   contact details or payment data
   stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/actuarial-practice-planner.js`
   (12 case types, 10 actuary categories,
   actuary-utilisation/case-throughput/data-
@@ -2235,7 +2246,7 @@ as the default, kept as history. Version stays 0.99.99
   disciplines or charges, no
   client/employee-name, personnel-record,
   contact or payment data stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/information-technology-consultancy-planner.js`
   (12 engagement types, 10 consultant categories,
   consultant-utilisation/engagement-throughput/
@@ -2287,7 +2298,7 @@ as the default, kept as history. Version stays 0.99.99
   assesses, certifies or charges, no client-name,
   site-address/location, sampling/report-content,
   contact or payment data stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/brand-consultancy-planner.js`
   (12 engagement types, 10 consultant categories,
   consultant-utilisation/engagement-throughput/
@@ -2340,7 +2351,7 @@ as the default, kept as history. Version stays 0.99.99
   certifies or charges, no client-name,
   site-address, meter/account-identifier,
   usage-record, contact or payment data stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/design-agency-planner.js`
   (12 project types, 10 designer categories,
   designer-utilisation/project-throughput/
@@ -2395,7 +2406,7 @@ as the default, kept as history. Version stays 0.99.99
   charges, no client-name, creative/copy-content,
   audience/customer-data, media-account-
   identifier, contact or payment data stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/social-media-agency-planner.js`
   (12 campaign types, 10 practitioner categories,
   practitioner-utilisation/campaign-
@@ -2452,7 +2463,7 @@ as the default, kept as history. Version stays 0.99.99
   charges, no client/performer-name,
   footage/script/document-content, location-
   address, contact or payment data stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/event-management-agency-planner.js`
   (12 event types, 10 practitioner categories,
   practitioner-utilisation/event-throughput/
@@ -2505,7 +2516,7 @@ as the default, kept as history. Version stays 0.99.99
   handle/identifier, credential/access-code,
   post/message-content, audience/customer-data,
   contact or payment data stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/casting-agency-planner.js`
   (12 engagement types, 10 practitioner
   categories, practitioner-utilisation/engagement-
@@ -2557,7 +2568,7 @@ as the default, kept as history. Version stays 0.99.99
   books, contracts or charges, no client/athlete-
   name, contract/medical/performance-record,
   contact-list, contact or payment data stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/voiceover-agency-planner.js` (12
   engagement types, 10 practitioner categories,
   practitioner-utilisation/engagement-
@@ -2654,7 +2665,7 @@ as the default, kept as history. Version stays 0.99.99
   charges, no client/artist-name, recording/lyric/contract-
   content, sales/audience, contact-list, contact or payment
   data stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/film-studio-planner.js` (12 project types, 10
   practitioner categories,
   practitioner-utilisation/project-
@@ -2705,7 +2716,7 @@ as the default, kept as history. Version stays 0.99.99
   publishes, contracts or charges, no client/performer-name,
   score/script/document-content, venue-address, audience/customer,
   contact-list, contact or payment data stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/orchestra-planner.js` (12 production types,
   10 practitioner categories,
   practitioner-utilisation/production-
@@ -2750,7 +2761,7 @@ as the default, kept as history. Version stays 0.99.99
   advises, casts, rehearses, performs, publishes, contracts or charges,
   no client/performer-name, routine/document-content, venue-address, audience/customer, contact-list, contact or payment data
   stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/theatre-venue-planner.js` (12 event/production
   types, 10 practitioner categories, practitioner-
   utilisation/production-throughput/document-check-load/review-
@@ -2795,7 +2806,7 @@ as the default, kept as history. Version stays 0.99.99
   contracts or charges, no client/artist-name, artwork/document-
   content, site-address, audience/customer, access-code, contact-
   list, contact or payment data stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/comedy-venue-planner.js` (12 event/production
   types, 10 practitioner categories, practitioner-
   utilisation/production-throughput/document-check-load/review-
@@ -2840,7 +2851,7 @@ as the default, kept as history. Version stays 0.99.99
   client/performer-name, event/document-content, venue-address,
   audience/customer, access-code, contact-list, contact or payment
   data stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/conference-centre-planner.js` (12 event/service types,
   10 practitioner categories, practitioner-utilisation/event-
   throughput/document-check-load/review-load/break-even-events/event-
@@ -2881,7 +2892,7 @@ as the default, kept as history. Version stays 0.99.99
   or charges, no client/organiser-name, event/document-content, hall-
   address, attendee/customer, access-code, contact-list, contact or
   payment data stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/botanical-garden-planner.js` (12 event/service types,
   10 practitioner categories, practitioner-utilisation/event-
   throughput/document-check-load/review-load/break-even-events/event-
@@ -2926,7 +2937,7 @@ as the default, kept as history. Version stays 0.99.99
   client/organiser-name, exhibit/document-content, museum-address,
   visitor/customer, access-code, contact-list, contact or payment
   data stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/public-library-planner.js` (12 event/service types, 10
   practitioner categories,
   practitioner-utilisation/event-throughput/document-check-load/review-load/break-even-events/event-aging
@@ -2967,7 +2978,7 @@ as the default, kept as history. Version stays 0.99.99
   contracts or charges, no client/organiser-name,
   collection/document-content, castle-address, visitor/customer,
   access-code, contact-list, contact or payment data stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/observatory-planner.js` (12 event/service types, 10
   practitioner categories,
   practitioner-utilisation/event-throughput/document-check-load/review-load/break-even-events/event-aging
@@ -3010,7 +3021,7 @@ as the default, kept as history. Version stays 0.99.99
   habitat/collection/document-content, reserve-address/location,
   visitor/customer, access-code, contact-list, contact or payment data
   stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/national-park-planner.js` (12 event/service types, 10
   practitioner categories,
   practitioner-utilisation/event-throughput/document-check-load/review-load/break-even-events/event-aging
@@ -3054,7 +3065,7 @@ as the default, kept as history. Version stays 0.99.99
   vessel/event/document-content, marina-address/location,
   visitor/customer, access-code, contact-list, contact or payment data
   stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/harbour-venue-planner.js` (12 event/service types, 10
   practitioner categories,
   practitioner-utilisation/event-throughput/document-check-load/review-load/break-even-events/event-aging
@@ -3095,7 +3106,7 @@ as the default, kept as history. Version stays 0.99.99
   publishes, contracts or charges, no client/organiser-name,
   event/document-content, island-address/location, visitor/customer,
   access-code, contact-list, contact or payment data stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/mountain-venue-planner.js` (12 event/service types, 10
   practitioner categories,
   practitioner-utilisation/event-throughput/document-check-load/review-load/break-even-events/event-aging
@@ -3136,7 +3147,7 @@ as the default, kept as history. Version stays 0.99.99
   publishes, contracts or charges, no client/organiser-name,
   event/document-content, river-address/location, visitor/customer,
   access-code, contact-list, contact or payment data stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/desert-venue-planner.js` (12 event/service types, 10
   practitioner categories,
   practitioner-utilisation/event-throughput/document-check-load/review-load/break-even-events/event-aging
@@ -3177,7 +3188,7 @@ as the default, kept as history. Version stays 0.99.99
   publishes, contracts or charges, no client/organiser-name,
   event/document-content, cliff-address/location, visitor/customer,
   access-code, contact-list, contact or payment data stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/canyon-venue-planner.js` (12 event/service types, 10
   practitioner categories,
   practitioner-utilisation/event-throughput/document-check-load/review-load/break-even-events/event-aging
@@ -3218,7 +3229,7 @@ as the default, kept as history. Version stays 0.99.99
   publishes, contracts or charges, no client/organiser-name,
   event/document-content, valley-address/location, visitor/customer,
   access-code, contact-list, contact or payment data stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/plateau-venue-planner.js` (12 event/service types, 10
   practitioner categories,
   practitioner-utilisation/event-throughput/document-check-load/review-load/break-even-events/event-aging
@@ -3259,7 +3270,7 @@ as the default, kept as history. Version stays 0.99.99
   publishes, contracts or charges, no client/organiser-name,
   event/document-content, reef-address/location, visitor/customer,
   access-code, contact-list, contact or payment data stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/bay-venue-planner.js` (12 event/service types, 10
   practitioner categories,
   practitioner-utilisation/event-throughput/document-check-load/review-load/break-even-events/event-aging
@@ -3300,7 +3311,7 @@ as the default, kept as history. Version stays 0.99.99
   publishes, contracts or charges, no client/organiser-name,
   event/document-content, peninsula-address/location, visitor/customer,
   access-code, contact-list, contact or payment data stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/cape-venue-planner.js` (12 event/service types, 10
   practitioner categories,
   practitioner-utilisation/event-throughput/document-check-load/review-load/break-even-events/event-aging
@@ -3341,7 +3352,7 @@ as the default, kept as history. Version stays 0.99.99
   publishes, contracts or charges, no client/organiser-name,
   event/document-content, wetland-address/location, visitor/customer,
   access-code, contact-list, contact or payment data stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/marsh-venue-planner.js` (12 event/service types, 10
   practitioner categories,
   practitioner-utilisation/event-throughput/document-check-load/review-load/break-even-events/event-aging
@@ -3382,7 +3393,7 @@ as the default, kept as history. Version stays 0.99.99
   publishes, contracts or charges, no client/organiser-name,
   event/document-content, grassland-address/location, visitor/customer,
   access-code, contact-list, contact or payment data stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/woodland-venue-planner.js` (12 event/service types, 10
   practitioner categories,
   practitioner-utilisation/event-throughput/document-check-load/review-load/break-even-events/event-aging
@@ -3463,7 +3474,7 @@ as the default, kept as history. Version stays 0.99.99
   publishes, contracts or charges, no client/organiser-name,
   event/document-content, terrace-address/location, visitor/customer,
   access-code, contact-list, contact or payment data stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/courtyard-venue-planner.js` (12 event/service types, 10
   practitioner categories,
   practitioner-utilisation/event-throughput/document-check-load/review-load/break-even-events/event-aging
@@ -3500,7 +3511,7 @@ as the default, kept as history. Version stays 0.99.99
   publishes, contracts or charges, no client/organiser-name,
   event/document-content, hall-address/location, visitor/customer,
   access-code, contact-list, contact or payment data stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/pavilion-venue-planner.js` (12 event/service types, 10
   practitioner categories,
   practitioner-utilisation/event-throughput/document-check-load/review-load/break-even-events/event-aging
@@ -3702,7 +3713,7 @@ as the default, kept as history. Version stays 0.99.99
   client/organiser-name,
   event/document-content, meadery-address/location, visitor/customer,
   access-code, contact-list, contact or payment data stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/bakery-venue-planner.js` (12 event/service types, 10
   practitioner categories,
   practitioner-utilisation/event-throughput/document-check-load/review-load/break-even-events/event-aging
@@ -3739,7 +3750,7 @@ as the default, kept as history. Version stays 0.99.99
   or charges, no client/organiser-name,
   event/document-content, pub-address/location, visitor/customer,
   access-code, contact-list, contact or payment data stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/bar-venue-planner.js` (12 event/service types, 10
   practitioner categories,
   practitioner-utilisation/event-throughput/document-check-load/review-load/break-even-events/event-aging
@@ -3776,7 +3787,7 @@ as the default, kept as history. Version stays 0.99.99
   or charges, no client/organiser-name,
   event/document-content, beer-garden-address/location, visitor/customer,
   access-code, contact-list, contact or payment data stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/tavern-venue-planner.js` (12 event/service types, 10
   practitioner categories,
   practitioner-utilisation/event-throughput/document-check-load/review-load/break-even-events/event-aging
@@ -3813,7 +3824,7 @@ as the default, kept as history. Version stays 0.99.99
   or charges, no client/organiser-name,
   event/document-content, bed-and-breakfast-address/location, visitor/customer,
   access-code, contact-list, contact or payment data stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/hostel-venue-planner.js` (12 event/service types, 10
   practitioner categories,
   practitioner-utilisation/event-throughput/document-check-load/review-load/break-even-events/event-aging
@@ -3850,7 +3861,7 @@ as the default, kept as history. Version stays 0.99.99
   or charges (no serve/alcohol-licensing/food-safety action offered), no client/organiser-name,
   event/document-content, holiday-park-address/location, venue-address/location, visitor/customer/guest,
   access-code, contact-list, contact or payment data stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/campsite-venue-planner.js` (12 event/service types, 10
   practitioner categories,
   practitioner-utilisation/event-throughput/document-check-load/review-load/break-even-events/event-aging
@@ -3891,7 +3902,7 @@ as the default, kept as history. Version stays 0.99.99
   or charges (no serve/alcohol-licensing/food-safety action offered), no client/organiser-name,
   event/document-content, treehouse-address/location, venue-address/location, visitor/customer/guest,
   access-code, contact-list, contact or payment data stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/ski-lodge-venue-planner.js` (12 event/service types, 10
   practitioner categories,
   practitioner-utilisation/event-throughput/document-check-load/review-load/break-even-events/event-aging
@@ -3932,7 +3943,7 @@ as the default, kept as history. Version stays 0.99.99
   or charges (no serve/alcohol-licensing/food-safety action offered), no client/organiser-name,
   event/document-content, lake-house-address/location, venue-address/location, visitor/customer/guest,
   access-code, contact-list, contact or payment data stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/mountain-lodge-venue-planner.js` (12 event/service types, 10
   practitioner categories,
   practitioner-utilisation/event-throughput/document-check-load/review-load/break-even-events/event-aging
@@ -3977,7 +3988,7 @@ as the default, kept as history. Version stays 0.99.99
   or charges (no serve/alcohol-licensing/food-safety action offered), no client/organiser-name,
   event/document-content, island-resort-address/location, venue-address/location, visitor/customer/guest,
   access-code, contact-list, contact or payment data stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/coastal-resort-venue-planner.js` (12 event/service types, 10
   practitioner categories,
   practitioner-utilisation/event-throughput/document-check-load/review-load/break-even-events/event-aging
@@ -4022,7 +4033,7 @@ as the default, kept as history. Version stays 0.99.99
   or charges (no serve/alcohol-licensing/food-safety action offered), no client/organiser-name,
   event/document-content, desert-resort-address/location, venue-address/location, visitor/customer/guest,
   access-code, contact-list, contact or payment data stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/spa-resort-venue-planner.js` (12 event/service types, 10
   practitioner categories,
   practitioner-utilisation/event-throughput/document-check-load/review-load/break-even-events/event-aging
@@ -4067,7 +4078,7 @@ as the default, kept as history. Version stays 0.99.99
   or charges (no serve/alcohol-licensing/food-safety action offered), no client/organiser-name,
   event/document-content, beach-resort-address/location, venue-address/location, visitor/customer/guest,
   access-code, contact-list, contact or payment data stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/lake-resort-venue-planner.js` (12 event/service types, 10
   practitioner categories,
   practitioner-utilisation/event-throughput/document-check-load/review-load/break-even-events/event-aging
@@ -4112,7 +4123,7 @@ as the default, kept as history. Version stays 0.99.99
   or charges (no serve/alcohol-licensing/food-safety action offered), no client/organiser-name,
   event/document-content, vineyard-resort-address/location, venue-address/location, visitor/customer/guest,
   access-code, contact-list, contact or payment data stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/casino-resort-venue-planner.js` (12 event/service types, 10
   practitioner categories,
   practitioner-utilisation/event-throughput/document-check-load/review-load/break-even-events/event-aging
@@ -4153,7 +4164,7 @@ as the default, kept as history. Version stays 0.99.99
   or charges (no serve/alcohol-licensing/food-safety action offered), no client/organiser-name,
   event/document-content, eco-resort-address/location, venue-address/location, visitor/customer/guest,
   access-code, contact-list, contact or payment data stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/wellness-retreat-venue-planner.js` (12 event/service types, 10
   practitioner categories,
   practitioner-utilisation/event-throughput/document-check-load/review-load/break-even-events/event-aging
@@ -4194,7 +4205,7 @@ as the default, kept as history. Version stays 0.99.99
   or charges (no serve/alcohol-licensing/food-safety action offered), writing-advice refused by name, no client/organiser-name,
   event/document-content, writing-retreat-address/location, venue-address/location, visitor/customer/guest,
   access-code, contact-list, contact or payment data stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/art-retreat-venue-planner.js` (12 event/service types, 10
   practitioner categories,
   practitioner-utilisation/event-throughput/document-check-load/review-load/break-even-events/event-aging
@@ -4235,7 +4246,7 @@ as the default, kept as history. Version stays 0.99.99
   or charges (no serve/alcohol-licensing/food-safety action offered), coding-advice refused by name, no client/organiser-name,
   event/document-content, coding-retreat-address/location, venue-address/location, visitor/customer/guest,
   access-code, contact-list, contact or payment data stored).
-- 0.99.99 ceiling patch, shared again (no bump):
+- 0.99.99 maximum-version patch (no version change):
   `runtime/shell/dance-retreat-venue-planner.js` (12 event/service types, 10
   practitioner categories,
   practitioner-utilisation/event-throughput/document-check-load/review-load/break-even-events/event-aging
@@ -4740,28 +4751,28 @@ as the default, kept as history. Version stays 0.99.99
   major*10000+minor*100+patch reaches 9999 at
   0.99.99. 0.99.100 would pack to 10000, exactly
   1.0.0 (0.100.0 likewise), so it was NOT
-  shipped and 1.0 was not claimed; the extra
-  modules share the 0.99.99 ceiling patch instead
-  of colliding. Next version needs Erin's
-  decision: additive packed-v2 symbol
+  released and 1.0.0 status was not claimed; the extra
+  modules share the 0.99.99 maximum-version patch instead
+  of colliding. The next version requires maintainer
+  approval of either an additive packed-v2 symbol
   (docs/version-encoding-proposal.md) or a
-  deliberate 1.0.0. 2718 new intents registered
+  deliberate 1.0.0 release. 2718 new intents registered
   across the section (3445 app/input/UI, 3480 total,
   3478 observed over 61 models + 4 input adapters
   + 525 UI models = 590 audited sources; the last
   four hundred and forty-nine modules share the
-  ceiling patch).
-  `examples/shell-ui-demo.mjs` wires all
-  five hundred and twenty-five UI models. Verdict
+  maximum-version patch).
+  `examples/shell-ui-demo.mjs` integrates all
+  five hundred and twenty-five UI models. Release status
   unchanged: **not ready for 1.0.0**. Shell tests
   1848/1848 (shell),
   core 843/843 (core, counted separately).
 
-## 0.99.93-0.99.96 — 1.0-blocker patch rounds (2026-12-23)
+## 0.99.93-0.99.96 — 1.0 readiness patch releases (2026-12-23)
 
 - 0.99.93 `runtime/shell/circuit-electronics.js`:
   circuit/electronics simulator, no renderer,
-  SPICE, transient/AC or real-wiring safety
+  SPICE, transient/AC, or physical-wiring safety
   claim; battery/resistor/LED/switch/capacitor/
   inductor/lamp parts with caps, wire node
   aliases, modified nodal analysis (partial-
@@ -4800,16 +4811,16 @@ as the default, kept as history. Version stays 0.99.99
   app/input/UI, 762 total) and `auditSources()`
   now scans the 61 models plus the four input
   adapters and seventy-two UI models (760
-  observed). `examples/shell-ui-demo.mjs` wires
+  observed). `examples/shell-ui-demo.mjs` integrates
   all seventy-two UI models into one
-  registry-validated intent stream. Verdict
+  registry-validated intent stream. Release status
   unchanged: **not ready for 1.0.0**. Shell
   tests 489/489, core 840/840.
 
-## 0.99.89-0.99.92 — 1.0-blocker patch rounds (2026-12-23)
+## 0.99.89-0.99.92 — 1.0 readiness patch releases (2026-12-23)
 
 - 0.99.89 `runtime/shell/music-practice.js`:
-  music practice/metronome/tuner, host seam
+  music practice/metronome/tuner, host interface
   only for sound and pitch -- no synthesis,
   microphone or pitch detection; pieces with
   sections and tempo targets, a deterministic
@@ -4856,19 +4867,19 @@ as the default, kept as history. Version stays 0.99.99
   capped accumulator and a reported particle
   cap, presets (fountain/rain/snow/orbit/
   burst/smoke), and summary/CSV/JSON export;
-  a running sim snapshots paused with its
+  a running simulation snapshots paused with its
   particles and PRNG state. 24 new intents
   registered in `intent-registry.js` (703
   app/input/UI, 738 total) and `auditSources()`
   now scans the 61 models plus the four input
   adapters and sixty-eight UI models (736
-  observed). `examples/shell-ui-demo.mjs` wires
+  observed). `examples/shell-ui-demo.mjs` integrates
   all sixty-eight UI models into one
-  registry-validated intent stream. Verdict
+  registry-validated intent stream. Release status
   unchanged: **not ready for 1.0.0**. Shell
   tests 477/477, core 840/840.
 
-## 0.99.85-0.99.88 — 1.0-blocker patch rounds (2026-12-23)
+## 0.99.85-0.99.88 — 1.0 readiness patch releases (2026-12-23)
 
 - 0.99.85 `runtime/shell/fitness-workout-planner.js`:
   fitness/workout planner, no sensors and no
@@ -4906,7 +4917,7 @@ as the default, kept as history. Version stays 0.99.99
   JSON export; a live review restores with its
   queue but the answer unrevealed.
 - 0.99.88 `runtime/shell/language-learning.js`:
-  language learning, host seam only for speech
+  language learning, host interface only for speech
   -- no translation, dictionary, TTS or ASR;
   courses/lessons with prerequisites, choice/
   type/order exercises checked with normalised
@@ -4915,25 +4926,25 @@ as the default, kept as history. Version stays 0.99.99
   vocabulary on a bounded repetition schedule,
   XP with same-day anti-farming decay against a
   daily goal, per-skill mastery from attempts,
-  and summary/vocab-TSV/JSON export; speaking is
+  and summary/vocabulary-TSV/JSON export; speaking is
   scored only from a host-reported score (refused
-  without one, never faked), API keys/tokens
-  refused, and progress never claims a
+  without one and never fabricated), API keys/tokens
+  rejected, and progress never claims a
   proficiency level. 24 new intents registered in
   `intent-registry.js` (679 app/input/UI, 714
   total) and `auditSources()` now scans the 61
   models plus the four input adapters and
   sixty-four UI models (712 observed).
-  `examples/shell-ui-demo.mjs` wires all
+  `examples/shell-ui-demo.mjs` integrates all
   sixty-four UI models into one
-  registry-validated intent stream. Verdict
+  registry-validated intent stream. Release status
   unchanged: **not ready for 1.0.0**. Shell
   tests 465/465, core 840/840.
 
-## 0.99.81-0.99.84 — 1.0-blocker patch rounds (2026-12-23)
+## 0.99.81-0.99.84 — 1.0 readiness patch releases (2026-12-23)
 
 - 0.99.81 `runtime/shell/shopping-cart.js`:
-  shopping/cart, host seam only -- no network,
+  shopping/cart, host interface only -- no network,
   payment or address book; host-fed catalog
   (SKU dedupe, search/filter/sort), cart/
   wishlist/save-for-later, integer-cent totals
@@ -4947,7 +4958,7 @@ as the default, kept as history. Version stays 0.99.99
   lines never stored, pending checkout restores
   naming `needsHostCheck`.
 - 0.99.82 `runtime/shell/travel-itinerary.js`:
-  travel/itinerary, host seam only -- no
+  travel/itinerary, host interface only -- no
   booking or maps; trips with flight/train/bus/
   ferry/car/hotel/activity segments (overlap,
   tight-layover and place-change warnings, day
@@ -4973,7 +4984,7 @@ as the default, kept as history. Version stays 0.99.99
   live cook progress snapshots paused, timers
   keep remaining time only.
 - 0.99.84 `runtime/shell/home-automation.js`:
-  home automation, host seam only -- no device
+  home automation, host interface only -- no device
   control, discovery or network; rooms and a
   host-fed device registry with per-kind
   capability validation, command/scene plans
@@ -4991,15 +5002,15 @@ as the default, kept as history. Version stays 0.99.99
   total) and `auditSources()` now scans the 61
   models plus the four input adapters and sixty
   UI models (688 observed).
-  `examples/shell-ui-demo.mjs` wires all sixty
+  `examples/shell-ui-demo.mjs` integrates all sixty
   UI models into one registry-validated intent
-  stream. Verdict unchanged: **not ready for
+  stream. Release status unchanged: **not ready for
   1.0.0**. Shell tests 449/449, core 840/840.
 
-## 0.99.77-0.99.80 — 1.0-blocker patch rounds (2026-12-23)
+## 0.99.77-0.99.80 — 1.0 readiness patch releases (2026-12-23)
 
 - 0.99.77 `runtime/shell/rss-feed-reader.js`:
-  RSS/feed reader, host seam only -- no network,
+  RSS/feed reader, host interface only -- no network,
   XML parsing or HTML rendering; subscriptions
   with folders/tags/refresh cadence, canonical-URL
   dedupe (tracking parameters stripped),
@@ -5014,7 +5025,7 @@ as the default, kept as history. Version stays 0.99.99
   feeds export/snapshot as metadata only and
   restore naming `needsUrl`.
 - 0.99.78 `runtime/shell/podcast-audiobook.js`:
-  podcast/audiobook, host seam only -- no network
+  podcast/audiobook, host interface only -- no network
   or audio; shows/books with episode/chapter
   ingest (monotonic chapters validated), playback
   state on the caller clock (rate/skip/chapter
@@ -5027,7 +5038,7 @@ as the default, kept as history. Version stays 0.99.99
   downloads restore as `needsHostCheck`, restored
   player always paused.
 - 0.99.79 `runtime/shell/video-call-meeting.js`:
-  video call/meeting, host seam only -- no
+  video call/meeting, host interface only -- no
   WebRTC, devices or network; scheduling with
   daily/weekdays/weekly recurrence expansion,
   join plan, roster (roles, waiting room,
@@ -5041,7 +5052,7 @@ as the default, kept as history. Version stays 0.99.99
   only on `keepChat`, a live session never
   restores live (`needsRejoin`).
 - 0.99.80 `runtime/shell/screen-recording-stream.js`:
-  screen recording/stream, host seam only -- no
+  screen recording/stream, host interface only -- no
   capture, encoder or network; host-fed source
   registry (sensitive sources refused, excluded
   windows named), scene layers with bounds/
@@ -5059,12 +5070,12 @@ as the default, kept as history. Version stays 0.99.99
   app/input/UI, 666 total) and `auditSources()`
   now scans the 61 models plus the four input
   adapters and fifty-six UI models (664 observed).
-  `examples/shell-ui-demo.mjs` wires all fifty-six
+  `examples/shell-ui-demo.mjs` integrates all fifty-six
   UI models into one registry-validated intent
-  stream. Verdict unchanged: **not ready for
+  stream. Release status unchanged: **not ready for
   1.0.0**. Shell tests 441/441, core 840/840.
 
-## 0.99.73-0.99.76 — 1.0-blocker patch rounds (2026-12-23)
+## 0.99.73-0.99.76 — 1.0 readiness patch releases (2026-12-23)
 
 - 0.99.73 `runtime/shell/calculator-converter.js`:
   calculator/converter, no eval -- own capped
@@ -5082,7 +5093,7 @@ as the default, kept as history. Version stays 0.99.99
   settings, custom units and rates snapshot, the
   live expression does not.
 - 0.99.74 `runtime/shell/translator-dictionary.js`:
-  translator/dictionary, host seam only -- no
+  translator/dictionary, host interface only -- no
   network or engine, host translates and reports
   back; language/pair validation, script detection
   hint (named heuristic), segmentation,
@@ -5107,7 +5118,7 @@ as the default, kept as history. Version stays 0.99.99
   intents, history or snapshots, otpauth secret
   values refused (vault ref only).
 - 0.99.76 `runtime/shell/clipboard-ocr-queue.js`:
-  clipboard OCR/text-extraction queue, host seam
+  clipboard OCR/text-extraction queue, host interface
   only -- no clipboard access, image decoding or
   OCR engine; image refs/metadata in (sensitive
   refused), priority queue with content-hash
@@ -5124,12 +5135,12 @@ as the default, kept as history. Version stays 0.99.99
   total) and `auditSources()` now scans the 61
   models plus the four input adapters and
   fifty-two UI models (639 observed).
-  `examples/shell-ui-demo.mjs` wires all fifty-two
+  `examples/shell-ui-demo.mjs` integrates all fifty-two
   UI models into one registry-validated intent
-  stream. Verdict unchanged: **not ready for
+  stream. Release status unchanged: **not ready for
   1.0.0**. Shell tests 429/429, core 840/840.
 
-## 0.99.69-0.99.72 — 1.0-blocker patch rounds (2026-12-23)
+## 0.99.69-0.99.72 — 1.0 readiness patch releases (2026-12-23)
 
 - 0.99.69 `runtime/shell/hex-editor.js`: hex
   editor, no file I/O -- capped byte documents
@@ -5182,13 +5193,13 @@ as the default, kept as history. Version stays 0.99.99
   app/input/UI, 617 total) and `auditSources()`
   now scans the 61 models plus the four input
   adapters and forty-eight UI models (615
-  observed). `examples/shell-ui-demo.mjs` wires
+  observed). `examples/shell-ui-demo.mjs` integrates
   all forty-eight UI models into one
-  registry-validated intent stream. Verdict
+  registry-validated intent stream. Release status
   unchanged: **not ready for 1.0.0**. Shell tests
   417/417, core 840/840.
 
-## 0.99.65-0.99.68 — 1.0-blocker patch rounds (2026-12-23)
+## 0.99.65-0.99.68 — 1.0 readiness patch releases (2026-12-23)
 
 - 0.99.65 `runtime/shell/markdown-editor.js`:
   markdown editor/preview, no renderer -- capped
@@ -5224,22 +5235,22 @@ as the default, kept as history. Version stays 0.99.99
   and strict context-exact apply (drift refused
   by hunk, no fuzz), three-way merge with
   one-sided auto-merge and named conflicts
-  resolved ours/theirs/base/custom; derived
+  resolved using local/remote/base/custom selections; derived
   hunks never snapshot. 26 new intents registered
   in `intent-registry.js` (558 app/input/UI, 593
   total) and `auditSources()` now scans the 61
   models plus the four input adapters and
   forty-four UI models (591 observed).
-  `examples/shell-ui-demo.mjs` wires all
+  `examples/shell-ui-demo.mjs` integrates all
   forty-four UI models into one
-  registry-validated intent stream. Verdict
+  registry-validated intent stream. Release status
   unchanged: **not ready for 1.0.0**. Shell tests
   405/405, core 840/840.
 
-## 0.99.61-0.99.64 — 1.0-blocker patch rounds (2026-12-23)
+## 0.99.61-0.99.64 — 1.0 readiness patch releases (2026-12-23)
 
 - 0.99.61 `runtime/shell/git-ui.js`: git UI,
-  host seam -- capped repos/changes/branches/
+  host interface -- capped repos/changes/branches/
   commits/stashes fed by the host, deterministic
   ordering, diff parsing, commit draft and
   stage/commit/branch/sync/stash intents;
@@ -5280,15 +5291,15 @@ as the default, kept as history. Version stays 0.99.99
   total) and `auditSources()` now scans the 61
   models plus the four input adapters and
   forty UI models (565 observed).
-  `examples/shell-ui-demo.mjs` wires all
+  `examples/shell-ui-demo.mjs` integrates all
   forty UI models into one
   registry-validated intent stream. Packed
   version corrected to the stated formula
-  (9964; it had lagged at 9956). Verdict
+  (9964; it had lagged at 9956). Release status
   unchanged: **not ready for 1.0.0**. Shell tests
   393/393, core 840/840.
 
-## 0.99.57-0.99.60 — 1.0-blocker patch rounds (2026-12-23)
+## 0.99.57-0.99.60 — 1.0 readiness patch releases (2026-12-23)
 
 - 0.99.57 `runtime/shell/spreadsheet-chart-pivot.js`:
   spreadsheet chart/pivot -- capped source rows,
@@ -5300,7 +5311,7 @@ as the default, kept as history. Version stays 0.99.99
   first-series-only cut) and CSV/TSV export;
   drill never snapshots.
 - 0.99.58 `runtime/shell/terminal-multiplexer-panes.js`:
-  terminal multiplexer panes, host seam -- capped
+  terminal multiplexer panes, host interface -- capped
   sessions/windows/panes, a binary split tree
   with clamped ratios and deterministic rects,
   directional focus by rect adjacency, layout
@@ -5309,7 +5320,7 @@ as the default, kept as history. Version stays 0.99.99
   the model never spawns or writes a PTY, and
   activity/bell/zoom never snapshot.
 - 0.99.59 `runtime/shell/debugger-ui.js`:
-  debugger UI, host seam -- checked session state
+  debugger UI, host interface -- checked session state
   machine (bad transitions refused by name),
   host-reported threads/frames, breakpoints with
   condition/hit-count/logpoint, watches and
@@ -5333,13 +5344,13 @@ as the default, kept as history. Version stays 0.99.99
   total) and `auditSources()` now scans the 61
   models plus the four input adapters and
   thirty-six UI models (541 observed).
-  `examples/shell-ui-demo.mjs` wires all
+  `examples/shell-ui-demo.mjs` integrates all
   thirty-six UI models into one
-  registry-validated intent stream. Verdict
+  registry-validated intent stream. Release status
   unchanged: **not ready for 1.0.0**. Shell tests
   381/381, core 840/840.
 
-## 0.99.53-0.99.56 — 1.0-blocker patch rounds (2026-12-23)
+## 0.99.53-0.99.56 — 1.0 readiness patch releases (2026-12-23)
 
 - 0.99.53 `runtime/shell/gantt-project-timeline.js`:
   gantt/project timeline -- capped tasks and
@@ -5381,13 +5392,13 @@ as the default, kept as history. Version stays 0.99.99
   total) and `auditSources()` now scans the 61
   models plus the four input adapters and
   thirty-two UI models (513 observed).
-  `examples/shell-ui-demo.mjs` wires all
+  `examples/shell-ui-demo.mjs` integrates all
   thirty-two UI models into one
-  registry-validated intent stream. Verdict
+  registry-validated intent stream. Release status
   unchanged: **not ready for 1.0.0**. Shell tests
   369/369, core 840/840.
 
-## 0.99.49-0.99.52 — 1.0-blocker patch rounds (2026-12-23)
+## 0.99.49-0.99.52 — 1.0 readiness patch releases (2026-12-23)
 
 - 0.99.49 `runtime/shell/kanban-board.js`:
   kanban board -- capped columns with WIP limits
@@ -5430,13 +5441,13 @@ as the default, kept as history. Version stays 0.99.99
   total) and `auditSources()` now scans the 61
   models plus the four input adapters and
   twenty-eight UI models (493 observed).
-  `examples/shell-ui-demo.mjs` wires all
+  `examples/shell-ui-demo.mjs` integrates all
   twenty-eight UI models into one
-  registry-validated intent stream. Verdict
+  registry-validated intent stream. Release status
   unchanged: **not ready for 1.0.0**. Shell tests
   357/357, core 840/840.
 
-## 0.99.45-0.99.48 — 1.0-blocker patch rounds (2026-12-23)
+## 0.99.45-0.99.48 — 1.0 readiness patch releases (2026-12-23)
 
 - 0.99.45 `runtime/shell/toast-snackbar-queue.js`:
   toast/snackbar queue -- capped priority visible
@@ -5484,13 +5495,13 @@ as the default, kept as history. Version stays 0.99.99
   total) and `auditSources()` now scans the 61
   models plus the four input adapters and
   twenty-four UI models (469 observed).
-  `examples/shell-ui-demo.mjs` wires all
+  `examples/shell-ui-demo.mjs` integrates all
   twenty-four UI models into one
-  registry-validated intent stream. Verdict
+  registry-validated intent stream. Release status
   unchanged: **not ready for 1.0.0**. Shell tests
   345/345, core 840/840.
 
-## 0.99.41-0.99.44 — 1.0-blocker patch rounds (2026-12-23)
+## 0.99.41-0.99.44 — 1.0 readiness patch releases (2026-12-23)
 
 - 0.99.41 `runtime/shell/slider-range-stepper.js`:
   slider/range/stepper -- step-grid snap anchored
@@ -5509,7 +5520,7 @@ as the default, kept as history. Version stays 0.99.99
   sweep, complete/error announced once per run,
   pause/resume and reset; spinners wait out a
   show-delay so fast work never flashes, derive
-  angle from the caller clock, and park under
+  angle from the caller clock, and remain stationary under
   reduced motion; skeletons cap placeholder blocks
   (text/title/avatar/image/rect/button), expose
   shimmer phase, and name a loading timeout once;
@@ -5518,7 +5529,7 @@ as the default, kept as history. Version stays 0.99.99
   badge/avatar/presence -- count badges with a 99+
   style display cap (dot/text kinds, zero hides,
   clear), avatars with deterministic initials and
-  Bright & Cool palette colour from the id hash,
+  alternate-theme palette colour from the id hash,
   image URI allowlist (https/relative, image
   extensions, no secret query) with initials
   fallback, presence online/away/busy/offline
@@ -5542,12 +5553,12 @@ as the default, kept as history. Version stays 0.99.99
   total) and `auditSources()` now scans the 61
   models plus the four input adapters and twenty
   UI models (445 observed).
-  `examples/shell-ui-demo.mjs` wires all twenty
+  `examples/shell-ui-demo.mjs` integrates all twenty
   UI models into one registry-validated intent
-  stream. Verdict unchanged: **not ready for
+  stream. Release status unchanged: **not ready for
   1.0.0**. Shell tests 333/333, core 840/840.
 
-## 0.99.37-0.99.40 — 1.0-blocker patch rounds (2026-12-23)
+## 0.99.37-0.99.40 — 1.0 readiness patch releases (2026-12-23)
 
 - 0.99.37 `runtime/shell/menu-context.js`:
   menu/context menu -- capped menu trees (32
@@ -5593,21 +5604,21 @@ as the default, kept as history. Version stays 0.99.99
   total) and `auditSources()` now scans the 61
   models plus the four input adapters and sixteen
   UI models (423 observed).
-  `examples/shell-ui-demo.mjs` wires all sixteen
+  `examples/shell-ui-demo.mjs` integrates all sixteen
   UI models into one registry-validated intent
-  stream. Verdict unchanged: **not ready for
+  stream. Release status unchanged: **not ready for
   1.0.0**. Shell tests 321/321, core 840/840.
 
-## 0.99.33-0.99.36 — 1.0-blocker patch rounds (2026-12-23)
+## 0.99.33-0.99.36 — 1.0 readiness patch releases (2026-12-23)
 
 - 0.99.33 `runtime/shell/color-picker.js`:
   color picker -- hex (3/4/6/8), rgb/rgba,
-  hsl/hsla and named Bright & Cool colours,
+  hsl/hsla and named alternate-theme colours,
   preview vs commit with cancel revert, channel
   editing (r/g/b/a/h/s/l/v), capped swatches
-  (64, Bright & Cool defaults) and recents (24),
+  (64, alternate-theme defaults) and recents (24),
   WCAG contrast grades against a caller
-  background, harmonies, and an eyedropper seam
+  background, harmonies, and an eyedropper interface
   (request out, host reports back, asked once
   while pending); preview/open/pending never
   snapshot.
@@ -5633,14 +5644,14 @@ as the default, kept as history. Version stays 0.99.99
   same-category fallback and say so, CSS export
   and a modular type scale; query/open never
   snapshot.
-- 0.99.36 `runtime/shell/icon-picker.js`: Bright
-  & Cool icon picker/library -- 44 built-in icons
+- 0.99.36 `runtime/shell/icon-picker.js`: alternate-
+  theme icon picker/library -- 44 built-in icons
   with the Vibrant Blue -> Indigo -> Violet
   gradient and turquoise orbit dot, full-colour
   pinned for apps/places/devices/mimetypes and
   symbolic pinned for tray/status (a violating
   style is coerced and named in the intent),
-  Erin's settled window-control glyphs (rocket /
+  specified window-control glyphs (rocket /
   Violet square / double-ring / pixel-delete),
   sizes and dark/light symbolic variants, search,
   favourites/recents, custom icons by safe
@@ -5651,12 +5662,12 @@ as the default, kept as history. Version stays 0.99.99
   total) and `auditSources()` now scans the 61
   models plus the four input adapters and twelve
   UI models (401 observed).
-  `examples/shell-ui-demo.mjs` wires all twelve
+  `examples/shell-ui-demo.mjs` integrates all twelve
   UI models into one registry-validated intent
-  stream. Verdict unchanged: **not ready for
+  stream. Release status unchanged: **not ready for
   1.0.0**. Shell tests 309/309, core 840/840.
 
-## 0.99.29-0.99.32 — 1.0-blocker patch rounds (2026-12-23)
+## 0.99.29-0.99.32 — 1.0 readiness patch releases (2026-12-23)
 
 - 0.99.29 `runtime/shell/chart-graph.js`:
   chart/graph data model -- line/bar/scatter/
@@ -5677,7 +5688,7 @@ as the default, kept as history. Version stays 0.99.99
   toggle selection, tri-state checkboxes,
   ancestor-keeping filter, before/after/inside
   moves with cycles refused by name, rename
-  edit sessions, and a lazy-children seam
+  edit sessions, and a lazy-children interface
   (`tree-load-request` out, `reportChildren`
   back, asked once); editing and pending loads
   never snapshot.
@@ -5687,7 +5698,7 @@ as the default, kept as history. Version stays 0.99.99
   allowlist refusing `javascript:`), anchor/focus
   selection, pending marks at a caret, word/line
   movement, capped undo/redo with insert
-  coalescing, plain-text copy seam, and IME
+  coalescing, plain-text copy interface, and IME
   composition (start/update/commit/cancel) whose
   preedit never snapshots and enters undo only
   as the committed edit.
@@ -5706,12 +5717,12 @@ as the default, kept as history. Version stays 0.99.99
   total) and `auditSources()` now scans the 61
   models plus the four input adapters and eight
   UI models (380 observed).
-  `examples/shell-ui-demo.mjs` wires all eight
+  `examples/shell-ui-demo.mjs` integrates all eight
   UI models into one registry-validated intent
-  stream. Verdict unchanged: **not ready for
+  stream. Release status unchanged: **not ready for
   1.0.0**. Shell tests 297/297, core 840/840.
 
-## 0.99.25-0.99.28 — 1.0-blocker patch rounds (2026-12-23)
+## 0.99.25-0.99.28 — 1.0 readiness patch releases (2026-12-23)
 
 - 0.99.25 `runtime/shell/animation-timeline.js`:
   animation/timeline easing model -- numeric
@@ -5719,7 +5730,7 @@ as the default, kept as history. Version stays 0.99.99
   cubic-bezier (fixed 24-step bisection), delay,
   iterations (incl. infinite), direction, fill,
   whole-timeline loop, playback rate, reduced
-  motion lands on the final frame; caller clock
+  motion ends on the final frame; caller clock
   only, values rounded to 6dp, playing never
   snapshots. Intents: `animation-frame`,
   `animation-finished`, `animation-looped`,
@@ -5751,7 +5762,7 @@ as the default, kept as history. Version stays 0.99.99
   one-of, pattern, matches-field, type checks),
   gated next / free back / forward-jump checks,
   optional steps, visibleWhen branching, host
-  async-check seam blocking by name, and password
+  async-check interface blocking by name, and password
   fields that never store their value (presence +
   length only; confirm-password definitions
   refused, submit carries `credentialSetup`).
@@ -5760,12 +5771,12 @@ as the default, kept as history. Version stays 0.99.99
   total) and `auditSources()` now scans the 61
   models plus the four input adapters and four
   UI models (358 observed).
-  `examples/shell-ui-demo.mjs` wires all four
+  `examples/shell-ui-demo.mjs` integrates all four
   into one registry-validated intent stream.
-  Verdict unchanged: **not ready for 1.0.0**.
+  Release status unchanged: **not ready for 1.0.0**.
   Shell tests 285/285, core 840/840.
 
-## 0.99.21-0.99.24 — 1.0-blocker patch rounds (2026-12-23)
+## 0.99.21-0.99.24 — 1.0 readiness patch releases (2026-12-23)
 
 - 0.99.21 `runtime/shell/gesture-touch.js`:
   gesture/touch recogniser over host-fed contacts
@@ -5777,7 +5788,7 @@ as the default, kept as history. Version stays 0.99.99
   settings validated by range, counts snapshot,
   live contacts never restore.
 - 0.99.22 `runtime/shell/pen-tablet.js`: pen/
-  tablet seam -- tablet registry, area-to-display
+  tablet interface -- tablet registry, area-to-display
   mapping (rotation, left-handed), pressure
   quantised to hardware levels then curved
   (linear/soft/firm), tilt clamped, eraser folds
@@ -5785,7 +5796,7 @@ as the default, kept as history. Version stays 0.99.99
   actions, finished strokes returned as
   `pen-stroke` intents (points never snapshot),
   proximity-out cancels a stroke by name,
-  `touchRejected()` palm seam, tablets restore
+  `touchRejected()` palm interface, tablets restore
   disconnected.
 - 0.99.23 `runtime/shell/gamepad-navigation.js`:
   gamepad shell navigation -- standard-mapping
@@ -5798,7 +5809,7 @@ as the default, kept as history. Version stays 0.99.99
   clears held state, pads restore disconnected.
 - 0.99.24 `runtime/shell/voice-control.js`:
   voice-control command grammar over a host
-  speech seam -- no microphone, no recording;
+  speech interface -- no microphone, no recording;
   the host reports wake/transcripts and answers
   `voice-listen-start/stop`, `voice-command`,
   `voice-confirm-request`, `voice-no-match` and
@@ -5819,12 +5830,12 @@ as the default, kept as history. Version stays 0.99.99
   fixes: a pinch finger's lift fired a swipe
   (paired contacts excluded) and pen button
   index 0 read as missing (falsy-zero).
-  `examples/shell-input-demo.mjs` wires all four
+  `examples/shell-input-demo.mjs` integrates all four
   into one registry-validated intent stream.
-  Verdict unchanged: **not ready for 1.0.0**.
+  Release status unchanged: **not ready for 1.0.0**.
   Shell tests 273/273, core 840/840.
 
-## 0.99.17-0.99.20 — 1.0-blocker patch rounds (2026-12-23)
+## 0.99.17-0.99.20 — 1.0 readiness patch releases (2026-12-23)
 
 - 0.99.17 `runtime/shell/keyboard-navigation.js`:
   keyboard navigation / focus-order model for view
@@ -5837,7 +5848,7 @@ as the default, kept as history. Version stays 0.99.99
   reconcile when a repaint removes the focused
   button, diagnostics for disabled/duplicate/id-less
   buttons, snapshot/restore (trap never restores).
-  Focus order matches the 0.99.14 a11y audit on the
+  Focus order matches the 0.99.14 accessibility audit on the
   real shell descriptor.
 - 0.99.18 `runtime/shell/drag-drop-surfaces.js`:
   drag-and-drop between shell surfaces -- surfaces
@@ -5870,25 +5881,25 @@ as the default, kept as history. Version stays 0.99.99
   activate returns an action descriptor for the
   host to route, usage snapshot/restore (query and
   open state transient).
-  `examples/shell-interaction-demo.mjs` wires
-  0.99.17-0.99.20 together. Verdict unchanged:
+  `examples/shell-interaction-demo.mjs` integrates
+  0.99.17-0.99.20 together. Release status unchanged:
   **not ready for 1.0.0**. Shell tests 261/261,
   core 840/840.
 
-## 0.99.13-0.99.16 — 1.0-blocker patch rounds (2026-12-23)
+## 0.99.13-0.99.16 — 1.0 readiness patch releases (2026-12-23)
 
 - 0.99.13 `runtime/shell/fuzz-harness.js` +
   `examples/fuzz-harness-demo.mjs`: seeded
-  mutations of real snapshots into `restore()`
-  (type flips, deleted/renamed keys, junk and
-  oversize values, whole-snapshot junk) and of
+  mutations of recorded snapshots into `restore()`
+  (type flips, deleted/renamed keys, invalid and
+  oversize values, whole-snapshot invalid data) and of
   generated intents into `validateIntent()`.
   Properties: never throws, stated result shape,
   accepted restore is a snapshot fixed point,
   generated-valid intents validate, extra fields
   reported not fatal, unknown-type discipline.
-  Sandbox: 3,000 snapshot cases + 1,000 intent
-  cases, all properties held after one real find
+  Test environment: 3,000 snapshot cases + 1,000 intent
+  cases, all properties held after one defect
   was fixed -- an intent of type `__proto__` /
   `constructor` read an inherited registry entry
   and threw; `intent-registry.js` lookups are now
@@ -5899,10 +5910,11 @@ as the default, kept as history. Version stays 0.99.99
   names, duplicate ids, unknown kinds/icons,
   depth/width caps, cycles, tooltip-only and
   long-label warnings -- with the enabled-button
-  focus order. The real seven-surface
-  `shellDescriptor` passes clean (12 focusable
+  focus order. The seven-surface
+  `shellDescriptor` passes (12 focusable
   in the test fixture). Structural only; AT-SPI/
-  screen-reader proof stays host/on-box work.
+  screen-reader validation remains host and target-device
+  work.
 - 0.99.15 `runtime/shell/i18n-catalog.js`: string
   catalog model -- locale registration with
   conflict refusal, fallback chain (pt-BR -> pt
@@ -5910,25 +5922,25 @@ as the default, kept as history. Version stays 0.99.99
   var stays visible + reported), plural forms by
   stated CLDR-subset rules, text direction,
   coverage + placeholder audit, snapshot/restore.
-  En shell catalog for the descriptor surfaces
+  English shell catalog for the descriptor surfaces
   included; no invented translations; number/date
-  formatting stays the host's Intl.
+  formatting remains the host's Intl responsibility.
 - 0.99.16 `runtime/shell/theme-tokens-editor.js`:
-  Bright & Cool tokens editor model over the
+  alternate-theme token editor model over the
   SPEC dark/light base values -- per-mode
   overrides, undo/redo, dirty list, WCAG contrast
-  audit of the design-rule pairs (both modes pass
-  at base, ratios match SPEC; breaking edits are
+  audit of the specified colour pairs (both modes pass
+  at base and ratios match SPEC; non-compliant edits are
   allowed but reported in `set()` warnings),
   CSS/JSON export, all-or-nothing import,
-  editor descriptor (a11y-audit clean).
+  editor descriptor (accessibility audit passes).
   `examples/shell-quality-demo.mjs` covers
-  0.99.14-0.99.16. Verdict unchanged: **not ready
+  0.99.14-0.99.16. Release status unchanged: **not ready
   for 1.0.0**. Shell tests 249/249, core 840/840.
 
-## 0.99.9-0.99.12 — 1.0-blocker patch rounds (2026-12-23)
+## 0.99.9-0.99.12 — 1.0 readiness patch releases (2026-12-23)
 
-- 0.99.9 snapshot asymmetry closed: `apps`
+- 0.99.9 snapshot asymmetry resolved: `apps`
   (launcher catalog, terminal scrollback/history/
   draft, files path+sort/filter with needsList,
   settings via apply), `dock`, `notifications`
@@ -5938,7 +5950,7 @@ as the default, kept as history. Version stays 0.99.99
   tile geometry recomputed) and `wm` gain snapshot
   restore. `wm.restore(snap)` dispatches on argument
   type; `restore(id)` is still un-minimize returning
-  a boolean, so neither meaning breaks. Transient
+  a boolean, so neither meaning changes. Transient
   state never restores (dock editing, launcher query,
   terminal partial/escape, WM drag, files listing).
   Controller/persistence restore now report the whole
@@ -5946,7 +5958,7 @@ as the default, kept as history. Version stays 0.99.99
 - 0.99.10 intent registry complete: all 282 app-model
   intents registered (owner + observed fields) beside
   the 35 core types — 317 total in the default
-  registry; `createIntentRegistry()` stays isolated
+  registry; `createIntentRegistry()` remains isolated
   core-only until `registerAppIntents()`.
   `auditSources()` scans the 61 model sources
   (comment lines stripped, listener-event literals
@@ -5954,9 +5966,9 @@ as the default, kept as history. Version stays 0.99.99
   families file-copy/move, process-*, service-*,
   vm-*/container-* expanded) and reports
   unregistered/stale/owner-mismatch; the shell suite
-  feeds it the real tree (315 observed).
+  feeds it the live tree (315 observed).
 - 0.99.11 view descriptors for the remaining shell
-  surfaces: WM windows (z order, settled control
+  surfaces: WM windows (z order, specified control
   actions, closed dim), workspaces (strip + active
   windows), clipboard history (pinned first, preview
   labels); `shellDescriptor` carries all seven
@@ -5970,17 +5982,17 @@ as the default, kept as history. Version stays 0.99.99
   observations (all reached, all held), deterministic
   snapshot checksum, restore round-trip into fresh
   instances, and timing from an injected clock (null
-  without one, never fabricated). Sandbox run:
+  without one, never fabricated). Test environment run:
   10,000 events, caps held, checksum cea5a494.
-  Verdict unchanged: **not ready for 1.0.0**.
+  Release status unchanged: **not ready for 1.0.0**.
   Shell tests 239/239, core 840/840.
 
-## 0.99.5-0.99.8 — 1.0-blocker patch rounds (2026-12-23)
+## 0.99.5-0.99.8 — 1.0 readiness patch releases (2026-12-23)
 
 - 0.99.5 snapshot asymmetry: `dock-visibility`,
   `screenshot`, `window-switcher` and the shell
   controller gain `snapshot()`/`restore()` (config /
-  finished selection / MRU / aggregate with honest
+  finished selection / MRU / aggregate with explicit
   per-sub-model report; transient pointer, drag and
   Alt-Tab cycle state never restores). Registry
   snapshot flags corrected. Remaining snapshot-only:
@@ -5993,34 +6005,36 @@ as the default, kept as history. Version stays 0.99.99
   registration with conflict refusal, host-route audit
   (which caught `focus-window` unrouted in the host
   adapter; now routes to required `focusWindow`).
-  App-model intents register, not hand-copied.
+  App-model intents are registered programmatically, not copied manually.
 - 0.99.7 `runtime/shell/version-compat.js` +
   `docs/version-encoding-proposal.md`: packed-version
   proposal (additive `tu_version_packed_v2()`,
   major*1000000+minor*1000+patch) with compat helper
   (compare/atLeast, legacy refusal past 99, v2 decode,
-  ambiguity-named legacy conversion). No shipped
-  symbol or packed value changes; decision is Erin's
-  with the 1.0 call.
+  ambiguity-named legacy conversion). No released
+  symbol or packed value changes; adoption requires
+  maintainer approval as part of the 1.0 release decision.
 - 0.99.8 `runtime/shell/runtime-host-harness.js` +
-  `examples/runtime-host-harness-demo.mjs`: sandbox
-  simulation of the runtime host branch — real prelude
+  `examples/runtime-host-harness-demo.mjs`: test environment
+  simulation of the runtime host branch, using the production
+  prelude
   `shell.publishDock` queue (op 2002) drained into the
   dock model, active-app swap, click dispatchId routed
-  back to the owner, payload-app spoof refused.
+  back to the owner, payload-app spoofing is rejected.
   Simulation only: runtime.tok still drops
-  publish-dock; real host + on-box proof owed.
-  Verdict unchanged: **not ready for 1.0.0**.
+  publish-dock; production-host integration and
+  target-device validation remain pending.
+  Release status unchanged: **not ready for 1.0.0**.
   Shell tests 228/228, core 840/840.
 
-## 0.99.1-0.99.4 — 1.0-blocker patch rounds (2026-12-23)
+## 0.99.1-0.99.4 — 1.0 readiness patch releases (2026-12-23)
 
 - 0.99.1 `runtime/shell/host-adapter.js`: host
   adapter contract (required applyRect/setVisibility/
   focusWindow/repaint, optional dock/notification/
   pin/DND/onIntent), intent routing with unrouted
-  reporting, host-exception capture, recording fake
-  host; `examples/host-harness-demo.mjs` wires
+  reporting, host-exception capture, recording test-double
+  host; `examples/host-harness-demo.mjs` integrates
   controller+dock+notifications+tray+launcher.
 - 0.99.2 `runtime/shell/persistence-adapter.js`:
   versioned snapshot envelope (v2) over get/set/remove
@@ -6034,10 +6048,11 @@ as the default, kept as history. Version stays 0.99.99
   icon fallback); generated source compile-checked.
 - 0.99.4 `hosts/proof/proof-shell-host.sh` + shell
   checklist section + `docs/api-stability-audit.md`
-  (blockers, snapshot asymmetry, packed-encoding
-  decision owed). Verdict unchanged: **not ready for
-  1.0.0** — real host wiring, on-box proof and the
-  API-freeze commitment are still owed. Adapters are
+  (readiness items, snapshot asymmetry, packed-encoding
+  decision pending). Release status unchanged: **not
+  ready for 1.0.0** — production-host integration,
+  target-device validation, and the API-freeze commitment
+  remain pending. Adapters are
   not `*-model.js`, so the R1-R60 catalog (61 files)
   is unchanged. Shell tests 216/216.
 
@@ -6058,12 +6073,12 @@ as the default, kept as history. Version stays 0.99.99
   R1-R60 catalog (61 model files + R4/R5 non-model
   rounds), consistency audit against the observed
   tree/sources/docs/version, and a 1.0 readiness
-  checklist. Verdict: **not ready for 1.0.0** —
-  host wiring, on-box proof and the API-freeze
-  commitment are owed. The packed version encoding
+  checklist. Release status: **not ready for 1.0.0** —
+  host integration, target-device validation, and the
+  API-freeze commitment remain pending. The packed version encoding
   (major*10000+minor*100+patch) cannot represent
   0.100.0 (it collides with 1.0.0), so R60 shares
-  0.99.0 until 1.0 is decided deliberately.
+  0.99.0 until the 1.0 release is approved.
   Shell tests 204/204.
 
 ## 0.98.0 — rustos UI R58: VMs/containers (2026-12-23)
@@ -6140,7 +6155,7 @@ as the default, kept as history. Version stays 0.99.99
   secrets refused. Devices restore disconnected.
   Shell tests 183/183.
 
-## 0.92.0 — rustos UI R52: a11y assist (2026-12-23)
+## 0.92.0 — rustos UI R52: accessibility assistance (2026-12-23)
 
 - `runtime/shell/a11y-assist-model.js`: magnifier
   (zoom/mode/follow, deterministic source-rect
@@ -6297,7 +6312,7 @@ as the default, kept as history. Version stays 0.99.99
   transitions/effects/volume/opacity/speed, playhead
   + in/out range with deterministic loop tick,
   markers/chapters, subtitle cues, export intent +
-  host render-progress seam, undo/redo. Host owns
+  host render-progress interface, undo/redo. Host owns
   media/render; no codec claim. Shell tests 144/144.
 
 ## 0.79.0 — rustos UI R39: PDF viewer/annotations (2026-12-23)
@@ -6318,7 +6333,7 @@ as the default, kept as history. Version stays 0.99.99
   key/unique/not-null/defaults, foreign-key check,
   indexes), row CRUD, filtered/sorted/paged query,
   aggregates/group-by, atomic CSV import + export,
-  transaction begin/commit/rollback seam, read-only
+  transaction begin/commit/rollback interface, read-only
   SQL intent guard, undo/redo. Host owns storage; no
   SQL engine claim. Shell tests 138/138.
 
@@ -6388,11 +6403,11 @@ as the default, kept as history. Version stays 0.99.99
 - `runtime/shell/games-library-model.js`: library
   (cap 1000) + collections, ranked search/sorts,
   semver update detection, install/update/uninstall
-  seam (confirm-gated, saves kept), launch/session
+  interface (confirmation-gated, saved data retained), launch/session
   playtime, achievements (per-game cap 200; progress
   forward-only, secret titles hidden until unlock,
   points/completion), personal-best scores, throttled
-  save-sync seam. No store claim; installing restores
+  save-sync interface. No store claim; installing restores
   failed, a running session never restores.
   Shell tests 120/120.
 
@@ -6401,7 +6416,7 @@ as the default, kept as history. Version stays 0.99.99
 - `runtime/shell/ebook-library-model.js`: books
   (cap 2000) with ISBN-10/13 checksum validation and
   host import dedupe by externalId/ISBN, collections,
-  ranked search/sorts, download seam, reader progress
+  ranked search/sorts, download interface, reader progress
   (finish/reopen, pace-based minutes-left), bookmarks
   + highlights with search, typography settings,
   daily reading goal/streak. Host owns files/rendering;
@@ -6411,9 +6426,9 @@ as the default, kept as history. Version stays 0.99.99
 
 - `runtime/shell/voice-recorder-model.js`: recording
   session (pause-excluded elapsed, level peaks,
-  max-duration auto-stop), host save seam, recordings
+  max-duration auto-stop), host save interface, recordings
   library (search/tags/favourite/trash, trim/export
-  intents), playback speed/seek seam, transcription
+  intents), playback speed/seek interface, transcription
   queue (one at a time, validated segments, retry
   cap 3, cancel). No mic/ASR claim; running work
   restores queued/interrupted. Shell tests 114/114.
@@ -6421,7 +6436,7 @@ as the default, kept as history. Version stays 0.99.99
 ## 0.69.0 — rustos UI R29: camera capture (2026-12-23)
 
 - `runtime/shell/camera-capture-model.js`: host
-  device/permission seam, settings clamped to the
+  device/permission interface, settings clamped to the
   selected device (mode/flash/torch/zoom/exposure/
   resolution/aspect/timer), tap-focus, photo countdown
   firing once via tick, video pause/resume + cap
@@ -6439,7 +6454,7 @@ as the default, kept as history. Version stays 0.99.99
   deterministic forecast, recurring bills/income with
   short-month-clamped due dates and fire-once tick
   intents, savings goals. No bank/service claim;
-  throttled finance-sync seam. Packed version fixed
+  throttled finance-sync interface. Packed version fixed
   to match the string (6800 = 0.68.0; it had lagged
   at 6000). Shell tests 108/108.
 
@@ -6450,7 +6465,7 @@ as the default, kept as history. Version stays 0.99.99
   goals/streaks/averages/history at a fixed UTC
   offset, workouts + summary, sleep minutes/
   efficiency, vitals plausible-range validation +
-  trend vs prior window, throttled health-sync seam.
+  trend vs prior window, throttled health-sync interface.
   No sensor/medical/service claim. Shell tests
   105/105.
 
@@ -6472,8 +6487,8 @@ as the default, kept as history. Version stays 0.99.99
   (categories/tags/favourites/rating, near-duplicate
   refusal) in collections, viewport pan/zoom/bounds,
   ranked search, nearby by haversine with bearing/
-  compass, recents, route-request + host-result seam
-  (steps/ETA), throttled location-request seam.
+  compass, recents, route-request + host-result interface
+  (steps/ETA), throttled location-request interface.
   No tile/geocoding/routing/GPS claim; precise
   location and route never enter a snapshot.
   Shell tests 99/99.
@@ -6491,7 +6506,7 @@ as the default, kept as history. Version stays 0.99.99
 ## 0.63.0 — rustos UI R23: weather/clock world model (2026-12-23)
 
 - `runtime/shell/weather-clock-model.js`: locations
-  with fixed offsets, host-supplied forecast seam
+  with fixed offsets, host-supplied forecast interface
   (current/hourly/daily validation, units, staleness,
   throttled refresh intent), world clock with day
   offset/daylight, alarms + timer tick. No fetch/DST
@@ -6523,7 +6538,7 @@ as the default, kept as history. Version stays 0.99.99
   queue (one active, progress never backwards, cancel
   queued/active), held updates + update-all, failed
   jobs leave the installed version untouched,
-  previous-version rollback seam (rollback swaps).
+  previous-version rollback interface (rollback swaps).
   Host fetches/verifies. Shell tests 84/84.
 
 ## 0.59.0 — rustos UI R19: contacts/messages (2026-12-23)
@@ -6561,7 +6576,7 @@ as the default, kept as history. Version stays 0.99.99
 
 - `runtime/shell/settings-permissions-model.js`:
   categorised settings with ranked multi-token search
-  + R3 validation/dirty/persist seam; per-app
+  + R3 validation/dirty/persistence interface; per-app
   permission ledger (allow/ask/deny, only requested
   permissions can be allowed, undeclared = deny),
   ask-prompt queue with allow/deny once/always,
@@ -6597,7 +6612,7 @@ as the default, kept as history. Version stays 0.99.99
   order, paging, folder-aware search), snapshot/
   restore validation. Shell tests 63/63.
 
-## 0.52.0 — rustos UI R12: screenshot region + a11y (2026-12-22)
+## 0.52.0 — rustos UI R12: screenshot region and accessibility (2026-12-22)
 
 - `runtime/shell/screenshot-model.js`: drag region
   select (normalise/clamp/too-small), aspect lock
@@ -6605,13 +6620,13 @@ as the default, kept as history. Version stays 0.99.99
   move/resize, delay — capture intent only, no pixels.
 - `runtime/shell/a11y-model.js`: scale/contrast/
   reduced-motion/focus-ring validation, presets,
-  snapshot/serialize persist seam, paint tokens.
+  snapshot/serialize persistence interface, paint tokens.
   Shell tests 60/60.
 
 ## 0.51.0 — rustos UI R11: lock/session/power (2026-12-22)
 
 - `runtime/shell/session-power-model.js`: lock/unlock
-  with host verifier seam (no auth claim, credentials
+  with host verifier interface (no auth claim, credentials
   never stored), failure backoff 1s doubling to 30s,
   idle warn/lock/suspend via caller tick, sleep
   immediate + restart/shutdown/logout confirm intents
@@ -6629,7 +6644,7 @@ as the default, kept as history. Version stays 0.99.99
 ## 0.49.0 — rustos UI R9: shell controller integration (2026-12-22)
 
 - `runtime/shell/shell-controller-model.js`: one
-  dispatch door over WM/dock-visibility/switcher/
+  dispatch interface over WM/dock-visibility/switcher/
   workspaces/notifications (instances injected, any
   omittable), fixed pointer/key precedence, focus/MRU/
   dock-overlap sync, apply-rect + workspace-visibility
@@ -6642,7 +6657,7 @@ as the default, kept as history. Version stays 0.99.99
   workspaces, switch/move/follow, add/remove/rename caps
   with window rehoming, tile halves/quarters/center/
   maximize with exact gap geometry, restoreRect kept
-  across re-tile, work-area recompute, shortcut seam
+  across re-tile, work-area recompute, shortcut interface
   (super+1..9, super+arrows/u/i/j/k/c, ctrl+alt+arrows).
   Model only; host applies rects. Shell tests 46/46.
 
@@ -6655,7 +6670,7 @@ as the default, kept as history. Version stays 0.99.99
 - `runtime/shell/clipboard-model.js`: history only, no OS
   clipboard claim; dedupe, pin-first + pin protection,
   search, sensitive refused, truncation flagged,
-  snapshot/restore seam. Shell tests 41/41.
+  snapshot/restore interface. Shell tests 41/41.
 
 ## 0.46.0 — rustos UI R6: dock auto-hide + Alt-Tab (2026-12-22)
 
@@ -6664,46 +6679,49 @@ as the default, kept as history. Version stays 0.99.99
   overlap (intelligent) hide mode, slide offset.
 - `runtime/shell/window-switcher-model.js`: Alt-Tab MRU
   cycle snapshot, commit/cancel, minimized restore
-  intent, key seam. Shell tests 35/35.
+  intent, key interface. Shell tests 35/35.
 
-## 0.45.0 — rustos UI R5: settled window controls (2026-12-22)
+## 0.45.0 — rustos UI R5: specified window controls (2026-12-22)
 
-- Erin 2026-12-22 evening controls everywhere: minimize
+- Window controls applied consistently: minimize
   horizontal solid blue rocket #3366FF, maximize Violet
   square, restore blue-front/Violet-back double-ring,
-  close red pixel-delete B (sparse/almost-gone, one
+  close red pixel-delete B (sparse form, one
   7-pixel list). wm-model descriptors +
   `controlAnimation()` launch/orbit/dissolve frames
   (reduced-motion aware); core native + HTML glyphs;
-  both wgpu examples (orbit wired, launch/dissolve
-  action animation modelled, not yet host-wired).
+  both wgpu examples (orbit integrated, launch/dissolve
+  action animation modelled, not yet host-integrated).
   Shell tests 29/29, core suite 840/840,
-  rustos_shell selftest 46/46, drag_window 29/29. On-box glyph verdict owed.
+  rustos_shell selftest 46/46, drag_window 29/29.
+  Target-device glyph validation is pending.
 
-## 0.44.0 — rustos UI R4: GPU shell demo (2026-12-22)
+## 0.44.0 — rustos UI R4: GPU shell demonstration (2026-12-22)
 
-- `crates/tokui-wgpu/examples/rustos_shell.rs`: Bright & Cool
-  desktop, left dynamic dock swapping tools per active app
+- `crates/tokui-wgpu/examples/rustos_shell.rs`: alternate-
+  theme desktop, left dynamic dock that changes tools by active app
   (Pluto/paint/risky/RustyIDE/launcher/terminal/files/settings),
-  8 draggable/resizable/focus-stacked windows, min blue line /
-  max Violet outline / close red ring O, FPS + adapter pill,
-  loud software/no-adapter labelling. Selftest 44/44.
-  On-box HD 4600 run owed: `cargo run --release --example
+  8 draggable/resizable/focus-stacked windows, blue minimize
+  line, Violet maximize outline, red close ring, FPS and
+  adapter indicator,
+  explicit software/no-adapter labelling. Selftest 44/44.
+  Target-device HD 4600 validation is pending:
+  `cargo run --release --example
   rustos_shell` in `crates/tokui-wgpu`.
 
 ## 0.43.0 — rustos UI R3: app shells model (2026-12-22)
 
 - `runtime/shell/apps-model.js`: launcher ranked search,
   terminal ANSI/CR/scrollback/history/argv, files
-  sort/filter/nav intents, settings validation/dirty/persist
-  seam. Existing live components not rewired (no module
+  sort/filter/nav intents, settings validation, dirty state, and persistence
+  interface. Existing live components not reintegrated (no module
   loader); contracts in `docs/rustos-shell-models.md`.
 
 ## 0.42.0 — rustos UI R2: WM chrome model (2026-12-22)
 
 - `runtime/shell/wm-model.js`: drag/resize 8-edge/focus/z,
   min/max/restore/close/snap/ghost, titlebar clamp, taskbar
-  toggle, Bright & Cool control rects/tokens, snapshot shape
+  toggle, alternate-theme control rects/tokens, snapshot shape
   matching `shell.state()`.
 
 ## 0.41.0 — rustos UI R1: dynamic dock (2026-12-22)
@@ -6714,20 +6732,22 @@ as the default, kept as history. Version stays 0.99.99
   edit add/remove/move, in-app fallback off rustos.
 - `shell.publishDock/unpublishDock` in prelude (queued,
   capped, app cannot publish over another). Host
-  publish-dock routing is the owed seam; fallback works now.
+  publish-dock routing is not yet integrated; the fallback
+  is available.
 - Shell model tests 28/28 (`node
   runtime/shell/shell-models.test.mjs`).
 
-## 0.40.1 — Draggable 3D GPU demo (2026-12-22)
+## 0.40.1 — Draggable 3D GPU demonstration (2026-12-22)
 
 - Native `crates/tokui-wgpu/examples/drag_window.rs`: draggable
-  Bright & Cool tok-ui window, lit 3D torus/cube/particles via
-  wgpu, orbit/zoom, SHAPE/SPIN/STRESS, FPS + adapter name shown,
-  loud software/no-adapter labelling. Selftest 29/29.
-- `examples/drag-window.html` WebGL iPad preview (labelled, not
-  tok-ui wgpu) + node test 18/18. On-box HD 4600 proof owed.
+  alternate-theme tok-ui window, lit 3D torus/cube/particles via
+  wgpu, orbit/zoom, SHAPE/SPIN/STRESS controls, FPS and adapter name shown,
+  explicit software/no-adapter labelling. Selftest 29/29.
+- `examples/drag-window.html` WebGL tablet preview (labelled, not
+  tok-ui wgpu) + node test 18/18. Target-device HD 4600
+  validation is pending.
 
-## 0.40.0 — Round 36: OpenType seam (2026-12-22)
+## 0.40.0 — Round 36: OpenType interface (2026-12-22)
 
 - **Shaping plan, not GSUB/GPOS parsing**:
   `tu_ot_features()` (tag/default/paint list),
@@ -6746,7 +6766,7 @@ as the default, kept as history. Version stays 0.99.99
   and smcp substitutes are native glyphs.
   Example `examples/round36.tui`.
 - Tests: suite 830 -> 839, Tok lib 188 -> 193,
-  C 86 -> 88. Partials: kern is plan-only (native
+  C 86 -> 88. Known limitations: kern is plan-only (native
   paint stays monospace), dlig/case/onum substitutes
   host-supplied (subst 0), no font file read, no
   Arabic/Indic shaping (placeholder + missing).
@@ -6758,7 +6778,7 @@ as the default, kept as history. Version stays 0.99.99
   (incl. ΐ/ΰ double mark), Cyrillic А-я + Ё +
   Ukrainian ЄІЇҐ. True Latin lookalikes reuse the
   ASCII bitmap (Alpha=A, Ve=B, En=H — same shape,
-  honest cross-script collision), the rest are
+  documented cross-script collision), the rest are
   procedural strokes in canonical 10x20 coords;
   Cyrillic lowercase is the small-cap form except
   а/е/о/р/с/у/х. Combining marks compose onto
@@ -6770,7 +6790,7 @@ as the default, kept as history. Version stays 0.99.99
 - Tests: suite 820 -> 830, Tok lib 186 -> 188,
   C 85 -> 86; Greek/Cyrillic/tonos atlas bitmaps
   pairwise distinct within each set, none
-  placeholder, both examples compile. Partials:
+  placeholder, both examples compile. Known limitations:
   no CJK/Arabic/Hebrew/Armenian/Georgian or Greek
   Extended polytonic glyphs yet.
 
@@ -6783,8 +6803,8 @@ as the default, kept as history. Version stays 0.99.99
   100ms), blend (alpha-over vs overwrite) and
   dispose-to-background flags. The frame covering
   the host clock composites (CLI `--time`, the
-  GIF/APNG seam); retained source live-advances on
-  `tu_set_time` (Round 28 seam, no recompile).
+  GIF/APNG interface); retained source live-advances on
+  `tu_set_time` (Round 28 interface, no recompile).
   VP8L core factored out (`wp_decode_l`) and shared
   with the still path; ICCP/EXIF apply to the
   composited canvas. Format 7 = `webp-anim`
@@ -6795,11 +6815,11 @@ as the default, kept as history. Version stays 0.99.99
 - Tests: suite 808 -> 820, Tok lib 183 -> 186,
   C 83 -> 85; libwebp animated fixture decodes,
   constructed blend/dispose/loop/finished-hold
-  pixel-exact. Partial: lossy VP8 frames (and
-  ALPH) are the honest line-numbered error when
+  pixel-exact. Known limitation: lossy VP8 frames (and
+  ALPH) are the explicit line-numbered error when
   the clock needs them; frame cap 256.
 
-## 0.37.0 — Round 33: non-ASCII glyphs + shaping seam (2026-12-22)
+## 0.37.0 — Round 33: non-ASCII glyphs + shaping interface (2026-12-22)
 
 - **Tok Mono past ASCII**: Latin-1 letters/symbols,
   Latin Extended-A, and common punctuation/symbols/
@@ -6814,7 +6834,7 @@ as the default, kept as history. Version stays 0.99.99
   double-acute/ogonek/dot/slash) compose onto their
   cluster base: e + U+0301 paints the precomposed
   e-acute glyph, byte-identical in the atlas.
-- **Shaping seam queries** Tok/C/Rust:
+- **Shaping interface queries** Tok/C/Rust:
   `tu_glyph_supported(cp)`, `tu_text_missing(s)`
   (clusters needing a host font), `tu_text_shape(s)`
   JSON cluster list (off/len/cp/cells/dir/glyph
@@ -6825,12 +6845,12 @@ as the default, kept as history. Version stays 0.99.99
   C 81 -> 83; Latin-1 + Ext-A atlas bitmaps
   pairwise distinct (<=2 collisions allowed, none
   placeholder) at label scale, heading scale too.
-  Partials: no OpenType GSUB/GPOS and no Greek/
+  Known limitations: no OpenType GSUB/GPOS and no Greek/
   Cyrillic/CJK/Arabic/Hebrew glyphs natively yet --
   those clusters paint the placeholder and report
-  `missing`; hosts/browser shape them for real.
+  `missing`; hosts and browsers provide shaping.
 
-## 0.36.0 — Round 32: OS a11y bridge seam (2026-12-22)
+## 0.36.0 — Round 32: OS accessibility bridge interface (2026-12-22)
 
 - **Bridge JSON out**: `tu_a11y_bridge_json(platform)`
   for atspi/uia/ax/generic — Round 24 tree with stable
@@ -6842,11 +6862,11 @@ as the default, kept as history. Version stays 0.99.99
 - **Actions in**: `tu_a11y_action` (press/toggle/
   select/expand/collapse/increment/decrement/focus)
   and `tu_a11y_set_value` (textbox/slider/select)
-  mutate the real tree, repaint, and queue new
+  mutate the live tree, repaint, and queue new
   activate/state/focus events. Tok/C/Rust. Example
   `examples/round32.tui` (+ html/png/bridge json).
 - Tests: suite 780 -> 796, Tok lib 170 -> 179,
-  C 77 -> 81. Partial: no AT-SPI/UIA/AX OS calls
+  C 77 -> 81. Known limitation: no AT-SPI/UIA/AX OS calls
   in-tree; the host bridge owns them.
 
 ## 0.35.0 — Round 31: WebP lossless VP8L (2026-12-22)
@@ -6859,16 +6879,16 @@ as the default, kept as history. Version stays 0.99.99
   (kind 4, else kind 3) and EXIF orientation.
   Draw JSON `"format"` + `tu_image_format(_name)`
   Tok/C/Rust (5 = WebP). Lossy VP8 / animated WebP
-  are honest line-numbered errors. Example
+  are explicit line-numbered errors. Example
   `examples/round31.tui` (pure-stdlib literal VP8L
   encoder for the art).
 - Tests: suite 764 -> 780, Tok lib 169 -> 170,
   C 76 -> 77; libwebp fixtures pixel-exact
   (predictor/cross-colour/subtract-green/palette/
-  cache/LZ77/VP8X-ICC/EXIF). Partials: side cap
+  cache/LZ77/VP8X-ICC/EXIF). Known limitations: side cap
   1024, meta groups cap 128.
 
-## 0.34.0 — Round 30: drag-drop / a11y live events (2026-12-22)
+## 0.34.0 — Round 30: drag-drop and accessibility live events (2026-12-22)
 
 - **Live event queue** (ring of 64, monotonic seq):
   drag-start / drag-over (target change only) / drop /
@@ -6879,38 +6899,38 @@ as the default, kept as history. Version stays 0.99.99
   (`events()` -> `Vec<LiveEvent>`); drain + clear,
   seq tells new from seen across compiles (queue
   clears on compile). `live=polite|assertive|off`
-  prop: HTML `aria-live`, a11y JSON `live` field,
+  prop: HTML `aria-live`, accessibility JSON `live` field,
   assertive honoured by announce. HTML drag script
   dispatches `tokui-drag-start/over/cancel` (+ the
   existing `tokui-drop`) and speaks drag state into
   an injected aria-live region. Example
-  `examples/round30.tui` (+ html/png/a11y json).
+  `examples/round30.tui` (+ html/png/accessibility JSON).
 - Tests: suite 753 -> 764, Tok lib 164 -> 169,
-  C 74 -> 76. Partials: announce text is the latest
+  C 74 -> 76. Known limitations: announce text is the latest
   only (older announce events keep kind/source/
   assertive, text reads current), no OS screen-reader
   bridge in-tree (host drains the queue).
 
-## 0.33.0 — Round 29: text shaping / bidi seam (2026-12-22)
+## 0.33.0 — Round 29: text shaping / bidi interface (2026-12-22)
 
 - **UTF-8 cell measure**: combining marks, variation
   selectors and ZWJ chains 0 cells, East-Asian wide +
-  emoji 2, everything else 1 (the U+25CF identity dot
-  is 1 cell now, was 3 bytes). Wrap/ellipsis break on
+  emoji 2, everything else 1 (the U+25CF circular marker
+  is 1 cell, previously 3 bytes). Wrap/ellipsis break on
   cluster boundaries, never inside a sequence; invalid
-  bytes are 1 cell each. **Bidi seam**: base direction
+  bytes are 1 cell each. **Bidi interface**: base direction
   from `dir=ltr|rtl|auto` or first strong character
   (Hebrew/Arabic = RTL), RTL lines right-align by
   default, glyphs paint in visual run order (UAX#9
-  seam: neutrals/digits attach, RTL runs reversed,
+  subset: neutrals and digits attach, RTL runs reversed,
   run order reversed under RTL base). Scene text ops
   carry `dir:"rtl"`, HTML emits `dir=` + `[dir=rtl]`
-  CSS, a11y JSON carries `dir`. Queries
+  CSS, and accessibility JSON carries `dir`. Queries
   `tu_text_cells/dir/visual` Tok/C/Rust
   (`text_cells/text_is_rtl/text_visual`). Example
   `examples/round29.tui` (+ html/png).
 - Tests: suite 740 -> 753, Tok lib 160 -> 164,
-  C 72 -> 74. Partials: no OpenType shaping (Arabic
+  C 72 -> 74. Known limitations: no OpenType shaping (Arabic
   joining/ligatures) and no non-ASCII glyphs in Tok
   Mono yet — clusters paint one placeholder glyph
   natively; HTML/browser shapes for real. Caret/
@@ -6932,9 +6952,9 @@ as the default, kept as history. Version stays 0.99.99
   Example `examples/round28.tui` (+ html/png at
   `--time 500`).
 - Tests: suite 729 -> 740, Tok lib
-  155 -> 160, C 68 -> 72. Partials: sources over the
+  155 -> 160, C 68 -> 72. Known limitations: sources over the
   retained-pool budget hold the compiled frame
-  (advance by recompile, the old seam); `.tdl`
+  (advance by recompile, the previous interface); `.tdl`
   images are not retained.
 
 ## 0.31.0 — Round 27: ICC profile application (2026-12-22)
@@ -6954,11 +6974,11 @@ as the default, kept as history. Version stays 0.99.99
   `make_round27_image.py` sRGB/P3-ICC/linear-ICC
   panels match, max diff 3/255).
 - Tests: suite 715 -> 729, Tok lib 154 -> 155, C 67 -> 68.
-  Partials: no per-intent LUT rendering (matrix
+  Known limitations: no per-intent LUT rendering (matrix
   path is relative-colorimetric), 1 MiB profile
   cap, grey images do not take RGB profiles.
 
-## 0.30.0 — Round 26: colour-management seam (2026-12-22)
+## 0.30.0 — Round 26: colour-management interface (2026-12-22)
 
 - **Pool pixels are sRGB; painters unchanged.** PNG
   precedence: iCCP (kind 3, reported not applied,
@@ -6977,7 +6997,7 @@ as the default, kept as history. Version stays 0.99.99
   `examples/round26.tui` (+ html/png;
   `make_round26_image.py` sRGB/linear/P3 panels).
 - Tests: suite 702 -> 715, Tok lib 153 -> 154,
-  C 66 -> 67. Partials: ICC not applied, no Bradford
+  C 66 -> 67. Known limitations: ICC not applied, no Bradford
   adaptation, 16-bit high byte before conversion.
 
 ## 0.29.0 — Round 25: APNG animation (2026-12-22)
@@ -6991,7 +7011,7 @@ as the default, kept as history. Version stays 0.99.99
   dispose leave/clear-rect/restore-previous, eXIf
   orientation once on the composited canvas. The
   frame covering the host clock at compile time
-  composites (CLI `--time`, the Round 23 GIF seam);
+  composites (CLI `--time`, the Round 23 GIF interface);
   delay num/den (den 0 = 100, 0ms clamps to 100ms),
   num_plays 0 forever / n plays then hold last,
   reported via `tu_image_frames/duration/loop` in
@@ -7000,13 +7020,13 @@ as the default, kept as history. Version stays 0.99.99
   Example `examples/round25.tui` (+ html/png;
   `make_round25_image.py` 4 frames x 250ms).
 - Tests: suite 679 -> 702, Tok lib 152 -> 153,
-  C 65 -> 66. Partials: advance by recompile at a
+  C 65 -> 66. Known limitations: advance by recompile at a
   new clock time, later frames chunk-validated not
   decoded, no colour management (unchanged).
 
 ## 0.28.0 — Round 24: accessibility tree export (2026-12-22)
 
-- **Native a11y tree JSON** (`tok-ui-a11y` v1):
+- **Native accessibility tree JSON** (`tok-ui-a11y` v1):
   `tu_a11y_json()` Tok / `tokui_a11y_json()` C /
   `Tokui::a11y_json` Rust / CLI `--a11y OUT.json`.
   Role/name/id/bounds/states/children per visible
@@ -7015,10 +7035,10 @@ as the default, kept as history. Version stays 0.99.99
   heading level 2); decorative and hidden-at-width/
   closed-tree/unopened-menu nodes pruned; root null
   after parse_tdl/composite. Example
-  `examples/round24.tui` (+ html/png/a11y json).
+  `examples/round24.tui` (+ html/png/accessibility JSON).
 - Tests: core 673 -> 679, Tok lib 152, C 65 (Round
   23+24 checks together: 149 -> 152, 62 -> 65).
-  Partials: static snapshot per compile, no live
+  Known limitations: static snapshot per compile, no live
   regions/focus events, layout groups retained.
 - Packed version corrected to the documented formula
   (2800 = 0.28.0; it had drifted to 2400).
@@ -7041,8 +7061,8 @@ as the default, kept as history. Version stays 0.99.99
   Python encoder, interlace+local palette,
   transparency, disposal 2/3, time/loop selection,
   corrupt errors, example); cross-checked against
-  PIL-encoded GIFs in the sandbox (noise + animated
-  loop) — not a test dependency. Partials: advance
+  PIL-encoded GIFs in the test environment (noise + animated
+  loop) — not a test dependency. Known limitations: advance
   by recompile at a new clock time (tu_set_time
   alone does not re-decode), disposal 2 clears to
   transparent, no colour management (unchanged).
@@ -7061,8 +7081,8 @@ as the default, kept as history. Version stays 0.99.99
   mips), linear sampler + shader derivatives pick the
   level; nearest binds a base-level-only view (lod
   clamp 0), glyph atlas single-level. No adapter is
-  still a loud typed error — host falls back to CPU,
-  never silent software. Example
+  still an explicit typed error; the host falls back to
+  CPU, and software rendering is never selected silently. Example
   `examples/round22.tui` (+ html/png;
   `make_round22_image.py` 192x192 fine detail shown
   96x96 both filters).
@@ -7070,10 +7090,10 @@ as the default, kept as history. Version stays 0.99.99
   alias, 1:1 identity, fractional 48->32 footprint,
   anamorphic, premultiplied alpha, round22 example),
   tokui-wgpu 13 -> 14 (mip chain/levels/bytes/odd
-  dims/premultiplied headless; sandbox adapter tests
-  assert the loud no-adapter fallback). Partials: GPU
+  dims/premultiplied headless; test environment adapter tests
+  assert the explicit no-adapter fallback). Known limitations: GPU
   mip approximates the CPU exact average (odd-dim
-  fold, crop-edge bleed possible); HD 4600 proof owed.
+  fold, crop-edge bleed possible); HD 4600 validation is pending.
 
 ## 0.25.0 — Round 21: PNG eXIf orientation (2026-12-22)
 
@@ -7092,7 +7112,7 @@ as the default, kept as history. Version stays 0.99.99
 - Tests: core 629 -> 644 (all 8 orientations
   full-buffer vs Python transform, big-endian,
   bad-magic/9/truncated/late ignored, first-wins,
-  round21 example). Partials: IFD0 only, no colour
+  round21 example). Known limitations: IFD0 only, no colour
   management (unchanged).
 
 ## 0.24.0 — Round 20: EXIF orientation (2026-12-22)
@@ -7115,7 +7135,7 @@ as the default, kept as history. Version stays 0.99.99
 - Tests: core 614 -> 629 (all 8 orientations full-
   buffer vs the Python transform of the as-stored
   decode, big-endian TIFF, bad-magic/9/0/XMP ignored,
-  first-wins, round20 example). Partials: IFD0 only
+  first-wins, round20 example). Known limitations: IFD0 only
   (no EXIF sub-IFD/thumbnail), no colour management
   (unchanged), PNG eXIf not read.
 
@@ -7140,48 +7160,52 @@ as the default, kept as history. Version stays 0.99.99
 - Tests: core 605 -> 614, Tok lib 147 -> 149 (body/
   head section ends, colspan+rowspan=0 block, last-row
   rowspan=0 as plain cell, error cases, hit height,
-  sort pinning, round19 example). Partials: sections
+  sort pinning, round19 example). Known limitations: sections
   are contiguous head/body runs (interleaved head rows
   form separate sections, as authored); sort key of a
-  pinned group is moot by construction.
+  pinned group has no effect by construction.
 
-## 0.22.0 — Round 18: real-host proof prep (2026-12-22)
+## 0.22.0 — Round 18: target-host validation preparation (2026-12-22)
 
-- **Proof prep for every owed real-host proof**
-  (`hosts/proof/`): one script + checklist per host —
-  `proof-linux-hd4600.sh` (wgpu paint on Joel's box,
-  adapter must name the HD 4600; NO ADAPTER/llvmpipe/
-  SwiftShader is a failed proof, never a pass),
+- **Validation preparation for each pending target-host
+  check** (`hosts/proof/`): one script and checklist per
+  host — `proof-linux-hd4600.sh` (wgpu rendering on the
+  reference system; the adapter must identify as HD 4600,
+  and NO ADAPTER, llvmpipe, or SwiftShader is a failed
+  validation result, not a pass),
   `proof-macos.sh`, `proof-windows.ps1`/`.cmd`,
-  `proof-android.sh` (real NDK compile; device demo
-  honestly blocked on the missing aarch64 libtokui
-  object), `proof-ios.sh` (real SDK compile, device +
-  simulator; signed device blocked on signing team +
+  `proof-android.sh` (production NDK compilation; device
+  demonstration blocked on the missing aarch64 libtokui
+  object), `proof-ios.sh` (production SDK compilation, device and
+  simulator; signed-device validation blocked on signing
+  team and
   arm64 libtokui). Prerequisites checked first,
-  compile-only proof labelled and opt-in
+  compile-only validation labelled and opt-in
   (`TOKUI_PROOF_COMPILE_ONLY=1`), every script ends
   `COMPLETED SUCCESS!!!` / `COMPLETELY FAILED!!!`.
   `hosts/proof/README.md` matrix + `CHECKLISTS.md`
-  evidence boxes; iOS `Info.plist` version swept
+  evidence fields; iOS `Info.plist` version updated
   0.12.0 -> 0.22.0. Example `examples/round18.tui`
-  (+ html/png); dist/install now ship `hosts/proof/`
+  (+ html/png); dist/install now include `hosts/proof/`
   and `docs/chrome-seam.md`.
 - Tests: core 602 -> 605 (round17/18 examples +
-  proof-prep suite), proof-prep static 36/36
-  (`hosts/tests/test_proof_prep.py`, claims no host).
-  Sandbox HD 4600 script run fails honestly with the
-  loud no-adapter fallback — expected, not a pass.
-  Partials: no real host was available in the
-  sandbox; every device/box proof remains owed.
+  validation-preparation suite), static checks 36/36
+  (`hosts/tests/test_proof_prep.py`; no target-host
+  validation is claimed).
+  Test-environment execution of the HD 4600 script reports
+  failure through the explicit no-adapter fallback; this is
+  the expected result and is not a pass. Known limitations:
+  no target host was available in the test environment, and
+  device and reference-system validation remain pending.
 
-## 0.21.0 — Round 17: chrome prototype seam (2026-12-22)
+## 0.21.0 — Round 17: chrome prototype interface (2026-12-22)
 
-- **Browser chrome prototype seam, tok-ui demo only**
-  (`runtime/demo/chrome.{tui,js}`, contract
-  `docs/chrome-seam.md`): NOT Pluto implementation —
-  the real Pluto bookmark dock stays mockup-only
-  until Erin says otherwise, and no Pluto code is
-  touched. Host owns tabs/history/bookmarks/page/
+- **Browser chrome prototype interface, tok-ui
+  demonstration only** (`runtime/demo/chrome.{tui,js}`,
+  contract `docs/chrome-seam.md`): this is not a Pluto
+  implementation. The Pluto bookmark dock remains a
+  prototype and is not yet integrated, and no Pluto source
+  code was modified. Host owns tabs/history/bookmarks/page/
   loading; chrome is a pure view emitting intents
   (`onTab`/`onCloseTab`/`onNewTab`/`onNavigate`/
   `onBookmark`/`onAddBookmark`/`onRemoveBookmark`/
@@ -7190,14 +7214,14 @@ as the default, kept as history. Version stays 0.99.99
   editing (click, type, Backspace, Enter/Go,
   Escape cancels), back/forward disabled from props,
   vertical icon-only bookmark dock (initial badge,
-  tooltip title+desc, hide/show auto-hide sim,
+  tooltip title+desc, hide/show auto-hide simulation,
   edit/save star with remove + add), loading label +
   progress, page slot. Host simulation
   `runtime/demo/chrome-demo.{js,tui}`; example
   `examples/round17.tui` (+ html/png).
-- Tests: runtime imports 39 -> 48 (shipped demo
+- Tests: runtime imports 39 -> 48 (included demonstration
   intents end-to-end, address draft/Escape, loading +
-  page slot props). Partials: 12 tab/bookmark
+  page slot props). Known limitations: 12 tab/bookmark
   dispatch cap stated, no favicon fetch, delayed
   dock tooltips ellipsize natively when shown (HTML
   carries full text), loading overlay/address
@@ -7226,7 +7250,7 @@ as the default, kept as history. Version stays 0.99.99
 - Tests: core 595 -> 602 (libjpeg progressive fixtures
   444/420/grey/restart/CMYK + the old progressive-error
   fixture now decoding, truncated-progressive error,
-  round16 example). Partials: arithmetic/lossless/
+  round16 example). Known limitations: arithmetic/lossless/
   12-bit/hierarchical still errors; EOI required.
 
 ## 0.19.0 — Round 15: scoped slots (2026-12-22)
@@ -7247,9 +7271,9 @@ as the default, kept as history. Version stays 0.99.99
   + fallback — lists splice per row. Demo
   `runtime/demo/scoped-demo.js` + `rows.{tui,js}`;
   example `examples/round15.tui` (+ html/png).
-- Tests: runtime imports 33 -> 39 (shipped demo click,
+- Tests: runtime imports 33 -> 39 (included demonstration click,
   JS-embed items/escaping/dotted, scoped fallback,
-  default-slot two scopes). Partials: static
+  default-slot two scopes). Known limitations: static
   `{{slot:name}}` unscoped, scalar scope values only.
 
 ## 0.18.0 — Round 14: declarative children blocks (2026-12-22)
@@ -7274,8 +7298,8 @@ as the default, kept as history. Version stays 0.99.99
   example `examples/round14.tui` (+ html/png).
 - Tests: runtime imports 26 -> 33 (named/default slots,
   parent-id routing, braces in strings/comments, nested
-  embed in slot, shipped demo, unclosed-block panel).
-  Core suite 595/595 after Rounds 13+14. Partials: slot
+  embed in slot, included demonstration, unclosed-block panel).
+  Core suite 595/595 after Rounds 13+14. Known limitations: slot
   blocks top-level only, no scoped-slot props.
 
 ## 0.17.0 — Round 13: CPU region repaint (2026-12-22)
@@ -7300,7 +7324,7 @@ as the default, kept as history. Version stays 0.99.99
 - Tests: lib Tok +13 checks, C ABI +6, Rust crate
   region-repaint asserts (region == full paint, outside
   == old frame, overlap error paints nothing, rich-scene
-  idempotence). Partials: host still retains the frame
+  idempotence). Known limitations: host still retains the frame
   and supplies rects (auto-diff is wgpu-side), glyph/
   image ops dispatch whole when intersecting (scissored
   per pixel, not sub-rect cropped).
@@ -7323,9 +7347,8 @@ as the default, kept as history. Version stays 0.99.99
   dirty the shifted tail's bounds. Example
   `examples/round12.tui` (+ html/png).
 - Tests: tokui-wgpu 11 -> 13 (auto-diff + texture
-  identity, headless; GPU tests still assert the loud
-  no-adapter fallback in the sandbox — no fake GPU
-  claim, HD 4600 proof still owed). Partials: no LCS
+  identity, headless; GPU tests still assert the explicit
+  no-adapter fallback in the test environment — no GPU-rendering claim is made, HD 4600 validation remains pending). Known limitations: no LCS
   alignment, host still owns frame retention, CPU
   painter has no region-repaint entry point yet.
 
@@ -7341,7 +7364,7 @@ as the default, kept as history. Version stays 0.99.99
   4:2:2, 4:2:0, 4:1:1, grey), nearest chroma
   upsampling, interleaved and single-component scans.
   Colour: grey, YCbCr (JFIF), RGB (Adobe transform 0 /
-  R,G,B ids), Adobe YCCK/CMYK. Decoded RGBA lands in
+  R,G,B ids), Adobe YCCK/CMYK. Decoded RGBA is stored in
   the PNG image pool: fit, `scale=bilinear|nearest`,
   draw list, HTML BMP embed and wgpu upload unchanged.
 - Example `examples/round11.tui` (+ html/png; art from
@@ -7350,10 +7373,10 @@ as the default, kept as history. Version stays 0.99.99
   (libjpeg fixtures embedded: 4:4:4/4:2:0/grey/restart/
   CMYK/solid within tolerance of libjpeg, scale parity,
   HTML embed, progressive/12-bit/truncated errors).
-  Partials: progressive (SOF2), arithmetic/lossless,
+  Known limitations: progressive (SOF2), arithmetic/lossless,
   12-bit and hierarchical JPEG are line-numbered
   compile errors; no colour management, EXIF
-  orientation ignored, nearest (not fancy triangle)
+  orientation ignored, nearest-neighbour (not triangle-filtered)
   chroma upsampling.
 
 ## 0.14.0 — Round 10: embedded focus/slots/unmount (2026-12-22)
@@ -7374,11 +7397,10 @@ as the default, kept as history. Version stays 0.99.99
   (declarative embed left in template re-creates fresh).
 - Demo `runtime/demo/focus-demo.js` + `note.tui`;
   example `examples/round10.tui` (+ html/png). Tests:
-  runtime imports 18 -> 26. Partials: no declarative
+  runtime imports 18 -> 26. Known limitations: no declarative
   children-block syntax, instance-granular focus (no
-  per-field scene focus state). JPEG still queued
-  (embedded focus/slots/unmount was the faster clean
-  round).
+  per-field scene focus state). JPEG remained pending at this stage
+  (embedded focus, slots, and unmount were prioritized).
 
 ## 0.13.0 — Round 9: wgpu texture cache + dirty-rect (2026-12-22)
 
@@ -7399,9 +7421,8 @@ as the default, kept as history. Version stays 0.99.99
   must repaint the dirty region fully. Example
   `examples/round9.tui` (+ html/png).
 - Tests: tokui-wgpu 8 -> 11 (coalesce/plan + LRU
-  headless; dirty+cache on a real adapter, loud
-  no-adapter fallback asserted in the sandbox — no fake
-  GPU claim, HD 4600 proof still owed). Partials: host
+  headless; dirty+cache on a physical adapter, explicit
+  no-adapter fallback asserted in the test environment — no GPU-rendering claim is made, HD 4600 validation remains pending). Known limitations: host
   owns frame retention + dirty tracking, no draw-list
   auto-diffing.
 
@@ -7409,7 +7430,7 @@ as the default, kept as history. Version stays 0.99.99
 
 - **Overscroll**: drag/fling past a scroll bound
   rubber-bands at 1/3 rate (cap 24..72px, third of the
-  viewport), clamped offset/thumb stay honest,
+  viewport), clamped offset and thumb remain within documented bounds,
   `tu_scroll_overscroll` / `tu_scroll_release` (Tok/C/
   Rust), tick springs back (~90ms), flinging reads 1
   through the spring, manual scroll cancels, stop snaps
@@ -7417,7 +7438,7 @@ as the default, kept as history. Version stays 0.99.99
   Example `examples/round8.tui` (+ html/png).
 - Tests: core 551 -> 560 (Tok lib 126 -> 133, C lib
   54 -> 56). Packed version fixed 900 -> 1200 (stale
-  since 0.9.0). Partials: vertical only, HTML native
+  since 0.9.0). Known limitations: vertical only, HTML native
   overscroll, no pull-to-refresh hook.
 
 ## 0.11.0 — Round 7: wgpu scale/offset + composite (2026-12-22)
@@ -7428,12 +7449,11 @@ as the default, kept as history. Version stays 0.99.99
   transformed/clamped scissor clips (`transform_clip`),
   SDF AA fringe = one target pixel, glyphs nearest-texel.
   Instance buffer cached in `prepare` (was per-paint).
-  `paint_tdl IN OUT SCALE OX OY` demo; example
+  `paint_tdl IN OUT SCALE OX OY` demonstration; example
   `examples/round7.tui` (chrome-shaped layer).
 - Tests: tokui-wgpu 6 -> 8 (transform/clip headless;
-  scaled+composite render on a real adapter, loud
-  no-adapter fallback asserted in the sandbox — no fake
-  GPU claim, HD 4600 proof still owed). Partials: no
+  scaled+composite render on a physical adapter, explicit
+  no-adapter fallback asserted in the test environment — no GPU-rendering claim is made, HD 4600 validation remains pending). Known limitations: no
   rotation/non-uniform, textures re-upload per prepare,
   no dirty-rect repaint.
 
@@ -7453,13 +7473,13 @@ as the default, kept as history. Version stays 0.99.99
   caps/rejections, instanced-quad lowering, one pipeline,
   fragment SDF coverage matching the CPU formula, glyph
   atlas + premultiplied image textures, clip scissors,
-  adapter logged by name/backend, loud typed error +
-  CPU fallback when no adapter (Erin hardware-GPU rule).
-  Sandbox: compile + tests + WGSL validation + fallback;
-  on-box HD 4600 render proof owed.
+  adapter logged by name/backend, explicit typed error +
+  CPU fallback when no adapter (hardware-GPU requirement).
+  Test environment: compile + tests + WGSL validation + fallback;
+  target-device HD 4600 rendering validation is pending.
 - Tests: core suite 551 passed (11 new r6 checks), Tok
   lib 126 (2 new), C lib 54, cargo tokui 1+1 doc,
-  tokui-wgpu 6. Honest partials: no rowspan=0, sort keys
+  tokui-wgpu 6. Known limitations: no rowspan=0, sort keys
   a group by its first row, wgpu target must equal
   viewport (no scale/composite yet), textures re-upload
   per prepare, non-sRGB target required for CPU bytes.
@@ -7480,7 +7500,7 @@ as the default, kept as history. Version stays 0.99.99
   (64 images, 1024px/side, 524,288px total); decoded
   pixels travel in the draw list like before.
 - **Bilinear scaling**: `image ... scale=bilinear`
-  (default) / `scale=nearest` (pixel-art opt-in, the old
+  (default) / `scale=nearest` (pixel-art opt-in, the previous
   behaviour). Premultiplied 2x2 blend, edge-clamped to
   the src rect, exact at 1:1. Filter rides scene +
   draw JSON (`"scale"`), `.tdl` byte 29 (0 nearest =
@@ -7493,32 +7513,32 @@ as the default, kept as history. Version stays 0.99.99
   Example `examples/round5.tui` (+ html/png, art from
   `examples/make_round5_image.py`). Tests: suite
   492 -> 538, Tok lib 120 -> 124, C lib 49 -> 54,
-  cargo 1+1 doc. Honest partials: no JPEG, no PNG colour
+  cargo 1+1 doc. Known limitations: no JPEG, no PNG colour
   management, APNG first/default frame only, bilinear
   is point-sampled (big downscales alias, no mipmaps).
 
 ## 0.8.0 — Round 4: colspan/momentum/clipboard/IME (2026-12-22)
 
 - **Table colspan**: `cell colspan=1..12`, span-aware
-  layout/sort, HTML `colspan=`; rowspan still owed.
+  layout/sort, HTML `colspan=`; rowspan remains pending.
 - **Momentum scroll**: `tu_scroll_fling/tick/velocity/
-  flinging/stop` (Tok/C/Rust), ~325ms decay, dies at
+  flinging/stop` (Tok/C/Rust), ~325ms decay, terminating at
   bounds, manual scroll cancels; no bounce.
 - **Clipboard + edit ops**: core clipboard buffer
   (host syncs OS), `tu_edit_copy/cut/paste/insert/
   backspace`, `tu_value`; byte indices.
-- **IME seam**: `tu_ime_begin/update/commit/cancel`,
+- **IME interface**: `tu_ime_begin/update/commit/cancel`,
   Turquoise underlined composition preview at caret;
   HTML `tokui-ime`/`tokui-clipboard` events.
   Example `examples/round4.tui` (+ html/png).
   Tests: core 476 -> 492, Tok lib 111 -> 120, C lib
-  46 -> 49, cargo 1+1. Honest partials: no rowspan,
+  46 -> 49, cargo 1+1. Known limitations: no rowspan,
   no overscroll bounce, OS clipboard/IME ownership is
   the host's, composition overlays instead of reflowing.
 
 ## 0.7.0 — general drag-and-drop (2026-12-21)
 
-- **Drag-and-drop** (Erin: "we should implement that"):
+- **Drag-and-drop**:
   `draggable` / `dropzone` flags on any node (both need
   `id=`, a node may be both for reorderable items),
   `drag-type=` / `drag-data=` payload, `accept=` type
@@ -7536,7 +7556,7 @@ as the default, kept as history. Version stays 0.99.99
   aria-grabbed/dropeffect. Draggable/dropzone join
   focus order. Example `examples/drag.tui` (+ png/html).
   Tests: core 461 -> 476, Tok lib 104 -> 111, C lib
-  45 -> 46. Honest partials: one payload type per
+  45 -> 46. Known limitations: one payload type per
   node, no OS file drag-in, no drag auto-scroll,
   ghost is a labelled panel not a subtree snapshot.
 
@@ -7561,13 +7581,13 @@ as the default, kept as history. Version stays 0.99.99
   `tu_caret_set/caret/sel_start/sel_end/caret_at`. All
   mirrored in the C ABI (`tokui_*`) and Rust crate.
   Example `examples/round3.tui`. Core tests 413 -> 461,
-  Tok lib 89 -> 104, C lib 36 -> 45. Honest partials:
+  Tok lib 89 -> 104, C lib 36 -> 45. Known limitations:
   caret indices are byte offsets into `value=` (monospace
   measure), no IME/clipboard, no momentum scrolling, no
   colspan/rowspan, HTML split drag does not write back to
   a host, CPU raster still the reference painter.
-- **Main window 12px + outline clipping fix** (Erin,
-  2026-12-21): window/dialog radius 12px, floating or
+- **Main window 12px + outline clipping fix**
+  (2026-12-21): window/dialog radius 12px, floating or
   maximized (HTML `max` class) alike; a maximized
   window paints inset 2px and the grey outline is
   re-stroked after the titlebar and children paint
@@ -7575,9 +7595,9 @@ as the default, kept as history. Version stays 0.99.99
   viewport edge nor square content clips the curve. Dock keeps
   16px (`R_DOCK`).
 
-## 0.5.0 — Round 2: data/a11y/animation/scroll widgets + rounded corners (2026-12-21)
+## 0.5.0 — Round 2: data/accessibility/animation/scroll widgets + rounded corners (2026-12-21)
 
-- **Slightly rounded corners by default** (Erin, 2026-12-21):
+- **Slightly rounded corners by default** (2026-12-21):
   radius scale 6/8/12/16px (small/controls/panels/windows)
   native + HTML; table rows/selected cells inset rounded.
 
@@ -7599,7 +7619,7 @@ as the default, kept as history. Version stays 0.99.99
   HTML, `tu_scroll_*` (Tok/C/Rust). Example
   `examples/scroll.tui`. Combined: `examples/round2.tui`.
 - Core tests 280 -> 411; runtime 174, imports 15, host
-  contract 96 unchanged/green.
+  contract 96 unchanged and passing.
 
 ## 0.4.0 — form widgets, hit-test/focus, iOS + Android hosts, imports (2026-12-21)
 
@@ -7615,7 +7635,7 @@ as the default, kept as history. Version stays 0.99.99
   disabled, turquoise select chevron). Select/radio-group
   mistakes are line-numbered compile errors. Also fixed: a
   leaf with `w=` but no `h=` collapsed to height −1
-  (button/input/select/textarea); intrinsic height now stands.
+  (button/input/select/textarea); intrinsic height is preserved.
   Example: `examples/form.tui`.
 
 - **Hit-testing + focus order** (library API): native
@@ -7647,11 +7667,12 @@ as the default, kept as history. Version stays 0.99.99
   `ios/Info.plist` template. Host provides `main()`, app
   provides `tokui_ios_entry()`; `tokui_host_run` returns
   (UIKit owns the loop) and quit only delivers the QUIT
-  event. Cursor/scroll/UIScene are stage 2. Proof:
-  stub-UIKit-header syntax harness
-  (`hosts/tests/run_ios_fake.sh`) + contract-test key
-  checks; Xcode compile, signing and device run still owed.
-  Demo `.app` waits on a Tok arm64-ios target.
+  event. Cursor, scroll, and UIScene are stage 2.
+  Validation: test-double UIKit-header syntax harness
+  (`hosts/tests/run_ios_fake.sh`) and contract-test key
+  checks; Xcode compilation, signing, and device validation
+  remain pending. The demonstration `.app` depends on a Tok
+  arm64-ios target.
 
 - **Component imports / embed** (runtime): a component can
   embed another component file by path —
@@ -7676,43 +7697,47 @@ as the default, kept as history. Version stays 0.99.99
   keys (BACK = Escape) with synthesised text, clipboard via
   JNI ClipboardManager, manifest + CMake in `hosts/android/`.
   Soft-keyboard committed text and cursor are stage 2 (IME
-  InputConnection shim / PointerIcon). Proof: fake-NDK
-  sandbox harness, 84 checks (`hosts/tests/run_android_fake.sh`);
-  real-NDK compile and device run still owed. Demo `.so`
-  waits on a Tok aarch64-linux target.
+  InputConnection shim / PointerIcon). Validation:
+  test-double NDK harness in the test environment, 84 checks
+  (`hosts/tests/run_android_fake.sh`); production NDK
+  compilation and device validation remain pending. The
+  demonstration `.so` depends on a Tok aarch64-linux target.
 
-- **Window control colours** (Erin, 2026-12-19): minimize
+- **Window control colours** (2026-12-19): minimize
   vibrant blue line, maximize/unmaximize violet square
   outline, close red ring O — native + HTML alike.
 
-- **Close control is a red ring** (Erin, 2026-12-18):
-  window/dialog close is just a hollow red O — no X,
+- **Close control is a red ring** (2026-12-18):
+  window/dialog close is a hollow red ring, without an X,
   no fill — native ring op and HTML border alike.
 
-- **Vibrant identity colours** (Erin, 2026-12-18): tok-ui
-  identity redone to Erin's vibrant set (Bright & Cool) —
+- **Specified palette colours** (2026-12-18): the tok-ui
+  palette was revised to the specified colour set —
   Violet #8F00FF, Indigo #4B0082, Turquoise #40E0D0,
-  Vibrant Blue #0339F8, Vibrant Indigo #3C40C6 over cool
-  greys, primitives -> semantics -> components, dark +
+  Vibrant Blue #0339F8, and Vibrant Indigo #3C40C6 over
+  neutral grey tones, primitives -> semantics -> components, dark +
   light. Active = Vibrant Indigo fill, hover = Violet,
   focus/tab = muted turquoise, titlebar = Indigo depth;
   white text on dark, dark text on light (danger/ok/warn
-  text now dark, AA). Pluto palette kept as documented
+  text dark, AA). Pluto palette retained as documented
   legacy; PLUTO-PALETTE.md is the migration note for Pluto
-  (Pluto tree untouched until Erin says).
+  (the Pluto source tree was not modified pending maintainer
+  approval).
 
-- **Tok Mono everywhere** (Erin, 2026-12-16): the native
-  rasterizer/shell now paint Tok Mono, our own font from
-  RustyIDE (`docs/TOK-FONT.md`, c2360ec), replacing the 5×7
+- **Tok Mono throughout** (2026-12-16): the native
+  rasterizer and shell paint Tok Mono, the bundled font
+  originating in RustyIDE (`docs/TOK-FONT.md`, c2360ec),
+  replacing the 5×7
   bitmap font. Stroke source ported into `gen_font.py`, which
   generates `font.tok` (10×20px at scale 2, 15×30px heading);
   advance (12/18px), line steps, wrap and ellipsis measure are
   unchanged. All 95 printable glyphs pairwise-distinct at both
   scales (tested), dotted `0` / broken `|` / hooked `l` /
   barred `I` survive. Non-ASCII bytes paint a visible
-  placeholder; `●` paints the identity dot. HTML/CSS font
+  placeholder; `●` paints the circular marker. HTML/CSS font
   stack names `"Tok Mono"` first; no webfont embedded (not a
-  TTF/OTF yet — that path lives RustyIDE-side).
+  TTF/OTF yet — that implementation is maintained in
+  RustyIDE).
 
 ## 0.3.0 — library packaging (2026-12-16)
 
@@ -7724,7 +7749,7 @@ as the default, kept as history. Version stays 0.99.99
   safe Rust crate at `crates/tokui`.
 - Version everywhere: VERSION, `tokui --version`,
   `tu_version()`/`tokui_version()` (packed + string).
-- tok-ui visual identity tokens (RustyIDE
+- tok-ui visual design tokens (RustyIDE
   docs/TOK-UI-IDENTITY.md): greyed outline non-active,
   softer blue/purple active, vibrant hover (#3E88FF /
   #B44DFF), deep #161616, dark text on purple.
@@ -7749,15 +7774,16 @@ as the default, kept as history. Version stays 0.99.99
   store, `--shellout` fallback, byte-identical parity.
 - Live mode + PTY terminal: rust-shell-host protocol v1
   framed RGBA, real `/bin/sh` PTY, multi-root grants.
-- AGENTIC A1 "see it / stop it": agent door, structured
+- AGENTIC A1 (visibility and stop controls): agent interface, structured
   state snapshot/diffs, scoped attributed dispatch,
   badge/cursor/STOP overlay, audit with visible denials.
-- AGENTIC A2 "trust it": approval cards
+- AGENTIC A2 (approval controls): approval cards
   (Once/15m/1h/Session, Deny/Never), time-boxed grants,
   expiry + re-request, Settings → Agents with revoke.
 
 ## 0.2.0 — Tok family baseline
 
-Stages 1+2 (layout, draw list, rasterizer) first pushed to
-Erinsahootie/tok-ui; runtime/shell followed. Pre-0.3.0
-history is in git, not reconstructed here.
+Stages 1 and 2 (layout, draw list, rasterizer) were first
+published to the project repository; runtime and shell
+followed. Pre-0.3.0 history is retained in version control
+and is not reconstructed here.

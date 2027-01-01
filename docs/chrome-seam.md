@@ -1,29 +1,31 @@
-# Browser chrome prototype seam (Round 17, 0.21.0)
+# Browser chrome prototype interface (0.21.0)
 
-Status: **seam/demo in tok-ui only. Not Pluto.**
-Erin, 2026-12-21: the Pluto bookmark dock is "just a
-mockup idea for now" — do not implement it in real
-Pluto until she says otherwise. This round does not
-touch the Pluto tree, fetch pages, or own browser
-state. It proves, inside tok-ui, the component shape
-a host would drive if/when she orders chrome work:
-tabs, address bar, bookmark dock, loading line, page
-slot. `runtime/demo/chrome-demo.js` plays the host.
+Status: **prototype interface in tok-ui. Not integrated
+into Pluto.** The Pluto bookmark dock is a prototype
+concept and must not be implemented in production Pluto
+without maintainer approval. This component does not
+modify the Pluto tree, fetch pages, or own browser
+state. It validates, within tok-ui, the component
+structure a host would drive if production chrome work
+is approved: tabs, address bar, bookmark dock, loading
+indicator, and page slot. `runtime/demo/chrome-demo.js`
+provides the test host.
 
-## Ownership (the seam)
+## Ownership and interface boundary
 
-| Side | Owns |
+| Component | Responsibilities |
 |---|---|
-| Host (Pluto later / rustos shell / test) | tabs, history, bookmarks, page pixels, network, loading progress, favicons, persistence |
-| Chrome component (`runtime/demo/chrome.{tui,js}`) | view only + ephemeral state: dock open/edit mode, address draft while typing |
+| Host (future Pluto integration / rustos shell / test host) | tabs, history, bookmarks, page pixels, network, loading progress, favicons, persistence |
+| Chrome component (`runtime/demo/chrome.{tui,js}`) | view and ephemeral state only: dock open/edit mode, address draft while typing |
 
 Chrome never navigates, never mutates a tab, never
 saves a bookmark. It emits **intents**; the host
 answers by mutating its own state and pushing the new
-truth back with `instance.setProps({...})`. A click
-that the host ignores therefore changes nothing —
-by design, and the demo's status line names every
-intent so a dead click is visible, not silent.
+authoritative state back with
+`instance.setProps({...})`. A click that the host ignores
+therefore changes nothing, by design. The prototype
+status line names every intent so that an unhandled
+interaction is reported rather than failing silently.
 
 ## Props in (host -> chrome)
 
@@ -46,50 +48,51 @@ ui.embed("chrome.tui", {
 })
 ```
 
-## Behaviour proven by the demo + tests
+## Behaviour validated by the prototype and tests
 
-- Tabs horizontal (Erin's settled mockup layout),
+- Tabs horizontal (specified prototype layout),
   selected tab `sel`, per-tab close `x`, `+` new tab.
 - Address field: click to edit, draft starts from
   `props.address`, typing/Backspace edit the draft,
   Enter or Go emits `onNavigate(draft)`, Escape
-  cancels back to `props.address`. Keystrokes only
-  land while chrome is focused *and* editing, so tab
-  or bookmark clicks never leak typing into the field.
+  cancels back to `props.address`. Keystrokes are accepted only
+  while chrome is focused *and* editing, so tab
+  or bookmark clicks do not enter text into the field.
 - Back/forward render `disabled` from
   `canBack`/`canForward` and do not dispatch while
   disabled; Reload and Star always dispatch.
 - Bookmark dock: vertical column of icon-only buttons
-  (initial-letter badge — no favicon fetch in a seam;
-  the host would supply favicon images), tooltip =
+  (initial-letter badge — no favicon fetch in the
+  prototype interface; the host would supply favicon
+  images), tooltip =
   `title - desc`, Hide/Show simulates the auto-hide
-  (edge hover/focus reappear is a host pointer seam).
+  (edge hover/focus reappear is a host pointer interface).
   First star button toggles Bookmarks (edit)/(save);
   edit mode adds a remove `x` per bookmark and a
   trailing `+` Add bookmark, and bookmark buttons do
   not navigate while editing.
 - Loading: `loading > 0` shows a bottom
-  `Loading NN%` label + progress. The real Pluto
+  `Loading NN%` label and progress. The production Pluto
   indicator (Firefox-style semi-transparent bottom
-  overlay, text-width only, gone when done) is
+  overlay, text-width only, removed on completion) is
   host-composited over page pixels; a component
   cannot float over pixels it does not own, so the
-  seam carries the data and the host owns the overlay.
-  Same for the address-bar gradient fill while
-  loading: host paint, not chrome state.
+  component carries the data and the host owns the overlay.
+  The same applies to the address-bar gradient fill while
+  loading: host rendering, not chrome state.
 - Page slot: `ui.slot("page", fallback)` splices
   host-supplied `.tui` source with host ids intact;
   without it, a labelled placeholder panel shows
   where the host paints.
 
-## Honest partials
+## Known limitations
 
 - Caps: click handlers pre-register for 12 tabs and
   12 bookmarks. More entries render but do not
   dispatch. The host's lists are never truncated —
-  this is a demo dispatch cap, stated here, and the
-  first thing a real host integration would lift
-  (dynamic handler registration in the prelude).
+  this is a prototype dispatch cap. Production host
+  integration would need to remove it through dynamic
+  handler registration in the prelude.
 - No favicon fetch/cache, no drag-reorder tabs or
   bookmarks, no tab overflow menu, no address
   autocomplete/history dropdown, no find bar, no
@@ -99,46 +102,51 @@ ui.embed("chrome.tui", {
   only); when shown natively the bubble ellipsizes in
   the narrow dock column (it cannot float over the
   page from inside the component). HTML output
-  carries the full `title - desc` text. A real host
-  floats the tooltip like the loading overlay.
+  carries the full `title - desc` text. A production host
+  positions the tooltip as an overlay, as with the loading
+  indicator.
 - Slot page source is static per embed (re-embed or
   declarative children block for dynamic content);
-  a real host paints the page itself and would not
-  use the slot at all.
-- Window controls (settled 2026-12-22 evening: blue
-  rocket / Violet square / double-ring restore / red
-  pixel-delete B) belong to the host window, not chrome;
-  the demo's `window` primitive already paints them.
+  a production host renders the page itself and would not
+  require the slot.
+- Window controls (specified design: blue rocket / Violet
+  square / double-ring restore / red pixel-delete B)
+  belong to the host window, not chrome; the prototype
+  `window` primitive renders them.
 
-## Host adapter: pluto-chrome.js (2026-12-23)
+## Host adapter: pluto-chrome.js
 
-Erin priority: Pluto onto tok-ui, chrome (tabs/
-toolbar) first, canvas later. `runtime/shell/
-pluto-chrome.js` is the host side of this seam,
-wiring `BrowserModel` (tabs/history/bookmarks/
-loading truth) to the chrome component:
-`props()` shapes model truth into the props above
+Integration priority is Pluto adoption of tok-ui,
+beginning with chrome (tabs/toolbar), with canvas
+deferred. `runtime/shell/pluto-chrome.js` is the host
+side of this interface,
+connecting `BrowserModel` (tabs/history/bookmarks/
+loading state) to the chrome component:
+`props()` shapes model state into the props above
 (plus `overflow` counting tabs/bookmarks beyond
 chrome's 12-handler dispatch cap, so the cap is
-visible, not silent), the `on*` handlers answer
+reported rather than hidden), the `on*` handlers answer
 chrome intents by mutating the model and forwarding
 page-load intents (`browser-navigate`/`browser-stop`)
-to the real host via `opts.onIntent`, and
-`reportLoad(tabId, {title, progress, done})` takes
-host truth back. Refusals (unsafe scheme, unknown
+to the production host via `opts.onIntent`, and
+`reportLoad(tabId, {title, progress, done})` receives
+host authoritative state. Refusals (unsafe scheme, unknown
 tab, no active tab) return `{ok:false, error}` and
-set `status()`/`lastError()` — never a silent
-nothing, never forwarded to the host. Tests:
+set `status()`/`lastError()`; failures are reported
+explicitly and are not forwarded to the host. Tests:
 `runtime/shell/pluto-chrome.test.mjs` (30 checks).
-Still not Pluto: no Pluto tree touched, no page
-fetch, dock remains mockup-only there.
+Integration status: the Pluto tree is not modified, no
+pages are fetched, and the dock remains prototype-only
+in that context.
 
-## If Erin orders real Pluto chrome later
+## Future production Pluto chrome integration
 
-The host side is the work: Pluto supplies tabs/
-bookmarks/loading from its own state, answers the
-intents above, composites chrome + page + loading
-overlay + dock tooltips, and supplies favicons.
-Nothing in this seam needs Pluto internals, and
-nothing here should be copied into Pluto as-is
-without her word — especially the dock.
+Host integration comprises the following work: Pluto
+supplies tabs, bookmarks, and loading state from its own
+state, answers the intents above, composites chrome,
+page, loading overlay, and dock tooltips, and supplies
+favicons.
+This interface has no dependency on Pluto internals.
+Production adoption, particularly of the dock, requires
+maintainer approval and integration review; prototype
+code should not be copied into Pluto without that review.

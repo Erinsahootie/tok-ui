@@ -1,50 +1,53 @@
-# tok-ui real-host proof prep (Round 18, 0.22.0)
+# tok-ui target-host validation preparation (0.22.0)
 
-Sandbox proof is not real-host proof. This directory is
-the prep so each owed proof is one script + one checklist
-on the real machine, with an unmissable last-line verdict
-(`COMPLETED SUCCESS!!!` / `COMPLETELY FAILED!!!`) and
-honest blockers stated instead of fake passes.
+Validation in a test environment is not a substitute for
+target-host validation. This directory provides one script
+and one checklist for each pending validation on the target
+system, with an explicit final status line
+(`COMPLETED SUCCESS!!!` / `COMPLETELY FAILED!!!`). Blockers
+are documented explicitly; simulated passes are not accepted
+as target-host validation.
 
-| Host | Script | Proves | Still blocked on |
+| Host | Script | Validates | Outstanding requirement |
 |---|---|---|---|
-| Linux / HD 4600 (Joel's box) | `proof-linux-hd4600.sh` | wgpu paints on the real HD 4600 (adapter named in log; software/no-adapter = fail), wgpu cargo tests | running it on the box + photo vs CPU `demo.png` |
-| macOS | `proof-macos.sh` | Cocoa host + contract compile on a Mac; demo link/run when `tokui_lib.s` present | a Mac; first Apple Silicon Tok run |
-| Windows | `proof-windows.ps1` / `.cmd` | Win32 host + contract compile (MSVC); demo link when `tokui_lib.obj` present | a Windows machine / CI runner |
-| Android | `proof-android.sh` | host library builds with a real NDK | device demo: no aarch64 libtokui object (Tok has no aarch64-linux target yet); IME text stage 2 |
-| iOS/iPadOS | `proof-ios.sh` | UIKit host compiles vs real SDK (device + simulator) | signed device demo: signing team + bundle id, arm64 libtokui (no arm64-ios Tok target yet) |
+| Linux / HD 4600 (reference system) | `proof-linux-hd4600.sh` | wgpu rendering on the physical HD 4600 (adapter named in log; software rendering or no adapter is a failure) and wgpu cargo tests | execution on the target system and visual comparison with CPU `demo.png` |
+| macOS | `proof-macos.sh` | Cocoa host and contract compilation on a Mac; demo linking/execution when `tokui_lib.s` is present | availability of a Mac; first Tok execution on Apple Silicon |
+| Windows | `proof-windows.ps1` / `.cmd` | Win32 host and contract compilation (MSVC); demo linking when `tokui_lib.obj` is present | availability of a Windows system or CI runner |
+| Android | `proof-android.sh` | host library build with the production NDK | device demonstration: no aarch64 libtokui object is available (Tok does not yet provide an aarch64-linux target); IME text is planned for phase 2 |
+| iOS/iPadOS | `proof-ios.sh` | UIKit host compilation against the production SDK (device and simulator) | signed device demonstration: signing team, bundle identifier, and arm64 libtokui (Tok does not yet provide an arm64-ios target) |
 
-Rules every script follows:
+Requirements applicable to every script:
 
-- Prerequisites checked first, named plainly when
-  missing; nothing is installed for you.
-- Compile-only proof is labelled compile-only and only
-  passes with `TOKUI_PROOF_COMPILE_ONLY=1` where a demo/
-  device proof is blocked — a green verdict never
-  silently means less than it says.
-- GPU proof rejects software adapters by name
-  (llvmpipe/SwiftShader/NO ADAPTER). Erin's rule:
-  hardware GPU everywhere on Joel's box; software only
-  as an honest, loudly logged fallback. In the sandbox
-  (no GPU) `proof-linux-hd4600.sh` is *expected* to
-  fail with the loud fallback line — that failure is
-  the honest report, not a bug.
-- Evidence is the whole script output plus the photo/
-  log named in `CHECKLISTS.md`. Paste output back
-  whole; do not trim the adapter/verdict lines.
+- Prerequisites are checked first and identified explicitly
+  when missing. The scripts do not install prerequisites.
+- Compile-only validation is labelled as compile-only and
+  passes only with `TOKUI_PROOF_COMPILE_ONLY=1` where demo or
+  device validation is blocked. A successful status must not
+  represent broader validation than was performed.
+- GPU validation rejects software adapters by name
+  (llvmpipe, SwiftShader, NO ADAPTER).
+  Hardware-acceleration policy: hardware GPU rendering is
+  required on the reference system; software rendering is
+  permitted only as an explicitly logged fallback. In a test
+  environment without a GPU, `proof-linux-hd4600.sh` is
+  *expected* to fail with the explicit fallback diagnostic.
+  That result is expected and is not a defect.
+- Evidence consists of the complete script output plus the
+  captured image or log named in `CHECKLISTS.md`. Retain the
+  complete output; do not omit the adapter or status lines.
 - Scripts write build outputs under `/tmp` (or
-  `$TOKUI_PROOF_OUT`), never into the repo, except
-  `demo.tdl` regeneration on Linux when missing.
+  `$TOKUI_PROOF_OUT`), not into the repository, except for
+  regeneration of `demo.tdl` on Linux when it is missing.
 
-CI route: `hosts/ci/hosts.yml.draft` already covers
-contract + host compiles on ubuntu/windows/macos
-runners, Android NDK compile and iOS SDK compile. It
-is still a draft because workflow files cannot be
-pushed by the Muse GitHub App — Erin/Joel add it via
-web UI or a proper git push. Runner proof covers
-compile; HD 4600, Android device and iOS device
-proofs are real-hardware only and stay manual.
+CI route: `hosts/ci/hosts.yml.draft` covers contract and host
+compilation on ubuntu, windows, and macos runners, Android
+NDK compilation, and iOS SDK compilation. It remains a draft
+pending maintainer addition through the web UI or a direct
+git push. Runner validation covers compilation; HD 4600,
+Android-device, and iOS-device validation require physical
+hardware and remain manual procedures.
 
-Static prep tests: `python3 hosts/tests/test_proof_prep.py`
-(scripts present/executable/syntax-clean, verdicts,
-blockers and checklist coverage — no host claimed).
+Static preparation tests:
+`python3 hosts/tests/test_proof_prep.py` (script presence,
+executability, syntax, status lines, blockers, and checklist
+coverage; no target-host validation is claimed).

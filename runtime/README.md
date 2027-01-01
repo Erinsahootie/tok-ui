@@ -1,10 +1,12 @@
-# tok-ui component runtime + shell + WM + library rendering + live host mode + PTY terminal + agent door (A1) + approval cards/Settings (A2)
+# tok-ui component runtime and shell
 
-Stage 3+4 slice of the rustos web-component shell: real
-components — tok-ui structure + tok-js logic — talking to the
-rust-services hardware layer, reacting to events, rendering
-through the tok-ui draw list. One component, or a whole shell
-of them: taskbar, launcher, terminal, files, sysinfo.
+This component implements stages 3 and 4 of the rustos
+web-component shell. Components combine tok-ui structure with
+tok-js logic, communicate with the rust-services hardware
+layer, react to events, and render through the tok-ui draw
+list. The runtime supports a single component or a complete
+shell comprising taskbar, launcher, terminal, files, and
+sysinfo components.
 
 ```
   components .js (tok-js)         components .tui (structure)
@@ -44,7 +46,7 @@ of them: taskbar, launcher, terminal, files, sysinfo.
   with that component's own handlers/texts/template, so
   components cannot see or clobber each other. Timers
   (setTimeout/setInterval) live here, driven by host ticks.
-- `demo/files.tui` + `demo/files.js` — the original demo
+- `demo/files.tui` + `demo/files.js` — the reference demo
   component: system.info header, files.list, Run button
   streaming `/bin/echo` output. Also the shell's Files app.
 - `demo/counter.{tui,js}` + `demo/badge.tui` +
@@ -53,25 +55,26 @@ of them: taskbar, launcher, terminal, files, sysinfo.
   state, plus a logic-free badge (see Component imports).
 - `shell/` — shell v1 components (below) + `run_demo.py`.
 - `tests/run_tests.py` — end-to-end: builds runtime + tokui +
-  daemon; single-component full/limited token, denial, bad-JS
-  survival; full shell session, limited-token shell denial,
+  daemon; single-component full/limited token, denial, invalid-JS
+  resilience; full shell session, limited-token shell denial,
   multi-component isolation + timers, component imports
   (embed instances/props/routing/cycle/missing; fast
-  fake-daemon companion in `tests/test_imports.py`),
+  test-double daemon companion in `tests/test_imports.py`),
   token via env/fd,
   composite draw-list checks, pointer window management
   (drag/resize/minimize/maximize/snap/close), bench,
   in-process vs --shellout byte parity, purple focus ring,
   PTY terminal (Ctrl-C/ANSI/resize/exit-restart), multi-root,
-  live mode vs a simulated host (inspect/dispatch/pointer/
-  tick/long session/disconnect) and vs the real
-  rust-shell-host (mock scanout, seat input).
+  live mode against a simulated host (inspect, dispatch,
+  pointer, tick, long session, disconnect) and against the
+  production rust-shell-host (test-double scanout, seat
+  input).
 
 ## Shell v1
 
 `--shell DIR` runs five components at 960×640 (layout scales
 with `--w/--h`): launcher left (260 wide), files right,
-terminal/sysinfo overlapping windows (closed at boot),
+terminal/sysinfo overlapping windows (initially closed),
 taskbar bottom (56 tall, pinned topmost). The host owns
 open/focus/z-order; clicking a taskbar app opens or focuses
 it, focus raises it. Each visible component compiles to its
@@ -80,8 +83,8 @@ them in z-order with offset + per-region clip into one frame
 (`PREFIX.frameN.{tdl,draw.json,scene.json,ppm}`; the scene
 JSON embeds each component's scene + region/z/open/focused).
 Unchanged components are not recompiled. A component that
-throws, denies, or fails to compile shows a visible error
-and the shell keeps serving.
+throws, denies, or fails to compile displays a visible error
+and the shell continues operating.
 
 - **Taskbar** (`shell/taskbar.*`): app buttons (primary =
   focused, ` *` = open), system summary (hostname + cpus,
@@ -92,19 +95,19 @@ and the shell keeps serving.
   `ui.config().image` when the host supplies one. Typing
   filters, Enter opens first match, no-match is visible.
 - **Terminal** (`shell/terminal.*`): one long-lived
-  `/bin/sh` on a real PTY (`process.run {pty:true}`):
+  `/bin/sh` on an operating-system PTY (`process.run {pty:true}`):
   the shell owns prompt/editing/history/job control,
   keystrokes go via `process.input` (Ctrl-C = byte 0x03),
   merged `stream:"pty"` output renders with ANSI-strip +
   CR-overwrite + scrollback (500 lines), window resize
   sends `process.resize` (cols/rows from geometry at the
-  12px monospace advance; resize lands on release/
+  12px monospace advance; resize takes effect on release/
   maximize/snap, when shell state broadcasts). Exit shows
   `[shell exited N]` + Restart relaunches. Capability
   denial is a visible line, no fallback (same gate); if
   PTY mode itself is refused (old daemon), it visibly
-  drops to labelled command-at-a-time fallback. Never
-  fakes output.
+  falls back to a labelled command-at-a-time mode. Output is
+  not simulated.
 - **Sysinfo** (`shell/sysinfo.*`): system.info fields,
   seat.info attempt (denial visible), Refresh, clock.
 
@@ -122,20 +125,20 @@ desktop background, shadow strips, muted-turquoise
 when unfocused, snap ghost preview (muted turquoise),
 violet (#8F00FF) agent flash/approval-card ring. The
 title bar
-itself is the component's own `window` primitive; title
-text left, controls RIGHT in Windows order — settled
-2026-12-22 evening: solid blue rocket #3366FF =
-minimize, Violet square = maximize, double-ring
-(blue front/Violet back) = restore, red pixel-delete B
-= close (centres
-x+w-60/-40/-20, y+20 in a 40px bar; press acts on release
-over the same control). Identity: Erin's vibrant set
-(2026-12-18) — base #23232C, raised #2E2E38, titlebar
+itself is the component's own `window` primitive. Title text
+is left-aligned and controls are right-aligned in Windows
+order: solid blue rocket #3366FF for minimize, Violet square
+for maximize, double-ring (blue front/Violet back) for
+restore, and red pixel-delete B for close (centres
+x+w-60/-40/-20, y+20 in a 40px bar; activation occurs on
+release over the same control). The colour identity uses the
+project vibrant palette: base #23232C, raised #2E2E38,
+titlebar
 depth Indigo #4B0082, active Vibrant Indigo #3C40C6,
 hover Violet #8F00FF, focus muted turquoise #2EB8A8,
 highlight Turquoise #40E0D0; see ../SPEC.md tokens.
 
-Pointer seam (viewport pixels, origin top-left):
+Pointer interface (viewport pixels, origin top-left):
 `--event pointer:down:X,Y`, `pointer:move:X,Y`,
 `pointer:up:X,Y`, `pointer:dblclick:X,Y`. Hit-testing is
 topmost-first; minimized/closed windows are never hit.
@@ -150,18 +153,18 @@ snaps to that half, top edge maximizes, with a ghost
 preview; dragging a snapped/maximized title unsnaps and
 restores the pre-snap size. Double-click title toggles
 maximize (explicit dblclick event, or two downs within
-400ms/6px from a real seat). Minimize hides the window
+400ms/6px from a physical seat). Minimize hides the window
 (taskbar shows `Title -`, focus falls to the topmost
 visible window); taskbar click toggles
 open/restore/minimize/focus; close clears the indicator and
 the launcher reopens at the last geometry. Body/taskbar
 pointer clicks dispatch to the control id under the point
-(host reads the component's last scene boxes), so real
-buttons work by coordinates. Cursor shape is named in
+(host reads the component's last scene boxes), so production
+controls operate by coordinates. Cursor shape is named in
 shell state + scene JSON (`default`, `pointer`, `move`,
 `ew/ns/nwse/nesw-resize`) and logged per pointer event; no
 cursor sprite is painted -- the seat host owns the cursor.
-Real seat input feeds the same `rt_pointer(kind,x,y)` calls
+Physical seat input feeds the same `rt_pointer(kind,x,y)` calls
 (kind 0 down, 1 move, 2 up, 3 dblclick) plus the existing
 `__rtDispatch` for click/type/key.
 
@@ -171,7 +174,8 @@ A component is a `.tui` structure (initial paint, ids the
 logic binds to) plus a `.js` logic file registering a render
 function returning `.tui` source built from state. See
 `demo/files.js`. Component render source cap is 32 KiB
-(arena next to tok-js globals is tight; templates are small).
+(arena capacity adjacent to tok-js globals is limited;
+templates should remain compact).
 
 ## Component imports (embed / reuse)
 
@@ -209,12 +213,12 @@ Semantics:
   their `.tui` with `{{prop}}` substitution (escaped inside
   strings, raw scalar outside, e.g. `slider {{value}}`;
   unknown props stay visible as `{{prop}}`). With logic, the
-  `.js` is evaluated fresh per instance in its own
+  `.js` is evaluated separately for each instance in its own
   `(services, ui, shell)` scope — closures are the instance
   state, fully independent between instances — and its
   template renders a fragment (`panel`/`col`/`row`…, not a
   `window`). Embedded fragments splice into the parent's
-  render, so the 32 KiB render cap covers the whole tree.
+  render, so the 32 KiB render cap covers the complete tree.
 - Props: the object minus `key` is the child's `ui.props`
   (declarative attrs become string/number/boolean props).
   Parent-owned: re-embedding with the same key replaces
@@ -223,28 +227,28 @@ Semantics:
   child→parent channel (`ui.props.onSave(...)`).
 - Identity: instances are cached per parent by `key` (give
   one whenever embedding inside a template; without a key
-  every `ui.embed` call is a fresh instance, and a keyless
+  every `ui.embed` call creates a new instance, and a keyless
   declarative embed keys by occurrence). Ids inside an
   instance are namespaced in the scene —
   `main--apples--inc`, nested `main--outer--inner--inc` —
   while child code binds raw ids (`ui.on("inc", …)`,
   `ui.action("inc", …)`); clicks (scripted, pointer, agent
   act) route to the owning instance. That prefix space is
-  reserved: a hand-written top-level id starting with an
+  reserved: a manually authored top-level id starting with an
   instance prefix routes there too.
 - Errors are visible, never fatal: a missing file, an import
   cycle (`parent -> cycle-a -> cycle-b -> cycle-a`, detected
   on the lexical import chain; depth cap 16 backstops
-  symlink aliases), bad child logic with no template, or a
+  symlink aliases), invalid child logic with no template, or a
   throwing child template renders a `component error` panel
   in place of the instance and logs to stderr; siblings and
-  the parent keep running. `instance.error` carries the
+  the parent continue operating. `instance.error` carries the
   message. Diamond imports (two branches embedding the same
-  file) are fine — only ancestor cycles are refused.
+  file) are permitted; only ancestor cycles are refused.
 - Child `services.on` / `shell.onState` receive broadcasts
   like top-level components, and child `ui.update()` /
   `ui.setText` re-render the root.
-- Focus (Round 10): clicking inside an instance,
+- Focus: clicking inside an instance,
   `instance.focus()` or the child's `ui.focus()` focuses
   it (one per root; clicking the root's own UI blurs).
   Typed input / keys then route to that instance's
@@ -254,14 +258,14 @@ Semantics:
   `ui.onFocus` / `ui.onBlur` / `ui.focused()` /
   `instance.focused()` / `instance.blur()` observe/drive
   it. Focus is instance-granular.
-- Slots (Round 10): `ui.embed(path, {key, children:
+- Slots: `ui.embed(path, {key, children:
   ".tui source", slots: {header: source}})`; the child
   splices them with `ui.slot()` / `ui.slot("header",
   fallbackSource)`, or `{{slot}}` / `{{slot:header}}` /
   `{{children}}` in a static `.tui`. Slot source is
   expanded/namespaced as the parent's, so slot ids route
   to the parent, not the child. `ui.hasSlot(name)`.
-- Children blocks (Round 14): declarative embed may
+- Children blocks: declarative embed may
   carry slot content inline instead of JS string props:
   `embed "card.tui" key=card { slot header { label "H"
   id=head } label "default" slot footer { button "ok"
@@ -270,12 +274,12 @@ Semantics:
   (bare `slot { ... }` feeds the default too). Same
   semantics as children/slots props: parent ids, keyed
   state survives re-renders, block wins over same-named
-  props, empty block leaves the child fallback, repeated
-  slot name replaces. Nested embeds with blocks work
-  inside; braces in strings/comments don't end the
-  block; unclosed block = visible error panel, siblings
-  keep running. Slot blocks are top-level only.
-- Scoped slots (Round 15): a child passes data back
+  props, an empty block leaves the child fallback in place, and a
+  repeated slot name replaces the earlier definition. Nested
+  embeds with blocks are supported; braces in strings and
+  comments do not end the block. An unclosed block produces
+  a visible error panel while siblings continue operating. Slot blocks are top-level only.
+- Scoped slots: a child passes data back
   into the parent's slot content, per occurrence:
   `ui.slot("row", fallback, {item: name, index: i})`
   (also `ui.slot("row", scope)`, `ui.slot(scope)` for
@@ -290,7 +294,7 @@ Semantics:
   list splices the same slot once per row. Scoped ids
   (`id=pick-{{index}}`) stay the parent's. Static
   `.tui` `{{slot:name}}` has no scope.
-- Unmount (Round 10): `instance.unmount()` or
+- Unmount: `instance.unmount()` or
   `ui.unmount(key)` (idempotent; `ui.instance(key)`
   reaches declarative embeds). `ui.onUnmount` hooks run
   children-first, timers the instance created are
@@ -298,12 +302,12 @@ Semantics:
   focus; `render()` is empty and `setProps`/`ui.update`
   no-op. The parent must also stop rendering it — a
   declarative embed left in the template re-creates it
-  fresh next render. Re-embedding the same key after
-  unmount is a fresh instance (state reset).
+  as a new instance at the next render. Re-embedding the same key after
+  unmount creates a new instance with reset state.
 - File reads go through host op 2005, reachable only via
   `ui.embed`: regular `.tui`/`.js` files up to 128 KiB,
   cached after first read (no file-watch). Components are
-  trusted first-party shell code — an embedded `.js` is
+  trusted project shell code — an embedded `.js` is
   evaluated with the parent's services scope, same trust as
   the shell directory itself; this is not a
   capability-gated `files.read`, so never embed a path an
@@ -317,13 +321,14 @@ Demo: `--tui demo/embed-demo.tui --js demo/embed-demo.js`
 (`card.tui` header/default/footer slots); scoped-slot
 demo: `--tui demo/scoped-demo.tui --js
 demo/scoped-demo.js` (`rows.{tui,js}` per-row scope). Tests: `tests/test_imports.py`
-(fake daemon, fast) plus a section in `tests/run_tests.py`.
+(test-double daemon) plus a section in `tests/run_tests.py`.
 
 ## JS API (prelude)
 
 - `services.call(method, params)` → Promise. Resolves with
   the result; rejects `Error("<code>: <message>")`. Denial
-  is a rejection, never a crash — catch it and show it.
+  is a rejection, not a crash; callers should handle and
+  present the error.
 - `services.on(event, fn)` — daemon events (broadcast to
   every component; filter by handle), e.g. `process.output`
   `{handle, stream, data_base64}`, `process.exit`.
@@ -357,7 +362,7 @@ demo/scoped-demo.js` (`rows.{tui,js}` per-row scope). Tests: `tests/test_imports
 - The capability token lives only in the host process, never
   in JS/config/renders. Pass it with `--token-env VAR` or
   `--token-fd N` (preferred; `--token` argv is visible in
-  `ps`, bring-up only).
+  `ps`; use it only during initial development).
 - Component JS cannot reach `__tokHost`: captured + deleted
   before component code runs. Crossings are `services.call`
   (capability-gated by the daemon), `ui.render`, and shell
@@ -365,10 +370,12 @@ demo/scoped-demo.js` (`rows.{tui,js}` per-row scope). Tests: `tests/test_imports
 - Denial: daemon refuses, Promise rejects, component shows
   the error, shell keeps running. Verified for files-panel
   Run, terminal commands, and seat.info.
-- Bad component JS (syntax, throw, handler throw, bad
-  template) is reported on stderr; that component keeps its
-  last frame or shows an error panel; host exits 0. A bad
-  token is a host-fatal hello refusal, exit 1.
+- Invalid component JS (syntax error, thrown exception,
+  handler exception, or invalid template) is reported on
+  stderr. The component retains its last frame or displays
+  an error panel, and the host exits with status 0. An
+  invalid token causes a host-fatal hello refusal and exit
+  status 1.
 
 ## Rendering: in-process library (fallback: --shellout)
 
@@ -382,19 +389,20 @@ a plain `use "../tokui.tok"`: tok-js pools alone are
 `tokui_compile` per changed component (scene/draw list
 stored in the library's 8-slot component store, caps
 65,536 scene / 524,288 draw-list bytes per component;
-oversize keeps the last good frame or error panel),
+an oversize component retains the last valid frame or error
+panel),
 `tokui_comp_*` to composite layers + chrome in memory,
 `tokui_paint` for the PPM. Frame files
 (scene/draw/tdl/PPM + per-component tui/scene/tdl) are
 still written for inspection, byte-identical to the
 subprocess path (parity-tested). Compile errors are
-values with line numbers; a bad component is isolated
-exactly as before.
+returned as values with line numbers; an invalid component
+is isolated in the same manner as in shell-out mode.
 
 Fallback: `--shellout` (or `TOKUI_SHELLOUT=1`) renders
 through the `tokui` binary (`--tokui PATH`, default
-`../tokui`) exactly as before the library stage — same
-files, no per-component caps. `--tokui` alone does not
+`../tokui`), as in the pre-library implementation. The same
+files are produced, without per-component limits. `--tokui` alone does not
 force shell-out.
 
 ## Live mode (rust-shell-host protocol v1)
@@ -410,20 +418,21 @@ RGBA8 payload (streamed from the library framebuffer in
 row chunks, `tokui_rgba_rows`), and `state` replies to
 `inspect` (component geometry/open/focused + `actions`:
 control ids scanned from each scene — the dispatchable
-surface; today's rust-shell-host logs+ignores non-frame
-messages, an agent host can consume state). Host →
+surface; the current rust-shell-host logs and ignores
+non-frame messages, while an agent host can consume state). Host →
 runtime: `input` pointer (`rt_pointer` shape) and
 dispatch (`__rtDispatch` fields; `event:"action"` is an
 alias — an AI agent drives the desktop through exactly
-the click door, same capability gate, no privileged
-path), `tick {advance_ms}` (drives the virtual clock/
-timers; real elapsed is not double-counted), `inspect`,
+the pointer-input interface, subject to the same
+capability gate, with no privileged
+path), `tick {advance_ms}` (drives the virtual clock and
+timers; wall-clock elapsed time is not double-counted), `inspect`,
 `shutdown` (clean exit 0). Hover pointer moves only send
 a frame when the cursor name changes (host composites
 the sprite; position rides the next frame header, and
 scene JSON now carries `cursor_x/cursor_y` too). Live
-mode writes no per-frame files (long sessions must not
-fill a disk) and requires in-process rendering
+mode writes no per-frame files, avoiding unbounded disk use
+during long sessions, and requires in-process rendering
 (`--shellout` is refused). Disconnect: reconnect with
 hello + fresh frame, up to `--live-reconnect N` attempts
 (default 5, 500 ms apart), then visible failure exit 3.
@@ -432,18 +441,18 @@ Repeated `--root PATH` passes all granted roots
 (`config.roots` / `ui.roots()`; first is legacy
 `ui.root()`).
 
-## Agent door (AGENTIC A1: see it / stop it)
+## Agent interface (AGENTIC A1)
 
-`--agent-socket PATH` (live mode only) listens for one agent
+`--agent-socket PATH` (live mode only) accepts one agent
 principal at a time, NDJSON, `{"v":1,"id":N,"type":...}`.
 Identity is verified against rust-services: the agent token
 is presented to the daemon `hello` on a dedicated connection
 held host-side (never in component JS, never stored); the
-reply's principal/kind/capabilities/`expires_at` are the
-badge — generated from the real grant set, never
-self-described. Only `agent`/`task` kinds are admitted.
+reply's principal, kind, capabilities, and `expires_at`
+form the identity summary. These values are generated from
+the actual grant set, not supplied by the agent. Only `agent`/`task` kinds are admitted.
 That services connection stays open, so `identity.revoke`
-(or expiry drop) stops the agent visibly mid-session.
+(or expiry drop) terminates the agent session visibly.
 
 - `hello {token}` → principal, kind, capabilities, expiry,
   budget, and the confused-deputy warning (below).
@@ -463,7 +472,8 @@ That services connection stays open, so `identity.revoke`
   seq, focused, agent driving/paused). Seq gap = re-snapshot.
 - `act {component,action_id,event,payload}` /
   `act {event:"pointer",kind,x,y}` (`shell:act[:<comp>]`) —
-  the same `__rtDispatch`/`rt_pointer` door a click uses,
+  the same `__rtDispatch`/`rt_pointer` interface used by
+  pointer input,
   attributed: per-agent cursor ring + control flash +
   badge overlay in the frame, receipt
   `{changed,acts_used,budget_left}`.
@@ -471,9 +481,9 @@ That services connection stays open, so `identity.revoke`
   `shell:act:<comp>`) — open/focus/close/minimize/maximize/
   move/resize through the host WM.
 - `audit.list {limit}` (`audit:read` own entries,
-  `audit:read:all` everyone's) — local shell audit.
+  `audit:read:all` all principals) — local shell audit.
 - `ping`. Malformed/unknown → structured `invalid`, the
-  connection survives; bad/expired/revoked hello → the
+  connection remains open; an invalid, expired, or revoked hello → the
   daemon's code, connection closes, overlay shows it.
 
 Visible by default: whenever an agent is connected the
@@ -481,8 +491,8 @@ frame carries a host-drawn overlay (top-right, above every
 component; no component or agent can hide/move/dispatch to
 it) — `AGENT <name>` badge, driving/paused state, plain-words
 grant summary, denial/preemption/stop banner, and a red
-**STOP** button. Human pointer-down on STOP kills the agent
-session immediately (stopped event + disconnect + audit).
+**STOP** button. Human pointer-down on STOP terminates the agent session
+immediately (stopped event, disconnect, and audit entry).
 Any other human pointer-down preempts: agent dispatch
 pauses (`--agent-preempt-ms`, default 5000), the agent gets
 a `preempted` event, acts during the pause are denied
@@ -491,38 +501,41 @@ budget (`--agent-max-acts`, default 500) return
 `rate_limited` / `budget_exceeded`, never silent drops.
 Expiry is checked per act (`expired`, connection stays for
 the re-request path). `shell.driver()` in components reads
-who is driving (display only; policy never lives in
-components).
+which principal is driving (display only; policy is not
+implemented in components).
 
 Audit: rust-services has no `audit.append` yet, so shell
 acts append to a local NDJSON audit (`--agent-audit PATH`)
 in the AGENTIC §10 shape — seq, ts (Unix seconds; the
-daemon's ISO ts is the seam), principal, act, component,
+daemon provides an ISO timestamp), principal, act, component,
 id, result, code, hash-chained (FNV-1a here; the daemon's
 SHA-256 chain covers services calls including this hello).
 Denials are first-class entries. In-memory ring: last 32.
 
-**Confused deputy, honestly:** until A3 component
-manifests, `shell:act:terminal` ≈ `process:run` — the
-terminal holds the session grant, so an agent that can type
-in it can run commands. The hello reply and the overlay
-both say so. Grant it like `process:run`.
+**Confused-deputy limitation:** until A3 component manifests
+are implemented, `shell:act:terminal` is approximately
+equivalent to `process:run`. The terminal holds the session
+grant, so an agent able to enter text in it can run commands.
+The hello reply and overlay both disclose this limitation.
+Treat this grant as equivalent to `process:run`.
 
 Demo agent: `AGENT_TOKEN=... python3 agent/agent_demo.py
 --socket PATH` (snapshot → subscribe → open Terminal →
 PTY echo → deliberate out-of-scope denial → audit receipts).
 
-Seams: one agent at a time (A6 many agents); agent door
-lives in the runtime until rust-shell-host grows its own
-(spec puts the socket host-side; protocol is the same);
-overlay uses library store slot 7, so it needs <8
-components; input values unpublished in A1; tasks are a
-placeholder in state until A4.
+Known limitations: one agent is supported at a time (multiple
+agents are planned for A6). The agent interface is hosted in
+the runtime until rust-shell-host provides its own
+implementation; the specification assigns the socket to the
+host, and the protocol remains the same. The overlay uses
+library store slot 7 and therefore requires fewer than eight
+components. Input values are not published in A1, and tasks
+remain a placeholder in state until A4.
 
-## Approvals + Settings (AGENTIC A2: trust it)
+## Approvals and Settings (AGENTIC A2)
 
-An agent that lacks a scope asks instead of failing
-forever: `request_scope {grants:[...], reason, ttl_secs?}`
+An agent that lacks a scope may request authorisation rather
+than failing permanently: `request_scope {grants:[...], reason, ttl_secs?}`
 (alias `grant.request`; `ttl_secs:"once"` for single-use,
 seconds, or absent/null for session) is forwarded on the
 agent's held rust-services connection as `grant.request`.
@@ -530,15 +543,17 @@ The daemon pushes `grant.requested` to `agent:approve`
 holders; the runtime's approver connection
 (`--human-token-env VAR` / `--human-token-fd N`, preferred
 over `--human-token`; hello must hold `agent:approve`)
-receives it and paints a host-drawn approval card above
-every component: who, exact grants with plain-words
-summaries derived tok-ui side (`shell:act:terminal` =
-"drive Terminal = RUN COMMANDS", sharp grants flagged),
-the agent's reason labelled as agent words, duration
+receives it and renders a host-drawn approval card above
+every component. The card identifies the principal, lists the
+exact grants with plain-language summaries generated by
+tok-ui (`shell:act:terminal` is summarised as "drive Terminal
+= RUN COMMANDS"; high-risk grants are flagged), and presents
+the agent's reason labelled as agent-provided text, duration
 choices Once / 15 min / 1 hour / Session (default 15 min;
 a once request preselects Once), and Deny / Never /
-Approve. The agent cannot dismiss, fake, or click the
-card (agent pointer into the card rect is denied; agent
+Approve. The agent cannot dismiss the card, simulate
+approval, or activate its controls (agent pointer input
+within the card rectangle is denied; agent
 dispatch to Settings `revoke*` actions is human-only even
 with `shell:act:settings`). Human click sends
 `grant.decide` on the approver connection; the server
@@ -552,12 +567,13 @@ identical re-request auto-denied in the `grant.request`
 reply, no card), and timeout (card
 `--agent-approval-timeout-ms`, default 300000 = daemon
 pending default; timeout sends deny) are structured
-`grant.decided` events + audit entries, never silent.
-Plain-deny re-request is rate-limited (daemon 60s;
-`--agent-rerequest-ms` local mirror, default 60000).
-Expiry sweeps the grant, emits `grant.expired`, banners
-"re-request", and the connection stays open for the
-re-request path. `grant.list` on the agent door returns
+`grant.decided` events and audit entries and are reported
+explicitly. Re-request after a denial without a standing
+restriction is rate-limited (daemon limit 60s;
+`--agent-rerequest-ms` local mirror, default 60000). Expiry
+processing removes the grant, emits `grant.expired`,
+displays a "re-request" banner, and leaves the connection
+open for the re-request path. `grant.list` on the agent interface returns
 `{principal, grants:[{grant,source,expires_at,uses_left}]}`
 (config + approved, server shape); snapshot/shell state
 carry `pending_approval` (object or null), approved
@@ -573,13 +589,15 @@ Settings → Agents (`shell/settings.{tui,js}`, taskbar
 (`identity.list`), live grants per principal
 (`grant.list`, source/expiry/uses), pending approvals
 (`grant.pending`), and the latest audit (`audit.list`),
-with one-tap human revoke (`identity.revoke`,
+with direct human-initiated revoke actions
+(`identity.revoke`,
 `grant.revoke` for approved grants) and budget/rate/badge
 from shell state. Every panel shows its denial visibly
 when the session principal lacks `agent:approve`.
-Honest seam: components share session scope until A3
-manifests, so Settings authority is the session token's
-grants — run the shell session as the human principal.
+Known limitation: components share session scope until A3
+manifests are implemented, so Settings authority is determined
+by the session token's grants. The shell session should be run
+as the human principal.
 
 Demo: `AGENT_TOKEN=... python3 agent/agent_demo.py
 --socket PATH --request-terminal` requests
@@ -592,8 +610,8 @@ decision. Frames: `approval-card.png`,
 ```sh
 bash build.sh # needs ../../tok-lang and ../../tok-js;
               # builds host + tokui library object + shim
-# daemon (in the rustos clone):
-cargo run --manifest-path ../../infektedpc/rustos/rust-services/Cargo.toml -- \
+# daemon (from a rustos checkout):
+cargo run --manifest-path <rustos-checkout>/rust-services/Cargo.toml -- \
   --socket /tmp/svc.sock --config config.toml
 # one component:
 ./runtime --socket /tmp/svc.sock --token-env TOK --root /granted/root \
@@ -613,7 +631,7 @@ python3 shell/run_demo.py
 
 Live example (host first, then runtime connects):
 ```sh
-# rust-shell-host serve (mock scanout) with runtime_socket
+# rust-shell-host serve (test-double scanout) with runtime_socket
 # /tmp/host-runtime.sock + input_socket for seat NDJSON, then:
 ./runtime --socket /tmp/svc.sock --token-env TOK \
   --root /granted/root --root /tmp --shell $PWD/shell \
@@ -622,23 +640,25 @@ Live example (host first, then runtime connects):
 
 Events: `--event click:COMP:ID`, `type:COMP:TEXT`,
 `key:COMP:KEY`, `advance:MS` (deterministic timer/clock
-seam; `--clock HH:MM:SS` sets the base),
+interface; `--clock HH:MM:SS` sets the base),
 `pointer:down|move|up|dblclick:X,Y` (window management,
 above). `--click ID` is the
 legacy single-component form. This dispatch
-(`__rtDispatch(comp,id,event,payload)`) is where real seat
-input lands — the rustos host feeds the same calls.
+(`__rtDispatch(comp,id,event,payload)`) is where physical seat
+input is delivered; the rustos host invokes the same calls.
 
-Measured in the sandbox (load varies a lot; treat as
-relative): before the library stage, shell event→repaint
-median was ~59-63 ms and pointer-move ~61-62 ms with a
-tokui subprocess per changed component. In-process parity
-run (same events both ways, back to back): in-process
-median 80 ms vs shell-out 153 ms under load average ~3-5
-on 1.5 CPUs — the subprocess spawn + file IO is gone, the
-remaining cost is JS settle (25 ms poll granularity),
-compile/layout, composite and paint. Re-measure on a
-quiet box / Joel's box for absolute numbers.
+Measurements were obtained in a test environment under
+variable load and should be treated as relative values. Before
+the library implementation, median shell event-to-repaint time
+was approximately 59-63 ms and pointer-move time was
+approximately 61-62 ms with a tokui subprocess for each changed
+component. In a back-to-back parity run using the same events,
+the in-process median was 80 ms versus 153 ms for shell-out
+under a load average of approximately 3-5 on 1.5 CPUs. The
+subprocess creation and file I/O costs are eliminated; the
+remaining cost comprises JS settling (25 ms poll granularity),
+compilation and layout, compositing, and painting. Absolute
+values should be re-measured on an unloaded reference system.
 
 ### riscv64-linux (rustos guest)
 
@@ -649,10 +669,10 @@ riscv64-linux binary (tokc `--target riscv64-linux`,
 disables the JIT before `jsInit`, printing
 `runtime: tok-js interpreter only (JIT off)`;
 `TOK_UI_NO_JIT=1` forces off, `TOK_UI_JIT=1` forces on and
-is dangerous off x86-64). On Joel's box:
+must not be enabled off x86-64). On the reference system:
 
 ```sh
-cd /media/infektedpc/1TB/Workspace/tok-ui/runtime
+cd /path/to/tok-ui/runtime
 ./build-riscv.sh
 # uses /opt/riscv64-linux-musl-cross/bin/riscv64-linux-musl-gcc
 # -march=rv64imfd -mabi=lp64d -O2 -static ... -lm
@@ -662,46 +682,53 @@ cd /media/infektedpc/1TB/Workspace/tok-ui/runtime
 Sibling checkouts `../../tok-lang` + `../../tok-js` are
 needed (override `TOK_LANG`/`TOK_JS`); `RISCV_CC` overrides
 the compiler, `RISCV_SYSROOT` switches to clang+ld.lld
-against a musl sysroot when the gcc driver cannot run
-(sandbox). Sandbox proof so far: static binary builds and
-starts/serves under the bundled RV64 Linux emulator in
-tok-lang (`tests/rv64_linux_emu.py`, not QEMU). Owed:
-build on Joel's box, install as `/bin/tok-ui-runtime` in
+against a musl sysroot when the gcc driver cannot run in the
+test environment. Validation completed in the test
+environment to date: the static binary builds, starts, and
+serves under the bundled RV64 Linux emulator in tok-lang
+(`tests/rv64_linux_emu.py`, not QEMU). Pending validation:
+build on the reference system, install as
+`/bin/tok-ui-runtime` in
 the rustos initramfs, QEMU guest boot into the desktop
 with rust-shell-host spawning it.
 
-## What is NOT here (yet)
+## Known limitations and exclusions
 
-- No real input devices in this repo: seat translation
-  (evdev → host NDJSON) and scanout are the rustos host's
-  job; live mode above is proven against the real
-  rust-shell-host mock scanout in the sandbox, not on
-  hardware. No Pluto host yet.
-- Per-component caps in-process (scene 65,536 / draw list
+- This repository does not implement physical input devices:
+  seat translation (evdev to host NDJSON) and scanout are
+  rustos host responsibilities. Live mode has been validated
+  against the production rust-shell-host with a test-double
+  scanout in the test environment; physical-hardware
+  validation is pending. A Pluto host integration has not yet
+  been implemented.
+- Per-component limits apply in-process (scene 65,536 / draw list
   524,288 bytes in the library store); --shellout has no
   such cap. One current draw list in the library,
   single-threaded.
-- Component imports: slots/children, per-instance focus
-  and unmount landed Round 10, declarative children
-  blocks Round 14, scoped slots Round 15 (above);
-  still no per-field focus
-  state in the scene, no file-watch events (imported files
-  are cached at first read). Terminal rendering is line-based
-  (ANSI stripped, CR overwrite; no alternate-screen/cursor
-  addressing, so full-screen TUIs will look wrong). Window
-  management is host-side only: no cursor sprite, no
-  drag-from-maximized animation, resize handles are
-  invisible 6px zones, and a long scripted session can
-  still exhaust the tok-js arena (timers tick at 250ms and
-  static buffers are sized down to stretch it).
-- Agent door seams are listed at the end of its section
-  above (one agent, runtime-hosted socket, local FNV audit
-  chain, no values/tasks yet; one approval card
-  at a time, card needs <7 components for slot 6).
+- Component imports support slots and children, per-instance
+  focus, unmount, declarative children blocks, and scoped
+  slots (above). Per-field focus state is not yet included in
+  the scene, and file-watch events are not implemented
+  (imported files are cached at first read). Terminal rendering
+  is line-based (ANSI sequences are stripped and CR overwrite
+  is supported; alternate-screen and cursor addressing are not
+  supported, so full-screen TUIs will not render correctly).
+  Window management is host-side only: no cursor sprite is
+  rendered, drag-from-maximized animation is not implemented,
+  resize handles are non-visual 6px zones, and a long scripted
+  session can exhaust the tok-js arena (timers operate at
+  250ms intervals and static buffers are reduced to extend
+  session capacity).
+- Agent-interface limitations are listed at the end of its
+  section above: one agent at a time, a runtime-hosted socket,
+  a local FNV audit chain, and no published values or tasks
+  yet. One approval card is displayed at a time, and the card
+  requires fewer than seven components for slot 6.
 - Scripted mode is settle-driven; live mode loops
   continuously on host input/ticks + services events.
   Runtime live header cap is 16 KiB (host allows 64 KiB;
-  host headers are small — a seam mismatch to close if
-  headers grow). Host arena is tight next to tok-js pools:
-  static buffers are sized down (scripted event list
-  16 KiB, roots 1 KiB) to fit live mode.
+  host headers are small. This interface inconsistency should
+  be resolved if headers grow.) Host arena capacity is
+  constrained by the tok-js pools: static buffers are reduced
+  (scripted event list 16 KiB, roots 1 KiB) to accommodate
+  live mode.

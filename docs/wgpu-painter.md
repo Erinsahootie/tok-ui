@@ -1,21 +1,25 @@
-# wgpu painter — scope (Rounds 6-9+12+22, 0.13.0+; tok-ui 0.99.99)
+# wgpu painter — scope (0.13.0 and later; tok-ui 0.99.99)
 
-Status: **subset built** in `crates/tokui-wgpu` (separate crate,
-not a feature of `crates/tokui`, so the safe Rust wrapper and
-its build stay exactly as they were). Sandbox proof is
-compile + unit tests + WGSL validation + the no-adapter
-fallback path; there is no GPU in the sandbox, so on-box
-(Joel's box, Intel HD 4600) render proof is still owed — see
-"Proof owed" below. Nothing here is pushed.
+Status: **subset implemented** in `crates/tokui-wgpu`
+(separate crate, not a feature of `crates/tokui`, so the
+safe Rust wrapper and its build remain unchanged).
+Isolated test validation covers compilation, unit tests,
+WGSL validation, and the no-adapter fallback path. No GPU
+is available in the test environment, so target-device
+(Intel HD 4600) rendering validation remains pending;
+see "Target-device validation" below. The subset is not
+yet integrated into a production host.
 
 ## Why
 
-Erin's rule (2026-12-18): hardware GPU everywhere on Joel's
-box; software only as an honest, loudly logged fallback when
-no GPU adapter exists, never forced/silent. The Tok CPU
+Design requirement: hardware GPU rendering is preferred
+on the target device. Software rendering is permitted
+only as an explicitly logged fallback when no GPU adapter
+exists, and must not be forced or silent. The Tok CPU
 rasterizer is the reference painter; a GPU host paints the
 same draw list (SPEC "Draw list"). This crate is that host
-painter for Rust hosts (Pluto chrome, rustos shell later).
+painter for Rust hosts (Pluto chrome and a future
+rustos shell).
 
 ## Contract
 
@@ -28,7 +32,7 @@ painter for Rust hosts (Pluto chrome, rustos shell later).
   offscreen). `paint` is viewport-sized identity;
   `paint_at(prep, view, target, Transform, clear)` adds
   uniform scale + origin into any target (HiDPI,
-  composite shell layers with `clear=false`). Bad scale/
+  composite shell layers with `clear=false`). Invalid scale/
   origin/target is a typed error, never approximated.
 - Target format should be `Rgba8Unorm` (or another non-sRGB
   unorm) so byte colours match the CPU rasterizer; painting
@@ -36,12 +40,13 @@ painter for Rust hosts (Pluto chrome, rustos shell later).
 - Adapter selection logs the adapter by name + backend +
   device type to stderr, e.g.
   `[tok-ui] GPU painter: Intel(R) HD Graphics 4600 (Gl, IntegratedGpu)`.
-  No adapter / device failure is a loud stderr line plus a
+  No adapter or device failure produces an explicit
+  stderr message and a
   typed error; the host then falls back to the CPU painter
   (`tokui` crate `paint` / `tu_paint`). The crate never
-  silently paints on CPU itself, and never pretends a
-  software adapter is hardware: the log line names whatever
-  adapter wgpu picked (llvmpipe would say so).
+  renders silently on CPU itself, and does not misrepresent
+  a software adapter as hardware: the log line identifies
+  the adapter selected by wgpu (for example, llvmpipe).
 
 ## How it paints (one pipeline, instanced quads)
 
@@ -65,7 +70,7 @@ distance in px at the pixel centre:
   transparent-RGB bleed); UV clamped to the src-rect texel
   centres so a cover crop never samples outside its crop;
   nearest/bilinear sampler per op filter byte; rounded
-  corners via the rect SDF. Round 22: bilinear textures
+  corners via the rect SDF. Bilinear textures
   carry a CPU-generated mip chain (box 2x2 premultiplied,
   floor-halving; `mip_chain` is public + headless-tested)
   and the shader samples with derivatives so downscales
@@ -74,7 +79,7 @@ distance in px at the pixel centre:
   at any scale), the glyph atlas stays single-level.
   Cache accounting includes mip bytes. Mip sampling is
   the standard approximation of the CPU exact fractional
-  footprint (odd dims fold; crop-edge mip texels may
+  footprint (odd dimensions fold; crop-edge mip texels may
   include just-outside-crop pixels).
 - clip_push/pop: resolved on CPU to an effective clip per
   op; consecutive ops batch by (clip, texture), clip becomes
@@ -82,49 +87,57 @@ distance in px at the pixel centre:
 - Blending is premultiplied source-over
   (`One, OneMinusSrcAlpha`), the GPU form of the CPU
   formula. Edge pixels may differ by ±1 from the integer
-  CPU math; geometry/colours/glyphs are the same ops.
-  Pixel-identity is claimed only for the CPU rasterizer.
+  CPU arithmetic; geometry/colours/glyphs are the same ops.
+  Pixel identity is guaranteed only for the CPU rasterizer.
 
-## Subset limits (honest partials)
+## Known limitations
 
 - Uniform scale only (0.05..16); no rotation/non-uniform.
-- Round 9: atlas/image textures are content-hash cached
+- Atlas/image textures are content-hash cached
   across `prepare()` (LRU 64 / 32 MiB, `cache_stats()`);
   `paint_dirty` repaints dirty rects of a host-retained
-  frame. Round 12: `diff_dirty(old, new)` computes
+  frame. `diff_dirty(old, new)` computes
   those rects automatically (clip/atlas/image aware,
-  disjoint, identical frames empty, dust collapses to
-  full); host still owns frame retention.
-- No surface/window management (host owns winit/whatever),
-  no text shaping (glyphs arrive as atlas blits, as always).
-- wgpu 28 (MSRV: wgpu 28 needs Rust 1.92). Default features
-  include Vulkan + GLES; HD 4600 will likely land on GLES
-  (its Vulkan is partial) — the log line will say which.
-- One painter = one device/queue; not `Sync` across hosts.
+  disjoint, identical frames empty, small dirty regions collapse to
+  a full repaint); the host retains responsibility for frame
+  retention.
+- No surface/window management (the host owns winit or
+  an equivalent), and no text shaping (glyphs arrive as
+  atlas blits).
+- wgpu 28 (MSRV: wgpu 28 requires Rust 1.92). Default features
+  include Vulkan and GLES. HD 4600 is expected to use
+  GLES because its Vulkan support is partial; the log line
+  identifies the selected backend.
+- Each painter instance is bound to one device/queue and
+  is not `Sync` across hosts.
 
-## Proof owed (on Joel's box)
+## Target-device validation
 
-Round 18 prep: `hosts/proof/proof-linux-hd4600.sh`
-runs steps 1-2 below and fails loudly on a
-software/no adapter (adapter must name the HD 4600);
+Validation preparation: `hosts/proof/proof-linux-hd4600.sh`
+runs steps 1-2 below and fails explicitly if the adapter
+is software-based or unavailable (the adapter must
+identify the HD 4600);
 checklist in `hosts/proof/CHECKLISTS.md`.
 
 1. `cargo test --offline` in `crates/tokui-wgpu` — the
    adapter test renders a known frame and checks pixels
-   when an adapter exists (in the sandbox it asserts the
-   loud no-adapter error instead).
+   when an adapter exists (in the isolated test environment
+   it asserts the explicit no-adapter error instead).
 2. `cargo run --offline --example paint_tdl -- demo.tdl
-   out.ppm` and eyeball vs the CPU `demo.png`; check the
-   stderr adapter line names the HD 4600 + backend.
+   out.ppm`, compare the result visually with the CPU
+   `demo.png`, and verify that the stderr adapter line
+   identifies the HD 4600 and backend.
    Scaled/offset form: `... -- demo.tdl out2.ppm 2 10 10`.
-3. Pluto/rustos host integration is a separate lane item;
-   this crate does not touch Pluto.
+3. Pluto/rustos host integration is a separate task;
+   this crate does not modify Pluto.
 
-## Next queue after this subset
+## Subsequent work
 
-- On-box proof + Pluto host integration; CPU painter
+- Target-device validation and Pluto host integration;
+  CPU painter
   region-repaint entry point to match `paint_dirty`.
-- sRGB surface handling decision with Pluto (match CPU
-  bytes vs correct colour management — Erin's call).
+- sRGB surface handling decision with Pluto (matching
+  CPU bytes versus correct colour management), subject to
+  maintainer approval.
 - OS clipboard/IME ownership remains host-side by design.
-  (JPEG decode landed Round 11; overscroll Round 8.)
+  (JPEG decoding and overscroll support are implemented.)

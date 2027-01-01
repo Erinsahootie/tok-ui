@@ -1,17 +1,15 @@
-# ● tok-ui — SPEC (Stages 1–4 + library, v0.32.0)
+# tok-ui Specification (Stages 1–4 and Library, v0.99.99)
 
-A small UI framework written in Tok, for the web AND
-for rustos. Grid/flex/Tailwind/Bootstrap-style, but ours: fast,
-simple, token-lean. Not a Tailwind copy — a compact kit of
-primitives with overridable defaults (defaults, not locks),
-so a screen reads in a
-handful of lines and an AI (or a human) spends few tokens writing
-it.
+A small UI framework written in Tok for web and rustos targets. It
+provides grid and flex layout in a compact, token-efficient
+implementation. It is not a Tailwind implementation; it is a compact set
+of primitives with configurable defaults, intended to keep screen
+definitions concise for human and automated authors.
 
-## Architecture: one source, two outputs, compiled at build time
+## Architecture: single source, multiple outputs, build-time compilation
 
-Tok has no browser/WASM target today, so tok-ui is a **compiler
-written in Tok** that runs at build time. One token-lean source
+Tok currently has no browser/WASM target, so tok-ui is a **compiler
+written in Tok** that runs at build time. One token-efficient source
 file (`.tui`) compiles to:
 
 - **(a) HTML + CSS** for the browser — semantic HTML, one
@@ -25,18 +23,18 @@ file (`.tui`) compiles to:
   encoding. This is the contract every host paints: browser
   canvas, Pluto, the rustos framebuffer, RustV bare metal. A CPU
   rasterizer in Tok is the reference painter; a wgpu painter can
-  consume the same ops later.
+  consume the same operations.
 
-Same source, same layout rules, same tokens, all outputs. The
+All outputs use the same source, layout rules, and tokens. The
 built-in rasterizer paints the draw list to a PPM image so the
 native path is visible and pixel-testable without hardware.
 
-The compiler is **structure + style + layout + painting**.
-Reactivity lives in the runtime (below), not in .tui source.
+The compiler covers structure, style, layout, and painting.
+Reactivity is implemented in the runtime (below), not in .tui source.
 HTML output carries `id` (from the `id=` prop) and `data-kind`
 attributes; the native scene carries the same ids in its ops.
 
-Working name `tok-ui` (Erin's to rename).
+The project name is `tok-ui`.
 
 ## Syntax
 
@@ -88,7 +86,7 @@ flag  ::= IDENT                      (from the flag set below)
   children on a leaf primitive, unclosed brace: clean compile
   error `tokui: FILE: line N: MESSAGE`, exit 1. Never a crash.
 
-### Props (all optional; defaults are starting points, not locks)
+### Properties (all optional; defaults may be overridden)
 
 | Prop | Values | Meaning |
 |---|---|---|
@@ -134,7 +132,7 @@ select "Theme" name=theme {
   item "Solarized" disabled
 }
 select "Pick one" placeholder="Choose..." { item "One" item "Two" }
-input placeholder="Name" value="Erin" name=who
+input placeholder="Name" value="Sample User" name=user
 textarea "Notes..." rows=3 name=notes value="line one\nline two"
 ```
 
@@ -166,14 +164,13 @@ Default behaviours (all overridable):
   (`row`, `dock`, `tabs` are rows; `grid` is a grid; `stack`
   overlaps children full-box, paint order = source order).
 - `window`/`dialog` get a 40px title bar (title text left,
-  controls right in Windows order, settled 2026-12-22
-  evening: horizontal solid blue rocket #3366FF =
+  controls on the right in Windows order: horizontal solid blue rocket #3366FF =
   minimize, Violet square = maximize, double-ring
   (blue front/Violet back) = restore when maximized,
   red pixel-delete B (sparse/almost-gone, 7 pixels) =
   close; centres x+w-60/-40/-20, y+20. Native + HTML
   paint the resting glyph; rustos animates launch /
-  planet-orbit / pixel-dissolve from wm-model
+  orbit / pixel-dissolve from wm-model
   controlAnimation() frames)
   and padded content. `dock` is a 56px centred bar.
   `menu`/`list` are tight columns of `item`s. `scroll` is a
@@ -196,7 +193,7 @@ Default behaviours (all overridable):
 - `spacer` grows by default — `button … spacer label` pins the
   label to the far end with no other props.
 - `image "photo.png"` (or `image "alt" src="photo.png"
-  fit=cover scale=nearest`) loads a real image at compile
+  fit=cover scale=nearest`) loads an image file at compile
   time (below). Bare `image` with no source is a
   placeholder box.
 - Icons are a fixed set, unknown name is a compile error:
@@ -205,31 +202,35 @@ Default behaviours (all overridable):
 
 ## Design tokens
 
-Defaults, not locks (Erin, 2026-12-29): the default theme
-is neutral (accent `#2563EB`, hover `#3B82F6`, depth
-`#1F2937`, secondary `#0F766E`, highlight `#38BDF8` over
-the cool-grey ramp). Bright & Cool — Erin's vibrant set
-(tok-ui-identity Space; adopted 2026-12-18) — is the
-opt-in house theme (`--theme bright-cool` / `tu_theme(1)` /
-`tokui_theme(1)`), selected explicitly by rustos/Pluto,
-never required to use tok-ui. Any token is overridable
-(`--token name=#RRGGBB` / `tu_token(name, rgb)`); unknown
-tokens/themes are refused. Remaining defaults likewise: native light mode (`tu_mode(1)`/`--mode light`, dark default), metric tokens (`tu_metric`/`--metric`: radius-small/control/panel/window/dock, titlebar-height, spacing density unit), window controls side/style (`tu_controls`/`--controls left,plain`; right/house default). The vibrant values and state
-rules below describe the Bright & Cool theme. Three layers: primitives -> semantics ->
-components. Same values native + CSS vars; shell is dark by
-default, light defined for HTML (`prefers-color-scheme`).
+Configurable defaults: the default theme is neutral (accent `#2563EB`,
+hover `#3B82F6`, depth `#1F2937`, secondary `#0F766E`, highlight
+`#38BDF8` over the grey ramp). An alternate theme is available by
+explicit opt-in (`tu_theme(1)` / `tokui_theme(1)`), may be selected
+explicitly by rustos/Pluto, and is not required to use tok-ui. Any token
+may be overridden (`--token name=#RRGGBB` / `tu_token(name, rgb)`);
+unknown tokens and themes are rejected. Other defaults are likewise
+configurable: native light mode (`tu_mode(1)`/`--mode light`; dark is
+the default), metric tokens (`tu_metric`/`--metric`:
+radius-small/control/panel/window/dock, titlebar-height, spacing density
+unit), and window-control side/style (`tu_controls`/`--controls
+left,plain`; right side and the default style are the defaults). The
+palette values and state rules below describe the alternate theme. Three
+layers: primitives -> semantics ->
+components. Values are consistent between native output and CSS
+variables. The shell uses dark mode by default; light mode is defined
+for HTML (`prefers-color-scheme`).
 
 Primitives: Violet `color/violet/500 #8F00FF`, Indigo
 `color/indigo/700 #4B0082`, Turquoise `color/turquoise/400
 #40E0D0`, Vibrant Blue `color/blue/600 #0339F8`, Vibrant
-Indigo `color/indigo/500 #3C40C6`; derived turquoise tints
-(dagger, not in Erin's five): muted `#2EB8A8`, deep
-`#0E7C72`. Cool grey ramp: 950 `#101014`, 900 `#1A1A21`,
+Indigo `color/indigo/500 #3C40C6`; derived turquoise tints:
+muted `#2EB8A8`, deep
+`#0E7C72`. Grey ramp: 950 `#101014`, 900 `#1A1A21`,
 850 `#23232C`, 800 `#2E2E38`, 700 `#3D3D4A`, 600 `#555562`,
 500 `#737382`, 400 `#9A9AA8`, 300 `#BEBEC9`, 200 `#D6D6DE`,
 100 `#E8E8EE`, 50 `#F4F4F8`, 0 `#FFFFFF`.
 
-State rule (Erin): non-active = greyed outline `#737382`,
+State rule: non-active = greyed outline `#737382`,
 no fill; active/selected = Vibrant Indigo `#3C40C6` fill
 (white text, both modes; dark fill-only, never dark text/
 mark); hover = Violet `#8F00FF` (white text). Secondary:
@@ -240,8 +241,8 @@ colours, dark `#101014` on light colours (turquoise,
 danger/ok/warn), no exceptions. Vibrant Blue `#0339F8` is
 light-mode highlight/link-hover + white-text fill; never
 dark-mode text/mark (2.66 on near-black). Indigo `#4B0082`
-is depth/titlebar fill with white text (12.95), dark island
-in light mode too.
+is the depth/titlebar fill with white text (12.95) and remains a dark
+surface in light mode.
 
 | Token | Dark | Light | Use |
 |---|---|---|---|
@@ -275,15 +276,15 @@ deep-turquoise/light-base 4.62, vibrant-blue/light-base
 6.50. Outline `#737382` on base is 3.34 (border/UI only,
 never body text).
 
-Legacy Pluto palette (pre-2026-12-18, documented only):
+Legacy Pluto palette (documented for reference):
 bg `#2E2E2E`, surface `#383838`, hover `#434343`, border
 `#4A4A4A`, divider `#C0C0C0`, accent `#3E88FF`, secondary
-`#A1C0EB`, purple `#CF7DFF`. Pluto adoption of the vibrant
-set: see PLUTO-PALETTE.md (note only; Pluto tree untouched
-until Erin says).
+`#A1C0EB`, purple `#CF7DFF`. A possible Pluto application of the
+alternate palette is documented in PLUTO-PALETTE.md. Pluto integration
+is not part of the current implementation.
 
 - Spacing: 4px scale — `gap=3` is 12px, `pad=4` is 16px.
-- Radius: slightly rounded by default (Erin, 2026-12-21) —
+- Radius: slightly rounded by default —
   6 / 8 / 12px (small / controls / panels+menus), dock 16px,
   one scale (`R_SMALL`/`R_CONTROL`/`R_PANEL`/`R_DOCK`) in
   native paint and HTML CSS alike; table rows and selected
@@ -296,16 +297,16 @@ until Erin says).
   outline is re-stroked after the titlebar and children
   paint (HTML: 2px margin + inset box-shadow), so
   neither the viewport edge nor square content clips or
-  overpaints the curve (Erin, 2026-12-21).
-- Type: **Tok Mono** (Erin, 2026-12-16: "use our font
-  everywhere"), designed in RustyIDE (`docs/TOK-FONT.md`,
-  pushed c2360ec): stroke polylines on a 10×20 cell, every
-  confusable pair deliberately unlike (dotted `0`, flag+base
+  overpaints the curve.
+- Type: **Tok Mono**, the default bundled font, designed in RustyIDE
+(`docs/TOK-FONT.md`, revision c2360ec): stroke polylines on a 10×20
+cell, every
+  confusable pair intentionally distinct (dotted `0`, flag+base
   `1`, hooked `l`, barred `I`, broken `|`, open `r`). Native
   rasterizer paints its bitmaps (`font.tok`, generated by
-  `gen_font.py` from the ported stroke source). Second house
-  font: **Sightline** (Dr. Useful, 2026-12-16, for AI/human
-  screenshot readability; `fonts/Sightline.ttf` v1.1 +
+  `gen_font.py` from the ported stroke source). Second bundled font:
+  **Sightline** (designed for AI and human screenshot readability;
+  `fonts/Sightline.ttf` v1.1 +
   `fonts/SIGHTLINE-NOTES.md`), rasterized by
   `gen_sightline.py` into `sightline.tok` at the same cells/
   advance, so layout never moves. Select with
@@ -316,28 +317,29 @@ until Erin says).
   ui-monospace,
   SFMono-Regular, Menlo, Consolas, monospace`) at 14px base,
   18px heading, 12px small — no webfont is embedded, because
-  Tok Mono is not a TTF/OTF yet (stroke data + tested bitmap
-  rasterizer today; outline/TTF is the RustyIDE-side path), so
+  Tok Mono is not currently provided as TTF/OTF (stroke data and a tested
+  bitmap rasterizer are provided; outline/TTF generation is handled on
+  the RustyIDE side), so
   browsers without it installed fall back to system mono.
-  Mono is deliberate: it is the Tok/rustos voice, and it makes
-  text measure identical in the browser and on hardware.
+  Monospaced type is a design requirement: it provides consistent text
+  measurement in the browser and on hardware.
 
-### Text measure (honest approximation)
+### Text measurement (approximation)
 
 Layout measures text as monospace: 12px advance per character at
 base size (Tok Mono bitmap 10×20px in a 12px advance), 18px
 advance for `heading` (bitmap 15×30px). Advance and line steps
-(18px label / 26px heading) are unchanged from the old 5×7 font,
+(18px label / 26px heading) are unchanged from the previous 5×7 font,
 so layout, wrap and ellipsis measure exactly as before; only
 the glyphs and their centred vertical offset changed. Coverage
 is printable ASCII; any other byte paints a visible placeholder
 (hollow box + diagonal), except U+25CF `●`, the identity dot,
 which paints as a filled circle (measure stays byte-based, so
 it still advances three cells). The
-browser side uses a real monospace font at 14px, whose advance is
+browser side uses an installed monospace font at 14px, whose advance is
 close to but not exactly 12px, so a text-heavy row may differ by
 a few pixels between outputs. Boxes, gaps, and alignment match;
-glyphs do not pretend to.
+glyph shapes may differ.
 
 ## Layout rules
 
@@ -365,10 +367,10 @@ the native scene (the browser runs the same rules as CSS):
   grow). `align=start|center|end` on the text node aligns each
   line. Intrinsic wrap width is capped at 42 chars (label) /
   28 (heading) so a long paragraph does not claim the whole
-  row; `grow`/stretch expands past the cap. HTML emits the
+  row; `grow`/stretch expands past the limit. HTML emits the
   same pre-broken lines (one block span per line), so line
   breaks match the native scene exactly at the compiled
-  viewport; at other viewport sizes CSS reflows best-effort.
+  viewport; at other viewport sizes CSS reflows on a best-effort basis.
 - **Shrink + ellipsis**: when children do not fit, they shrink
   proportional to `shrink` weight × shrinkable amount above
   their minimum (wrap text reflows first, weight 16; images
@@ -396,7 +398,7 @@ properties plus one class per primitive, then semantic HTML
 where a prop deviates from the primitive default. Icons are
 inline SVG (stroke `currentColor`). `id=` and `data-kind`
 attributes are emitted for later tok-js binding. Form controls
-are real form elements: checkbox/radio/toggle are a `<label>`
+are semantic form elements: checkbox/radio/toggle are a `<label>`
 wrapping a visually-hidden native `<input>` (`type=checkbox`,
 `role=switch` + `aria-checked` for toggle; `for`/`id` when
 `id=` is given, `name`/`value`/`checked`/`disabled` carried),
@@ -475,7 +477,7 @@ area-averages the exact footprint on downscale
 border ring over the image. Web output embeds the decoded
 pixels as a 32-bit BMP data URI with `object-fit` matching
 `fit` and `image-rendering:auto`/`pixelated` matching
-`scale`, so the page stays self-contained. Caps: 64
+`scale`, so the page stays self-contained. Limits: 64
 images, 1024px per side, 524,288 pixels total across all
 images (the compiler output-buffer bound). JPEG is baseline (Round 11) + progressive (Round 16);
 arithmetic/12-bit files are compile errors.
@@ -495,7 +497,7 @@ skipped by the reference painter, never a crash.
 | `fill_rect` | `x y w h r color` | rounded rect fill |
 | `border_rect` | `x y w h r width fill color` | fill (may be transparent) + border ring |
 | `glyph_blit` | `ax ay w h x y color` | atlas alpha rect tinted by `color`, blitted at `x,y` |
-| `line` | `x1 y1 x2 y2 width color` | capsule line, round caps |
+| `line` | `x1 y1 x2 y2 width color` | capsule line, round limits |
 | `fill_circle` | `cx cy r color` | filled circle |
 | `ring` | `cx cy r width partial color` | ring stroke; `partial=1` omits the bottom-left quadrant (spinner/wifi) |
 | `image_blit` | `img x y w h r sx sy sw sh scale` | RGBA image `img` src rect scaled into dst rect, rounded corners `r`, `scale` = `bilinear`/`nearest` |
@@ -585,11 +587,10 @@ viewport. Every op honours the clip stack.
   equals `n/255` exactly over that range. Partial-alpha dst
   mul-adds the R/B numerators in parallel lanes (each
   `< 2^24`, so lanes never carry into each other), then
-  divides each lane by the variable `denom`. Requires a
-  bitwise-capable Tok (`& | ^ ~ << >>`, landed local in
-  tok-lang 2026-12-16, unpushed as of that date). RISC-V
-  assembly compiles; a RISC-V run proof of the bitwise ops
-  is still owed on the Tok side, so that is not a run proof.
+  divides each lane by the variable `denom`. Requires a bitwise-capable
+  Tok implementation (`& | ^ ~ << >>`). RISC-V assembly compiles; RISC-V
+  execution validation of the bitwise operations remains pending, and
+  compilation alone does not constitute execution validation.
 - **Image blits** sample at pixel centres. Nearest:
   `src = s + (2*dst+1)*s_size/(2*dst_size)`. Bilinear
   (default): the dst centre maps into src space in
@@ -625,8 +626,8 @@ Each layer is offset by (X,Y) (line endpoints too) and wrapped
 in `clip_push(X,Y,W,H)`/`clip_pop`, so a component can never
 paint outside its region, even with unbalanced internal clips
 (rejected). Glyph atlases stack vertically (merged width =
-max, height = sum, cap 512×512; glyph `ay` shifted), images
-concatenate (image index shifted). Caps are cumulative and
+max, height = sum, limit 512×512; glyph `ay` shifted), images
+concatenate (image index shifted). Limits are cumulative and
 clean errors naming the layer: 131,072 ops incl. clip ops,
 64 images, 524,288 image pixels. Every layer is validated
 like `--paint`; merged bytes are built and re-parsed in
@@ -636,12 +637,12 @@ regions (a 960×56 taskbar) compile. Synthetic chrome items
 interleave with layers in argument (paint) order:
 `--rect X,Y,W,H,RRGGBB,ALPHA,RADIUS` emits one fill_rect,
 `--ring X,Y,W,H,RRGGBB,ALPHA,RADIUS,WIDTH` one border_rect
-with transparent fill (caps: 64 items, 48 rects, 16 layers).
+with transparent fill (limits: 64 items, 48 rects, 16 layers).
 The shell host uses them for desktop background, window
 shadow strips, focus ring, unfocused title dim and the
 snap ghost, so chrome needs no extra component compiles.
 
-## NOT here (honestly)
+## Exclusions and known limitations
 
 - The compiler outputs alone have no reactivity; reactivity
   lives in the runtime (below), not in .tui source.
@@ -657,30 +658,30 @@ snap ghost, so chrome needs no extra component compiles.
   and HTML
   embeds BMP data URIs (uncompressed — a large image
   makes a large page).
-- Theming is tokens, not locks: neutral default theme,
-  Bright & Cool opt-in house theme, per-token overrides
+- Theming uses configurable tokens: neutral default theme, alternate
+theme by explicit opt-in, and per-token overrides
   (above); per-node `fg=`/`bg=` colour props also exist.
 - No responsive breakpoints: the native scene is resolved for
   one viewport; the web page uses the same flex/grid rules and
   reflows, but there is no breakpoint syntax.
-- Accessibility is partial: semantic tags + form/ARIA
+- Accessibility support is incomplete: semantic tags + form/ARIA
   attributes on the web side (above), and since Round 24
   a native accessibility tree export (`tu_a11y_json`,
   below) for hosts to bridge to a screen reader; the
   scene/draw list itself stays paint, and live-region /
-  focus-event plumbing is still the host's. No
+  focus-event handling remains the host responsibility. No
   caret/text-editing, select popup, or form submission in the
   compiler — reactivity and input live in the runtime/host.
 - The CPU rasterizer is the reference painter; a wgpu GPU
   painter subset lives in `crates/tokui-wgpu` (Round 6,
-  docs/wgpu-painter.md; on-box render proof owed). No
+  docs/wgpu-painter.md; target-device rendering validation remains pending). No
   sub-pixel positioning: ops are integer pixels, coverage
   is the only anti-aliasing.
-- Caps: 131,072 draw ops, 512 atlas glyphs, atlas 256×512 max,
+- Limits: 131,072 draw ops, 512 atlas glyphs, atlas 256×512 max,
   64 images / 524,288 image pixels total, 1,024 wrapped lines
   per text node.
 
-## Stage 3/4 / runtime + shell v1 (built, local)
+## Stage 3/4 / runtime + shell v1 (implemented)
 
 `runtime/` is the component runtime: a Tok host embedding
 tok-js, components (.tui structure + .js logic, own state
@@ -702,7 +703,7 @@ component, composite draw lists, paint — no subprocess per
 frame (`--shellout` keeps the old path as fallback).
 Scripted
 `--click`/`--event click:COMP:ID|type:COMP:TEXT|key:COMP:KEY`
-injection is the input seam; real seat input feeds the same
+injection is the input seam; physical seat input feeds the same
 `__rtDispatch`. Component imports: `ui.embed("counter.tui",
 {key, ...props})` (or a declarative `embed "counter.tui"
 key=a label="Apples"` node in template source) instantiates
@@ -715,13 +716,13 @@ error panel. Round 10 adds embedded focus (input/key
 routing + Tab), slots/children and unmount (see Round 10
 additions). See runtime/README.md "Component imports". Shell v1 (`--shell DIR`, 960×640): taskbar
 (clock, app indicators, system summary), launcher
-(search/filter, icons, image thumb), terminal (real PTY /bin/sh: process.input keystrokes,
+(search/filter, icons, image thumb), terminal (PTY-backed /bin/sh: process.input keystrokes,
 ANSI/CR rendering, process.resize on geometry change,
 labelled command-at-a-time fallback only if PTY refused),
 files panel, sysinfo. Demo:
 `python3 runtime/shell/run_demo.py` → `runtime/shell-demo.png`.
 See runtime/README.md for checks and measured repaint
-medians (sandbox load varies).
+medians (test-environment load varies).
 
 Window management (host-owned, runtime/README.md has the
 full semantics): every non-taskbar component is a window
@@ -736,7 +737,7 @@ edge snap with ghost preview and
 drag-unsnap restoring pre-snap geometry, close/reopen.
 Body clicks dispatch to the scene control id under the
 point. Cursor shape is named in state/scene (with
-cursor_x/cursor_y), not painted. Real seat input feeds
+cursor_x/cursor_y), not painted. Physical seat input feeds
 the same `rt_pointer` calls.
 
 Live mode (`--live-socket PATH`, runtime/README.md):
@@ -747,21 +748,21 @@ per-component geometry and dispatchable action ids.
 Disconnect reconnects bounded, then exits 3 visibly.
 Repeated `--root` = multi-root grants (`ui.roots()`).
 
-Agent door (AGENTIC A1, `--agent-socket PATH`, live only;
+Agent interface (AGENTIC A1, `--agent-socket PATH`, live only;
 runtime/README.md has the protocol): one agent principal,
 identity verified against rust-services hello (badge from
-real grants, token host-side only, revoke drops the
+issued grants, token host-side only, revoke drops the
 session). `shell:read` = seq-numbered state snapshot +
 diff subscription (windows/actions — declared via
 `ui.action`, derived scene ids marked — receipts with
 bytes/approx-tokens, visible truncation);
 `shell:act[:<comp>]` = attributed dispatch through the
-same `__rtDispatch`/`rt_pointer` door (agent cursor,
+same `__rtDispatch`/`rt_pointer` interface (agent cursor,
 control flash, badge overlay, host-drawn STOP, human
-preemption, rate/budget caps); `shell:window` = WM ops;
+preemption, rate/budget limits); `shell:window` = WM ops;
 `audit:read[:all]` = local hash-chained shell audit
 (denials first-class). Until A3 manifests,
-`shell:act:terminal` ≈ `process:run` and the UI says so.
+`shell:act:terminal` ≈ `process:run` and the interface displays this equivalence.
 
 Approvals (AGENTIC A2): `request_scope {grants, reason,
 ttl_secs?}` forwards `grant.request` to rust-services;
@@ -775,7 +776,7 @@ no self-approval); `grant.decided` applies live (badge +
 expiry countdown, once single-use, expiry event +
 re-request, connection stays; Never = standing denial
 auto-denied in the request reply; timeout = deny).
-`grant.list` agent-door shape matches the server.
+`grant.list` agent-interface shape matches the server.
 Settings → Agents component: principals/live
 grants/pending/audit + human one-tap revoke, denials
 visible; authority is the session principal until A3.
@@ -882,31 +883,31 @@ ptr+len, outputs as length + `tokui_out_addr()`):
   `tu_comp_rect(kind, col, alpha, radius, width)` (1 fill,
   2 ring). `tu_comp_finish()` validates everything before
   emitting; on false `tu_comp_error()` +
-  `tu_comp_error_label()` say why and nothing was emitted;
+  `tu_comp_error_label()` reports the reason and nothing was emitted;
   on true `tu_out()` is the merged `.tdl` and the merged
-  list is current. Caps: 16 layers, 64 items, 48 rects,
+  list is current. Limits: 16 layers, 64 items, 48 rects,
   9,216,000 total staged layer bytes, cumulative op/image/
-  atlas caps as CLI composite.
+  atlas limits as CLI composite.
 - Component store (hosts with no arena room): 8 slots in
-  the library arena, scene cap 65,536 / draw list cap
+  the library arena, scene limit 65,536 / draw list limit
   524,288 bytes. `tu_stage_scene_from_out(n)` +
   `tu_commit_staged(slot, scenelen, tdllen)` store both
-  atomically (cap failure keeps the last good pair);
+  atomically (limit failure keeps the last good pair);
   `tu_stored_scene/tdl(slot)`, `tu_comp_layer_stored(slot,
   label)` composites a stored list.
 
-Caps overall: 8,192 components, 32,768 scene ops, 131,072
+Limits overall: 8,192 components, 32,768 scene ops, 131,072
 draw ops, 64 images / 524,288 px; coordinates are i16 on
 the wire, so source paint and `.tdl` paint agree exactly.
 Draw ops are stored as 32-byte wire records and the
 framebuffer packs 2 px/i64, keeping library globals
 ~35 MiB of its arena.
 
-Still NOT here: real input devices / scanout (rustos
-host side; live mode proven vs its mock scanout), Pluto
+Not yet implemented: physical input devices and scanout (rustos host;
+live mode validated against its simulated scanout), Pluto
 host, component imports/reuse, cursor sprite (host
 composites it), alternate-screen terminal. (wgpu painter
-subset landed Round 6; host integration still owed.)
+subset was introduced in Round 6; host integration remains pending.)
 
 ## Platform hosts (stage 1: Linux, Windows, macOS, Android, iOS)
 
@@ -918,7 +919,7 @@ plus UTF-8 clipboard and named cursors. One host linked per
 binary; single thread; errors are codes.
 
 Hosts: Linux/Wayland (`hosts/linux_wayland.c`, wl_shm,
-generalised from gist-browser's proven shim; clipboard/cursor/
+generalised from the previously validated gist-browser shim; clipboard/cursor/
 scale/key-repeat stage 2), Windows (`hosts/windows_win32.c`,
 StretchDIBits, CF_UNICODETEXT), macOS (`hosts/macos_cocoa.m`,
 CGImage/NSView, NSPasteboard, Retina scale), Android
@@ -938,14 +939,14 @@ pure header functions, unit-tested
 (`hosts/tests/host_contract_test.c`).
 
 `tokui_i64` is `int64_t` (Windows LLP64 `long` is 32-bit;
-addresses cross the ABI). Windows/macOS compile proof is CI
-(`hosts/ci/hosts.yml.draft`, workflow files need a web-UI or
-proper-git install). Android proof so far is a fake-NDK
-sandbox harness (`hosts/tests/run_android_fake.sh`), not a
-real NDK compile or device run. iOS proof so far is a
-stub-UIKit-header syntax check
-(`hosts/tests/run_ios_fake.sh`), not an Xcode compile,
-signing, or device run. Full detail: `hosts/README.md`.
+addresses cross the ABI). Windows/macOS compilation validation is performed in CI
+(`hosts/ci/hosts.yml.draft`, workflow files require a web-UI or
+standard Git installation). Android validation currently uses a
+simulated-NDK test harness (`hosts/tests/run_android_fake.sh`); it is
+not compilation with the NDK or a device run. iOS validation currently
+uses a test-double UIKit header syntax check
+(`hosts/tests/run_ios_fake.sh`); it is not an Xcode compilation, signing
+operation, or device run. Full detail: `hosts/README.md`.
 
 ## Round 2 additions (0.5.0)
 
@@ -967,10 +968,10 @@ signing, or device run. Full detail: `hosts/README.md`.
 - Scroll: scroll/list-virtual/list-with-y clamp y to
   [0, content-viewport], 12px gutter, proportional thumb;
   vlist arranges/emits only viewport rows (parse still sees
-  all, cap 8192 nodes), HTML uses spacer rows.
+  all, limit 8192 nodes), HTML uses spacer rows.
   tu_scroll_to re-runs layout+scene+draw without re-parse.
-- CPU raster remains the reference painter (honest
-  fallback); a GPU host paints the same draw ops.
+- CPU raster remains the reference painter (documented fallback); a GPU
+host paints the same draw ops.
 
 ## Round 3 additions (0.6.0)
 
@@ -1066,7 +1067,7 @@ Space/Enter on a dropzone, Escape cancels). A drop
 moves the DOM node (sibling reorder / append) and
 fires a bubbling `tokui-drop` CustomEvent with
 `{source,target,type,data}`. Example
-`examples/drag.tui`. Honest partials: single payload
+`examples/drag.tui`. Known limitations: single payload
 type per node (no multi-format clipboard payloads), no
 OS-level file drag-in (hosts map that to a session),
 no auto-scroll while dragging, ghost is a labelled
@@ -1081,7 +1082,7 @@ panel not a live snapshot of the source subtree.
   span), short rows still reserve trailing shares so
   columns align, `tu_table_sort` column lookup is
   span-aware, HTML emits `colspan="N"` on th/td.
-  Rowspan is not a thing yet.
+  Rowspan was not yet supported at that stage.
 - **Momentum scroll**: `tu_scroll_fling(id, vel_px_s)`
   (clamped +-8000), host calls `tu_scroll_tick(id,
   dt_ms)` per frame until `tu_scroll_flinging` reads 0;
@@ -1098,22 +1099,22 @@ panel not a live snapshot of the source subtree.
   copied or the new caret; `tu_value(id)` reads the
   current value. Input strips newlines, tab becomes a
   space. Indices are bytes (multi-byte UTF-8 counts per
-  byte -- partial). Tok/C/Rust.
+  byte-based indexing is a known limitation). Tok/C/Rust.
 - **IME seam**: `tu_ime_begin/update/commit/cancel/
   active/text`. Composition preview paints at the caret
   in Turquoise with an underline over the committed
-  value (value does not shift until commit -- partial);
+  value (the value does not shift until commit; known limitation);
   commit with empty text commits the preview. Host owns
-  the real IME/candidate window. HTML input/textarea
+  the IME/candidate window. HTML input/textarea
   fire bubbling `tokui-ime` / `tokui-clipboard`
-  CustomEvents; native browser editing still happens.
+  CustomEvents; native browser editing remains browser-managed.
 Example: `examples/round4.tui` (+ html/png).
 
 ## Round 5 additions (0.9.0)
 
 - **PNG decode**: pure Tok, no external deps (see Images
   above for the supported colour types/bit depths/
-  interlace and the honest limits). Decoded pixels travel
+  interlace and the known limitations). Decoded pixels travel
   in the draw list exactly like PPM/PAM pixels, so every
   host paints PNGs with no decoder of its own.
   `tu_images()` / `tu_image_w/h/alpha(i)` (C
@@ -1142,31 +1143,31 @@ Example: `examples/round4.tui` (+ html/png).
   evenly across the span; `w=` fixes the reserved column.
   Empty continuation rows keep their height. Line-numbered
   errors: rowspan past the last row, rowspan crossing
-  between head and body rows (browsers clip; we error).
+  between head and body rows (browsers clip; tok-ui reports an error).
   `tu_table_sort` is span-aware both ways: the covering
   cell answers for a logical (row, col), and body rows
   joined by a rowspan sort as one group keyed by its first
   row. HTML emits `rowspan="N"` (+ vertical-align:middle).
-  Example: `examples/round6.tui` (+ html/png). Honest
-  partials: extra cells
+  Example: `examples/round6.tui` (+ html/png). Known limitations: extra cells
   shift right instead of erroring (HTML behaviour), sort
   keys a group by its first row only. (`rowspan=0`
-  span-to-end lands Round 19.)
+  span-to-end was introduced in Round 19.)
 - **wgpu painter subset** (`crates/tokui-wgpu`, scope in
   `docs/wgpu-painter.md`): parses `.tdl` v1/v2 with the
-  same caps/rejections, lowers every op to instanced quads
+  same limits/rejections, lowers every op to instanced quads
   (border = fill + ring), one pipeline whose fragment
   shader implements the CPU coverage formula
   `clamp(0.5 - d, 0, 1)` (rounded-rect/border-ring/capsule/
   circle/ring-wedge SDFs, glyph atlas, premultiplied image
   textures with src-rect-clamped UVs, clip = scissor
   batches, premultiplied source-over). Adapter is logged
-  by name + backend; no adapter is a loud stderr line plus
-  a typed error so the host falls back to the CPU painter
-  (Erin's hardware-GPU rule). Sandbox proof: compile, unit
-  tests, WGSL validation, no-adapter fallback. On-box
-  render proof owed (HD 4600; likely GLES backend).
-  Partials: target must equal viewport (no scale/offset or
+  by name + backend; when no adapter is available, an explicit stderr
+  message and typed error are produced so that the host falls back to
+  the CPU painter, in accordance with the hardware-GPU requirement.
+  Test-environment validation covers compilation, unit tests, WGSL
+  validation, and the no-adapter fallback. Target-device rendering
+  validation remains pending (HD 4600; likely GLES backend).
+  Known limitations: target must equal viewport (no scale/offset or
   composite regions yet), textures re-upload per prepare,
   non-sRGB unorm target required to match CPU bytes.
 
@@ -1189,10 +1190,10 @@ Example: `examples/round4.tui` (+ html/png).
   Instance buffer is uploaded once in `prepare` and
   reused (texture re-upload per prepare remains).
   Example `examples/round7.tui`; demo
-  `paint_tdl IN OUT SCALE OX OY`. Partials: no rotation /
+  `paint_tdl IN OUT SCALE OX OY`. Known limitations: no rotation /
   non-uniform scale, no dirty-rect partial repaint,
-  on-box HD 4600 proof still owed (sandbox has no
-  adapter; tests assert the loud fallback there).
+  target-device validation on HD 4600 remains pending (the test
+  environment has no adapter; tests assert the explicit fallback there).
 
 ## Round 8 additions (0.12.0)
 
@@ -1202,7 +1203,7 @@ Example: `examples/round4.tui` (+ html/png).
   viewport (24..72px); the clamped offset
   (`tu_scroll_y`, thumb) never leaves [0, max] — content
   paints shifted by the overscroll, scrollbar included
-  in the honest position. `tu_scroll_overscroll(id)`
+  at the specified position. `tu_scroll_overscroll(id)`
   reads signed px past the bound (0 inside/unknown);
   `tu_scroll_release(id)` after a drag, then
   `tu_scroll_tick` springs back (~90ms time constant);
@@ -1212,7 +1213,7 @@ Example: `examples/round4.tui` (+ html/png).
   `tu_scroll_stop` snaps back at once. Works with no
   overflow (short content still pulls) and virtual
   lists. Tok/C/Rust (`scroll_overscroll`/`scroll_release`).
-  Example `examples/round8.tui`. Partials: vertical
+  Example `examples/round8.tui`. Known limitations: vertical
   only (scroll itself is vertical-only), HTML keeps
   native browser overscroll, no pull-to-refresh hook.
 
@@ -1238,10 +1239,11 @@ Example: `examples/round4.tui` (+ html/png).
   included). `plan_dirty` exposes the headless plan.
   Example `examples/round9.tui` (+ html/png). Tests:
   tokui-wgpu 8 -> 11 (coalesce/plan + cache LRU headless;
-  dirty+cache render on a real adapter, loud no-adapter
-  fallback asserted in the sandbox). Partials: host owns
+  dirty-region and cache rendering on a physical adapter, explicit
+  no-adapter fallback asserted in the test environment). Known
+  limitations: host owns
   frame retention + dirty tracking, no automatic diffing
-  of draw lists, on-box HD 4600 proof still owed.
+  of draw lists; target-device validation on HD 4600 remains pending.
 
 ## Round 10 additions (0.14.0)
 
@@ -1270,7 +1272,7 @@ Example: `examples/round4.tui` (+ html/png).
   state. `ui.instance(key)` reaches declarative embeds.
   Demo `runtime/demo/focus-demo.js` + `note.tui`;
   example `examples/round10.tui` (+ html/png). Tests:
-  runtime imports 18 -> 26. Partials: declarative embed
+  runtime imports 18 -> 26. Known limitations: declarative embed
   has no children-block syntax yet (Round 14),
   focus is instance-granular (no per-field focus ring
   state in the scene), timers created outside instance
@@ -1286,13 +1288,12 @@ Example: `examples/round4.tui` (+ html/png).
   sampling 1..4 per axis with nearest chroma upsampling,
   interleaved + single-component scans. Colour: grey,
   YCbCr, RGB (Adobe APP14 transform 0 or R/G/B ids),
-  Adobe YCCK/CMYK. Same RGBA pool/caps as PNG
+  Adobe YCCK/CMYK. Same RGBA pool/limits as PNG
   (1024/side, 64 images, 524288 px, 8 MiB file), opaque
   alpha, fit/scale/draw-list/HTML/wgpu path unchanged.
-  Progressive lands Round 16; arithmetic/lossless/
+  Progressive support was introduced in Round 16; arithmetic/lossless/
   12-bit/hierarchical are line-numbered compile errors. No colour
-  management; nearest chroma (EXIF orientation lands
-  Round 20);
+  management; nearest chroma (EXIF orientation was introduced in Round 20);
   (libjpeg fancy upsampling differs by a few levels on
   subsampled edges). Example `examples/round11.tui`.
   Tests: core 560 -> 575.
@@ -1313,8 +1314,8 @@ Example: `examples/round4.tui` (+ html/png).
   to full. Conservative-sound, not exact-minimal (no
   LCS; insertions dirty shifted bounds). `op_bounds`
   exposed. Example `examples/round12.tui`. Tests:
-  tokui-wgpu 11 -> 13 headless; on-box HD 4600 proof
-  still owed, loud CPU fallback unchanged.
+  tokui-wgpu 11 -> 13 headless; target-device HD 4600 validation
+  still pending, explicit CPU fallback unchanged.
 
 ## Round 13 additions (0.17.0)
 
@@ -1363,7 +1364,7 @@ Example: `examples/round4.tui` (+ html/png).
   place (siblings keep running). Demo
   `runtime/demo/children-demo.js` + `card.tui`;
   example `examples/round14.tui`. Tests: runtime
-  imports 26 -> 33; core 595. Partials: slot blocks
+  imports 26 -> 33; core 595. Known limitations: slot blocks
   are top-level
   only inside the children block (a `slot` word nested
   in a container is literal source), no scoped-slot
@@ -1390,7 +1391,7 @@ Example: `examples/round4.tui` (+ html/png).
   and fallback (lists splice per row); scopes reset
   each render. Demo `runtime/demo/scoped-demo.js` +
   `rows.{tui,js}`; example `examples/round15.tui`.
-  Tests: runtime imports 33 -> 39. Partials: static
+  Tests: runtime imports 33 -> 39. Known limitations: static
   `.tui` `{{slot:name}}` carries no scope (needs the
   child's JS template), scope values are scalars (no
   functions/objects rendered), `ui.slot` outside a
@@ -1414,7 +1415,7 @@ Example: `examples/round4.tui` (+ html/png).
   are single-component (Ss..Se in 1..63); a component
   with no DC scan at EOI is a truncated-frame error.
   Coefficients accumulate in per-component i32 planes
-  on the MCU-padded block grid (cap 4,194,304 entries)
+  on the MCU-padded block grid (limit 4,194,304 entries)
   and dequantize + IDCT once at EOI into the same
   planes/pool as baseline. Grey, 4:4:4/4:2:2/4:2:0/
   4:1:1, Adobe CMYK/YCCK all decode; nearest chroma
@@ -1423,7 +1424,7 @@ Example: `examples/round4.tui` (+ html/png).
   `make_round16_image.py`). Tests: core 595 -> 602
   (libjpeg progressive fixtures: 444/420/grey/restart/
   CMYK + the Round 11 progressive file, truncated-
-  progressive error). Partials: arithmetic/lossless/
+  progressive error). Known limitations: arithmetic/lossless/
   12-bit/hierarchical still line-numbered errors; EOI
   required (a progressive file cut after its last scan
   is an error, unlike baseline's early-complete break).
@@ -1441,26 +1442,27 @@ Example: `examples/round4.tui` (+ html/png).
   `onBookmark`, `onNav`, ...) via `setProps`.
   Demo host simulation `chrome-demo.{js,tui}`;
   example `examples/round17.tui`. Tests: runtime
-  imports 39 -> 48. **Not Pluto**: the real Pluto
-  bookmark dock stays mockup-only until Erin says
-  otherwise; no Pluto code touched. Partials: 12
-  tab/bookmark dispatch cap, no favicon fetch,
+  imports 39 -> 48. **Not Pluto**: the Pluto bookmark dock remains a
+  prototype and is not integrated; no Pluto code is modified by this
+  component. Known limitations: 12
+  tab/bookmark dispatch limit, no favicon fetch,
   delayed dock tooltips ellipsize natively (HTML
   full text),
   loading overlay is host-composited paint.
 
 ## Round 18 additions (0.22.0)
 
-- **Real-host proof prep** (`hosts/proof/`): script +
-  checklist per owed proof (Linux/HD 4600 wgpu,
-  macOS, Windows, Android NDK, iOS SDK), prerequisites
-  first, compile-only labelled/opt-in, verdict last
-  line, software-GPU and signing/aarch64 blockers
-  fail by name. Example `examples/round18.tui`;
+- **Target-host validation preparation** (`hosts/proof/`): script and
+checklist per pending validation (Linux/HD 4600 wgpu, macOS, Windows,
+Android NDK, iOS SDK), with prerequisites listed first, compile-only
+checks labelled and opt-in, a final assessment line, and software-GPU
+and signing/aarch64 blockers reported by name. Example
+`examples/round18.tui`;
   static suite `hosts/tests/test_proof_prep.py`
-  36/36 (claims no host). Tests: core 602 -> 605.
-  Partials: no real host in the sandbox — every
-  box/device proof remains owed, now one command each.
+  36/36 (does not claim host validation). Tests: core 602 -> 605.
+  Known limitations: no target host is available in the test
+  environment; each target-device validation remains pending and is
+  provided as a single command.
 
 ## Round 19 additions (0.23.0)
 
@@ -1475,7 +1477,7 @@ Example: `examples/round4.tui` (+ html/png).
   rowspan=0 body group last (spans to end by
   definition); earlier groups sort normally. Example
   `examples/round19.tui`. Tests: core 605 -> 614,
-  Tok lib 147 -> 149. Partials: contiguous sections
+  Tok lib 147 -> 149. Known limitations: contiguous sections
   only (interleaved head rows are separate sections).
 
 ## Round 20 additions (0.24.0)
@@ -1488,7 +1490,7 @@ Example: `examples/round4.tui` (+ html/png).
   first valid Exif wins. Example `examples/round20.tui`
   (stored 96x64 + EXIF 6 -> 64x96). Tests: core
   614 -> 629 (8 orientations full-buffer, BE, ignored
-  cases, first-wins). Partials: IFD0 only, PNG eXIf
+  cases, first-wins). Known limitations: IFD0 only, PNG eXIf
   not read, no colour management (unchanged).
 
 ## Round 21 additions (0.25.0)
@@ -1501,7 +1503,7 @@ Example: `examples/round4.tui` (+ html/png).
   or second eXIf is ignored, never an error; first
   valid wins. Example `examples/round21.tui` (stored
   96x64 + eXIf 6 -> 64x96). Tests: core 629 -> 644.
-  Partials: IFD0 only, no colour management (unchanged).
+  Known limitations: IFD0 only, no colour management (unchanged).
 
 ## Round 22 additions (0.26.0)
 
@@ -1517,15 +1519,16 @@ Example: `examples/round4.tui` (+ html/png).
   cache accounting includes mip bytes), linear sampler
   mips via shader derivatives; nearest binds a
   base-level-only view + lod clamp 0, atlas stays
-  single-level. No adapter remains a loud typed error
-  into the CPU painter, never silent software.
+  single-level. When no adapter is available, a typed error is reported
+  explicitly and the CPU painter is used; software rendering is never
+  selected silently.
   Example `examples/round22.tui`. Tests: core
   644 -> 651, tokui-wgpu 13 -> 14 (mip chain headless;
-  adapter tests assert the loud fallback in sandbox).
-  Partials: GPU mip is the standard approximation of
+  adapter tests assert the explicit fallback in the test environment).
+  Known limitations: GPU mip is the standard approximation of
   the CPU exact average (odd dims fold, crop-edge mip
   texels may include just-outside-crop pixels); HD 4600
-  render proof still owed (Round 18 script).
+  rendering validation remains pending (Round 18 script).
 
 ## Round 23 additions (0.27.0)
 
@@ -1552,15 +1555,15 @@ Example: `examples/round4.tui` (+ html/png).
   n repeats; stills 1/0/-1) always report totals —
   Tok/C/Rust (`image_animation`). A host animates by
   recompiling when the frame changes; `tu_set_time`
-  alone does not re-decode (partial, honest).
+  alone does not re-decode (known limitation).
   Example `examples/round23.tui`.
   Tests: core -> 673 (LZW noise full-buffer,
   interlace+local palette, transparency composite,
   disposal 2/3, time/loop selection, corrupt-file
   errors, example), Tok lib 149 -> 152 and C 62 -> 65
-  (shared with Round 24 checks). Partials: frame/
-  logical caps 1024px, 4096 frames, 8 MiB file (same
-  image caps); disposal 2 clears to transparent, not
+  (shared with Round 24 checks). Known limitations: frame/
+  logical limits 1024px, 4096 frames, 8 MiB file (same
+  image limits); disposal 2 clears to transparent, not
   the logical-screen background colour.
 
 ## Round 24 additions (0.28.0)
@@ -1591,7 +1594,7 @@ Example: `examples/round4.tui` (+ html/png).
   (+ `round24-a11y.json`).
   Tests: core -> 679 (header/root, roles+states,
   select+options, textbox value + pruning,
-  tree/table/disabled, example). Partials: static
+  tree/table/disabled, example). Known limitations: static
   snapshot per compile (host re-exports after state
   changes; no live regions or focus events yet),
   layout groups stay in the tree (host may flatten),
@@ -1629,8 +1632,8 @@ Example: `examples/round4.tui` (+ html/png).
   plays, poster, OVER/SOURCE, dispose 0/1/2, palette
   + delay clamp, corrupt sequence/rect/count/dispose,
   example), Tok lib 152 -> 153, C 65 -> 66.
-  Partials: advance by recompile at a new clock time
-  (unchanged seam), 4096-frame cap, no colour
+  Known limitations: advance by recompile at a new clock time
+  (unchanged seam), 4096-frame limit, no colour
   management (unchanged).
 
 ## Round 26 additions (0.30.0)
@@ -1666,7 +1669,7 @@ Example: `examples/round4.tui` (+ html/png).
   + precedence, P3 cHRM, sRGB-primaries identity,
   iCCP fallback, bad gAMA, grey neutral, APNG
   convert, JPEG ICC, example panels match), Tok lib
-  153 -> 154, C 66 -> 67. Partials: ICC profiles are
+  153 -> 154, C 66 -> 67. Known limitations: ICC profiles are
   not applied (no profile parser yet — kind 3 tells
   the host), no Bradford chromatic adaptation (a
   non-D65 white point shifts), 16-bit samples still
@@ -1679,24 +1682,24 @@ Example: `examples/round4.tui` (+ html/png).
   a malformed profile is ignored like a malformed
   colour chunk, never a compile error), JPEG APP2
   `ICC_PROFILE` segments reassembled in sequence
-  order (out-of-order/over-cap keeps kind 3). Header
+  order (out-of-order/over-limit keeps kind 3). Header
   must be `acsp`, RGB space, XYZ PCS, `mntr`/`scnr`
   class; tags rXYZ/gXYZ/bXYZ (XYZType s15Fixed16)
   and rTRC/gTRC/bTRC (`curv` identity/gamma/table,
   `para` types 0..4). Per-channel TRC to linear,
   matrix through Bradford D50->D65 into linear sRGB
-  (Q12, an sRGB profile lands identity), sRGB encode
+  (Q12, an sRGB profile resolves to identity), sRGB encode
   LUT; alpha untouched; APNG converts once after
   compositing. Header rendering intent reported via
-  `tu_image_intent` when no sRGB chunk speaks first.
-  Profile cap 1 MiB.
+  `tu_image_intent` when no sRGB chunk takes precedence.
+  Profile limit 1 MiB.
 - **Fallbacks stay kind 3**: LUT-only (A2B) profiles,
   CMYK/grey colour spaces, grey PNGs carrying an RGB
   profile, malformed/truncated profiles — PNG then
   runs the Round 26 gAMA/cHRM fallback, JPEG keeps
   pixels as stored. The matrix path is the
-  relative-colorimetric rendering whatever intent
-  the header declares (no per-intent LUTs).
+  relative-colorimetric rendering regardless of the intent declared in
+  the header (no per-intent LUTs).
   Example `examples/round27.tui` (sRGB / P3-ICC /
   linear-ICC panels match, max diff 3/255).
   Tests: suite +12 (P3 para, sRGB identity, curv
@@ -1728,7 +1731,7 @@ Example: `examples/round4.tui` (+ html/png).
   (example, clock selects), Tok lib +5 (frame walk
   0->2->wrap 1->back 0 with painted-pixel equality,
   APNG advance), C +4, Rust frame walk asserts.
-  Partials: sources over the retained-pool budget
+  Known limitations: sources over the retained-pool budget
   hold their compiled frame (advance by recompile,
   the old seam); `.tdl` images are not retained.
 
@@ -1757,11 +1760,11 @@ Example: `examples/round4.tui` (+ html/png).
   (`text_cells`/`text_is_rtl`/`text_visual`).
   Example `examples/round29.tui`.
   Tests: suite 740 -> 753, Tok lib 160 -> 164,
-  C 72 -> 74. Partials: no OpenType shaping (Arabic
+  C 72 -> 74. Known limitations: no OpenType shaping (Arabic
   joining, ligatures, kerning) and Tok Mono has no
   non-ASCII glyphs yet, so clusters paint one
-  placeholder glyph natively — hosts with a real
-  font shape from scene text + dir. Caret/selection
+  placeholder glyph natively — hosts with a suitable font shape from
+  scene text + dir. Caret/selection
   indices remain byte indices into value=.
 
 ## Round 30 additions (0.34.0)
@@ -1786,7 +1789,7 @@ Example: `examples/round4.tui` (+ html/png).
   injected aria-live region (keyboard pick-up too).
   Example `examples/round30.tui` (+ a11y json).
   Tests: suite 753 -> 764, Tok lib 164 -> 169,
-  C 74 -> 76. Partials: only the latest announce
+  C 74 -> 76. Known limitations: only the latest announce
   text is retained; no OS accessibility bridge
   in-tree — the host drains the queue into one.
 
@@ -1795,12 +1798,12 @@ Example: `examples/round4.tui` (+ html/png).
 - **WebP lossless (VP8L) decode, pure Tok**: RIFF
   chunk walk (simple VP8L + VP8X containers, unknown
   chunks skipped, first ICCP/EXIF kept); VP8L header
-  (version 0, side cap 1024, shared 524,288-pixel
-  pool cap); all four transforms (predictor 14
+  (version 0, side limit 1024, shared 524,288-pixel
+  pool limit); all four transforms (predictor 14
   modes, cross-colour, subtract-green, colour-
   indexing with bundling + delta palette), inverse
   in reverse stream order; entropy-coded images
-  with meta prefix codes (cap 128 groups), colour
+  with meta prefix codes (limit 128 groups), colour
   cache (1..11 bits), LZ77 length/distance codes +
   plane-distance map; simple/normal prefix codes
   incl. the max-entries field (counts code-length
@@ -1850,7 +1853,7 @@ Example: `examples/round4.tui` (+ html/png).
   id, disabled node, unsupported action. Tok/C/Rust.
   Example `examples/round32.tui` +
   `round32-bridge.json`. Tests: suite 780 -> 796,
-  Tok lib 170 -> 179, C 77 -> 81. Partial: the seam
+  Tok lib 170 -> 179, C 77 -> 81. Known limitation: the seam
   is the mapping + actions contract; AT-SPI D-Bus /
   UIA COM / AX ObjC calls, object lifetimes and
   threading stay host-side.
@@ -1891,8 +1894,8 @@ Example: `examples/round4.tui` (+ html/png).
   (`glyph_supported`/`text_missing`/`text_shape`).
   Example `examples/round33.tui`. Tests: suite
   796 -> 808, Tok lib 179 -> 183, C 81 -> 83.
-  Partial: no OpenType GSUB/GPOS; Greek/Cyrillic/
-  CJK/Arabic/Hebrew glyphs still placeholder +
+  Known limitation: no OpenType GSUB/GPOS; Greek/Cyrillic/
+  CJK/Arabic/Hebrew glyphs remain placeholders, with
   counted missing; one mark per cluster.
 
 ## Round 34 additions (0.38.0)
@@ -1900,7 +1903,7 @@ Example: `examples/round4.tui` (+ html/png).
 - **Animated WebP (lossless frames)**: VP8X canvas
   (1..1024), ANIM background (BGRA) + loop plays
   (0 forever; `tu_image_loop` reports plays-1,
-  APNG-style), ANMF frames (cap 256; x/y halved in
+  APNG-style), ANMF frames (limit 256; x/y halved in
   the file, w/h/duration 24-bit, duration 0 clamps
   to 100ms; flags bit0 dispose-to-background,
   bit1 no-blend/overwrite, else alpha-over). Frame
@@ -1928,14 +1931,14 @@ Example: `examples/round4.tui` (+ html/png).
   lookalikes reuse the ASCII bitmap, the rest
   procedural strokes (`line_bit`/`ring_bit`) in
   canonical 10x20 coords; Cyrillic lowercase is
-  the small-cap form except а/е/о/р/с/у/х/і/є.
+  the small-limit form except а/е/о/р/с/у/х/і/є.
   Tonos/diaeresis/breve precomposed letters go
   through `cp_decomp` with a script base; a
   combining mark on a Greek/Cyrillic base composes
   under key 0x120000+base*16+mark (ΐ/ΰ carry both
   diaeresis and acute). Example
   `examples/round35.tui`. Tests: suite 820 -> 830,
-  Tok lib 186 -> 188, C 85 -> 86. Partial: no
+  Tok lib 186 -> 188, C 85 -> 86. Known limitation: no
   CJK/Arabic/Hebrew/Armenian/Georgian/polytonic.
 
 ## Round 36 additions (0.40.0)
@@ -1959,36 +1962,36 @@ Example: `examples/round4.tui` (+ html/png).
   plan with subst 0 (host font supplies). Consumed
   clusters advance 0. Tok/C/Rust. Example
   `examples/round36.tui`. Tests: suite 830 -> 839,
-  Tok lib 188 -> 193, C 86 -> 88. Partial: no
+  Tok lib 188 -> 193, C 86 -> 88. Known limitation: no
   GSUB/GPOS table parsing or font-file reading;
   kern is plan-only, native paint monospace.
 
 ## rustos UI R5-R60 additions (0.45.0-0.99.99)
 
-- **R5 controls**: settled glyphs (rocket/square/
+- **R5 controls**: specified glyphs (rocket/square/
   double-ring/pixel-delete B) in wm-model descriptors,
   core native + HTML, both wgpu examples;
   `controlAnimation()` deterministic launch (360ms) /
   planet-orbit (1600ms loop) / pixel-dissolve (320ms)
   frames, reduced-motion resting/instant. Launch and
-  dissolve action animation not yet host-wired.
+  dissolve action animation not yet integrated with a host.
 - **R6**: `dock-visibility-model.js` (edge reveal, hide/
   reveal delay, pin, focused-window-overlap intelligent
   hide) + `window-switcher-model.js` (Alt-Tab MRU cycle
   commit/cancel). Pure JS ES5, caller-passed time.
-- **R7**: `notifications-model.js` (priority queue/caps,
+- **R7**: `notifications-model.js` (priority queue/limits,
   TTL-while-visible expiry, actions, DND) +
-  `clipboard-model.js` (dedupe/pin/cap/search, sensitive
+  `clipboard-model.js` (dedupe/pin/limit/search, sensitive
   refused; history only, no OS clipboard claim).
 - **R8**: `workspaces-model.js` (1-9 workspaces switch/
   move, tile halves/quarters/center/maximize, restore
-  geometry, shortcut seam, caps/validation).
-- **R9**: `shell-controller-model.js` (one dispatch
-  door over WM/dock-visibility/switcher/workspaces/
+  geometry, shortcut seam, limits/validation).
+- **R9**: `shell-controller-model.js` (one dispatch interface over
+WM/dock-visibility/switcher/workspaces/
   notifications, injected instances, fixed pointer/key
   precedence, focus/MRU/overlap sync, apply-rect +
   workspace-visibility intents; no host claim).
-- **R10**: `tray-clock-model.js` (status priority/cap/
+- **R10**: `tray-clock-model.js` (status priority/limit/
   overflow, battery/network/volume validation + derived
   states, pure epoch+offset clock, 6x7 calendar/week
   start, single popover).
@@ -2006,7 +2009,7 @@ Example: `examples/round4.tui` (+ html/png).
 - **R14**: `files-ops-model.js` (sequential copy/move/
   trash/rename intent queue, root containment,
   conflict policies fail/skip/replace/rename-keep-both,
-  progress, partial-aware undo/redo; no FS touched).
+  progress, partial-aware undo/redo; no filesystem access).
 - **R15**: `terminal-tabs-model.js` (tabs + split tree
   geometry/dividers, focus-direction, activity/bell/
   exit, plain-text scrollback search with match walk;
@@ -2054,7 +2057,7 @@ Example: `examples/round4.tui` (+ html/png).
   seams; precise location/route never snapshotted).
 - **R26**: `mail-model.js` (folders/threads/search/
   badge/batch, drafts, reply-all/forward prefill,
-  attachment metadata caps, send-state queue with
+  attachment metadata limits, send-state queue with
   capped retry; no service claim, queued restores
   failed).
 - **R27**: `health-activity-model.js` (daily aggregates
@@ -2070,7 +2073,7 @@ Example: `examples/round4.tui` (+ html/png).
   permission seam, mode/flash/torch/zoom/exposure/
   resolution/aspect/timer settings clamped to the
   device, tap-focus, photo countdown + video
-  pause/resume/cap auto-stop, recent captures;
+  pause/resume/limit auto-stop, recent captures;
   permission + live state never restore, no camera
   or location claim).
 - **R30**: `voice-recorder-model.js` (record/pause/
@@ -2146,7 +2149,7 @@ Example: `examples/round4.tui` (+ html/png).
   entries/folders/tags/search, host-reported
   strength/reuse/breach health + age/expiry views,
   lock/auto-lock/unlock backoff, audit log; secret-
-  shaped fields are refused outright, reveal/copy/
+  shaped fields are not accepted, reveal/copy/
   generate/import/export are host-crypto intents,
   snapshot always restores locked; no crypto claim).
 - **R45**: `file-manager-model.js` (dual panes with
@@ -2199,7 +2202,7 @@ Example: `examples/round4.tui` (+ html/png).
 - **R55**: `users-accounts-model.js` (metadata
   only: users/groups/sessions/policy/audit/health,
   create/delete/password intents host-prompt;
-  secrets refused outright, sessions never restore,
+  secrets not accepted, sessions never restore,
   no auth claim).
 - **R56**: `updates-firmware-model.js` (components/
   available updates, version ordering, check
@@ -2222,11 +2225,10 @@ Example: `examples/round4.tui` (+ html/png).
   restores off).
 - **R60**: `model-registry-model.js` (R1-R60 index,
   catalog/tree/docs consistency audit, 1.0 readiness
-  checklist). Verdict: NOT ready for 1.0.0 --
-  host wiring, on-box proof and the API-freeze
-  commitment are owed; packed version encoding
-  cannot represent 0.100.0, so 0.99.x patches stand until
-  that decision is made deliberately.
+  checklist). Assessment: not ready for 1.0.0. Host integration,
+  target-device validation, and an API-stability commitment remain
+  pending. The packed version encoding cannot represent 0.100.0, so
+  0.99.x patch releases remain in use pending a maintainer decision.
 - **0.99.5-0.99.99 patches**: snapshot/restore for
   dock-visibility/screenshot/window-switcher/shell
   controller, then apps/dock/notifications/
@@ -2237,17 +2239,17 @@ Example: `examples/round4.tui` (+ html/png).
   scan over 61 models + 4 input adapters + 80 adapter/UI files = 145 audited sources);
   version-compat.js + packed-encoding proposal
   (additive v2, no breaking change);
-  runtime-host-harness.js (sandbox prelude
+  runtime-host-harness.js (test environment prelude
   publishDock routing simulation, not the runtime
   host); view descriptors for windows/workspaces/
   clipboard; stress-harness.js (seeded 10k events,
-  caps/checksum/restore round-trip);
+  limits/checksum/restore round-trip);
   fuzz-harness.js (seeded snapshot/intent mutation,
   never-throw + fixed-point properties);
   descriptor-a11y-audit.js (focus order, names,
   ids, icons); i18n-catalog.js (fallback chain,
   plurals, coverage/audit); theme-tokens-editor.js
-  (Bright & Cool overrides, undo/redo, WCAG
+  (alternate-theme overrides, undo/redo, WCAG
   contrast audit, CSS/JSON export);
   keyboard-navigation.js (descriptor focus order,
   Tab/arrows/Home/End/Page/typeahead, trap +
@@ -2290,15 +2292,15 @@ Example: `examples/round4.tui` (+ html/png).
   maths, month grid, bounds/disabled/step,
   range swap, segment editing);
   color-picker.js (hex/rgb/hsl/hsv, preview/commit,
-  Bright & Cool swatches, WCAG contrast,
+  alternate-theme swatches, WCAG contrast,
   eyedropper seam); emoji-symbol-picker.js (ranked
   search, skin tones, grid cursor, capped custom
   entries); font-picker.js (host families,
   missing-family fallback, typography validation,
   variable axes, CSS export, modular scale);
-  icon-picker.js (Bright & Cool gradient/orbit dot,
+  icon-picker.js (alternate-theme gradient/orbit dot,
   full-colour vs symbolic style pinned by category,
-  settled window-control glyphs, safe custom paths);
+  specified window-control glyphs, safe custom paths);
   menu-context.js (submenu trees to depth 4,
   toggle/radio/separator/header rows, typeahead,
   context target, flip/clamp placement);
@@ -2321,7 +2323,7 @@ Example: `examples/round4.tui` (+ html/png).
   spinner show-delay/angle/reduced motion, skeleton
   blocks/shimmer/timeout);
   badge-avatar-presence.js (count/dot/text badges
-  with display cap, initials + palette hash, image
+  with display limit, initials + palette hash, image
   URI allowlist, presence expiry, group overflow);
   pagination-breadcrumb-stepper-nav.js (page window
   with boundary/sibling/ellipsis, resize anchor,
@@ -2364,7 +2366,7 @@ Example: `examples/round4.tui` (+ html/png).
   cycle refusal, auto-schedule cascade or named
   violations, CPM slack/critical path, baseline
   variance, drag previews); mind-map-graph.js
-  (rooted tree, depth cap, reparent-cycle refusal,
+  (rooted tree, depth limit, reparent-cycle refusal,
   collapse, cross-links, tidy layout, keyboard
   navigation); flowchart-diagram.js (typed nodes
   on a snapped grid, labelled port edges,
@@ -2416,7 +2418,7 @@ Example: `examples/round4.tui` (+ html/png).
   with undo, scroll-sync block, HTML/text/TOC
   export; raw HTML escaped, unsafe URL schemes
   refused, derived blocks never snapshot);
-  regex-tester.js (pattern/flags/subject caps,
+  regex-tester.js (pattern/flags/subject limits,
   matches with groups/named/line-col, explain
   tokens, replace/split, library, assertion
   cases, JS/Python/Rust literal export;
@@ -2433,12 +2435,12 @@ Example: `examples/round4.tui` (+ html/png).
   named; DOCTYPE entities refused, predefined
   + numeric entities only, derived trees never
   snapshot); diff-merge-editor.js (LCS line
-  diff with named cell cap, context hunks, word
+  diff with named cell limit, context hunks, word
   pairing, unified patch export + strict
   context-exact apply, three-way merge:
   one-sided changes auto-merge, overlapping
   changes are named conflicts resolved
-  ours/theirs/base/custom; derived hunks never
+  local/remote/base/custom; derived hunks never
   snapshot); hex-editor.js (capped byte documents
   from array/hex/latin-1 text, offset/hex/ASCII
   rows, overwrite/insert/delete/fill/xor with
@@ -2560,7 +2562,7 @@ Example: `examples/round4.tui` (+ html/png).
   skin, loop/ping-pong caller-clock playback,
   render plan; host paints/encodes);
   game-quest-inventory.js (quests with
-  prerequisites, collect from real inventory,
+  prerequisites, collect from current inventory,
   stacks/weight/equipment, rewards once,
   level/XP/currency, host-fed shop);
   simulation-particle.js (seeded deterministic
@@ -2603,7 +2605,7 @@ Example: `examples/round4.tui` (+ html/png).
   osmosis); geology-earth-explorer.js (layers,
   rocks/Mohs/cycle, plates, quake/time/dating);
   weather-simulation-lab.js (atmosphere/fronts,
-  seeded grid sim, trend toy, not a forecast);
+  seeded grid simulation, trend model, not a forecast);
   robotics-arm-simulator.js (planar FK, analytic +
   CCD IK, Jacobian, gravity torque, waypoint
   programs, obstacle checks; not robot control); not for flight);
@@ -2616,7 +2618,8 @@ Example: `examples/round4.tui` (+ html/png).
   paint/flooring quantities, layout walkway BFS,
   palettes/lighting/budget; sketch only); not camera
   control); make a toile); not a load rating); no G-code);
-  not EDA/DRC); no G-code/control); no food-safety claim); no health claim); no blood-alcohol estimate);
+  not EDA/DRC); no G-code/control); no food-safety claim); no health
+  claim); no blood-alcohol estimate);
   not veterinary advice, no dosing); no guest
   contacts); no
   addresses); no contacts
@@ -2725,20 +2728,20 @@ Example: `examples/round4.tui` (+ html/png).
   stored)
 
  0.99.100 packs to
-  10000 = 1.0.0 and was not shipped.
+  10000 = 1.0.0 and was not released.
 - Contracts: docs/rustos-shell-models.md. Tests: shell
   models 516/516 (shell), core suite 843/843
   (core, counted separately), rustos_shell
-  selftest 46/46, drag_window 29/29. Partials: models not yet host-wired (pointer/
-  keys/paint/persistence), on-box proof owed.
+  selftest 46/46, drag_window 29/29. Known limitations: models are not
+  yet integrated with a host (pointer, keys, painting, persistence);
+  target-device validation remains pending.
 
-Next queue: run the Round 18 proofs on real hardware
-(HD 4600 first); lossy WebP (VP8 intra decoder —
-boolean arithmetic coder, DCT, prediction modes;
-scope: still-image VP8 first, ALPH + lossy ANMF
-frames after, honest error until then) and real OS
-bridge host integration (AT-SPI/UIA/AX host process
-draining the Round 32 seam, object lifetimes +
-threading host-side) — both scoped, neither built;
-then CJK/Arabic/Hebrew glyphs or whatever Erin
-orders next.
+Planned work: run the Round 18 validation procedures on target hardware
+(HD 4600 first); implement lossy WebP (VP8 intra decoder — boolean
+arithmetic coder, DCT, prediction modes; still-image VP8 first, followed
+by ALPH and lossy ANMF frames, with a specified error until then) and
+operating-system accessibility bridge host integration (AT-SPI/UIA/AX
+host process draining the Round 32 interface, with object lifetimes and
+threading handled host-side). Both items are specified but not yet
+implemented. Subsequent glyph coverage for CJK, Arabic, and Hebrew is
+subject to maintainer prioritisation.
