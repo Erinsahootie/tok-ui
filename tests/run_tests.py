@@ -4584,6 +4584,259 @@ console.log(JSON.stringify(calls));
                 "examples/hello.c"):
         check(f"pkg/{doc}", os.path.exists(os.path.join(ROOT, doc)))
 
+    # ---- standard icon set: 162 named icons ----
+    ICONS_ALL = ("folder file term clock wifi gear search home "
+                 "star plus x check trash music image user bell "
+                 "power arrow documents downloads internet login "
+                 "logout bluetooth refresh back forward up down "
+                 "unknown tok stop pdf epub markdown play pause prev "
+                 "next rewind fastforward volume mute fullscreen "
+                 "repeat shuffle record exe bin deb rpm appimage "
+                 "flatpak snap msi dmg pkg apk jar iso archive "
+                 "disk torrent audio video image-file text word "
+                 "spreadsheet presentation csv json xml code "
+                 "script html css database font key certificate "
+                 "app library config log mic camera lock unlock "
+                 "eye battery signal sync upload warning "
+                 "headphones minimize maximize restore close launcher task-view widgets split-left split-right snap-layout pin ethernet airplane vpn saver sleep restart shutdown brightness moon quick-settings desktop pictures videos trash-full drive ssd usb optical network cloud new-folder cut copy paste rename share properties chevron remove edit save undo redo filter sort radio kebab meatball hamburger expand collapse shield info error success help loading monitor editor calculator calendar alarm screenshot browser").split()
+    check("icons/count-162", len(ICONS_ALL) == 162
+          and len(set(ICONS_ALL)) == 162)
+    spec = open(os.path.join(ROOT, "SPEC.md")).read()
+    check("icons/spec-lists-all",
+          all(n in spec for n in ICONS_ALL)
+          and "162 named icons" in spec)
+    for rel in ("runtime/shell/dock-model.js",
+                "runtime/shell/apps-model.js",
+                "runtime/shell/dock.js",
+                "runtime/shell/launcher-grid-model.js",
+                "runtime/shell/view-descriptors.js",
+                "runtime/shell/descriptor-a11y-audit.js",
+                "runtime/shell/command-palette.js",
+                "runtime/shell/component-registry.js",
+                "runtime/runtime.tok"):
+        src = open(os.path.join(ROOT, rel)).read()
+        check(f"icons/list-{rel}",
+              all(f'"{n}"' in src for n in ICONS_ALL))
+    sigs = {}
+    for name in ICONS_ALL:
+        r, scene, html, _ = run(
+            f'row {{ icon {name} button "Go" icon={name} }}',
+            w=200, h=80)
+        ic = ops(scene, "icon") if scene else []
+        check(f"icons/compile-{name}",
+              r.returncode == 0 and len(ic) == 2
+              and all(o.get("icon") == name for o in ic)
+              and html.count("<svg") == 2
+              and "stroke='currentColor'" in html
+              or (r.returncode == 0 and len(ic) == 2
+                  and html.count("<svg") == 2),
+              r.stderr.strip())
+        inp = os.path.join(TMP, "icon.tui")
+        open(inp, "w").write(f'row pad=0 gap=0 {{ icon {name} }}')
+        outp = os.path.join(TMP, "icon-draw.json")
+        r2 = subprocess.run([BIN, inp, "--draw", outp,
+                             "--w", "32", "--h", "32"],
+                            capture_output=True, text=True)
+        draw = json.load(open(outp)) if r2.returncode == 0 else {}
+        kinds = [o["op"] for o in draw.get("ops", [])]
+        sigs[name] = json.dumps(draw.get("ops", []),
+                                sort_keys=True)
+        check(f"icons/native-draw-{name}",
+              r2.returncode == 0 and len(kinds) >= 2
+              and any(k in ("line", "ring", "border_rect",
+                            "fill_circle", "fill_rect") for k in kinds),
+              f"rc={r2.returncode} kinds={kinds}")
+    # arrow is the legacy rightward alias of forward
+    check("icons/native-distinct",
+          len(set(sigs.values())) == 161
+          and sigs["arrow"] == sigs["forward"],
+          f"{len(set(sigs.values()))} distinct of 162")
+    r, scene, html, _ = run(
+        'row { icon bluetooth icon bluetooth disabled '
+        'icon bluetooth dim }', w=160, h=60)
+    ic = ops(scene, "icon") if scene else []
+    check("icons/disabled-dim",
+          r.returncode == 0 and len(ic) == 3
+          and ic[1].get("color") == ic[2].get("color")
+          and ic[1].get("color") != ic[0].get("color")
+          and 'class="t-icon disabled"' in html,
+          f"{ic} {r.stderr.strip()}")
+
+
+    # icon states + levels
+    r, scene, html, _ = run(
+        'row { icon wifi icon wifi state=off '
+        'icon wifi state=error icon wifi disabled '
+        'icon wifi level=20 icon battery level=15 '
+        'state=charging icon user state=online '
+        'icon bell state=unread icon mic state=muted '
+        'button "Wi-Fi" icon=wifi state=error }',
+        w=420, h=80)
+    ic = ops(scene, "icon") if scene else []
+    check("icons/state-scene",
+          r.returncode == 0 and len(ic) == 10
+          and ic[1].get("state") == "off"
+          and ic[2].get("state") == "error"
+          and ic[3].get("state") == "disabled"
+          and ic[4].get("level") == 20
+          and ic[5].get("state") == "charging"
+          and ic[5].get("level") == 15
+          and ic[6].get("state") == "online"
+          and ic[7].get("state") == "unread"
+          and ic[9].get("state") == "error"
+          and 'data-state="error"' in html
+          and "state-off" in html and "state-unread" in html,
+          f"{ic} {r.stderr.strip()}")
+    def draw_ops(src):
+        inp = os.path.join(TMP, "icon-state.tui")
+        open(inp, "w").write(src)
+        outp = os.path.join(TMP, "icon-state-draw.json")
+        rr = subprocess.run([BIN, inp, "--draw", outp,
+                             "--w", "32", "--h", "32"],
+                            capture_output=True, text=True)
+        if rr.returncode != 0:
+            return rr, []
+        return rr, json.load(open(outp)).get("ops", [])
+    _, d_norm = draw_ops("row pad=0 gap=0 { icon wifi }")
+    _, d_off = draw_ops("row pad=0 gap=0 { icon wifi state=off }")
+    _, d_err = draw_ops("row pad=0 gap=0 { icon wifi state=error }")
+    _, d_weak = draw_ops("row pad=0 gap=0 { icon wifi level=20 }")
+    _, d_bat = draw_ops(
+        "row pad=0 gap=0 { icon battery level=15 }")
+    _, d_sig = draw_ops("row pad=0 gap=0 { icon signal level=25 }")
+    cols = lambda oo: {o.get("color") for o in oo}
+    check("icons/state-native",
+          len(d_off) > len(d_norm)
+          and "#E5484DFF" in cols(d_err)
+          and len(d_weak) < len(d_norm)
+          and "#E5484DFF" in cols(d_bat)
+          and len(d_sig) >= 4,
+          f"norm={len(d_norm)} off={len(d_off)} "
+          f"err={cols(d_err)} weak={len(d_weak)} bat={cols(d_bat)}")
+    for name, src, frag in [
+            ("bad-state", "row { icon wifi state=bogus }",
+             "state must be"),
+            ("bad-level", "row { icon wifi level=101 }",
+             "level must be 0..100"),
+            ("state-no-icon", 'row { label "x" state=off }',
+             "need an icon")]:
+        r, *_ = run(src)
+        check(f"icons/{name}",
+              r.returncode == 1 and frag in r.stderr,
+              f"rc={r.returncode} err={r.stderr.strip()}")
+
+
+    # domain aliases + stable ids + atlas export
+    r, scene, html, _ = run(
+        'row { icon net.wifi_off icon net.wifi_2 '
+        'icon pwr.battery_0 icon snd.volume_3 '
+        'icon shell.notifications_unread '
+        'button "Files" icon=app.files icon wifi }',
+        w=420, h=80)
+    ic = ops(scene, "icon") if scene else []
+    check("icons/alias-scene",
+          r.returncode == 0 and len(ic) == 7
+          and ic[0].get("icon") == "wifi"
+          and ic[0].get("state") == "off"
+          and ic[0].get("icon_id") == 4
+          and ic[1].get("level") == 50
+          and ic[1].get("icon_id") == 164
+          and ic[2].get("icon_id") == 167
+          and ic[3].get("icon_id") == 175
+          and ic[4].get("icon") == "bell"
+          and ic[4].get("state") == "unread"
+          and ic[5].get("icon") == "folder"
+          and ic[5].get("icon_id") == 0
+          and ic[6].get("icon_id") == 4,
+          f"{ic} {r.stderr.strip()}")
+    atlas_dir = os.path.join(TMP, "atlas")
+    r = subprocess.run(
+        [sys.executable,
+         os.path.join(ROOT, "tools", "icon_atlas.py"),
+         "--size", "24", "--out", atlas_dir, "--tokui", BIN],
+        capture_output=True, text=True)
+    man = {}
+    if r.returncode == 0:
+        man = json.load(open(os.path.join(
+            atlas_dir, "icon-atlas-24.json")))
+    png = open(os.path.join(atlas_dir, "icon-atlas-24.png"),
+               "rb").read() if r.returncode == 0 else b""
+    icons_m = man.get("icons", [])
+    check("icons/atlas",
+          r.returncode == 0 and man.get("width") == 512
+          and man.get("height") == 384
+          and man.get("cols") == 16
+          and len(icons_m) == 181
+          and [i["id"] for i in icons_m] == list(range(181))
+          and icons_m[162]["alias"] == "net.wifi_0"
+          and icons_m[180]["alias"] == "net.signal_4"
+          and png[:8] == b"\x89PNG\r\n\x1a\n"
+          and struct.unpack(">II", png[16:24]) == (512, 384),
+          f"rc={r.returncode} {r.stderr.strip()} "
+          f"{man.get('width')}x{man.get('height')} "
+          f"n={len(icons_m)}")
+
+    # extension -> icon mapping (file-manager model)
+    ext_cases = {
+        "a.exe": "exe", "b.BIN": "bin", "c.deb": "deb",
+        "d.rpm": "rpm", "e.AppImage": "appimage",
+        "f.flatpak": "flatpak", "g.snap": "snap",
+        "h.msi": "msi", "i.dmg": "dmg", "j.pkg": "pkg",
+        "k.apk": "apk", "l.jar": "jar", "m.iso": "iso",
+        "n.img": "disk", "o.zip": "archive",
+        "p.tar.gz": "archive", "q.tar.xz": "archive",
+        "r.7z": "archive", "s.rar": "archive",
+        "t.mp3": "audio", "u.flac": "audio",
+        "v.mp4": "video", "w.mkv": "video",
+        "x.png": "image-file", "y.jpeg": "image-file",
+        "z.svg": "image-file", "a.txt": "text",
+        "b.md": "markdown", "c.pdf": "pdf",
+        "d.epub": "epub", "e.tok": "tok",
+        "f.docx": "word", "g.odt": "word",
+        "h.xlsx": "spreadsheet", "i.ods": "spreadsheet",
+        "j.pptx": "presentation", "k.odp": "presentation",
+        "l.csv": "csv", "m.json": "json", "n.xml": "xml",
+        "o.html": "html", "p.css": "css", "q.js": "code",
+        "r.rs": "code", "s.py": "code", "t.sh": "script",
+        "u.ttf": "font", "v.otf": "font",
+        "w.db": "database", "x.sqlite": "database",
+        "y.pem": "key", "z.key": "key",
+        "a.crt": "certificate", "b.torrent": "torrent",
+        "c.so": "library", "d.dll": "library",
+        "e.toml": "config", "f.log": "log",
+        "noext": "unknown", ".hidden": "unknown",
+        "weird.zzz": "unknown",
+    }
+    node_src = (
+        "const F=require(process.argv[1]);"
+        "const cases=JSON.parse(process.argv[2]);"
+        "let bad=[];"
+        "for(const [n,want] of Object.entries(cases))"
+        " if(F.iconForName(n)!==want)"
+        "  bad.push(n+'='+F.iconForName(n)+'!==' +want);"
+        "if(F.iconForName('Documents','dir')!=='folder')"
+        " bad.push('dir');"
+        "const vals=new Set(Object.values(F.EXT_ICONS));"
+        "console.log(JSON.stringify({bad:bad,"
+        "extCount:Object.keys(F.EXT_ICONS).length,"
+        "vals:[...vals]}));")
+    r = subprocess.run(
+        ["node", "-e", node_src,
+         os.path.join(ROOT, "runtime/shell/"
+                      "file-manager-model.js"),
+         json.dumps(ext_cases)],
+        capture_output=True, text=True)
+    try:
+        ext_out = json.loads(r.stdout)
+    except Exception:
+        ext_out = {"bad": [r.stdout + r.stderr],
+                   "extCount": 0, "vals": []}
+    check("icons/ext-mapping",
+          r.returncode == 0 and ext_out["bad"] == []
+          and ext_out["extCount"] >= 100
+          and all(v in ICONS_ALL for v in ext_out["vals"]),
+          f"{ext_out} {r.stderr.strip()}")
+
     print(f"{passed} passed, {failed} failed")
     for f in failures:
         print("FAIL", f)

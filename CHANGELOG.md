@@ -35,6 +35,81 @@ the packed version encoding cannot represent
 0.99.1-0.99.99 are patch releases addressing the
 remaining 1.0 readiness items.
 
+## Unreleased — icon states and OS icon set (2027-01-01)
+
+Icon states added: `state=` (`normal`, `off`, `error`,
+`warning`, `active`, `muted`, `disabled`, `charging`,
+`online`, `away`, `offline`, `unread`; aliases `on`,
+`disconnected`, `greyed`/`grayed`) and `level=0..100` on
+`icon` nodes and nodes carrying `icon=` — for example
+`icon wifi state=off`, `icon wifi state=error`,
+`icon battery level=15 state=charging`,
+`button "Wi-Fi" icon=wifi state=error`. Off/muted paint dim
+with a diagonal slash, error a danger badge with white
+cross, warning a warn triangle badge, active the accent
+token, disabled/greyed the dim token, charging a warn bolt,
+presence states a status dot, unread an accent dot. Level
+drives wifi arcs, volume arcs, battery fill (danger/warn
+thresholds) and signal bars. State/level ride in the native
+scene, draw list and HTML (`state-*` classes, inline SVG
+overlays, same theme tokens).
+
+Domain aliases (`domain.name_state`, e.g. `net.wifi_off`,
+`pwr.battery_2`, `shell.notifications_unread`, `app.files`)
+canonicalise to the short names, which keep working.
+Stable numeric icon ids (`icon_id` in scene output):
+canonical 0..161, contiguous level blocks wifi 162..166,
+battery 167..171, volume 172..175, signal 176..180.
+`tools/icon_atlas.py` exports a 16-column padded alpha
+glyph atlas (sizes 20/24) with a JSON manifest of pixel
+rects and UVs for runtime tinting; vector draw operations
+remain the source of truth.
+
+Seventy-six named icons added (162 total): `mic`, `camera`,
+`lock`, `unlock`, `eye`, `battery`, `signal`, `sync`,
+`upload`, `warning`, `headphones`; window/shell `minimize`,
+`maximize`, `restore`, `close`, `launcher`, `task-view`,
+`widgets`, `split-left`, `split-right`, `snap-layout`, `pin`;
+tray/hardware `ethernet`, `airplane`, `vpn`, `saver`,
+`sleep`, `restart`, `shutdown`, `brightness`, `moon`,
+`quick-settings`; file explorer `desktop`, `pictures`,
+`videos`, `trash-full`, `drive`, `ssd`, `usb`, `optical`,
+`network`, `cloud`, `new-folder`, `cut`, `copy`, `paste`,
+`rename`, `share`, `properties`, `chevron`; actions
+`remove`, `edit`, `save`, `undo`, `redo`, `filter`, `sort`,
+`radio`, `kebab`, `meatball`, `hamburger`, `expand`,
+`collapse`, `shield`, `info`, `error`, `success`, `help`,
+`loading`; system apps `monitor`, `editor`, `calculator`,
+`calendar`, `alarm`, `screenshot`, `browser`. Drawn by
+tok-ui itself in native draw operations and HTML inline
+SVG, consistent 24-unit grid and 2-unit stroke, theme-token
+colours, legible at 16px. No version change; version
+remains 0.99.99.
+
+## Unreleased — standard icon set (2027-01-01)
+
+Sixty-seven named icons added to the fixed icon set (86 total):
+`documents`, `downloads`, `internet`, `login`, `logout`,
+`bluetooth`, `refresh`, `back`, `forward`, `up`, `down`,
+`unknown` (unrecognised file type), `tok` (`.tok` file),
+`stop`, `pdf`, `epub`, `markdown`, and the media controls
+`play`, `pause`, `prev`, `next`, `rewind`, `fastforward`,
+`volume`, `mute`, `fullscreen`, `repeat`, `shuffle` and
+`record`; and the file-type icons `exe`, `bin`, `deb`,
+`rpm`, `appimage`, `flatpak`, `snap`, `msi`, `dmg`,
+`pkg`, `apk`, `jar`, `iso`, `archive`, `disk`,
+`torrent`, `audio`, `video`, `image-file`, `text`,
+`word`, `spreadsheet`, `presentation`, `csv`, `json`,
+`xml`, `code`, `script`, `html`, `css`, `database`,
+`font`, `key`, `certificate`, `app`, `library`,
+`config` and `log`. The file-manager model gains an
+extension-to-icon mapping (`iconForName` / `EXT_ICONS`,
+130 extensions, compound archive suffixes included,
+`unknown` fallback). Icons are drawn by
+tok-ui itself in native draw operations and HTML inline
+SVG, use theme-token colours, and paint dim when disabled.
+No API or version change; version remains 0.99.99.
+
 ## Unreleased — documentation standardization (2027-01-01)
 
 Documentation revised to remove personal attribution and

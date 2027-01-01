@@ -853,7 +853,28 @@ fn dk_is_icon(s:[]u8) -> bool {
      rt_eq(s, "trash") || rt_eq(s, "music") ||
      rt_eq(s, "image") || rt_eq(s, "user") ||
      rt_eq(s, "bell") || rt_eq(s, "power") ||
-     rt_eq(s, "arrow") { ret true }
+     rt_eq(s, "arrow") || rt_eq(s, "documents") ||
+     rt_eq(s, "downloads") || rt_eq(s, "internet") ||
+     rt_eq(s, "login") || rt_eq(s, "logout") ||
+     rt_eq(s, "bluetooth") || rt_eq(s, "refresh") ||
+     rt_eq(s, "back") || rt_eq(s, "forward") ||
+     rt_eq(s, "up") || rt_eq(s, "down") ||
+     rt_eq(s, "unknown") || rt_eq(s, "tok") ||
+     rt_eq(s, "stop") || rt_eq(s, "pdf") ||
+     rt_eq(s, "epub") || rt_eq(s, "markdown") ||
+     rt_eq(s, "play") || rt_eq(s, "pause") || rt_eq(s, "prev") || rt_eq(s, "next") || rt_eq(s, "rewind") || rt_eq(s, "fastforward") ||
+     rt_eq(s, "volume") || rt_eq(s, "mute") || rt_eq(s, "fullscreen") || rt_eq(s, "repeat") || rt_eq(s, "shuffle") || rt_eq(s, "record")  ||
+     rt_eq(s, "exe") || rt_eq(s, "bin") || rt_eq(s, "deb") || rt_eq(s, "rpm") ||
+     rt_eq(s, "appimage") || rt_eq(s, "flatpak") || rt_eq(s, "snap") || rt_eq(s, "msi") ||
+     rt_eq(s, "dmg") || rt_eq(s, "pkg") || rt_eq(s, "apk") || rt_eq(s, "jar") ||
+     rt_eq(s, "iso") || rt_eq(s, "archive") || rt_eq(s, "disk") || rt_eq(s, "torrent") ||
+     rt_eq(s, "audio") || rt_eq(s, "video") || rt_eq(s, "image-file") || rt_eq(s, "text") ||
+     rt_eq(s, "word") || rt_eq(s, "spreadsheet") || rt_eq(s, "presentation") || rt_eq(s, "csv") ||
+     rt_eq(s, "json") || rt_eq(s, "xml") || rt_eq(s, "code") || rt_eq(s, "script") ||
+     rt_eq(s, "html") || rt_eq(s, "css") || rt_eq(s, "database") || rt_eq(s, "font") ||
+     rt_eq(s, "key") || rt_eq(s, "certificate") || rt_eq(s, "app") || rt_eq(s, "library") ||
+     rt_eq(s, "config") || rt_eq(s, "log") ||
+     rt_eq(s, "mic") || rt_eq(s, "camera") || rt_eq(s, "lock") || rt_eq(s, "unlock") || rt_eq(s, "eye") || rt_eq(s, "battery") || rt_eq(s, "signal") || rt_eq(s, "sync") || rt_eq(s, "upload") || rt_eq(s, "warning") || rt_eq(s, "headphones") || rt_eq(s, "minimize") || rt_eq(s, "maximize") || rt_eq(s, "restore") || rt_eq(s, "close") || rt_eq(s, "launcher") || rt_eq(s, "task-view") || rt_eq(s, "widgets") || rt_eq(s, "split-left") || rt_eq(s, "split-right") || rt_eq(s, "snap-layout") || rt_eq(s, "pin") || rt_eq(s, "ethernet") || rt_eq(s, "airplane") || rt_eq(s, "vpn") || rt_eq(s, "saver") || rt_eq(s, "sleep") || rt_eq(s, "restart") || rt_eq(s, "shutdown") || rt_eq(s, "brightness") || rt_eq(s, "moon") || rt_eq(s, "quick-settings") || rt_eq(s, "desktop") || rt_eq(s, "pictures") || rt_eq(s, "videos") || rt_eq(s, "trash-full") || rt_eq(s, "drive") || rt_eq(s, "ssd") || rt_eq(s, "usb") || rt_eq(s, "optical") || rt_eq(s, "network") || rt_eq(s, "cloud") || rt_eq(s, "new-folder") || rt_eq(s, "cut") || rt_eq(s, "copy") || rt_eq(s, "paste") || rt_eq(s, "rename") || rt_eq(s, "share") || rt_eq(s, "properties") || rt_eq(s, "chevron") || rt_eq(s, "remove") || rt_eq(s, "edit") || rt_eq(s, "save") || rt_eq(s, "undo") || rt_eq(s, "redo") || rt_eq(s, "filter") || rt_eq(s, "sort") || rt_eq(s, "radio") || rt_eq(s, "kebab") || rt_eq(s, "meatball") || rt_eq(s, "hamburger") || rt_eq(s, "expand") || rt_eq(s, "collapse") || rt_eq(s, "shield") || rt_eq(s, "info") || rt_eq(s, "error") || rt_eq(s, "success") || rt_eq(s, "help") || rt_eq(s, "loading") || rt_eq(s, "monitor") || rt_eq(s, "editor") || rt_eq(s, "calculator") || rt_eq(s, "calendar") || rt_eq(s, "alarm") || rt_eq(s, "screenshot") || rt_eq(s, "browser") { ret true }
   ret false
 }
 // Clean buf[0..n] in place: controls -> space, trim, cap.

@@ -77,6 +77,20 @@ F_DRAGGABLE := 32768
 F_DROPZONE := 65536
 F_DRAGGING := 131072
 F_DROP_OVER := 262144
+// Icon states (state= prop): 0 normal, 1 off, 2 error,
+// 3 warning, 4 active, 5 muted, 6 disabled, 7 charging,
+// 8 online, 9 away, 10 offline. level= is 0..100 (-1 unset).
+IS_OFF := 1
+IS_ERROR := 2
+IS_WARNING := 3
+IS_ACTIVE := 4
+IS_MUTED := 5
+IS_DISABLED := 6
+IS_CHARGING := 7
+IS_ONLINE := 8
+IS_AWAY := 9
+IS_OFFLINE := 10
+IS_UNREAD := 11
 
 // Defaults, not locks (Erin, 2026-12-29): neutral default
 // theme below; Bright & Cool (Erin's vibrant set) is the
@@ -285,6 +299,8 @@ n_scale := alloc(i64, 8192)
 // assertive; -1 unset).
 n_tdir := alloc(i64, 8192)
 n_live := alloc(i64, 8192)
+n_istate := alloc(i64, 8192)
+n_ilevel := alloc(i64, 8192)
 // Clipboard + IME composition buffers live outside the
 // node pool so they survive a recompile; the host syncs
 // the OS clipboard through tu_clipboard_set/get.
@@ -392,6 +408,8 @@ o_cy := alloc(i64, 32768)
 o_cw := alloc(i64, 32768)
 o_ch := alloc(i64, 32768)
 o_tdir := alloc(i64, 32768)
+o_istate := alloc(i64, 32768)
+o_ilevel := alloc(i64, 32768)
 g_cur_tdir := -1
 g_nops := 0
 g_clipx := 0
@@ -698,7 +716,506 @@ fn icon_ok(name:[]u8) -> bool {
     eq(name, "plus") || eq(name, "x") || eq(name, "check") ||
     eq(name, "trash") || eq(name, "music") || eq(name, "image") ||
     eq(name, "user") || eq(name, "bell") || eq(name, "power") ||
-    eq(name, "arrow")
+    eq(name, "arrow") || eq(name, "documents") ||
+    eq(name, "downloads") || eq(name, "internet") ||
+    eq(name, "login") || eq(name, "logout") ||
+    eq(name, "bluetooth") || eq(name, "refresh") ||
+    eq(name, "back") || eq(name, "forward") ||
+    eq(name, "up") || eq(name, "down") || eq(name, "unknown") ||
+    eq(name, "tok") || eq(name, "stop") || eq(name, "pdf") ||
+    eq(name, "epub") || eq(name, "markdown") ||
+    eq(name, "play") || eq(name, "pause") || eq(name, "prev") || eq(name, "next") || eq(name, "rewind") || eq(name, "fastforward") ||
+    eq(name, "volume") || eq(name, "mute") || eq(name, "fullscreen") || eq(name, "repeat") || eq(name, "shuffle") || eq(name, "record") ||
+    eq(name, "exe") || eq(name, "bin") || eq(name, "deb") || eq(name, "rpm") || eq(name, "appimage") || eq(name, "flatpak") ||
+    eq(name, "snap") || eq(name, "msi") || eq(name, "dmg") || eq(name, "pkg") || eq(name, "apk") || eq(name, "jar") ||
+    eq(name, "iso") || eq(name, "archive") || eq(name, "disk") || eq(name, "torrent") || eq(name, "audio") || eq(name, "video") ||
+    eq(name, "image-file") || eq(name, "text") || eq(name, "word") || eq(name, "spreadsheet") || eq(name, "presentation") || eq(name, "csv") ||
+    eq(name, "json") || eq(name, "xml") || eq(name, "code") || eq(name, "script") || eq(name, "html") || eq(name, "css") ||
+    eq(name, "database") || eq(name, "font") || eq(name, "key") || eq(name, "certificate") || eq(name, "app") || eq(name, "library") ||
+    eq(name, "config") || eq(name, "log") ||
+    eq(name, "mic") || eq(name, "camera") || eq(name, "lock") ||
+    eq(name, "unlock") || eq(name, "eye") || eq(name, "battery") ||
+    eq(name, "signal") || eq(name, "sync") || eq(name, "upload") ||
+    eq(name, "warning") || eq(name, "headphones") ||
+    eq(name, "minimize") || eq(name, "maximize") || eq(name, "restore") || eq(name, "close") || eq(name, "launcher") || eq(name, "task-view") || eq(name, "widgets") || eq(name, "split-left") || eq(name, "split-right") || eq(name, "snap-layout") || eq(name, "pin") || eq(name, "ethernet") || eq(name, "airplane") || eq(name, "vpn") || eq(name, "saver") || eq(name, "sleep") || eq(name, "restart") || eq(name, "shutdown") || eq(name, "brightness") || eq(name, "moon") || eq(name, "quick-settings") || eq(name, "desktop") || eq(name, "pictures") || eq(name, "videos") || eq(name, "trash-full") || eq(name, "drive") || eq(name, "ssd") || eq(name, "usb") || eq(name, "optical") || eq(name, "network") || eq(name, "cloud") || eq(name, "new-folder") || eq(name, "cut") || eq(name, "copy") || eq(name, "paste") || eq(name, "rename") || eq(name, "share") || eq(name, "properties") || eq(name, "chevron") || eq(name, "remove") || eq(name, "edit") || eq(name, "save") || eq(name, "undo") || eq(name, "redo") || eq(name, "filter") || eq(name, "sort") || eq(name, "radio") || eq(name, "kebab") || eq(name, "meatball") || eq(name, "hamburger") || eq(name, "expand") || eq(name, "collapse") || eq(name, "shield") || eq(name, "info") || eq(name, "error") || eq(name, "success") || eq(name, "help") || eq(name, "loading") || eq(name, "monitor") || eq(name, "editor") || eq(name, "calculator") || eq(name, "calendar") || eq(name, "alarm") || eq(name, "screenshot") || eq(name, "browser")
+}
+
+// Domain aliases (domain.name_state): every canonical icon
+// has one alias; short names keep working. A state suffix
+// (_off _error _warning _active _muted _disabled _charging
+// _online _away _offline _unread) or a level suffix
+// (net.wifi_0..4, pwr.battery_0..4, net.signal_0..4,
+// snd.volume_0..3) presets state=/level= on the node.
+// Stable numeric ids: canonical order below, 0..161.
+// Level variants are contiguous blocks after the base set:
+// wifi 162..166, battery 167..171, volume 172..175,
+// signal 176..180, so id = base + level step.
+fn icon_alias(name:[]u8) -> []u8 {
+  if eq(name, "app.files") { ret "folder" }
+  if eq(name, "file.file") { ret "file" }
+  if eq(name, "app.terminal") { ret "term" }
+  if eq(name, "app.clock") { ret "clock" }
+  if eq(name, "net.wifi") { ret "wifi" }
+  if eq(name, "app.settings") { ret "gear" }
+  if eq(name, "shell.search") { ret "search" }
+  if eq(name, "nav.home") { ret "home" }
+  if eq(name, "ui.star") { ret "star" }
+  if eq(name, "act.plus") { ret "plus" }
+  if eq(name, "ui.x") { ret "x" }
+  if eq(name, "ui.check") { ret "check" }
+  if eq(name, "act.trash") { ret "trash" }
+  if eq(name, "snd.music") { ret "music" }
+  if eq(name, "app.image") { ret "image" }
+  if eq(name, "shell.user") { ret "user" }
+  if eq(name, "shell.notifications") { ret "bell" }
+  if eq(name, "pwr.power") { ret "power" }
+  if eq(name, "nav.arrow") { ret "arrow" }
+  if eq(name, "file.documents") { ret "documents" }
+  if eq(name, "file.downloads") { ret "downloads" }
+  if eq(name, "net.internet") { ret "internet" }
+  if eq(name, "act.login") { ret "login" }
+  if eq(name, "act.logout") { ret "logout" }
+  if eq(name, "net.bluetooth") { ret "bluetooth" }
+  if eq(name, "nav.refresh") { ret "refresh" }
+  if eq(name, "nav.back") { ret "back" }
+  if eq(name, "nav.forward") { ret "forward" }
+  if eq(name, "nav.up") { ret "up" }
+  if eq(name, "nav.down") { ret "down" }
+  if eq(name, "ui.unknown") { ret "unknown" }
+  if eq(name, "file.tok") { ret "tok" }
+  if eq(name, "act.stop") { ret "stop" }
+  if eq(name, "file.pdf") { ret "pdf" }
+  if eq(name, "file.epub") { ret "epub" }
+  if eq(name, "file.markdown") { ret "markdown" }
+  if eq(name, "act.play") { ret "play" }
+  if eq(name, "act.pause") { ret "pause" }
+  if eq(name, "act.prev") { ret "prev" }
+  if eq(name, "act.next") { ret "next" }
+  if eq(name, "act.rewind") { ret "rewind" }
+  if eq(name, "act.fastforward") { ret "fastforward" }
+  if eq(name, "snd.volume") { ret "volume" }
+  if eq(name, "snd.mute") { ret "mute" }
+  if eq(name, "act.fullscreen") { ret "fullscreen" }
+  if eq(name, "act.repeat") { ret "repeat" }
+  if eq(name, "act.shuffle") { ret "shuffle" }
+  if eq(name, "act.record") { ret "record" }
+  if eq(name, "file.exe") { ret "exe" }
+  if eq(name, "file.bin") { ret "bin" }
+  if eq(name, "file.deb") { ret "deb" }
+  if eq(name, "file.rpm") { ret "rpm" }
+  if eq(name, "file.appimage") { ret "appimage" }
+  if eq(name, "file.flatpak") { ret "flatpak" }
+  if eq(name, "file.snap") { ret "snap" }
+  if eq(name, "file.msi") { ret "msi" }
+  if eq(name, "file.dmg") { ret "dmg" }
+  if eq(name, "file.pkg") { ret "pkg" }
+  if eq(name, "file.apk") { ret "apk" }
+  if eq(name, "file.jar") { ret "jar" }
+  if eq(name, "file.iso") { ret "iso" }
+  if eq(name, "file.archive") { ret "archive" }
+  if eq(name, "file.disk") { ret "disk" }
+  if eq(name, "file.torrent") { ret "torrent" }
+  if eq(name, "snd.audio") { ret "audio" }
+  if eq(name, "file.video") { ret "video" }
+  if eq(name, "file.image_file") { ret "image-file" }
+  if eq(name, "file.text") { ret "text" }
+  if eq(name, "file.word") { ret "word" }
+  if eq(name, "file.spreadsheet") { ret "spreadsheet" }
+  if eq(name, "file.presentation") { ret "presentation" }
+  if eq(name, "file.csv") { ret "csv" }
+  if eq(name, "file.json") { ret "json" }
+  if eq(name, "file.xml") { ret "xml" }
+  if eq(name, "file.code") { ret "code" }
+  if eq(name, "file.script") { ret "script" }
+  if eq(name, "file.html") { ret "html" }
+  if eq(name, "file.css") { ret "css" }
+  if eq(name, "file.database") { ret "database" }
+  if eq(name, "file.font") { ret "font" }
+  if eq(name, "ui.key") { ret "key" }
+  if eq(name, "file.certificate") { ret "certificate" }
+  if eq(name, "shell.apps") { ret "app" }
+  if eq(name, "file.library") { ret "library" }
+  if eq(name, "ui.config") { ret "config" }
+  if eq(name, "file.log") { ret "log" }
+  if eq(name, "snd.mic") { ret "mic" }
+  if eq(name, "dev.camera") { ret "camera" }
+  if eq(name, "ui.lock") { ret "lock" }
+  if eq(name, "ui.unlock") { ret "unlock" }
+  if eq(name, "ui.eye") { ret "eye" }
+  if eq(name, "pwr.battery") { ret "battery" }
+  if eq(name, "net.signal") { ret "signal" }
+  if eq(name, "net.sync") { ret "sync" }
+  if eq(name, "act.upload") { ret "upload" }
+  if eq(name, "ui.warning") { ret "warning" }
+  if eq(name, "snd.headphones") { ret "headphones" }
+  if eq(name, "win.minimize") { ret "minimize" }
+  if eq(name, "win.maximize") { ret "maximize" }
+  if eq(name, "win.restore") { ret "restore" }
+  if eq(name, "win.close") { ret "close" }
+  if eq(name, "shell.launcher") { ret "launcher" }
+  if eq(name, "win.task_view") { ret "task-view" }
+  if eq(name, "win.widgets") { ret "widgets" }
+  if eq(name, "win.split_left") { ret "split-left" }
+  if eq(name, "win.split_right") { ret "split-right" }
+  if eq(name, "win.snap_layout") { ret "snap-layout" }
+  if eq(name, "win.pin") { ret "pin" }
+  if eq(name, "net.ethernet") { ret "ethernet" }
+  if eq(name, "net.airplane") { ret "airplane" }
+  if eq(name, "net.vpn") { ret "vpn" }
+  if eq(name, "pwr.saver") { ret "saver" }
+  if eq(name, "pwr.sleep") { ret "sleep" }
+  if eq(name, "pwr.restart") { ret "restart" }
+  if eq(name, "pwr.shutdown") { ret "shutdown" }
+  if eq(name, "pwr.brightness") { ret "brightness" }
+  if eq(name, "shell.focus") { ret "moon" }
+  if eq(name, "shell.quick_settings") { ret "quick-settings" }
+  if eq(name, "file.desktop") { ret "desktop" }
+  if eq(name, "file.pictures") { ret "pictures" }
+  if eq(name, "file.videos") { ret "videos" }
+  if eq(name, "act.trash_full") { ret "trash-full" }
+  if eq(name, "file.drive") { ret "drive" }
+  if eq(name, "file.ssd") { ret "ssd" }
+  if eq(name, "file.usb") { ret "usb" }
+  if eq(name, "file.optical") { ret "optical" }
+  if eq(name, "net.network") { ret "network" }
+  if eq(name, "file.cloud") { ret "cloud" }
+  if eq(name, "act.new_folder") { ret "new-folder" }
+  if eq(name, "act.cut") { ret "cut" }
+  if eq(name, "act.copy") { ret "copy" }
+  if eq(name, "act.paste") { ret "paste" }
+  if eq(name, "act.rename") { ret "rename" }
+  if eq(name, "act.share") { ret "share" }
+  if eq(name, "act.properties") { ret "properties" }
+  if eq(name, "nav.chevron") { ret "chevron" }
+  if eq(name, "act.remove") { ret "remove" }
+  if eq(name, "act.edit") { ret "edit" }
+  if eq(name, "act.save") { ret "save" }
+  if eq(name, "act.undo") { ret "undo" }
+  if eq(name, "act.redo") { ret "redo" }
+  if eq(name, "act.filter") { ret "filter" }
+  if eq(name, "act.sort") { ret "sort" }
+  if eq(name, "ui.radio") { ret "radio" }
+  if eq(name, "ui.kebab") { ret "kebab" }
+  if eq(name, "ui.meatball") { ret "meatball" }
+  if eq(name, "ui.hamburger") { ret "hamburger" }
+  if eq(name, "ui.expand") { ret "expand" }
+  if eq(name, "ui.collapse") { ret "collapse" }
+  if eq(name, "ui.shield") { ret "shield" }
+  if eq(name, "ui.info") { ret "info" }
+  if eq(name, "ui.error") { ret "error" }
+  if eq(name, "ui.success") { ret "success" }
+  if eq(name, "ui.help") { ret "help" }
+  if eq(name, "ui.loading") { ret "loading" }
+  if eq(name, "app.monitor") { ret "monitor" }
+  if eq(name, "app.editor") { ret "editor" }
+  if eq(name, "app.calculator") { ret "calculator" }
+  if eq(name, "app.calendar") { ret "calendar" }
+  if eq(name, "app.alarm") { ret "alarm" }
+  if eq(name, "app.screenshot") { ret "screenshot" }
+  if eq(name, "app.browser") { ret "browser" }
+  ret ""
+}
+fn icon_id_of(name:[]u8) -> i64 {
+  if eq(name, "folder") { ret 0 }
+  if eq(name, "file") { ret 1 }
+  if eq(name, "term") { ret 2 }
+  if eq(name, "clock") { ret 3 }
+  if eq(name, "wifi") { ret 4 }
+  if eq(name, "gear") { ret 5 }
+  if eq(name, "search") { ret 6 }
+  if eq(name, "home") { ret 7 }
+  if eq(name, "star") { ret 8 }
+  if eq(name, "plus") { ret 9 }
+  if eq(name, "x") { ret 10 }
+  if eq(name, "check") { ret 11 }
+  if eq(name, "trash") { ret 12 }
+  if eq(name, "music") { ret 13 }
+  if eq(name, "image") { ret 14 }
+  if eq(name, "user") { ret 15 }
+  if eq(name, "bell") { ret 16 }
+  if eq(name, "power") { ret 17 }
+  if eq(name, "arrow") { ret 18 }
+  if eq(name, "documents") { ret 19 }
+  if eq(name, "downloads") { ret 20 }
+  if eq(name, "internet") { ret 21 }
+  if eq(name, "login") { ret 22 }
+  if eq(name, "logout") { ret 23 }
+  if eq(name, "bluetooth") { ret 24 }
+  if eq(name, "refresh") { ret 25 }
+  if eq(name, "back") { ret 26 }
+  if eq(name, "forward") { ret 27 }
+  if eq(name, "up") { ret 28 }
+  if eq(name, "down") { ret 29 }
+  if eq(name, "unknown") { ret 30 }
+  if eq(name, "tok") { ret 31 }
+  if eq(name, "stop") { ret 32 }
+  if eq(name, "pdf") { ret 33 }
+  if eq(name, "epub") { ret 34 }
+  if eq(name, "markdown") { ret 35 }
+  if eq(name, "play") { ret 36 }
+  if eq(name, "pause") { ret 37 }
+  if eq(name, "prev") { ret 38 }
+  if eq(name, "next") { ret 39 }
+  if eq(name, "rewind") { ret 40 }
+  if eq(name, "fastforward") { ret 41 }
+  if eq(name, "volume") { ret 42 }
+  if eq(name, "mute") { ret 43 }
+  if eq(name, "fullscreen") { ret 44 }
+  if eq(name, "repeat") { ret 45 }
+  if eq(name, "shuffle") { ret 46 }
+  if eq(name, "record") { ret 47 }
+  if eq(name, "exe") { ret 48 }
+  if eq(name, "bin") { ret 49 }
+  if eq(name, "deb") { ret 50 }
+  if eq(name, "rpm") { ret 51 }
+  if eq(name, "appimage") { ret 52 }
+  if eq(name, "flatpak") { ret 53 }
+  if eq(name, "snap") { ret 54 }
+  if eq(name, "msi") { ret 55 }
+  if eq(name, "dmg") { ret 56 }
+  if eq(name, "pkg") { ret 57 }
+  if eq(name, "apk") { ret 58 }
+  if eq(name, "jar") { ret 59 }
+  if eq(name, "iso") { ret 60 }
+  if eq(name, "archive") { ret 61 }
+  if eq(name, "disk") { ret 62 }
+  if eq(name, "torrent") { ret 63 }
+  if eq(name, "audio") { ret 64 }
+  if eq(name, "video") { ret 65 }
+  if eq(name, "image-file") { ret 66 }
+  if eq(name, "text") { ret 67 }
+  if eq(name, "word") { ret 68 }
+  if eq(name, "spreadsheet") { ret 69 }
+  if eq(name, "presentation") { ret 70 }
+  if eq(name, "csv") { ret 71 }
+  if eq(name, "json") { ret 72 }
+  if eq(name, "xml") { ret 73 }
+  if eq(name, "code") { ret 74 }
+  if eq(name, "script") { ret 75 }
+  if eq(name, "html") { ret 76 }
+  if eq(name, "css") { ret 77 }
+  if eq(name, "database") { ret 78 }
+  if eq(name, "font") { ret 79 }
+  if eq(name, "key") { ret 80 }
+  if eq(name, "certificate") { ret 81 }
+  if eq(name, "app") { ret 82 }
+  if eq(name, "library") { ret 83 }
+  if eq(name, "config") { ret 84 }
+  if eq(name, "log") { ret 85 }
+  if eq(name, "mic") { ret 86 }
+  if eq(name, "camera") { ret 87 }
+  if eq(name, "lock") { ret 88 }
+  if eq(name, "unlock") { ret 89 }
+  if eq(name, "eye") { ret 90 }
+  if eq(name, "battery") { ret 91 }
+  if eq(name, "signal") { ret 92 }
+  if eq(name, "sync") { ret 93 }
+  if eq(name, "upload") { ret 94 }
+  if eq(name, "warning") { ret 95 }
+  if eq(name, "headphones") { ret 96 }
+  if eq(name, "minimize") { ret 97 }
+  if eq(name, "maximize") { ret 98 }
+  if eq(name, "restore") { ret 99 }
+  if eq(name, "close") { ret 100 }
+  if eq(name, "launcher") { ret 101 }
+  if eq(name, "task-view") { ret 102 }
+  if eq(name, "widgets") { ret 103 }
+  if eq(name, "split-left") { ret 104 }
+  if eq(name, "split-right") { ret 105 }
+  if eq(name, "snap-layout") { ret 106 }
+  if eq(name, "pin") { ret 107 }
+  if eq(name, "ethernet") { ret 108 }
+  if eq(name, "airplane") { ret 109 }
+  if eq(name, "vpn") { ret 110 }
+  if eq(name, "saver") { ret 111 }
+  if eq(name, "sleep") { ret 112 }
+  if eq(name, "restart") { ret 113 }
+  if eq(name, "shutdown") { ret 114 }
+  if eq(name, "brightness") { ret 115 }
+  if eq(name, "moon") { ret 116 }
+  if eq(name, "quick-settings") { ret 117 }
+  if eq(name, "desktop") { ret 118 }
+  if eq(name, "pictures") { ret 119 }
+  if eq(name, "videos") { ret 120 }
+  if eq(name, "trash-full") { ret 121 }
+  if eq(name, "drive") { ret 122 }
+  if eq(name, "ssd") { ret 123 }
+  if eq(name, "usb") { ret 124 }
+  if eq(name, "optical") { ret 125 }
+  if eq(name, "network") { ret 126 }
+  if eq(name, "cloud") { ret 127 }
+  if eq(name, "new-folder") { ret 128 }
+  if eq(name, "cut") { ret 129 }
+  if eq(name, "copy") { ret 130 }
+  if eq(name, "paste") { ret 131 }
+  if eq(name, "rename") { ret 132 }
+  if eq(name, "share") { ret 133 }
+  if eq(name, "properties") { ret 134 }
+  if eq(name, "chevron") { ret 135 }
+  if eq(name, "remove") { ret 136 }
+  if eq(name, "edit") { ret 137 }
+  if eq(name, "save") { ret 138 }
+  if eq(name, "undo") { ret 139 }
+  if eq(name, "redo") { ret 140 }
+  if eq(name, "filter") { ret 141 }
+  if eq(name, "sort") { ret 142 }
+  if eq(name, "radio") { ret 143 }
+  if eq(name, "kebab") { ret 144 }
+  if eq(name, "meatball") { ret 145 }
+  if eq(name, "hamburger") { ret 146 }
+  if eq(name, "expand") { ret 147 }
+  if eq(name, "collapse") { ret 148 }
+  if eq(name, "shield") { ret 149 }
+  if eq(name, "info") { ret 150 }
+  if eq(name, "error") { ret 151 }
+  if eq(name, "success") { ret 152 }
+  if eq(name, "help") { ret 153 }
+  if eq(name, "loading") { ret 154 }
+  if eq(name, "monitor") { ret 155 }
+  if eq(name, "editor") { ret 156 }
+  if eq(name, "calculator") { ret 157 }
+  if eq(name, "calendar") { ret 158 }
+  if eq(name, "alarm") { ret 159 }
+  if eq(name, "screenshot") { ret 160 }
+  if eq(name, "browser") { ret 161 }
+  ret -1
+}
+fn icon_level_id(name:[]u8, level:i64) -> i64 {
+  if level < 0 { ret icon_id_of(name) }
+  if eq(name, "wifi") { ret 162 + (level + 12) / 25 }
+  if eq(name, "battery") { ret 167 + (level + 12) / 25 }
+  if eq(name, "volume") { ret 172 + (level + 16) / 33 }
+  if eq(name, "signal") { ret 176 + (level + 12) / 25 }
+  ret icon_id_of(name)
+}
+fn name_ends(name:[]u8, suffix:[]u8) -> bool {
+  if len(name) <= len(suffix) { ret false }
+  for i in 0..len(suffix) {
+    if name[len(name) - len(suffix) + i] != suffix[i] {
+      ret false
+    }
+  }
+  ret true
+}
+// Resolve an icon name (canonical or domain alias, with
+// optional state/level suffix) onto node. False = unknown.
+fn canon_icon(node:i64, name:[]u8) -> bool {
+  if icon_ok(name) {
+    n_ioff[node] = pool_add(name); n_ilen[node] = len(name)
+    ret true
+  }
+  a := icon_alias(name)
+  if len(a) > 0 {
+    n_ioff[node] = pool_add(a); n_ilen[node] = len(a)
+    ret true
+  }
+  if name_ends(name, "_off") {
+    a2 := icon_alias(sub(name, 0, len(name) - 4))
+    if len(a2) > 0 {
+      n_ioff[node] = pool_add(a2); n_ilen[node] = len(a2)
+      n_istate[node] = IS_OFF
+      ret true
+    }
+  }
+  if name_ends(name, "_error") {
+    a2 := icon_alias(sub(name, 0, len(name) - 6))
+    if len(a2) > 0 {
+      n_ioff[node] = pool_add(a2); n_ilen[node] = len(a2)
+      n_istate[node] = IS_ERROR
+      ret true
+    }
+  }
+  if name_ends(name, "_warning") {
+    a2 := icon_alias(sub(name, 0, len(name) - 8))
+    if len(a2) > 0 {
+      n_ioff[node] = pool_add(a2); n_ilen[node] = len(a2)
+      n_istate[node] = IS_WARNING
+      ret true
+    }
+  }
+  if name_ends(name, "_active") {
+    a2 := icon_alias(sub(name, 0, len(name) - 7))
+    if len(a2) > 0 {
+      n_ioff[node] = pool_add(a2); n_ilen[node] = len(a2)
+      n_istate[node] = IS_ACTIVE
+      ret true
+    }
+  }
+  if name_ends(name, "_muted") {
+    a2 := icon_alias(sub(name, 0, len(name) - 6))
+    if len(a2) > 0 {
+      n_ioff[node] = pool_add(a2); n_ilen[node] = len(a2)
+      n_istate[node] = IS_MUTED
+      ret true
+    }
+  }
+  if name_ends(name, "_disabled") {
+    a2 := icon_alias(sub(name, 0, len(name) - 9))
+    if len(a2) > 0 {
+      n_ioff[node] = pool_add(a2); n_ilen[node] = len(a2)
+      n_istate[node] = IS_DISABLED
+      ret true
+    }
+  }
+  if name_ends(name, "_charging") {
+    a2 := icon_alias(sub(name, 0, len(name) - 9))
+    if len(a2) > 0 {
+      n_ioff[node] = pool_add(a2); n_ilen[node] = len(a2)
+      n_istate[node] = IS_CHARGING
+      ret true
+    }
+  }
+  if name_ends(name, "_online") {
+    a2 := icon_alias(sub(name, 0, len(name) - 7))
+    if len(a2) > 0 {
+      n_ioff[node] = pool_add(a2); n_ilen[node] = len(a2)
+      n_istate[node] = IS_ONLINE
+      ret true
+    }
+  }
+  if name_ends(name, "_away") {
+    a2 := icon_alias(sub(name, 0, len(name) - 5))
+    if len(a2) > 0 {
+      n_ioff[node] = pool_add(a2); n_ilen[node] = len(a2)
+      n_istate[node] = IS_AWAY
+      ret true
+    }
+  }
+  if name_ends(name, "_offline") {
+    a2 := icon_alias(sub(name, 0, len(name) - 8))
+    if len(a2) > 0 {
+      n_ioff[node] = pool_add(a2); n_ilen[node] = len(a2)
+      n_istate[node] = IS_OFFLINE
+      ret true
+    }
+  }
+  if name_ends(name, "_unread") {
+    a2 := icon_alias(sub(name, 0, len(name) - 7))
+    if len(a2) > 0 {
+      n_ioff[node] = pool_add(a2); n_ilen[node] = len(a2)
+      n_istate[node] = IS_UNREAD
+      ret true
+    }
+  }
+  if len(name) > 2 && name[len(name) - 2] == '_' &&
+     name[len(name) - 1] >= '0' && name[len(name) - 1] <= '4' {
+    base := sub(name, 0, len(name) - 2)
+    a3 := icon_alias(base)
+    step := i64(name[len(name) - 1] - '0')
+    if eq(a3, "wifi") || eq(a3, "battery") ||
+       eq(a3, "signal") {
+      n_ioff[node] = pool_add(a3); n_ilen[node] = len(a3)
+      n_ilevel[node] = step * 25
+      ret true
+    }
+    if eq(a3, "volume") && step <= 3 {
+      n_ioff[node] = pool_add(a3); n_ilen[node] = len(a3)
+      n_ilevel[node] = step * 33
+      if step == 3 { n_ilevel[node] = 100 }
+      ret true
+    }
+  }
+  ret false
 }
 fn text_w(ln:i64, scale:i64) -> i64 { ret ln * 6 * scale }
 
@@ -2851,7 +3368,8 @@ fn is_ident_start(c:u8) -> bool {
   ret (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
 }
 fn is_ident(c:u8) -> bool {
-  ret is_ident_start(c) || (c >= '0' && c <= '9') || c == '-'
+  ret is_ident_start(c) || (c >= '0' && c <= '9') || c == '-' ||
+    c == '.' || c == '_'
 }
 fn read_ident() -> []u8 {
   start := g_pos
@@ -2980,6 +3498,8 @@ fn new_node(kind:i64, parent:i64, line:i64) -> i64 {
   n_scale[i] = 1
   n_tdir[i] = -1
   n_live[i] = -1
+  n_istate[i] = 0
+  n_ilevel[i] = -1
   n_flags[i] = 0
   n_val[i] = -1
   n_line[i] = line
@@ -3010,7 +3530,8 @@ fn is_prop(name:[]u8) -> bool {
     eq(name, "drag-type") || eq(name, "drag-data") ||
     eq(name, "accept") || eq(name, "colspan") ||
     eq(name, "rowspan") || eq(name, "scale") ||
-    eq(name, "live")
+    eq(name, "live") || eq(name, "state") ||
+    eq(name, "level")
 }
 fn align_of(name:[]u8) -> i64 {
   if eq(name, "start") { ret 0 }
@@ -3085,8 +3606,8 @@ fn apply_prop(node:i64, name:[]u8) {
       read_string()
       if g_failed { ret }
       if eq(name, "icon") {
-        n_ioff[node] = g_str_off; n_ilen[node] = g_str_len
-        if !icon_ok(sub(g_pool, g_str_off, g_str_off + g_str_len)) {
+        if !canon_icon(node,
+            sub(g_pool, g_str_off, g_str_off + g_str_len)) {
           fail("unknown icon")
         }
       } else {
@@ -3100,8 +3621,7 @@ fn apply_prop(node:i64, name:[]u8) {
     v := read_ident()
     off := pool_add(v)
     if eq(name, "icon") {
-      n_ioff[node] = off; n_ilen[node] = len(v)
-      if !icon_ok(v) { fail("unknown icon") }
+      if !canon_icon(node, v) { fail("unknown icon") }
     } else {
       n_doff[node] = off; n_dlen[node] = len(v)
     }
@@ -3143,6 +3663,29 @@ fn apply_prop(node:i64, name:[]u8) {
     else if eq(v, "assertive") { n_live[node] = 2 }
     else if eq(v, "off") { n_live[node] = 0 }
     else { fail("live must be polite, assertive or off") }
+    ret
+  }
+  if eq(name, "state") {
+    if !is_ident_start(peek()) { fail("state needs a name"); ret }
+    v := read_ident()
+    if eq(v, "normal") { n_istate[node] = 0 }
+    else if eq(v, "off") || eq(v, "disconnected") {
+      n_istate[node] = IS_OFF
+    } else if eq(v, "error") { n_istate[node] = IS_ERROR }
+    else if eq(v, "warning") { n_istate[node] = IS_WARNING }
+    else if eq(v, "active") || eq(v, "on") {
+      n_istate[node] = IS_ACTIVE
+    } else if eq(v, "muted") { n_istate[node] = IS_MUTED }
+    else if eq(v, "disabled") || eq(v, "greyed") ||
+        eq(v, "grayed") { n_istate[node] = IS_DISABLED }
+    else if eq(v, "charging") { n_istate[node] = IS_CHARGING }
+    else if eq(v, "online") { n_istate[node] = IS_ONLINE }
+    else if eq(v, "away") { n_istate[node] = IS_AWAY }
+    else if eq(v, "offline") { n_istate[node] = IS_OFFLINE }
+    else if eq(v, "unread") { n_istate[node] = IS_UNREAD }
+    else {
+      fail("state must be normal, off, error, warning, active, muted, disabled, charging, online, away, offline or unread")
+    }
     ret
   }
   if eq(name, "fit") {
@@ -3288,6 +3831,9 @@ fn apply_prop(node:i64, name:[]u8) {
   } else if eq(name, "colspan") {
     if v < 1 || v > 12 { fail("colspan must be 1..12"); ret }
     n_span[node] = v
+  } else if eq(name, "level") {
+    if v < 0 || v > 100 { fail("level must be 0..100"); ret }
+    n_ilevel[node] = v
   } else if eq(name, "rowspan") {
     if v < 0 || v > 12 {
       fail("rowspan must be 0..12 (0 = to section end)")
@@ -3333,18 +3879,23 @@ fn parse_node(parent:i64, depth:i64) -> i64 {
     n_val[node] = read_int()
   } else if kind == K_ICON && is_ident_start(peek()) {
     v := peek_ident()
-    if icon_ok(v) {
+    if icon_ok(v) || len(icon_alias(v)) > 0 ||
+       name_ends(v, "_off") || name_ends(v, "_error") ||
+       name_ends(v, "_warning") || name_ends(v, "_active") ||
+       name_ends(v, "_muted") || name_ends(v, "_disabled") ||
+       name_ends(v, "_charging") || name_ends(v, "_online") ||
+       name_ends(v, "_away") || name_ends(v, "_offline") ||
+       name_ends(v, "_unread") ||
+       (len(v) > 2 && v[len(v) - 2] == '_') {
       read_ident()
-      n_ioff[node] = pool_add(v)
-      n_ilen[node] = len(v)
+      if !canon_icon(node, v) { fail_at("unknown icon", line) }
     }
   }
   if kind == K_ICON && n_ilen[node] == 0 && n_tlen[node] > 0 {
     // icon "folder" form: text is the icon name
-    n_ioff[node] = n_toff[node]
-    n_ilen[node] = n_tlen[node]
+    nm := sub(g_pool, n_toff[node], n_toff[node] + n_tlen[node])
     n_tlen[node] = 0
-    if !icon_ok(sub(g_pool, n_ioff[node], n_ioff[node] + n_ilen[node])) {
+    if !canon_icon(node, nm) {
       fail_at("unknown icon", line)
       ret -1
     }
@@ -3595,6 +4146,12 @@ fn validate_tree(node:i64) {
         n_line[node])
       ret
     }
+  }
+  if (n_istate[node] != 0 || n_ilevel[node] >= 0) &&
+     n_ilen[node] == 0 {
+    fail_at("state=/level= need an icon (icon node or icon=)",
+      n_line[node])
+    ret
   }
   if n_ratio[node] >= 0 && k != K_SPLIT {
     fail_at("ratio= is for split", n_line[node]); ret
@@ -10030,6 +10587,8 @@ fn add_op(kind:i64, x:i64, y:i64, w:i64, h:i64, col:i64) -> i64 {
   o_ilen[i] = 0
   o_aux[i] = 0
   o_tdir[i] = 0
+  o_istate[i] = 0
+  o_ilevel[i] = -1
   o_doff[i] = g_cur_doff
   o_dlen[i] = g_cur_dlen
   o_cx[i] = g_clipx
@@ -10155,10 +10714,38 @@ fn op_outline(x:i64, y:i64, w:i64, h:i64, col:i64, width:i64) {
     if i >= 0 { o_aux[i] = -1; o_scale[i] = width }
   }
 }
+g_op_istate := 0
+g_op_ilevel := -1
 fn op_icon(x:i64, y:i64, size:i64, off:i64, ln:i64, col:i64) {
   if ln == 0 { ret }
   i := add_op(2, x, y, size, size, col)
-  if i >= 0 { o_ioff[i] = off; o_ilen[i] = ln }
+  if i >= 0 {
+    o_ioff[i] = off; o_ilen[i] = ln
+    o_istate[i] = g_op_istate; o_ilevel[i] = g_op_ilevel
+  }
+  g_op_istate = 0; g_op_ilevel = -1
+}
+fn icon_state_name(st:i64) -> []u8 {
+  if st == IS_OFF { ret "off" }
+  if st == IS_ERROR { ret "error" }
+  if st == IS_WARNING { ret "warning" }
+  if st == IS_ACTIVE { ret "active" }
+  if st == IS_MUTED { ret "muted" }
+  if st == IS_DISABLED { ret "disabled" }
+  if st == IS_CHARGING { ret "charging" }
+  if st == IS_ONLINE { ret "online" }
+  if st == IS_AWAY { ret "away" }
+  if st == IS_OFFLINE { ret "offline" }
+  if st == IS_UNREAD { ret "unread" }
+  ret "normal"
+}
+fn op_icon_node(node:i64, x:i64, y:i64, size:i64, col:i64) {
+  g_op_istate = n_istate[node]
+  if has_flag(node, F_DISABLED) && g_op_istate == 0 {
+    g_op_istate = IS_DISABLED
+  }
+  g_op_ilevel = n_ilevel[node]
+  op_icon(x, y, size, n_ioff[node], n_ilen[node], col)
 }
 fn op_line(x1:i64, y1:i64, x2:i64, y2:i64, col:i64) {
   add_op(3, x1, y1, x2, y2, col)
@@ -10178,6 +10765,7 @@ fn text_y(node:i64, scale:i64) -> i64 {
   ret n_y[node] + (n_rh[node] - 10 * scale) / 2
 }
 fn label_col(node:i64) -> i64 {
+  if has_flag(node, F_DISABLED) { ret C_DIM }
   if n_fg[node] >= 0 { ret n_fg[node] }
   if has_flag(node, F_DIM) { ret C_DIM }
   ret C_TEXT
@@ -10448,7 +11036,7 @@ fn emit_node(node:i64) {
     }
     sx := x + 28
     if n_ilen[node] > 0 {
-      op_icon(sx, y + 6, 20, n_ioff[node], n_ilen[node], fg)
+      op_icon_node(node, sx, y + 6, 20, fg)
       sx += 28
     }
     emit_text(node, sx, y + 6, text_avail(node, w), fg, 0)
@@ -10569,8 +11157,7 @@ fn emit_node(node:i64) {
     sx := x + (w - content) / 2
     if sx < x { sx = x }
     if n_ilen[node] > 0 {
-      op_icon(sx, y + (h - 20) / 2 + dy, 20, n_ioff[node],
-        n_ilen[node], fg)
+      op_icon_node(node, sx, y + (h - 20) / 2 + dy, 20, fg)
       sx += 26
     }
     emit_text(node, sx, text_y(node, 2) + dy, avail, fg, 0)
@@ -10582,7 +11169,7 @@ fn emit_node(node:i64) {
     if n_ilen[node] > 0 {
       iy := y + (h - 20) / 2
       if lines > 1 { iy = y }
-      op_icon(x, iy, 20, n_ioff[node], n_ilen[node], label_col(node))
+      op_icon_node(node, x, iy, 20, label_col(node))
       sx += 26
     }
     ty := text_y(node, 2)
@@ -10624,8 +11211,7 @@ fn emit_node(node:i64) {
     if st == 2 { dy = 1 }
     sx := x + 12
     if n_ilen[node] > 0 {
-      op_icon(sx, y + (h - 20) / 2 + dy, 20, n_ioff[node],
-        n_ilen[node], fg)
+      op_icon_node(node, sx, y + (h - 20) / 2 + dy, 20, fg)
       sx += 28
     }
     emit_text(node, sx, text_y(node, 2) + dy,
@@ -10648,8 +11234,7 @@ fn emit_node(node:i64) {
     sx := x + (w - content) / 2
     if sx < x { sx = x }
     if n_ilen[node] > 0 {
-      op_icon(sx, y + (h - 20) / 2 + dy, 20, n_ioff[node],
-        n_ilen[node], fg)
+      op_icon_node(node, sx, y + (h - 20) / 2 + dy, 20, fg)
       sx += 26
     }
     emit_text(node, sx, text_y(node, 2) + dy, avail, fg, 0)
@@ -10822,7 +11407,7 @@ fn emit_node(node:i64) {
   } else if k == K_DIVIDER {
     op_rect(x, y, w, h, bg_or(node, fg_or(node, C_DIVIDER)), 0)
   } else if k == K_ICON {
-    op_icon(x, y, imin(w, h), n_ioff[node], n_ilen[node], label_col(node))
+    op_icon_node(node, x, y, imin(w, h), label_col(node))
   } else if k == K_IMAGE {
     if n_img[node] >= 0 {
       if n_fit[node] == 0 { op_rect(x, y, w, h, C_SURFACE, 10) }
@@ -11119,6 +11704,18 @@ fn scene_json() {
       out_s(",\"icon\":\"")
       out_esc_json(o_ioff[i], o_ilen[i])
       out_c('"')
+      if o_istate[i] != 0 {
+        out_s(",\"state\":\"")
+        out_s(icon_state_name(o_istate[i]))
+        out_c('"')
+      }
+      if o_ilevel[i] >= 0 {
+        out_s(",\"level\":"); out_i(o_ilevel[i])
+      }
+      out_s(",\"icon_id\":")
+      out_i(icon_level_id(
+        sub(g_pool, o_ioff[i], o_ioff[i] + o_ilen[i]),
+        o_ilevel[i]))
     }
     if k != 7 {
       out_s(",\"color\":\"")
@@ -11401,7 +11998,9 @@ fn ensure_glyph(ch:i64, scale:i64) -> i64 {
 // icon geometry lowered to line/circle/ring/border draw ops, so
 // the draw list is self-contained (no icon names for hosts).
 fn ic(v:i64, s:i64, a:i64) -> i64 { ret v + s * a / 24 }
-fn emit_icon(x:i64, y:i64, s:i64, off:i64, ln:i64, col:i64) {
+g_icon_state := 0
+g_icon_level := -1
+fn emit_icon_base(x:i64, y:i64, s:i64, off:i64, ln:i64, col:i64) {
   if pool_eq(off, ln, "folder") {
     d_line(ic(x,s,3), ic(y,s,7), ic(x,s,3), ic(y,s,19), col, 2)
     d_line(ic(x,s,3), ic(y,s,19), ic(x,s,21), ic(y,s,19), col, 2)
@@ -11424,8 +12023,16 @@ fn emit_icon(x:i64, y:i64, s:i64, off:i64, ln:i64, col:i64) {
     d_line(ic(x,s,12), ic(y,s,12), ic(x,s,12), ic(y,s,7), col, 2)
     d_line(ic(x,s,12), ic(y,s,12), ic(x,s,15), ic(y,s,14), col, 2)
   } else if pool_eq(off, ln, "wifi") {
-    d_ring(ic(x,s,12), ic(y,s,18), s * 10 / 24, col, 3, 1)
-    d_ring(ic(x,s,12), ic(y,s,18), s * 6 / 24, col, 3, 1)
+    wl := g_icon_level
+    if wl < 0 || wl > 66 {
+      d_ring(ic(x,s,12), ic(y,s,18), s * 10 / 24, col, 3, 1)
+    }
+    if wl < 0 || wl > 33 {
+      d_ring(ic(x,s,12), ic(y,s,18), s * 6 / 24, col, 3, 1)
+    }
+    if wl > 0 && wl <= 33 {
+      d_ring(ic(x,s,12), ic(y,s,18), imax(s * 3 / 24, 2), col, 3, 1)
+    }
     d_circle(ic(x,s,12), ic(y,s,19), 2, col)
   } else if pool_eq(off, ln, "gear") {
     d_ring(ic(x,s,12), ic(y,s,12), s * 4 / 24, col, 3, 0)
@@ -11506,8 +12113,1064 @@ fn emit_icon(x:i64, y:i64, s:i64, off:i64, ln:i64, col:i64) {
     d_line(ic(x,s,4), ic(y,s,12), ic(x,s,19), ic(y,s,12), col, 2)
     d_line(ic(x,s,13), ic(y,s,6), ic(x,s,19), ic(y,s,12), col, 2)
     d_line(ic(x,s,19), ic(y,s,12), ic(x,s,13), ic(y,s,18), col, 2)
+  } else if pool_eq(off, ln, "documents") {
+    d_line(ic(x,s,9), ic(y,s,3), ic(x,s,19), ic(y,s,3), col, 2)
+    d_line(ic(x,s,19), ic(y,s,3), ic(x,s,19), ic(y,s,16), col, 2)
+    d_outline(ic(x,s,5), ic(y,s,6), s * 11 / 24, s * 15 / 24, col)
+    d_line(ic(x,s,8), ic(y,s,11), ic(x,s,13), ic(y,s,11), col, 2)
+    d_line(ic(x,s,8), ic(y,s,15), ic(x,s,13), ic(y,s,15), col, 2)
+  } else if pool_eq(off, ln, "downloads") {
+    d_line(ic(x,s,12), ic(y,s,3), ic(x,s,12), ic(y,s,14), col, 2)
+    d_line(ic(x,s,7), ic(y,s,9), ic(x,s,12), ic(y,s,14), col, 2)
+    d_line(ic(x,s,17), ic(y,s,9), ic(x,s,12), ic(y,s,14), col, 2)
+    d_line(ic(x,s,4), ic(y,s,15), ic(x,s,4), ic(y,s,20), col, 2)
+    d_line(ic(x,s,4), ic(y,s,20), ic(x,s,20), ic(y,s,20), col, 2)
+    d_line(ic(x,s,20), ic(y,s,20), ic(x,s,20), ic(y,s,15), col, 2)
+  } else if pool_eq(off, ln, "internet") {
+    d_ring(ic(x,s,12), ic(y,s,12), s * 9 / 24, col, 3, 0)
+    d_line(ic(x,s,3), ic(y,s,12), ic(x,s,21), ic(y,s,12), col, 2)
+    d_line(ic(x,s,12), ic(y,s,3), ic(x,s,15), ic(y,s,6), col, 2)
+    d_line(ic(x,s,15), ic(y,s,6), ic(x,s,15), ic(y,s,18), col, 2)
+    d_line(ic(x,s,15), ic(y,s,18), ic(x,s,12), ic(y,s,21), col, 2)
+    d_line(ic(x,s,12), ic(y,s,21), ic(x,s,9), ic(y,s,18), col, 2)
+    d_line(ic(x,s,9), ic(y,s,18), ic(x,s,9), ic(y,s,6), col, 2)
+    d_line(ic(x,s,9), ic(y,s,6), ic(x,s,12), ic(y,s,3), col, 2)
+  } else if pool_eq(off, ln, "login") {
+    d_line(ic(x,s,14), ic(y,s,4), ic(x,s,20), ic(y,s,4), col, 2)
+    d_line(ic(x,s,20), ic(y,s,4), ic(x,s,20), ic(y,s,20), col, 2)
+    d_line(ic(x,s,20), ic(y,s,20), ic(x,s,14), ic(y,s,20), col, 2)
+    d_line(ic(x,s,3), ic(y,s,12), ic(x,s,15), ic(y,s,12), col, 2)
+    d_line(ic(x,s,10), ic(y,s,7), ic(x,s,15), ic(y,s,12), col, 2)
+    d_line(ic(x,s,15), ic(y,s,12), ic(x,s,10), ic(y,s,17), col, 2)
+  } else if pool_eq(off, ln, "logout") {
+    d_line(ic(x,s,10), ic(y,s,4), ic(x,s,4), ic(y,s,4), col, 2)
+    d_line(ic(x,s,4), ic(y,s,4), ic(x,s,4), ic(y,s,20), col, 2)
+    d_line(ic(x,s,4), ic(y,s,20), ic(x,s,10), ic(y,s,20), col, 2)
+    d_line(ic(x,s,9), ic(y,s,12), ic(x,s,21), ic(y,s,12), col, 2)
+    d_line(ic(x,s,16), ic(y,s,7), ic(x,s,21), ic(y,s,12), col, 2)
+    d_line(ic(x,s,21), ic(y,s,12), ic(x,s,16), ic(y,s,17), col, 2)
+  } else if pool_eq(off, ln, "bluetooth") {
+    d_line(ic(x,s,7), ic(y,s,7), ic(x,s,17), ic(y,s,17), col, 2)
+    d_line(ic(x,s,17), ic(y,s,17), ic(x,s,12), ic(y,s,22), col, 2)
+    d_line(ic(x,s,12), ic(y,s,22), ic(x,s,12), ic(y,s,2), col, 2)
+    d_line(ic(x,s,12), ic(y,s,2), ic(x,s,17), ic(y,s,7), col, 2)
+    d_line(ic(x,s,17), ic(y,s,7), ic(x,s,7), ic(y,s,17), col, 2)
+  } else if pool_eq(off, ln, "refresh") {
+    d_ring(ic(x,s,12), ic(y,s,12), s * 8 / 24, col, 3, 1270)
+    d_line(ic(x,s,20), ic(y,s,3), ic(x,s,20), ic(y,s,8), col, 2)
+    d_line(ic(x,s,20), ic(y,s,8), ic(x,s,15), ic(y,s,8), col, 2)
+  } else if pool_eq(off, ln, "back") {
+    d_line(ic(x,s,20), ic(y,s,12), ic(x,s,5), ic(y,s,12), col, 2)
+    d_line(ic(x,s,11), ic(y,s,6), ic(x,s,5), ic(y,s,12), col, 2)
+    d_line(ic(x,s,5), ic(y,s,12), ic(x,s,11), ic(y,s,18), col, 2)
+  } else if pool_eq(off, ln, "forward") {
+    d_line(ic(x,s,4), ic(y,s,12), ic(x,s,19), ic(y,s,12), col, 2)
+    d_line(ic(x,s,13), ic(y,s,6), ic(x,s,19), ic(y,s,12), col, 2)
+    d_line(ic(x,s,19), ic(y,s,12), ic(x,s,13), ic(y,s,18), col, 2)
+  } else if pool_eq(off, ln, "up") {
+    d_line(ic(x,s,12), ic(y,s,20), ic(x,s,12), ic(y,s,5), col, 2)
+    d_line(ic(x,s,6), ic(y,s,11), ic(x,s,12), ic(y,s,5), col, 2)
+    d_line(ic(x,s,12), ic(y,s,5), ic(x,s,18), ic(y,s,11), col, 2)
+  } else if pool_eq(off, ln, "down") {
+    d_line(ic(x,s,12), ic(y,s,4), ic(x,s,12), ic(y,s,19), col, 2)
+    d_line(ic(x,s,6), ic(y,s,13), ic(x,s,12), ic(y,s,19), col, 2)
+    d_line(ic(x,s,12), ic(y,s,19), ic(x,s,18), ic(y,s,13), col, 2)
+  } else if pool_eq(off, ln, "unknown") {
+    d_outline(ic(x,s,6), ic(y,s,3), s * 12 / 24, s * 18 / 24, col)
+    d_line(ic(x,s,9), ic(y,s,10), ic(x,s,10), ic(y,s,8), col, 2)
+    d_line(ic(x,s,10), ic(y,s,8), ic(x,s,14), ic(y,s,8), col, 2)
+    d_line(ic(x,s,14), ic(y,s,8), ic(x,s,15), ic(y,s,10), col, 2)
+    d_line(ic(x,s,15), ic(y,s,10), ic(x,s,12), ic(y,s,13), col, 2)
+    d_line(ic(x,s,12), ic(y,s,13), ic(x,s,12), ic(y,s,15), col, 2)
+    d_circle(ic(x,s,12), ic(y,s,18), 1, col)
+  } else if pool_eq(off, ln, "tok") {
+    d_outline(ic(x,s,6), ic(y,s,3), s * 12 / 24, s * 18 / 24, col)
+    d_line(ic(x,s,12), ic(y,s,7), ic(x,s,16), ic(y,s,12), col, 2)
+    d_line(ic(x,s,16), ic(y,s,12), ic(x,s,12), ic(y,s,17), col, 2)
+    d_line(ic(x,s,12), ic(y,s,17), ic(x,s,8), ic(y,s,12), col, 2)
+    d_line(ic(x,s,8), ic(y,s,12), ic(x,s,12), ic(y,s,7), col, 2)
+    d_circle(ic(x,s,12), ic(y,s,12), 1, col)
+  } else if pool_eq(off, ln, "stop") {
+    d_line(ic(x,s,8), ic(y,s,3), ic(x,s,16), ic(y,s,3), col, 2)
+    d_line(ic(x,s,16), ic(y,s,3), ic(x,s,21), ic(y,s,8), col, 2)
+    d_line(ic(x,s,21), ic(y,s,8), ic(x,s,21), ic(y,s,16), col, 2)
+    d_line(ic(x,s,21), ic(y,s,16), ic(x,s,16), ic(y,s,21), col, 2)
+    d_line(ic(x,s,16), ic(y,s,21), ic(x,s,8), ic(y,s,21), col, 2)
+    d_line(ic(x,s,8), ic(y,s,21), ic(x,s,3), ic(y,s,16), col, 2)
+    d_line(ic(x,s,3), ic(y,s,16), ic(x,s,3), ic(y,s,8), col, 2)
+    d_line(ic(x,s,3), ic(y,s,8), ic(x,s,8), ic(y,s,3), col, 2)
+    d_outline(ic(x,s,9), ic(y,s,9), s * 6 / 24, s * 6 / 24, col)
+  } else if pool_eq(off, ln, "pdf") {
+    d_outline(ic(x,s,5), ic(y,s,3), s * 14 / 24, s * 18 / 24, col)
+    d_line(ic(x,s,15), ic(y,s,3), ic(x,s,15), ic(y,s,7), col, 2)
+    d_line(ic(x,s,15), ic(y,s,7), ic(x,s,19), ic(y,s,7), col, 2)
+    d_line(ic(x,s,7), ic(y,s,18), ic(x,s,7), ic(y,s,13), col, 2)
+    d_line(ic(x,s,7), ic(y,s,13), ic(x,s,9), ic(y,s,13), col, 2)
+    d_line(ic(x,s,9), ic(y,s,13), ic(x,s,9), ic(y,s,15), col, 2)
+    d_line(ic(x,s,9), ic(y,s,15), ic(x,s,7), ic(y,s,15), col, 2)
+    d_line(ic(x,s,11), ic(y,s,18), ic(x,s,11), ic(y,s,13), col, 2)
+    d_line(ic(x,s,11), ic(y,s,13), ic(x,s,13), ic(y,s,14), col, 2)
+    d_line(ic(x,s,13), ic(y,s,14), ic(x,s,13), ic(y,s,17), col, 2)
+    d_line(ic(x,s,13), ic(y,s,17), ic(x,s,11), ic(y,s,18), col, 2)
+    d_line(ic(x,s,15), ic(y,s,18), ic(x,s,15), ic(y,s,13), col, 2)
+    d_line(ic(x,s,15), ic(y,s,13), ic(x,s,17), ic(y,s,13), col, 2)
+    d_line(ic(x,s,15), ic(y,s,15), ic(x,s,16), ic(y,s,15), col, 2)
+  } else if pool_eq(off, ln, "epub") {
+    d_outline(ic(x,s,5), ic(y,s,3), s * 14 / 24, s * 18 / 24, col)
+    d_line(ic(x,s,8), ic(y,s,3), ic(x,s,8), ic(y,s,21), col, 2)
+    d_line(ic(x,s,16), ic(y,s,3), ic(x,s,16), ic(y,s,8), col, 2)
+    d_line(ic(x,s,16), ic(y,s,8), ic(x,s,14), ic(y,s,6), col, 2)
+    d_line(ic(x,s,14), ic(y,s,6), ic(x,s,14), ic(y,s,3), col, 2)
+    d_line(ic(x,s,11), ic(y,s,17), ic(x,s,11), ic(y,s,11), col, 2)
+    d_line(ic(x,s,11), ic(y,s,11), ic(x,s,15), ic(y,s,11), col, 2)
+    d_line(ic(x,s,11), ic(y,s,14), ic(x,s,14), ic(y,s,14), col, 2)
+    d_line(ic(x,s,11), ic(y,s,17), ic(x,s,15), ic(y,s,17), col, 2)
+  } else if pool_eq(off, ln, "markdown") {
+    d_outline(ic(x,s,4), ic(y,s,4), s * 16 / 24, s * 16 / 24, col)
+    d_line(ic(x,s,7), ic(y,s,16), ic(x,s,7), ic(y,s,9), col, 2)
+    d_line(ic(x,s,7), ic(y,s,9), ic(x,s,10), ic(y,s,13), col, 2)
+    d_line(ic(x,s,10), ic(y,s,13), ic(x,s,13), ic(y,s,9), col, 2)
+    d_line(ic(x,s,13), ic(y,s,9), ic(x,s,13), ic(y,s,16), col, 2)
+    d_line(ic(x,s,17), ic(y,s,9), ic(x,s,17), ic(y,s,15), col, 2)
+    d_line(ic(x,s,15), ic(y,s,13), ic(x,s,17), ic(y,s,15), col, 2)
+    d_line(ic(x,s,19), ic(y,s,13), ic(x,s,17), ic(y,s,15), col, 2)
+  } else if pool_eq(off, ln, "play") {
+    d_line(ic(x,s,7), ic(y,s,5), ic(x,s,19), ic(y,s,12), col, 2)
+    d_line(ic(x,s,19), ic(y,s,12), ic(x,s,7), ic(y,s,19), col, 2)
+    d_line(ic(x,s,7), ic(y,s,19), ic(x,s,7), ic(y,s,5), col, 2)
+  } else if pool_eq(off, ln, "pause") {
+    d_outline(ic(x,s,7), ic(y,s,5), s * 3 / 24, s * 14 / 24, col)
+    d_outline(ic(x,s,14), ic(y,s,5), s * 3 / 24, s * 14 / 24, col)
+  } else if pool_eq(off, ln, "prev") {
+    d_line(ic(x,s,5), ic(y,s,6), ic(x,s,5), ic(y,s,18), col, 2)
+    d_line(ic(x,s,19), ic(y,s,6), ic(x,s,10), ic(y,s,12), col, 2)
+    d_line(ic(x,s,10), ic(y,s,12), ic(x,s,19), ic(y,s,18), col, 2)
+    d_line(ic(x,s,19), ic(y,s,18), ic(x,s,19), ic(y,s,6), col, 2)
+  } else if pool_eq(off, ln, "next") {
+    d_line(ic(x,s,5), ic(y,s,6), ic(x,s,14), ic(y,s,12), col, 2)
+    d_line(ic(x,s,14), ic(y,s,12), ic(x,s,5), ic(y,s,18), col, 2)
+    d_line(ic(x,s,5), ic(y,s,18), ic(x,s,5), ic(y,s,6), col, 2)
+    d_line(ic(x,s,19), ic(y,s,6), ic(x,s,19), ic(y,s,18), col, 2)
+  } else if pool_eq(off, ln, "rewind") {
+    d_line(ic(x,s,11), ic(y,s,6), ic(x,s,4), ic(y,s,12), col, 2)
+    d_line(ic(x,s,4), ic(y,s,12), ic(x,s,11), ic(y,s,18), col, 2)
+    d_line(ic(x,s,11), ic(y,s,18), ic(x,s,11), ic(y,s,6), col, 2)
+    d_line(ic(x,s,20), ic(y,s,6), ic(x,s,13), ic(y,s,12), col, 2)
+    d_line(ic(x,s,13), ic(y,s,12), ic(x,s,20), ic(y,s,18), col, 2)
+    d_line(ic(x,s,20), ic(y,s,18), ic(x,s,20), ic(y,s,6), col, 2)
+  } else if pool_eq(off, ln, "fastforward") {
+    d_line(ic(x,s,4), ic(y,s,6), ic(x,s,11), ic(y,s,12), col, 2)
+    d_line(ic(x,s,11), ic(y,s,12), ic(x,s,4), ic(y,s,18), col, 2)
+    d_line(ic(x,s,4), ic(y,s,18), ic(x,s,4), ic(y,s,6), col, 2)
+    d_line(ic(x,s,13), ic(y,s,6), ic(x,s,20), ic(y,s,12), col, 2)
+    d_line(ic(x,s,20), ic(y,s,12), ic(x,s,13), ic(y,s,18), col, 2)
+    d_line(ic(x,s,13), ic(y,s,18), ic(x,s,13), ic(y,s,6), col, 2)
+  } else if pool_eq(off, ln, "volume") {
+    d_line(ic(x,s,4), ic(y,s,10), ic(x,s,8), ic(y,s,10), col, 2)
+    d_line(ic(x,s,8), ic(y,s,10), ic(x,s,13), ic(y,s,6), col, 2)
+    d_line(ic(x,s,13), ic(y,s,6), ic(x,s,13), ic(y,s,18), col, 2)
+    d_line(ic(x,s,13), ic(y,s,18), ic(x,s,8), ic(y,s,14), col, 2)
+    d_line(ic(x,s,8), ic(y,s,14), ic(x,s,4), ic(y,s,14), col, 2)
+    d_line(ic(x,s,4), ic(y,s,14), ic(x,s,4), ic(y,s,10), col, 2)
+    if g_icon_level < 0 || g_icon_level > 0 {
+      d_line(ic(x,s,16), ic(y,s,9), ic(x,s,18), ic(y,s,12), col, 2)
+      d_line(ic(x,s,18), ic(y,s,12), ic(x,s,16), ic(y,s,15), col, 2)
+    }
+    if g_icon_level < 0 || g_icon_level > 50 {
+      d_line(ic(x,s,19), ic(y,s,7), ic(x,s,21), ic(y,s,12), col, 2)
+      d_line(ic(x,s,21), ic(y,s,12), ic(x,s,19), ic(y,s,17), col, 2)
+    }
+  } else if pool_eq(off, ln, "mute") {
+    d_line(ic(x,s,4), ic(y,s,10), ic(x,s,8), ic(y,s,10), col, 2)
+    d_line(ic(x,s,8), ic(y,s,10), ic(x,s,13), ic(y,s,6), col, 2)
+    d_line(ic(x,s,13), ic(y,s,6), ic(x,s,13), ic(y,s,18), col, 2)
+    d_line(ic(x,s,13), ic(y,s,18), ic(x,s,8), ic(y,s,14), col, 2)
+    d_line(ic(x,s,8), ic(y,s,14), ic(x,s,4), ic(y,s,14), col, 2)
+    d_line(ic(x,s,4), ic(y,s,14), ic(x,s,4), ic(y,s,10), col, 2)
+    d_line(ic(x,s,16), ic(y,s,10), ic(x,s,20), ic(y,s,14), col, 2)
+    d_line(ic(x,s,20), ic(y,s,10), ic(x,s,16), ic(y,s,14), col, 2)
+  } else if pool_eq(off, ln, "fullscreen") {
+    d_line(ic(x,s,4), ic(y,s,9), ic(x,s,4), ic(y,s,4), col, 2)
+    d_line(ic(x,s,4), ic(y,s,4), ic(x,s,9), ic(y,s,4), col, 2)
+    d_line(ic(x,s,15), ic(y,s,4), ic(x,s,20), ic(y,s,4), col, 2)
+    d_line(ic(x,s,20), ic(y,s,4), ic(x,s,20), ic(y,s,9), col, 2)
+    d_line(ic(x,s,20), ic(y,s,15), ic(x,s,20), ic(y,s,20), col, 2)
+    d_line(ic(x,s,20), ic(y,s,20), ic(x,s,15), ic(y,s,20), col, 2)
+    d_line(ic(x,s,9), ic(y,s,20), ic(x,s,4), ic(y,s,20), col, 2)
+    d_line(ic(x,s,4), ic(y,s,20), ic(x,s,4), ic(y,s,15), col, 2)
+  } else if pool_eq(off, ln, "repeat") {
+    d_line(ic(x,s,5), ic(y,s,8), ic(x,s,17), ic(y,s,8), col, 2)
+    d_line(ic(x,s,14), ic(y,s,5), ic(x,s,17), ic(y,s,8), col, 2)
+    d_line(ic(x,s,17), ic(y,s,8), ic(x,s,14), ic(y,s,11), col, 2)
+    d_line(ic(x,s,19), ic(y,s,16), ic(x,s,7), ic(y,s,16), col, 2)
+    d_line(ic(x,s,10), ic(y,s,13), ic(x,s,7), ic(y,s,16), col, 2)
+    d_line(ic(x,s,7), ic(y,s,16), ic(x,s,10), ic(y,s,19), col, 2)
+  } else if pool_eq(off, ln, "shuffle") {
+    d_line(ic(x,s,4), ic(y,s,7), ic(x,s,9), ic(y,s,7), col, 2)
+    d_line(ic(x,s,9), ic(y,s,7), ic(x,s,15), ic(y,s,17), col, 2)
+    d_line(ic(x,s,15), ic(y,s,17), ic(x,s,20), ic(y,s,17), col, 2)
+    d_line(ic(x,s,17), ic(y,s,14), ic(x,s,20), ic(y,s,17), col, 2)
+    d_line(ic(x,s,20), ic(y,s,17), ic(x,s,17), ic(y,s,20), col, 2)
+    d_line(ic(x,s,4), ic(y,s,17), ic(x,s,9), ic(y,s,17), col, 2)
+    d_line(ic(x,s,9), ic(y,s,17), ic(x,s,15), ic(y,s,7), col, 2)
+    d_line(ic(x,s,15), ic(y,s,7), ic(x,s,20), ic(y,s,7), col, 2)
+    d_line(ic(x,s,17), ic(y,s,4), ic(x,s,20), ic(y,s,7), col, 2)
+    d_line(ic(x,s,20), ic(y,s,7), ic(x,s,17), ic(y,s,10), col, 2)
+  } else if pool_eq(off, ln, "record") {
+    d_ring(x + s / 2, y + s / 2, s / 3, col, 2, 0)
+    d_circle(ic(x,s,12), ic(y,s,12), s / 8, col)
+  } else if pool_eq(off, ln, "exe") {
+    d_outline(ic(x,s,4), ic(y,s,4), s * 16 / 24, s * 16 / 24, col)
+    d_line(ic(x,s,4), ic(y,s,9), ic(x,s,20), ic(y,s,9), col, 2)
+    d_line(ic(x,s,10), ic(y,s,12), ic(x,s,10), ic(y,s,17), col, 2)
+    d_line(ic(x,s,10), ic(y,s,17), ic(x,s,15), ic(y,s,14), col, 2)
+    d_line(ic(x,s,15), ic(y,s,14), ic(x,s,10), ic(y,s,12), col, 2)
+  } else if pool_eq(off, ln, "bin") {
+    d_outline(ic(x,s,7), ic(y,s,7), s * 10 / 24, s * 10 / 24, col)
+    d_outline(ic(x,s,10), ic(y,s,10), s * 4 / 24, s * 4 / 24, col)
+    d_line(ic(x,s,9), ic(y,s,3), ic(x,s,9), ic(y,s,7), col, 2)
+    d_line(ic(x,s,15), ic(y,s,3), ic(x,s,15), ic(y,s,7), col, 2)
+    d_line(ic(x,s,9), ic(y,s,17), ic(x,s,9), ic(y,s,21), col, 2)
+    d_line(ic(x,s,15), ic(y,s,17), ic(x,s,15), ic(y,s,21), col, 2)
+    d_line(ic(x,s,3), ic(y,s,9), ic(x,s,7), ic(y,s,9), col, 2)
+    d_line(ic(x,s,3), ic(y,s,15), ic(x,s,7), ic(y,s,15), col, 2)
+    d_line(ic(x,s,17), ic(y,s,9), ic(x,s,21), ic(y,s,9), col, 2)
+    d_line(ic(x,s,17), ic(y,s,15), ic(x,s,21), ic(y,s,15), col, 2)
+  } else if pool_eq(off, ln, "deb") {
+    d_line(ic(x,s,12), ic(y,s,3), ic(x,s,20), ic(y,s,7), col, 2)
+    d_line(ic(x,s,20), ic(y,s,7), ic(x,s,20), ic(y,s,17), col, 2)
+    d_line(ic(x,s,20), ic(y,s,17), ic(x,s,12), ic(y,s,21), col, 2)
+    d_line(ic(x,s,12), ic(y,s,21), ic(x,s,4), ic(y,s,17), col, 2)
+    d_line(ic(x,s,4), ic(y,s,17), ic(x,s,4), ic(y,s,7), col, 2)
+    d_line(ic(x,s,4), ic(y,s,7), ic(x,s,12), ic(y,s,3), col, 2)
+    d_ring(ic(x,s,12), ic(y,s,12), s * 4 / 24, col, 3, 0)
+    d_circle(ic(x,s,12), ic(y,s,12), 1, col)
+    d_line(ic(x,s,16), ic(y,s,9), ic(x,s,18), ic(y,s,7), col, 2)
+  } else if pool_eq(off, ln, "rpm") {
+    d_ring(ic(x,s,12), ic(y,s,12), s * 9 / 24, col, 3, 0)
+    d_ring(ic(x,s,12), ic(y,s,12), s * 3 / 24, col, 3, 0)
+    d_line(ic(x,s,12), ic(y,s,3), ic(x,s,12), ic(y,s,9), col, 2)
+    d_line(ic(x,s,5), ic(y,s,17), ic(x,s,9), ic(y,s,14), col, 2)
+    d_line(ic(x,s,19), ic(y,s,17), ic(x,s,15), ic(y,s,14), col, 2)
+  } else if pool_eq(off, ln, "appimage") {
+    d_outline(ic(x,s,5), ic(y,s,3), s * 14 / 24, s * 18 / 24, col)
+    d_line(ic(x,s,5), ic(y,s,17), ic(x,s,10), ic(y,s,11), col, 2)
+    d_line(ic(x,s,10), ic(y,s,11), ic(x,s,13), ic(y,s,14), col, 2)
+    d_line(ic(x,s,13), ic(y,s,14), ic(x,s,16), ic(y,s,10), col, 2)
+    d_line(ic(x,s,16), ic(y,s,10), ic(x,s,19), ic(y,s,17), col, 2)
+    d_ring(ic(x,s,9), ic(y,s,7), s * 2 / 24, col, 3, 0)
+  } else if pool_eq(off, ln, "flatpak") {
+    d_line(ic(x,s,4), ic(y,s,8), ic(x,s,12), ic(y,s,4), col, 2)
+    d_line(ic(x,s,12), ic(y,s,4), ic(x,s,20), ic(y,s,8), col, 2)
+    d_line(ic(x,s,20), ic(y,s,8), ic(x,s,20), ic(y,s,16), col, 2)
+    d_line(ic(x,s,20), ic(y,s,16), ic(x,s,12), ic(y,s,20), col, 2)
+    d_line(ic(x,s,12), ic(y,s,20), ic(x,s,4), ic(y,s,16), col, 2)
+    d_line(ic(x,s,4), ic(y,s,16), ic(x,s,4), ic(y,s,8), col, 2)
+    d_line(ic(x,s,4), ic(y,s,8), ic(x,s,12), ic(y,s,12), col, 2)
+    d_line(ic(x,s,20), ic(y,s,8), ic(x,s,12), ic(y,s,12), col, 2)
+    d_line(ic(x,s,12), ic(y,s,12), ic(x,s,12), ic(y,s,20), col, 2)
+  } else if pool_eq(off, ln, "snap") {
+    d_line(ic(x,s,13), ic(y,s,3), ic(x,s,7), ic(y,s,13), col, 2)
+    d_line(ic(x,s,7), ic(y,s,13), ic(x,s,11), ic(y,s,13), col, 2)
+    d_line(ic(x,s,11), ic(y,s,13), ic(x,s,9), ic(y,s,21), col, 2)
+    d_line(ic(x,s,9), ic(y,s,21), ic(x,s,17), ic(y,s,10), col, 2)
+    d_line(ic(x,s,17), ic(y,s,10), ic(x,s,13), ic(y,s,10), col, 2)
+    d_line(ic(x,s,13), ic(y,s,10), ic(x,s,13), ic(y,s,3), col, 2)
+  } else if pool_eq(off, ln, "msi") {
+    d_outline(ic(x,s,5), ic(y,s,3), s * 14 / 24, s * 18 / 24, col)
+    d_line(ic(x,s,5), ic(y,s,7), ic(x,s,19), ic(y,s,7), col, 2)
+    d_line(ic(x,s,12), ic(y,s,10), ic(x,s,16), ic(y,s,14), col, 2)
+    d_line(ic(x,s,16), ic(y,s,14), ic(x,s,12), ic(y,s,18), col, 2)
+    d_line(ic(x,s,12), ic(y,s,18), ic(x,s,8), ic(y,s,14), col, 2)
+    d_line(ic(x,s,8), ic(y,s,14), ic(x,s,12), ic(y,s,10), col, 2)
+    d_circle(ic(x,s,12), ic(y,s,14), 1, col)
+  } else if pool_eq(off, ln, "dmg") {
+    d_ring(ic(x,s,12), ic(y,s,12), s * 9 / 24, col, 3, 0)
+    d_line(ic(x,s,12), ic(y,s,7), ic(x,s,12), ic(y,s,14), col, 2)
+    d_line(ic(x,s,9), ic(y,s,11), ic(x,s,12), ic(y,s,14), col, 2)
+    d_line(ic(x,s,15), ic(y,s,11), ic(x,s,12), ic(y,s,14), col, 2)
+  } else if pool_eq(off, ln, "pkg") {
+    d_outline(ic(x,s,4), ic(y,s,7), s * 16 / 24, s * 13 / 24, col)
+    d_line(ic(x,s,4), ic(y,s,7), ic(x,s,8), ic(y,s,3), col, 2)
+    d_line(ic(x,s,8), ic(y,s,3), ic(x,s,16), ic(y,s,3), col, 2)
+    d_line(ic(x,s,16), ic(y,s,3), ic(x,s,20), ic(y,s,7), col, 2)
+    d_line(ic(x,s,12), ic(y,s,3), ic(x,s,12), ic(y,s,20), col, 2)
+    d_line(ic(x,s,4), ic(y,s,13), ic(x,s,20), ic(y,s,13), col, 2)
+  } else if pool_eq(off, ln, "apk") {
+    d_outline(ic(x,s,5), ic(y,s,8), s * 14 / 24, s * 11 / 24, col)
+    d_line(ic(x,s,12), ic(y,s,8), ic(x,s,12), ic(y,s,4), col, 2)
+    d_circle(ic(x,s,12), ic(y,s,4), 1, col)
+    d_circle(ic(x,s,9), ic(y,s,13), 1, col)
+    d_circle(ic(x,s,15), ic(y,s,13), 1, col)
+    d_line(ic(x,s,9), ic(y,s,17), ic(x,s,15), ic(y,s,17), col, 2)
+    d_line(ic(x,s,5), ic(y,s,12), ic(x,s,3), ic(y,s,12), col, 2)
+    d_line(ic(x,s,19), ic(y,s,12), ic(x,s,21), ic(y,s,12), col, 2)
+  } else if pool_eq(off, ln, "jar") {
+    d_outline(ic(x,s,7), ic(y,s,6), s * 10 / 24, s * 15 / 24, col)
+    d_line(ic(x,s,7), ic(y,s,5), ic(x,s,17), ic(y,s,5), col, 2)
+    d_line(ic(x,s,6), ic(y,s,3), ic(x,s,18), ic(y,s,3), col, 2)
+    d_ring(ic(x,s,12), ic(y,s,13), s * 4 / 24, col, 3, 0)
+    d_line(ic(x,s,12), ic(y,s,9), ic(x,s,10), ic(y,s,13), col, 2)
+    d_line(ic(x,s,10), ic(y,s,13), ic(x,s,12), ic(y,s,17), col, 2)
+  } else if pool_eq(off, ln, "iso") {
+    d_ring(ic(x,s,12), ic(y,s,12), s * 9 / 24, col, 3, 0)
+    d_ring(ic(x,s,12), ic(y,s,12), s * 3 / 24, col, 3, 0)
+    d_line(ic(x,s,6), ic(y,s,6), ic(x,s,9), ic(y,s,9), col, 2)
+    d_line(ic(x,s,15), ic(y,s,15), ic(x,s,18), ic(y,s,18), col, 2)
+  } else if pool_eq(off, ln, "archive") {
+    d_outline(ic(x,s,4), ic(y,s,5), s * 16 / 24, s * 15 / 24, col)
+    d_line(ic(x,s,4), ic(y,s,9), ic(x,s,20), ic(y,s,9), col, 2)
+    d_line(ic(x,s,10), ic(y,s,12), ic(x,s,14), ic(y,s,12), col, 2)
+    d_line(ic(x,s,10), ic(y,s,15), ic(x,s,14), ic(y,s,15), col, 2)
+    d_line(ic(x,s,10), ic(y,s,18), ic(x,s,14), ic(y,s,18), col, 2)
+  } else if pool_eq(off, ln, "disk") {
+    d_outline(ic(x,s,5), ic(y,s,3), s * 14 / 24, s * 18 / 24, col)
+    d_outline(ic(x,s,9), ic(y,s,3), s * 6 / 24, s * 7 / 24, col)
+    d_outline(ic(x,s,8), ic(y,s,14), s * 8 / 24, s * 7 / 24, col)
+    d_circle(ic(x,s,16), ic(y,s,7), 1, col)
+  } else if pool_eq(off, ln, "torrent") {
+    d_line(ic(x,s,6), ic(y,s,4), ic(x,s,6), ic(y,s,14), col, 2)
+    d_line(ic(x,s,6), ic(y,s,14), ic(x,s,9), ic(y,s,19), col, 2)
+    d_line(ic(x,s,9), ic(y,s,19), ic(x,s,15), ic(y,s,19), col, 2)
+    d_line(ic(x,s,15), ic(y,s,19), ic(x,s,18), ic(y,s,14), col, 2)
+    d_line(ic(x,s,18), ic(y,s,14), ic(x,s,18), ic(y,s,4), col, 2)
+    d_line(ic(x,s,6), ic(y,s,4), ic(x,s,10), ic(y,s,4), col, 2)
+    d_line(ic(x,s,10), ic(y,s,4), ic(x,s,10), ic(y,s,9), col, 2)
+    d_line(ic(x,s,6), ic(y,s,9), ic(x,s,10), ic(y,s,9), col, 2)
+    d_line(ic(x,s,14), ic(y,s,4), ic(x,s,18), ic(y,s,4), col, 2)
+    d_line(ic(x,s,14), ic(y,s,4), ic(x,s,14), ic(y,s,9), col, 2)
+    d_line(ic(x,s,14), ic(y,s,9), ic(x,s,18), ic(y,s,9), col, 2)
+  } else if pool_eq(off, ln, "audio") {
+    d_outline(ic(x,s,6), ic(y,s,3), s * 12 / 24, s * 18 / 24, col)
+    d_line(ic(x,s,9), ic(y,s,10), ic(x,s,9), ic(y,s,14), col, 2)
+    d_line(ic(x,s,12), ic(y,s,8), ic(x,s,12), ic(y,s,16), col, 2)
+    d_line(ic(x,s,15), ic(y,s,10), ic(x,s,15), ic(y,s,14), col, 2)
+  } else if pool_eq(off, ln, "video") {
+    d_outline(ic(x,s,3), ic(y,s,6), s * 18 / 24, s * 12 / 24, col)
+    d_line(ic(x,s,10), ic(y,s,9), ic(x,s,10), ic(y,s,15), col, 2)
+    d_line(ic(x,s,10), ic(y,s,15), ic(x,s,15), ic(y,s,12), col, 2)
+    d_line(ic(x,s,15), ic(y,s,12), ic(x,s,10), ic(y,s,9), col, 2)
+  } else if pool_eq(off, ln, "image-file") {
+    d_outline(ic(x,s,6), ic(y,s,3), s * 12 / 24, s * 18 / 24, col)
+    d_line(ic(x,s,14), ic(y,s,3), ic(x,s,14), ic(y,s,7), col, 2)
+    d_line(ic(x,s,14), ic(y,s,7), ic(x,s,18), ic(y,s,7), col, 2)
+    d_line(ic(x,s,6), ic(y,s,17), ic(x,s,10), ic(y,s,13), col, 2)
+    d_line(ic(x,s,10), ic(y,s,13), ic(x,s,13), ic(y,s,16), col, 2)
+    d_line(ic(x,s,13), ic(y,s,16), ic(x,s,15), ic(y,s,14), col, 2)
+    d_line(ic(x,s,15), ic(y,s,14), ic(x,s,18), ic(y,s,17), col, 2)
+    d_circle(ic(x,s,9), ic(y,s,9), 1, col)
+  } else if pool_eq(off, ln, "text") {
+    d_outline(ic(x,s,6), ic(y,s,3), s * 12 / 24, s * 18 / 24, col)
+    d_line(ic(x,s,9), ic(y,s,8), ic(x,s,15), ic(y,s,8), col, 2)
+    d_line(ic(x,s,9), ic(y,s,12), ic(x,s,15), ic(y,s,12), col, 2)
+    d_line(ic(x,s,9), ic(y,s,16), ic(x,s,13), ic(y,s,16), col, 2)
+  } else if pool_eq(off, ln, "word") {
+    d_outline(ic(x,s,6), ic(y,s,3), s * 12 / 24, s * 18 / 24, col)
+    d_line(ic(x,s,8), ic(y,s,9), ic(x,s,10), ic(y,s,16), col, 2)
+    d_line(ic(x,s,10), ic(y,s,16), ic(x,s,12), ic(y,s,11), col, 2)
+    d_line(ic(x,s,12), ic(y,s,11), ic(x,s,14), ic(y,s,16), col, 2)
+    d_line(ic(x,s,14), ic(y,s,16), ic(x,s,16), ic(y,s,9), col, 2)
+  } else if pool_eq(off, ln, "spreadsheet") {
+    d_outline(ic(x,s,4), ic(y,s,4), s * 16 / 24, s * 16 / 24, col)
+    d_line(ic(x,s,4), ic(y,s,9), ic(x,s,20), ic(y,s,9), col, 2)
+    d_line(ic(x,s,4), ic(y,s,14), ic(x,s,20), ic(y,s,14), col, 2)
+    d_line(ic(x,s,9), ic(y,s,4), ic(x,s,9), ic(y,s,20), col, 2)
+    d_line(ic(x,s,15), ic(y,s,4), ic(x,s,15), ic(y,s,20), col, 2)
+  } else if pool_eq(off, ln, "presentation") {
+    d_outline(ic(x,s,3), ic(y,s,4), s * 18 / 24, s * 13 / 24, col)
+    d_line(ic(x,s,12), ic(y,s,17), ic(x,s,12), ic(y,s,20), col, 2)
+    d_line(ic(x,s,8), ic(y,s,20), ic(x,s,16), ic(y,s,20), col, 2)
+    d_line(ic(x,s,8), ic(y,s,14), ic(x,s,8), ic(y,s,10), col, 2)
+    d_line(ic(x,s,12), ic(y,s,14), ic(x,s,12), ic(y,s,8), col, 2)
+    d_line(ic(x,s,16), ic(y,s,14), ic(x,s,16), ic(y,s,11), col, 2)
+  } else if pool_eq(off, ln, "csv") {
+    d_outline(ic(x,s,4), ic(y,s,5), s * 16 / 24, s * 14 / 24, col)
+    d_line(ic(x,s,12), ic(y,s,5), ic(x,s,12), ic(y,s,19), col, 2)
+    d_line(ic(x,s,4), ic(y,s,12), ic(x,s,20), ic(y,s,12), col, 2)
+    d_circle(ic(x,s,8), ic(y,s,9), 1, col)
+    d_circle(ic(x,s,16), ic(y,s,9), 1, col)
+    d_circle(ic(x,s,8), ic(y,s,16), 1, col)
+    d_circle(ic(x,s,16), ic(y,s,16), 1, col)
+  } else if pool_eq(off, ln, "json") {
+    d_line(ic(x,s,10), ic(y,s,4), ic(x,s,8), ic(y,s,6), col, 2)
+    d_line(ic(x,s,8), ic(y,s,6), ic(x,s,8), ic(y,s,10), col, 2)
+    d_line(ic(x,s,8), ic(y,s,10), ic(x,s,6), ic(y,s,12), col, 2)
+    d_line(ic(x,s,6), ic(y,s,12), ic(x,s,8), ic(y,s,14), col, 2)
+    d_line(ic(x,s,8), ic(y,s,14), ic(x,s,8), ic(y,s,18), col, 2)
+    d_line(ic(x,s,8), ic(y,s,18), ic(x,s,10), ic(y,s,20), col, 2)
+    d_line(ic(x,s,14), ic(y,s,4), ic(x,s,16), ic(y,s,6), col, 2)
+    d_line(ic(x,s,16), ic(y,s,6), ic(x,s,16), ic(y,s,10), col, 2)
+    d_line(ic(x,s,16), ic(y,s,10), ic(x,s,18), ic(y,s,12), col, 2)
+    d_line(ic(x,s,18), ic(y,s,12), ic(x,s,16), ic(y,s,14), col, 2)
+    d_line(ic(x,s,16), ic(y,s,14), ic(x,s,16), ic(y,s,18), col, 2)
+    d_line(ic(x,s,16), ic(y,s,18), ic(x,s,14), ic(y,s,20), col, 2)
+  } else if pool_eq(off, ln, "xml") {
+    d_line(ic(x,s,8), ic(y,s,7), ic(x,s,4), ic(y,s,12), col, 2)
+    d_line(ic(x,s,4), ic(y,s,12), ic(x,s,8), ic(y,s,17), col, 2)
+    d_line(ic(x,s,16), ic(y,s,7), ic(x,s,20), ic(y,s,12), col, 2)
+    d_line(ic(x,s,20), ic(y,s,12), ic(x,s,16), ic(y,s,17), col, 2)
+    d_line(ic(x,s,13), ic(y,s,5), ic(x,s,11), ic(y,s,19), col, 2)
+  } else if pool_eq(off, ln, "code") {
+    d_outline(ic(x,s,3), ic(y,s,4), s * 18 / 24, s * 16 / 24, col)
+    d_line(ic(x,s,8), ic(y,s,9), ic(x,s,6), ic(y,s,12), col, 2)
+    d_line(ic(x,s,6), ic(y,s,12), ic(x,s,8), ic(y,s,15), col, 2)
+    d_line(ic(x,s,16), ic(y,s,9), ic(x,s,18), ic(y,s,12), col, 2)
+    d_line(ic(x,s,18), ic(y,s,12), ic(x,s,16), ic(y,s,15), col, 2)
+  } else if pool_eq(off, ln, "script") {
+    d_outline(ic(x,s,6), ic(y,s,3), s * 12 / 24, s * 18 / 24, col)
+    d_line(ic(x,s,9), ic(y,s,9), ic(x,s,11), ic(y,s,11), col, 2)
+    d_line(ic(x,s,11), ic(y,s,11), ic(x,s,9), ic(y,s,13), col, 2)
+    d_line(ic(x,s,12), ic(y,s,15), ic(x,s,15), ic(y,s,15), col, 2)
+  } else if pool_eq(off, ln, "html") {
+    d_outline(ic(x,s,5), ic(y,s,3), s * 14 / 24, s * 18 / 24, col)
+    d_line(ic(x,s,14), ic(y,s,3), ic(x,s,14), ic(y,s,7), col, 2)
+    d_line(ic(x,s,14), ic(y,s,7), ic(x,s,19), ic(y,s,7), col, 2)
+    d_line(ic(x,s,9), ic(y,s,11), ic(x,s,7), ic(y,s,14), col, 2)
+    d_line(ic(x,s,7), ic(y,s,14), ic(x,s,9), ic(y,s,17), col, 2)
+    d_line(ic(x,s,15), ic(y,s,11), ic(x,s,17), ic(y,s,14), col, 2)
+    d_line(ic(x,s,17), ic(y,s,14), ic(x,s,15), ic(y,s,17), col, 2)
+  } else if pool_eq(off, ln, "css") {
+    d_outline(ic(x,s,5), ic(y,s,3), s * 14 / 24, s * 18 / 24, col)
+    d_line(ic(x,s,10), ic(y,s,9), ic(x,s,9), ic(y,s,17), col, 2)
+    d_line(ic(x,s,14), ic(y,s,9), ic(x,s,13), ic(y,s,17), col, 2)
+    d_line(ic(x,s,8), ic(y,s,12), ic(x,s,16), ic(y,s,12), col, 2)
+    d_line(ic(x,s,8), ic(y,s,15), ic(x,s,16), ic(y,s,15), col, 2)
+  } else if pool_eq(off, ln, "database") {
+    d_line(ic(x,s,6), ic(y,s,5), ic(x,s,6), ic(y,s,19), col, 2)
+    d_line(ic(x,s,18), ic(y,s,5), ic(x,s,18), ic(y,s,19), col, 2)
+    d_line(ic(x,s,6), ic(y,s,5), ic(x,s,9), ic(y,s,3), col, 2)
+    d_line(ic(x,s,9), ic(y,s,3), ic(x,s,15), ic(y,s,3), col, 2)
+    d_line(ic(x,s,15), ic(y,s,3), ic(x,s,18), ic(y,s,5), col, 2)
+    d_line(ic(x,s,6), ic(y,s,5), ic(x,s,9), ic(y,s,7), col, 2)
+    d_line(ic(x,s,9), ic(y,s,7), ic(x,s,15), ic(y,s,7), col, 2)
+    d_line(ic(x,s,15), ic(y,s,7), ic(x,s,18), ic(y,s,5), col, 2)
+    d_line(ic(x,s,6), ic(y,s,12), ic(x,s,9), ic(y,s,14), col, 2)
+    d_line(ic(x,s,9), ic(y,s,14), ic(x,s,15), ic(y,s,14), col, 2)
+    d_line(ic(x,s,15), ic(y,s,14), ic(x,s,18), ic(y,s,12), col, 2)
+    d_line(ic(x,s,6), ic(y,s,19), ic(x,s,9), ic(y,s,21), col, 2)
+    d_line(ic(x,s,9), ic(y,s,21), ic(x,s,15), ic(y,s,21), col, 2)
+    d_line(ic(x,s,15), ic(y,s,21), ic(x,s,18), ic(y,s,19), col, 2)
+  } else if pool_eq(off, ln, "font") {
+    d_line(ic(x,s,6), ic(y,s,20), ic(x,s,12), ic(y,s,4), col, 2)
+    d_line(ic(x,s,12), ic(y,s,4), ic(x,s,18), ic(y,s,20), col, 2)
+    d_line(ic(x,s,8), ic(y,s,15), ic(x,s,16), ic(y,s,15), col, 2)
+  } else if pool_eq(off, ln, "key") {
+    d_ring(ic(x,s,8), ic(y,s,9), s * 4 / 24, col, 3, 0)
+    d_line(ic(x,s,11), ic(y,s,12), ic(x,s,20), ic(y,s,20), col, 2)
+    d_line(ic(x,s,15), ic(y,s,15), ic(x,s,18), ic(y,s,13), col, 2)
+    d_line(ic(x,s,18), ic(y,s,18), ic(x,s,21), ic(y,s,16), col, 2)
+  } else if pool_eq(off, ln, "certificate") {
+    d_outline(ic(x,s,5), ic(y,s,3), s * 14 / 24, s * 14 / 24, col)
+    d_line(ic(x,s,8), ic(y,s,8), ic(x,s,16), ic(y,s,8), col, 2)
+    d_line(ic(x,s,8), ic(y,s,12), ic(x,s,13), ic(y,s,12), col, 2)
+    d_ring(ic(x,s,12), ic(y,s,17), s * 3 / 24, col, 3, 0)
+    d_line(ic(x,s,10), ic(y,s,19), ic(x,s,9), ic(y,s,22), col, 2)
+    d_line(ic(x,s,14), ic(y,s,19), ic(x,s,15), ic(y,s,22), col, 2)
+  } else if pool_eq(off, ln, "app") {
+    d_outline(ic(x,s,4), ic(y,s,4), s * 7 / 24, s * 7 / 24, col)
+    d_outline(ic(x,s,13), ic(y,s,4), s * 7 / 24, s * 7 / 24, col)
+    d_outline(ic(x,s,4), ic(y,s,13), s * 7 / 24, s * 7 / 24, col)
+    d_outline(ic(x,s,13), ic(y,s,13), s * 7 / 24, s * 7 / 24, col)
+  } else if pool_eq(off, ln, "library") {
+    d_outline(ic(x,s,4), ic(y,s,4), s * 4 / 24, s * 16 / 24, col)
+    d_outline(ic(x,s,10), ic(y,s,4), s * 4 / 24, s * 16 / 24, col)
+    d_outline(ic(x,s,16), ic(y,s,6), s * 4 / 24, s * 14 / 24, col)
+    d_line(ic(x,s,4), ic(y,s,8), ic(x,s,8), ic(y,s,8), col, 2)
+    d_line(ic(x,s,10), ic(y,s,8), ic(x,s,14), ic(y,s,8), col, 2)
+  } else if pool_eq(off, ln, "config") {
+    d_line(ic(x,s,5), ic(y,s,7), ic(x,s,19), ic(y,s,7), col, 2)
+    d_ring(ic(x,s,9), ic(y,s,7), s * 2 / 24, col, 3, 0)
+    d_line(ic(x,s,5), ic(y,s,12), ic(x,s,19), ic(y,s,12), col, 2)
+    d_ring(ic(x,s,15), ic(y,s,12), s * 2 / 24, col, 3, 0)
+    d_line(ic(x,s,5), ic(y,s,17), ic(x,s,19), ic(y,s,17), col, 2)
+    d_ring(ic(x,s,8), ic(y,s,17), s * 2 / 24, col, 3, 0)
+  } else if pool_eq(off, ln, "log") {
+    d_outline(ic(x,s,6), ic(y,s,3), s * 12 / 24, s * 18 / 24, col)
+    d_circle(ic(x,s,9), ic(y,s,8), 1, col)
+    d_line(ic(x,s,12), ic(y,s,8), ic(x,s,16), ic(y,s,8), col, 2)
+    d_circle(ic(x,s,9), ic(y,s,12), 1, col)
+    d_line(ic(x,s,12), ic(y,s,12), ic(x,s,16), ic(y,s,12), col, 2)
+    d_circle(ic(x,s,9), ic(y,s,16), 1, col)
+    d_line(ic(x,s,12), ic(y,s,16), ic(x,s,14), ic(y,s,16), col, 2)
+  } else if pool_eq(off, ln, "mic") {
+    d_line(ic(x,s,9), ic(y,s,3), ic(x,s,15), ic(y,s,3), col, 2)
+    d_line(ic(x,s,15), ic(y,s,3), ic(x,s,15), ic(y,s,13), col, 2)
+    d_line(ic(x,s,15), ic(y,s,13), ic(x,s,9), ic(y,s,13), col, 2)
+    d_line(ic(x,s,9), ic(y,s,13), ic(x,s,9), ic(y,s,3), col, 2)
+    d_line(ic(x,s,5), ic(y,s,11), ic(x,s,5), ic(y,s,15), col, 2)
+    d_line(ic(x,s,5), ic(y,s,15), ic(x,s,8), ic(y,s,19), col, 2)
+    d_line(ic(x,s,8), ic(y,s,19), ic(x,s,16), ic(y,s,19), col, 2)
+    d_line(ic(x,s,16), ic(y,s,19), ic(x,s,19), ic(y,s,15), col, 2)
+    d_line(ic(x,s,19), ic(y,s,15), ic(x,s,19), ic(y,s,11), col, 2)
+    d_line(ic(x,s,12), ic(y,s,19), ic(x,s,12), ic(y,s,22), col, 2)
+  } else if pool_eq(off, ln, "camera") {
+    d_outline(ic(x,s,3), ic(y,s,8), s * 18 / 24, s * 12 / 24, col)
+    d_line(ic(x,s,3), ic(y,s,8), ic(x,s,7), ic(y,s,8), col, 2)
+    d_line(ic(x,s,7), ic(y,s,8), ic(x,s,9), ic(y,s,5), col, 2)
+    d_line(ic(x,s,9), ic(y,s,5), ic(x,s,15), ic(y,s,5), col, 2)
+    d_line(ic(x,s,15), ic(y,s,5), ic(x,s,17), ic(y,s,8), col, 2)
+    d_line(ic(x,s,17), ic(y,s,8), ic(x,s,21), ic(y,s,8), col, 2)
+    d_ring(ic(x,s,12), ic(y,s,13), s * 4 / 24, col, 3, 0)
+  } else if pool_eq(off, ln, "lock") {
+    d_line(ic(x,s,6), ic(y,s,11), ic(x,s,18), ic(y,s,11), col, 2)
+    d_line(ic(x,s,18), ic(y,s,11), ic(x,s,18), ic(y,s,21), col, 2)
+    d_line(ic(x,s,18), ic(y,s,21), ic(x,s,6), ic(y,s,21), col, 2)
+    d_line(ic(x,s,6), ic(y,s,21), ic(x,s,6), ic(y,s,11), col, 2)
+    d_line(ic(x,s,8), ic(y,s,11), ic(x,s,8), ic(y,s,8), col, 2)
+    d_line(ic(x,s,8), ic(y,s,8), ic(x,s,10), ic(y,s,5), col, 2)
+    d_line(ic(x,s,10), ic(y,s,5), ic(x,s,14), ic(y,s,5), col, 2)
+    d_line(ic(x,s,14), ic(y,s,5), ic(x,s,16), ic(y,s,8), col, 2)
+    d_line(ic(x,s,16), ic(y,s,8), ic(x,s,16), ic(y,s,11), col, 2)
+    d_circle(ic(x,s,12), ic(y,s,15), imax(s * 1 / 24, 1), col)
+    d_line(ic(x,s,12), ic(y,s,15), ic(x,s,12), ic(y,s,18), col, 2)
+  } else if pool_eq(off, ln, "unlock") {
+    d_line(ic(x,s,6), ic(y,s,11), ic(x,s,18), ic(y,s,11), col, 2)
+    d_line(ic(x,s,18), ic(y,s,11), ic(x,s,18), ic(y,s,21), col, 2)
+    d_line(ic(x,s,18), ic(y,s,21), ic(x,s,6), ic(y,s,21), col, 2)
+    d_line(ic(x,s,6), ic(y,s,21), ic(x,s,6), ic(y,s,11), col, 2)
+    d_line(ic(x,s,8), ic(y,s,11), ic(x,s,8), ic(y,s,7), col, 2)
+    d_line(ic(x,s,8), ic(y,s,7), ic(x,s,10), ic(y,s,4), col, 2)
+    d_line(ic(x,s,10), ic(y,s,4), ic(x,s,14), ic(y,s,4), col, 2)
+    d_line(ic(x,s,14), ic(y,s,4), ic(x,s,17), ic(y,s,7), col, 2)
+    d_circle(ic(x,s,12), ic(y,s,15), imax(s * 1 / 24, 1), col)
+    d_line(ic(x,s,12), ic(y,s,15), ic(x,s,12), ic(y,s,18), col, 2)
+  } else if pool_eq(off, ln, "eye") {
+    d_line(ic(x,s,2), ic(y,s,12), ic(x,s,7), ic(y,s,5), col, 2)
+    d_line(ic(x,s,7), ic(y,s,5), ic(x,s,17), ic(y,s,5), col, 2)
+    d_line(ic(x,s,17), ic(y,s,5), ic(x,s,22), ic(y,s,12), col, 2)
+    d_line(ic(x,s,22), ic(y,s,12), ic(x,s,17), ic(y,s,19), col, 2)
+    d_line(ic(x,s,17), ic(y,s,19), ic(x,s,7), ic(y,s,19), col, 2)
+    d_line(ic(x,s,7), ic(y,s,19), ic(x,s,2), ic(y,s,12), col, 2)
+    d_ring(ic(x,s,12), ic(y,s,12), s * 3 / 24, col, 3, 0)
+    d_circle(ic(x,s,12), ic(y,s,12), imax(s * 1 / 24, 1), col)
+  } else if pool_eq(off, ln, "sync") {
+    d_line(ic(x,s,19), ic(y,s,9), ic(x,s,16), ic(y,s,5), col, 2)
+    d_line(ic(x,s,16), ic(y,s,5), ic(x,s,10), ic(y,s,4), col, 2)
+    d_line(ic(x,s,10), ic(y,s,4), ic(x,s,5), ic(y,s,8), col, 2)
+    d_line(ic(x,s,5), ic(y,s,15), ic(x,s,8), ic(y,s,19), col, 2)
+    d_line(ic(x,s,8), ic(y,s,19), ic(x,s,14), ic(y,s,20), col, 2)
+    d_line(ic(x,s,14), ic(y,s,20), ic(x,s,19), ic(y,s,16), col, 2)
+    d_line(ic(x,s,19), ic(y,s,4), ic(x,s,19), ic(y,s,9), col, 2)
+    d_line(ic(x,s,19), ic(y,s,9), ic(x,s,14), ic(y,s,9), col, 2)
+    d_line(ic(x,s,5), ic(y,s,20), ic(x,s,5), ic(y,s,15), col, 2)
+    d_line(ic(x,s,5), ic(y,s,15), ic(x,s,10), ic(y,s,15), col, 2)
+  } else if pool_eq(off, ln, "upload") {
+    d_line(ic(x,s,12), ic(y,s,15), ic(x,s,12), ic(y,s,4), col, 2)
+    d_line(ic(x,s,7), ic(y,s,9), ic(x,s,12), ic(y,s,4), col, 2)
+    d_line(ic(x,s,17), ic(y,s,9), ic(x,s,12), ic(y,s,4), col, 2)
+    d_line(ic(x,s,4), ic(y,s,15), ic(x,s,4), ic(y,s,20), col, 2)
+    d_line(ic(x,s,4), ic(y,s,20), ic(x,s,20), ic(y,s,20), col, 2)
+    d_line(ic(x,s,20), ic(y,s,20), ic(x,s,20), ic(y,s,15), col, 2)
+  } else if pool_eq(off, ln, "warning") {
+    d_line(ic(x,s,12), ic(y,s,4), ic(x,s,22), ic(y,s,20), col, 2)
+    d_line(ic(x,s,22), ic(y,s,20), ic(x,s,2), ic(y,s,20), col, 2)
+    d_line(ic(x,s,2), ic(y,s,20), ic(x,s,12), ic(y,s,4), col, 2)
+    d_line(ic(x,s,12), ic(y,s,10), ic(x,s,12), ic(y,s,15), col, 2)
+    d_circle(ic(x,s,12), ic(y,s,18), imax(s * 1 / 24, 1), col)
+  } else if pool_eq(off, ln, "headphones") {
+    d_outline(ic(x,s,3), ic(y,s,13), s * 4 / 24, s * 7 / 24, col)
+    d_outline(ic(x,s,17), ic(y,s,13), s * 4 / 24, s * 7 / 24, col)
+    d_line(ic(x,s,4), ic(y,s,16), ic(x,s,4), ic(y,s,12), col, 2)
+    d_line(ic(x,s,4), ic(y,s,12), ic(x,s,7), ic(y,s,6), col, 2)
+    d_line(ic(x,s,7), ic(y,s,6), ic(x,s,17), ic(y,s,6), col, 2)
+    d_line(ic(x,s,17), ic(y,s,6), ic(x,s,20), ic(y,s,12), col, 2)
+    d_line(ic(x,s,20), ic(y,s,12), ic(x,s,20), ic(y,s,16), col, 2)
+  } else if pool_eq(off, ln, "battery") {
+    d_outline(ic(x,s,3), ic(y,s,8), s * 17 / 24, s * 9 / 24, col)
+    d_line(ic(x,s,22), ic(y,s,11), ic(x,s,22), ic(y,s,15), col, 2)
+    bl := g_icon_level
+    if bl < 0 { bl = 100 }
+    if bl > 0 {
+      bc := col
+      if bl <= 20 { bc = C_DANGER } else if bl <= 40 { bc = C_WARN }
+      d_fill(ic(x,s,5), ic(y,s,10), imax(s * 13 * bl / 2400, 1), imax(s * 5 / 24, 1), bc, 0)
+    }
+  } else if pool_eq(off, ln, "signal") {
+    sl := g_icon_level
+    if sl < 0 { sl = 100 }
+    bars := (sl + 24) / 25
+    for i in 0..4 {
+      bh := 5 + i * 4
+      if i < bars {
+        d_fill(ic(x,s,4 + i * 5), ic(y,s,20 - bh), imax(s * 3 / 24, 1), s * bh / 24, col, 0)
+      } else {
+        d_outline(ic(x,s,4 + i * 5), ic(y,s,20 - bh), s * 3 / 24, s * bh / 24, C_DIM)
+      }
+    }
+  } else if pool_eq(off, ln, "minimize") {
+    d_line(ic(x,s,5), ic(y,s,18), ic(x,s,19), ic(y,s,18), col, 2)
+  } else if pool_eq(off, ln, "maximize") {
+    d_outline(ic(x,s,6), ic(y,s,6), s * 12 / 24, s * 12 / 24, col)
+  } else if pool_eq(off, ln, "restore") {
+    d_outline(ic(x,s,4), ic(y,s,8), s * 12 / 24, s * 12 / 24, col)
+    d_line(ic(x,s,8), ic(y,s,8), ic(x,s,8), ic(y,s,4), col, 2)
+    d_line(ic(x,s,8), ic(y,s,4), ic(x,s,20), ic(y,s,4), col, 2)
+    d_line(ic(x,s,20), ic(y,s,4), ic(x,s,20), ic(y,s,16), col, 2)
+    d_line(ic(x,s,20), ic(y,s,16), ic(x,s,16), ic(y,s,16), col, 2)
+  } else if pool_eq(off, ln, "close") {
+    d_line(ic(x,s,6), ic(y,s,6), ic(x,s,18), ic(y,s,18), col, 2)
+    d_line(ic(x,s,18), ic(y,s,6), ic(x,s,6), ic(y,s,18), col, 2)
+  } else if pool_eq(off, ln, "launcher") {
+    d_line(ic(x,s,12), ic(y,s,3), ic(x,s,16), ic(y,s,9), col, 2)
+    d_line(ic(x,s,16), ic(y,s,9), ic(x,s,16), ic(y,s,15), col, 2)
+    d_line(ic(x,s,16), ic(y,s,15), ic(x,s,12), ic(y,s,18), col, 2)
+    d_line(ic(x,s,12), ic(y,s,18), ic(x,s,8), ic(y,s,15), col, 2)
+    d_line(ic(x,s,8), ic(y,s,15), ic(x,s,8), ic(y,s,9), col, 2)
+    d_line(ic(x,s,8), ic(y,s,9), ic(x,s,12), ic(y,s,3), col, 2)
+    d_line(ic(x,s,8), ic(y,s,13), ic(x,s,4), ic(y,s,18), col, 2)
+    d_line(ic(x,s,4), ic(y,s,18), ic(x,s,8), ic(y,s,17), col, 2)
+    d_line(ic(x,s,16), ic(y,s,13), ic(x,s,20), ic(y,s,18), col, 2)
+    d_line(ic(x,s,20), ic(y,s,18), ic(x,s,16), ic(y,s,17), col, 2)
+    d_ring(ic(x,s,12), ic(y,s,10), s * 2 / 24, col, 3, 0)
+  } else if pool_eq(off, ln, "task-view") {
+    d_outline(ic(x,s,3), ic(y,s,5), s * 8 / 24, s * 14 / 24, col)
+    d_outline(ic(x,s,13), ic(y,s,5), s * 8 / 24, s * 14 / 24, col)
+  } else if pool_eq(off, ln, "widgets") {
+    d_outline(ic(x,s,3), ic(y,s,3), s * 8 / 24, s * 8 / 24, col)
+    d_outline(ic(x,s,13), ic(y,s,3), s * 8 / 24, s * 8 / 24, col)
+    d_outline(ic(x,s,3), ic(y,s,13), s * 8 / 24, s * 8 / 24, col)
+    d_ring(ic(x,s,17), ic(y,s,17), s * 4 / 24, col, 3, 0)
+  } else if pool_eq(off, ln, "split-left") {
+    d_outline(ic(x,s,3), ic(y,s,5), s * 18 / 24, s * 14 / 24, col)
+    d_fill(ic(x,s,5), ic(y,s,7), imax(s * 5 / 24,1), imax(s * 10 / 24,1), col, 0)
+    d_line(ic(x,s,12), ic(y,s,5), ic(x,s,12), ic(y,s,19), col, 2)
+  } else if pool_eq(off, ln, "split-right") {
+    d_outline(ic(x,s,3), ic(y,s,5), s * 18 / 24, s * 14 / 24, col)
+    d_fill(ic(x,s,14), ic(y,s,7), imax(s * 5 / 24,1), imax(s * 10 / 24,1), col, 0)
+    d_line(ic(x,s,12), ic(y,s,5), ic(x,s,12), ic(y,s,19), col, 2)
+  } else if pool_eq(off, ln, "snap-layout") {
+    d_outline(ic(x,s,3), ic(y,s,4), s * 18 / 24, s * 16 / 24, col)
+    d_line(ic(x,s,12), ic(y,s,4), ic(x,s,12), ic(y,s,20), col, 2)
+    d_line(ic(x,s,3), ic(y,s,12), ic(x,s,21), ic(y,s,12), col, 2)
+  } else if pool_eq(off, ln, "pin") {
+    d_line(ic(x,s,9), ic(y,s,3), ic(x,s,15), ic(y,s,3), col, 2)
+    d_line(ic(x,s,15), ic(y,s,3), ic(x,s,14), ic(y,s,10), col, 2)
+    d_line(ic(x,s,14), ic(y,s,10), ic(x,s,18), ic(y,s,14), col, 2)
+    d_line(ic(x,s,18), ic(y,s,14), ic(x,s,6), ic(y,s,14), col, 2)
+    d_line(ic(x,s,6), ic(y,s,14), ic(x,s,10), ic(y,s,10), col, 2)
+    d_line(ic(x,s,10), ic(y,s,10), ic(x,s,9), ic(y,s,3), col, 2)
+    d_line(ic(x,s,12), ic(y,s,14), ic(x,s,12), ic(y,s,21), col, 2)
+  } else if pool_eq(off, ln, "ethernet") {
+    d_outline(ic(x,s,7), ic(y,s,3), s * 10 / 24, s * 8 / 24, col)
+    d_line(ic(x,s,10), ic(y,s,11), ic(x,s,10), ic(y,s,15), col, 2)
+    d_line(ic(x,s,14), ic(y,s,11), ic(x,s,14), ic(y,s,15), col, 2)
+    d_line(ic(x,s,12), ic(y,s,15), ic(x,s,12), ic(y,s,21), col, 2)
+    d_line(ic(x,s,9), ic(y,s,6), ic(x,s,9), ic(y,s,9), col, 2)
+    d_line(ic(x,s,12), ic(y,s,6), ic(x,s,12), ic(y,s,9), col, 2)
+    d_line(ic(x,s,15), ic(y,s,6), ic(x,s,15), ic(y,s,9), col, 2)
+  } else if pool_eq(off, ln, "airplane") {
+    d_line(ic(x,s,12), ic(y,s,3), ic(x,s,14), ic(y,s,10), col, 2)
+    d_line(ic(x,s,14), ic(y,s,10), ic(x,s,21), ic(y,s,14), col, 2)
+    d_line(ic(x,s,21), ic(y,s,14), ic(x,s,21), ic(y,s,17), col, 2)
+    d_line(ic(x,s,14), ic(y,s,15), ic(x,s,14), ic(y,s,19), col, 2)
+    d_line(ic(x,s,14), ic(y,s,19), ic(x,s,17), ic(y,s,21), col, 2)
+    d_line(ic(x,s,17), ic(y,s,21), ic(x,s,12), ic(y,s,20), col, 2)
+    d_line(ic(x,s,12), ic(y,s,20), ic(x,s,7), ic(y,s,21), col, 2)
+    d_line(ic(x,s,7), ic(y,s,21), ic(x,s,10), ic(y,s,19), col, 2)
+    d_line(ic(x,s,10), ic(y,s,19), ic(x,s,10), ic(y,s,15), col, 2)
+    d_line(ic(x,s,10), ic(y,s,15), ic(x,s,3), ic(y,s,17), col, 2)
+    d_line(ic(x,s,3), ic(y,s,17), ic(x,s,3), ic(y,s,14), col, 2)
+    d_line(ic(x,s,3), ic(y,s,14), ic(x,s,10), ic(y,s,10), col, 2)
+    d_line(ic(x,s,10), ic(y,s,10), ic(x,s,12), ic(y,s,3), col, 2)
+  } else if pool_eq(off, ln, "vpn") {
+    d_outline(ic(x,s,5), ic(y,s,10), s * 14 / 24, s * 10 / 24, col)
+    d_line(ic(x,s,8), ic(y,s,10), ic(x,s,8), ic(y,s,7), col, 2)
+    d_line(ic(x,s,8), ic(y,s,7), ic(x,s,10), ic(y,s,4), col, 2)
+    d_line(ic(x,s,10), ic(y,s,4), ic(x,s,14), ic(y,s,4), col, 2)
+    d_line(ic(x,s,14), ic(y,s,4), ic(x,s,16), ic(y,s,7), col, 2)
+    d_line(ic(x,s,16), ic(y,s,7), ic(x,s,16), ic(y,s,10), col, 2)
+    d_line(ic(x,s,9), ic(y,s,15), ic(x,s,12), ic(y,s,12), col, 2)
+    d_line(ic(x,s,12), ic(y,s,12), ic(x,s,15), ic(y,s,15), col, 2)
+  } else if pool_eq(off, ln, "saver") {
+    d_line(ic(x,s,5), ic(y,s,19), ic(x,s,5), ic(y,s,10), col, 2)
+    d_line(ic(x,s,5), ic(y,s,10), ic(x,s,9), ic(y,s,5), col, 2)
+    d_line(ic(x,s,9), ic(y,s,5), ic(x,s,19), ic(y,s,5), col, 2)
+    d_line(ic(x,s,19), ic(y,s,5), ic(x,s,18), ic(y,s,13), col, 2)
+    d_line(ic(x,s,18), ic(y,s,13), ic(x,s,12), ic(y,s,18), col, 2)
+    d_line(ic(x,s,12), ic(y,s,18), ic(x,s,5), ic(y,s,19), col, 2)
+    d_line(ic(x,s,5), ic(y,s,19), ic(x,s,13), ic(y,s,11), col, 2)
+  } else if pool_eq(off, ln, "sleep") {
+    d_line(ic(x,s,19), ic(y,s,15), ic(x,s,14), ic(y,s,20), col, 2)
+    d_line(ic(x,s,14), ic(y,s,20), ic(x,s,7), ic(y,s,18), col, 2)
+    d_line(ic(x,s,7), ic(y,s,18), ic(x,s,4), ic(y,s,12), col, 2)
+    d_line(ic(x,s,4), ic(y,s,12), ic(x,s,7), ic(y,s,5), col, 2)
+    d_line(ic(x,s,7), ic(y,s,5), ic(x,s,12), ic(y,s,3), col, 2)
+    d_line(ic(x,s,12), ic(y,s,3), ic(x,s,9), ic(y,s,8), col, 2)
+    d_line(ic(x,s,9), ic(y,s,8), ic(x,s,11), ic(y,s,14), col, 2)
+    d_line(ic(x,s,11), ic(y,s,14), ic(x,s,16), ic(y,s,16), col, 2)
+    d_line(ic(x,s,16), ic(y,s,16), ic(x,s,19), ic(y,s,15), col, 2)
+  } else if pool_eq(off, ln, "restart") {
+    d_line(ic(x,s,20), ic(y,s,12), ic(x,s,18), ic(y,s,6), col, 2)
+    d_line(ic(x,s,18), ic(y,s,6), ic(x,s,12), ic(y,s,4), col, 2)
+    d_line(ic(x,s,12), ic(y,s,4), ic(x,s,6), ic(y,s,7), col, 2)
+    d_line(ic(x,s,6), ic(y,s,7), ic(x,s,4), ic(y,s,13), col, 2)
+    d_line(ic(x,s,4), ic(y,s,13), ic(x,s,7), ic(y,s,19), col, 2)
+    d_line(ic(x,s,7), ic(y,s,19), ic(x,s,13), ic(y,s,20), col, 2)
+    d_line(ic(x,s,13), ic(y,s,20), ic(x,s,19), ic(y,s,17), col, 2)
+    d_line(ic(x,s,20), ic(y,s,3), ic(x,s,20), ic(y,s,8), col, 2)
+    d_line(ic(x,s,20), ic(y,s,8), ic(x,s,15), ic(y,s,8), col, 2)
+  } else if pool_eq(off, ln, "shutdown") {
+    d_line(ic(x,s,12), ic(y,s,2), ic(x,s,12), ic(y,s,10), col, 2)
+    d_line(ic(x,s,7), ic(y,s,6), ic(x,s,5), ic(y,s,11), col, 2)
+    d_line(ic(x,s,5), ic(y,s,11), ic(x,s,7), ic(y,s,18), col, 2)
+    d_line(ic(x,s,7), ic(y,s,18), ic(x,s,12), ic(y,s,21), col, 2)
+    d_line(ic(x,s,12), ic(y,s,21), ic(x,s,17), ic(y,s,18), col, 2)
+    d_line(ic(x,s,17), ic(y,s,18), ic(x,s,19), ic(y,s,11), col, 2)
+    d_line(ic(x,s,19), ic(y,s,11), ic(x,s,17), ic(y,s,6), col, 2)
+  } else if pool_eq(off, ln, "brightness") {
+    d_line(ic(x,s,12), ic(y,s,2), ic(x,s,12), ic(y,s,5), col, 2)
+    d_line(ic(x,s,12), ic(y,s,19), ic(x,s,12), ic(y,s,22), col, 2)
+    d_line(ic(x,s,2), ic(y,s,12), ic(x,s,5), ic(y,s,12), col, 2)
+    d_line(ic(x,s,19), ic(y,s,12), ic(x,s,22), ic(y,s,12), col, 2)
+    d_line(ic(x,s,5), ic(y,s,5), ic(x,s,7), ic(y,s,7), col, 2)
+    d_line(ic(x,s,17), ic(y,s,17), ic(x,s,19), ic(y,s,19), col, 2)
+    d_line(ic(x,s,19), ic(y,s,5), ic(x,s,17), ic(y,s,7), col, 2)
+    d_line(ic(x,s,7), ic(y,s,17), ic(x,s,5), ic(y,s,19), col, 2)
+    d_ring(ic(x,s,12), ic(y,s,12), s * 4 / 24, col, 3, 0)
+  } else if pool_eq(off, ln, "moon") {
+    d_line(ic(x,s,20), ic(y,s,15), ic(x,s,15), ic(y,s,20), col, 2)
+    d_line(ic(x,s,15), ic(y,s,20), ic(x,s,8), ic(y,s,18), col, 2)
+    d_line(ic(x,s,8), ic(y,s,18), ic(x,s,5), ic(y,s,12), col, 2)
+    d_line(ic(x,s,5), ic(y,s,12), ic(x,s,8), ic(y,s,5), col, 2)
+    d_line(ic(x,s,8), ic(y,s,5), ic(x,s,13), ic(y,s,3), col, 2)
+    d_line(ic(x,s,13), ic(y,s,3), ic(x,s,10), ic(y,s,8), col, 2)
+    d_line(ic(x,s,10), ic(y,s,8), ic(x,s,12), ic(y,s,14), col, 2)
+    d_line(ic(x,s,12), ic(y,s,14), ic(x,s,17), ic(y,s,16), col, 2)
+    d_line(ic(x,s,17), ic(y,s,16), ic(x,s,20), ic(y,s,15), col, 2)
+  } else if pool_eq(off, ln, "quick-settings") {
+    d_line(ic(x,s,5), ic(y,s,7), ic(x,s,19), ic(y,s,7), col, 2)
+    d_line(ic(x,s,5), ic(y,s,12), ic(x,s,19), ic(y,s,12), col, 2)
+    d_line(ic(x,s,5), ic(y,s,17), ic(x,s,19), ic(y,s,17), col, 2)
+    d_ring(ic(x,s,9), ic(y,s,7), s * 2 / 24, col, 3, 0)
+    d_ring(ic(x,s,15), ic(y,s,12), s * 2 / 24, col, 3, 0)
+    d_ring(ic(x,s,8), ic(y,s,17), s * 2 / 24, col, 3, 0)
+  } else if pool_eq(off, ln, "desktop") {
+    d_outline(ic(x,s,3), ic(y,s,4), s * 18 / 24, s * 13 / 24, col)
+    d_line(ic(x,s,12), ic(y,s,17), ic(x,s,12), ic(y,s,20), col, 2)
+    d_line(ic(x,s,8), ic(y,s,20), ic(x,s,16), ic(y,s,20), col, 2)
+  } else if pool_eq(off, ln, "pictures") {
+    d_outline(ic(x,s,3), ic(y,s,5), s * 18 / 24, s * 14 / 24, col)
+    d_line(ic(x,s,3), ic(y,s,17), ic(x,s,8), ic(y,s,13), col, 2)
+    d_line(ic(x,s,8), ic(y,s,13), ic(x,s,12), ic(y,s,16), col, 2)
+    d_line(ic(x,s,12), ic(y,s,16), ic(x,s,16), ic(y,s,12), col, 2)
+    d_line(ic(x,s,16), ic(y,s,12), ic(x,s,21), ic(y,s,17), col, 2)
+    d_ring(ic(x,s,9), ic(y,s,10), s * 2 / 24, col, 3, 0)
+  } else if pool_eq(off, ln, "videos") {
+    d_outline(ic(x,s,3), ic(y,s,6), s * 13 / 24, s * 12 / 24, col)
+    d_line(ic(x,s,16), ic(y,s,10), ic(x,s,21), ic(y,s,7), col, 2)
+    d_line(ic(x,s,21), ic(y,s,7), ic(x,s,21), ic(y,s,17), col, 2)
+    d_line(ic(x,s,21), ic(y,s,17), ic(x,s,16), ic(y,s,14), col, 2)
+  } else if pool_eq(off, ln, "trash-full") {
+    d_line(ic(x,s,4), ic(y,s,8), ic(x,s,20), ic(y,s,8), col, 2)
+    d_line(ic(x,s,9), ic(y,s,8), ic(x,s,10), ic(y,s,4), col, 2)
+    d_line(ic(x,s,10), ic(y,s,4), ic(x,s,14), ic(y,s,4), col, 2)
+    d_line(ic(x,s,14), ic(y,s,4), ic(x,s,15), ic(y,s,8), col, 2)
+    d_line(ic(x,s,6), ic(y,s,8), ic(x,s,7), ic(y,s,20), col, 2)
+    d_line(ic(x,s,18), ic(y,s,8), ic(x,s,17), ic(y,s,20), col, 2)
+    d_line(ic(x,s,7), ic(y,s,20), ic(x,s,17), ic(y,s,20), col, 2)
+    d_line(ic(x,s,8), ic(y,s,8), ic(x,s,10), ic(y,s,5), col, 2)
+    d_line(ic(x,s,12), ic(y,s,8), ic(x,s,12), ic(y,s,4), col, 2)
+    d_line(ic(x,s,16), ic(y,s,8), ic(x,s,14), ic(y,s,5), col, 2)
+  } else if pool_eq(off, ln, "drive") {
+    d_outline(ic(x,s,3), ic(y,s,7), s * 18 / 24, s * 10 / 24, col)
+    d_line(ic(x,s,3), ic(y,s,13), ic(x,s,21), ic(y,s,13), col, 2)
+    d_circle(ic(x,s,17), ic(y,s,15), imax(s * 1 / 24, 1), col)
+  } else if pool_eq(off, ln, "ssd") {
+    d_outline(ic(x,s,6), ic(y,s,3), s * 12 / 24, s * 18 / 24, col)
+    d_line(ic(x,s,9), ic(y,s,7), ic(x,s,15), ic(y,s,7), col, 2)
+    d_line(ic(x,s,9), ic(y,s,11), ic(x,s,15), ic(y,s,11), col, 2)
+    d_circle(ic(x,s,12), ic(y,s,16), imax(s * 1 / 24, 1), col)
+  } else if pool_eq(off, ln, "usb") {
+    d_line(ic(x,s,9), ic(y,s,3), ic(x,s,15), ic(y,s,3), col, 2)
+    d_line(ic(x,s,15), ic(y,s,3), ic(x,s,15), ic(y,s,8), col, 2)
+    d_line(ic(x,s,15), ic(y,s,8), ic(x,s,9), ic(y,s,8), col, 2)
+    d_line(ic(x,s,9), ic(y,s,8), ic(x,s,9), ic(y,s,3), col, 2)
+    d_line(ic(x,s,9), ic(y,s,8), ic(x,s,9), ic(y,s,21), col, 2)
+    d_line(ic(x,s,15), ic(y,s,8), ic(x,s,15), ic(y,s,21), col, 2)
+    d_line(ic(x,s,9), ic(y,s,21), ic(x,s,15), ic(y,s,21), col, 2)
+    d_line(ic(x,s,11), ic(y,s,5), ic(x,s,11), ic(y,s,6), col, 2)
+    d_line(ic(x,s,13), ic(y,s,5), ic(x,s,13), ic(y,s,6), col, 2)
+  } else if pool_eq(off, ln, "optical") {
+    d_line(ic(x,s,6), ic(y,s,6), ic(x,s,9), ic(y,s,9), col, 2)
+    d_line(ic(x,s,15), ic(y,s,15), ic(x,s,18), ic(y,s,18), col, 2)
+    d_ring(ic(x,s,12), ic(y,s,12), s * 9 / 24, col, 3, 0)
+    d_ring(ic(x,s,12), ic(y,s,12), s * 3 / 24, col, 3, 0)
+  } else if pool_eq(off, ln, "network") {
+    d_line(ic(x,s,10), ic(y,s,8), ic(x,s,7), ic(y,s,15), col, 2)
+    d_line(ic(x,s,14), ic(y,s,8), ic(x,s,17), ic(y,s,15), col, 2)
+    d_line(ic(x,s,9), ic(y,s,18), ic(x,s,15), ic(y,s,18), col, 2)
+    d_ring(ic(x,s,12), ic(y,s,6), s * 3 / 24, col, 3, 0)
+    d_ring(ic(x,s,6), ic(y,s,18), s * 3 / 24, col, 3, 0)
+    d_ring(ic(x,s,18), ic(y,s,18), s * 3 / 24, col, 3, 0)
+  } else if pool_eq(off, ln, "cloud") {
+    d_line(ic(x,s,7), ic(y,s,19), ic(x,s,17), ic(y,s,19), col, 2)
+    d_line(ic(x,s,17), ic(y,s,19), ic(x,s,20), ic(y,s,16), col, 2)
+    d_line(ic(x,s,20), ic(y,s,16), ic(x,s,19), ic(y,s,12), col, 2)
+    d_line(ic(x,s,19), ic(y,s,12), ic(x,s,15), ic(y,s,10), col, 2)
+    d_line(ic(x,s,15), ic(y,s,10), ic(x,s,12), ic(y,s,6), col, 2)
+    d_line(ic(x,s,12), ic(y,s,6), ic(x,s,8), ic(y,s,8), col, 2)
+    d_line(ic(x,s,8), ic(y,s,8), ic(x,s,5), ic(y,s,12), col, 2)
+    d_line(ic(x,s,5), ic(y,s,12), ic(x,s,4), ic(y,s,16), col, 2)
+    d_line(ic(x,s,4), ic(y,s,16), ic(x,s,7), ic(y,s,19), col, 2)
+  } else if pool_eq(off, ln, "new-folder") {
+    d_line(ic(x,s,3), ic(y,s,7), ic(x,s,3), ic(y,s,19), col, 2)
+    d_line(ic(x,s,3), ic(y,s,19), ic(x,s,21), ic(y,s,19), col, 2)
+    d_line(ic(x,s,21), ic(y,s,19), ic(x,s,21), ic(y,s,8), col, 2)
+    d_line(ic(x,s,21), ic(y,s,8), ic(x,s,11), ic(y,s,8), col, 2)
+    d_line(ic(x,s,11), ic(y,s,8), ic(x,s,9), ic(y,s,5), col, 2)
+    d_line(ic(x,s,9), ic(y,s,5), ic(x,s,3), ic(y,s,5), col, 2)
+    d_line(ic(x,s,3), ic(y,s,5), ic(x,s,3), ic(y,s,7), col, 2)
+    d_line(ic(x,s,12), ic(y,s,11), ic(x,s,12), ic(y,s,16), col, 2)
+    d_line(ic(x,s,10), ic(y,s,14), ic(x,s,15), ic(y,s,14), col, 2)
+  } else if pool_eq(off, ln, "cut") {
+    d_line(ic(x,s,8), ic(y,s,9), ic(x,s,20), ic(y,s,18), col, 2)
+    d_line(ic(x,s,8), ic(y,s,15), ic(x,s,20), ic(y,s,6), col, 2)
+    d_ring(ic(x,s,6), ic(y,s,7), s * 3 / 24, col, 3, 0)
+    d_ring(ic(x,s,6), ic(y,s,17), s * 3 / 24, col, 3, 0)
+  } else if pool_eq(off, ln, "copy") {
+    d_outline(ic(x,s,8), ic(y,s,8), s * 12 / 24, s * 12 / 24, col)
+    d_line(ic(x,s,16), ic(y,s,8), ic(x,s,16), ic(y,s,4), col, 2)
+    d_line(ic(x,s,16), ic(y,s,4), ic(x,s,4), ic(y,s,4), col, 2)
+    d_line(ic(x,s,4), ic(y,s,4), ic(x,s,4), ic(y,s,16), col, 2)
+    d_line(ic(x,s,4), ic(y,s,16), ic(x,s,8), ic(y,s,16), col, 2)
+  } else if pool_eq(off, ln, "paste") {
+    d_outline(ic(x,s,6), ic(y,s,5), s * 14 / 24, s * 16 / 24, col)
+    d_line(ic(x,s,10), ic(y,s,5), ic(x,s,10), ic(y,s,3), col, 2)
+    d_line(ic(x,s,10), ic(y,s,3), ic(x,s,16), ic(y,s,3), col, 2)
+    d_line(ic(x,s,16), ic(y,s,3), ic(x,s,16), ic(y,s,5), col, 2)
+    d_line(ic(x,s,9), ic(y,s,11), ic(x,s,17), ic(y,s,11), col, 2)
+    d_line(ic(x,s,9), ic(y,s,15), ic(x,s,15), ic(y,s,15), col, 2)
+  } else if pool_eq(off, ln, "rename") {
+    d_line(ic(x,s,5), ic(y,s,19), ic(x,s,6), ic(y,s,14), col, 2)
+    d_line(ic(x,s,6), ic(y,s,14), ic(x,s,16), ic(y,s,4), col, 2)
+    d_line(ic(x,s,16), ic(y,s,4), ic(x,s,20), ic(y,s,8), col, 2)
+    d_line(ic(x,s,20), ic(y,s,8), ic(x,s,10), ic(y,s,18), col, 2)
+    d_line(ic(x,s,10), ic(y,s,18), ic(x,s,5), ic(y,s,19), col, 2)
+    d_line(ic(x,s,14), ic(y,s,6), ic(x,s,18), ic(y,s,10), col, 2)
+  } else if pool_eq(off, ln, "share") {
+    d_line(ic(x,s,9), ic(y,s,10), ic(x,s,15), ic(y,s,8), col, 2)
+    d_line(ic(x,s,9), ic(y,s,14), ic(x,s,15), ic(y,s,16), col, 2)
+    d_ring(ic(x,s,6), ic(y,s,12), s * 3 / 24, col, 3, 0)
+    d_ring(ic(x,s,18), ic(y,s,6), s * 3 / 24, col, 3, 0)
+    d_ring(ic(x,s,18), ic(y,s,18), s * 3 / 24, col, 3, 0)
+  } else if pool_eq(off, ln, "properties") {
+    d_outline(ic(x,s,5), ic(y,s,4), s * 14 / 24, s * 16 / 24, col)
+    d_circle(ic(x,s,9), ic(y,s,9), 1, col)
+    d_line(ic(x,s,12), ic(y,s,9), ic(x,s,16), ic(y,s,9), col, 2)
+    d_circle(ic(x,s,9), ic(y,s,13), 1, col)
+    d_line(ic(x,s,12), ic(y,s,13), ic(x,s,16), ic(y,s,13), col, 2)
+    d_circle(ic(x,s,9), ic(y,s,17), 1, col)
+    d_line(ic(x,s,12), ic(y,s,17), ic(x,s,14), ic(y,s,17), col, 2)
+  } else if pool_eq(off, ln, "chevron") {
+    d_line(ic(x,s,9), ic(y,s,5), ic(x,s,16), ic(y,s,12), col, 2)
+    d_line(ic(x,s,16), ic(y,s,12), ic(x,s,9), ic(y,s,19), col, 2)
+  } else if pool_eq(off, ln, "remove") {
+    d_line(ic(x,s,5), ic(y,s,12), ic(x,s,19), ic(y,s,12), col, 2)
+  } else if pool_eq(off, ln, "edit") {
+    d_line(ic(x,s,4), ic(y,s,20), ic(x,s,5), ic(y,s,15), col, 2)
+    d_line(ic(x,s,5), ic(y,s,15), ic(x,s,15), ic(y,s,5), col, 2)
+    d_line(ic(x,s,15), ic(y,s,5), ic(x,s,19), ic(y,s,9), col, 2)
+    d_line(ic(x,s,19), ic(y,s,9), ic(x,s,9), ic(y,s,19), col, 2)
+    d_line(ic(x,s,9), ic(y,s,19), ic(x,s,4), ic(y,s,20), col, 2)
+    d_line(ic(x,s,13), ic(y,s,7), ic(x,s,17), ic(y,s,11), col, 2)
+  } else if pool_eq(off, ln, "save") {
+    d_outline(ic(x,s,5), ic(y,s,4), s * 14 / 24, s * 16 / 24, col)
+    d_line(ic(x,s,8), ic(y,s,4), ic(x,s,8), ic(y,s,10), col, 2)
+    d_line(ic(x,s,8), ic(y,s,10), ic(x,s,16), ic(y,s,10), col, 2)
+    d_line(ic(x,s,16), ic(y,s,10), ic(x,s,16), ic(y,s,4), col, 2)
+    d_line(ic(x,s,8), ic(y,s,20), ic(x,s,8), ic(y,s,15), col, 2)
+    d_line(ic(x,s,8), ic(y,s,15), ic(x,s,16), ic(y,s,15), col, 2)
+    d_line(ic(x,s,16), ic(y,s,15), ic(x,s,16), ic(y,s,20), col, 2)
+  } else if pool_eq(off, ln, "undo") {
+    d_line(ic(x,s,9), ic(y,s,7), ic(x,s,4), ic(y,s,12), col, 2)
+    d_line(ic(x,s,4), ic(y,s,12), ic(x,s,9), ic(y,s,17), col, 2)
+    d_line(ic(x,s,4), ic(y,s,12), ic(x,s,14), ic(y,s,12), col, 2)
+    d_line(ic(x,s,14), ic(y,s,12), ic(x,s,18), ic(y,s,14), col, 2)
+    d_line(ic(x,s,18), ic(y,s,14), ic(x,s,19), ic(y,s,19), col, 2)
+  } else if pool_eq(off, ln, "redo") {
+    d_line(ic(x,s,15), ic(y,s,7), ic(x,s,20), ic(y,s,12), col, 2)
+    d_line(ic(x,s,20), ic(y,s,12), ic(x,s,15), ic(y,s,17), col, 2)
+    d_line(ic(x,s,20), ic(y,s,12), ic(x,s,10), ic(y,s,12), col, 2)
+    d_line(ic(x,s,10), ic(y,s,12), ic(x,s,6), ic(y,s,14), col, 2)
+    d_line(ic(x,s,6), ic(y,s,14), ic(x,s,5), ic(y,s,19), col, 2)
+  } else if pool_eq(off, ln, "filter") {
+    d_line(ic(x,s,4), ic(y,s,5), ic(x,s,20), ic(y,s,5), col, 2)
+    d_line(ic(x,s,20), ic(y,s,5), ic(x,s,14), ic(y,s,12), col, 2)
+    d_line(ic(x,s,14), ic(y,s,12), ic(x,s,14), ic(y,s,19), col, 2)
+    d_line(ic(x,s,14), ic(y,s,19), ic(x,s,10), ic(y,s,21), col, 2)
+    d_line(ic(x,s,10), ic(y,s,21), ic(x,s,10), ic(y,s,12), col, 2)
+    d_line(ic(x,s,10), ic(y,s,12), ic(x,s,4), ic(y,s,5), col, 2)
+  } else if pool_eq(off, ln, "sort") {
+    d_line(ic(x,s,7), ic(y,s,4), ic(x,s,7), ic(y,s,17), col, 2)
+    d_line(ic(x,s,4), ic(y,s,14), ic(x,s,7), ic(y,s,17), col, 2)
+    d_line(ic(x,s,7), ic(y,s,17), ic(x,s,10), ic(y,s,14), col, 2)
+    d_line(ic(x,s,17), ic(y,s,20), ic(x,s,17), ic(y,s,7), col, 2)
+    d_line(ic(x,s,14), ic(y,s,10), ic(x,s,17), ic(y,s,7), col, 2)
+    d_line(ic(x,s,17), ic(y,s,7), ic(x,s,20), ic(y,s,10), col, 2)
+  } else if pool_eq(off, ln, "radio") {
+    d_ring(ic(x,s,12), ic(y,s,12), s * 8 / 24, col, 3, 0)
+    d_circle(ic(x,s,12), ic(y,s,12), imax(s * 3 / 24, 1), col)
+  } else if pool_eq(off, ln, "kebab") {
+    d_circle(ic(x,s,12), ic(y,s,5), imax(s * 2 / 24, 1), col)
+    d_circle(ic(x,s,12), ic(y,s,12), imax(s * 2 / 24, 1), col)
+    d_circle(ic(x,s,12), ic(y,s,19), imax(s * 2 / 24, 1), col)
+  } else if pool_eq(off, ln, "meatball") {
+    d_circle(ic(x,s,5), ic(y,s,12), imax(s * 2 / 24, 1), col)
+    d_circle(ic(x,s,12), ic(y,s,12), imax(s * 2 / 24, 1), col)
+    d_circle(ic(x,s,19), ic(y,s,12), imax(s * 2 / 24, 1), col)
+  } else if pool_eq(off, ln, "hamburger") {
+    d_line(ic(x,s,4), ic(y,s,7), ic(x,s,20), ic(y,s,7), col, 2)
+    d_line(ic(x,s,4), ic(y,s,12), ic(x,s,20), ic(y,s,12), col, 2)
+    d_line(ic(x,s,4), ic(y,s,17), ic(x,s,20), ic(y,s,17), col, 2)
+  } else if pool_eq(off, ln, "expand") {
+    d_line(ic(x,s,9), ic(y,s,5), ic(x,s,12), ic(y,s,8), col, 2)
+    d_line(ic(x,s,12), ic(y,s,8), ic(x,s,15), ic(y,s,5), col, 2)
+    d_line(ic(x,s,9), ic(y,s,19), ic(x,s,12), ic(y,s,16), col, 2)
+    d_line(ic(x,s,12), ic(y,s,16), ic(x,s,15), ic(y,s,19), col, 2)
+  } else if pool_eq(off, ln, "collapse") {
+    d_line(ic(x,s,9), ic(y,s,8), ic(x,s,12), ic(y,s,5), col, 2)
+    d_line(ic(x,s,12), ic(y,s,5), ic(x,s,15), ic(y,s,8), col, 2)
+    d_line(ic(x,s,9), ic(y,s,16), ic(x,s,12), ic(y,s,19), col, 2)
+    d_line(ic(x,s,12), ic(y,s,19), ic(x,s,15), ic(y,s,16), col, 2)
+  } else if pool_eq(off, ln, "shield") {
+    d_line(ic(x,s,12), ic(y,s,3), ic(x,s,19), ic(y,s,6), col, 2)
+    d_line(ic(x,s,19), ic(y,s,6), ic(x,s,19), ic(y,s,12), col, 2)
+    d_line(ic(x,s,19), ic(y,s,12), ic(x,s,16), ic(y,s,18), col, 2)
+    d_line(ic(x,s,16), ic(y,s,18), ic(x,s,12), ic(y,s,21), col, 2)
+    d_line(ic(x,s,12), ic(y,s,21), ic(x,s,8), ic(y,s,18), col, 2)
+    d_line(ic(x,s,8), ic(y,s,18), ic(x,s,5), ic(y,s,12), col, 2)
+    d_line(ic(x,s,5), ic(y,s,12), ic(x,s,5), ic(y,s,6), col, 2)
+    d_line(ic(x,s,5), ic(y,s,6), ic(x,s,12), ic(y,s,3), col, 2)
+    d_line(ic(x,s,9), ic(y,s,12), ic(x,s,11), ic(y,s,14), col, 2)
+    d_line(ic(x,s,11), ic(y,s,14), ic(x,s,15), ic(y,s,9), col, 2)
+  } else if pool_eq(off, ln, "info") {
+    d_line(ic(x,s,12), ic(y,s,11), ic(x,s,12), ic(y,s,16), col, 2)
+    d_ring(ic(x,s,12), ic(y,s,12), s * 9 / 24, col, 3, 0)
+    d_circle(ic(x,s,12), ic(y,s,8), imax(s * 1 / 24, 1), col)
+  } else if pool_eq(off, ln, "error") {
+    d_line(ic(x,s,9), ic(y,s,9), ic(x,s,15), ic(y,s,15), col, 2)
+    d_line(ic(x,s,15), ic(y,s,9), ic(x,s,9), ic(y,s,15), col, 2)
+    d_ring(ic(x,s,12), ic(y,s,12), s * 9 / 24, col, 3, 0)
+  } else if pool_eq(off, ln, "success") {
+    d_line(ic(x,s,8), ic(y,s,12), ic(x,s,11), ic(y,s,15), col, 2)
+    d_line(ic(x,s,11), ic(y,s,15), ic(x,s,16), ic(y,s,9), col, 2)
+    d_ring(ic(x,s,12), ic(y,s,12), s * 9 / 24, col, 3, 0)
+  } else if pool_eq(off, ln, "help") {
+    d_line(ic(x,s,9), ic(y,s,9), ic(x,s,11), ic(y,s,7), col, 2)
+    d_line(ic(x,s,11), ic(y,s,7), ic(x,s,14), ic(y,s,7), col, 2)
+    d_line(ic(x,s,14), ic(y,s,7), ic(x,s,15), ic(y,s,10), col, 2)
+    d_line(ic(x,s,15), ic(y,s,10), ic(x,s,12), ic(y,s,13), col, 2)
+    d_line(ic(x,s,12), ic(y,s,13), ic(x,s,12), ic(y,s,15), col, 2)
+    d_ring(ic(x,s,12), ic(y,s,12), s * 9 / 24, col, 3, 0)
+    d_circle(ic(x,s,12), ic(y,s,18), imax(s * 1 / 24, 1), col)
+  } else if pool_eq(off, ln, "loading") {
+    d_line(ic(x,s,12), ic(y,s,4), ic(x,s,12), ic(y,s,7), col, 2)
+    d_line(ic(x,s,18), ic(y,s,6), ic(x,s,16), ic(y,s,8), col, 2)
+    d_line(ic(x,s,20), ic(y,s,12), ic(x,s,17), ic(y,s,12), col, 2)
+    d_ring(ic(x,s,12), ic(y,s,12), s * 8 / 24, col, 3, 0)
+  } else if pool_eq(off, ln, "monitor") {
+    d_outline(ic(x,s,3), ic(y,s,4), s * 18 / 24, s * 13 / 24, col)
+    d_line(ic(x,s,7), ic(y,s,14), ic(x,s,10), ic(y,s,10), col, 2)
+    d_line(ic(x,s,10), ic(y,s,10), ic(x,s,13), ic(y,s,12), col, 2)
+    d_line(ic(x,s,13), ic(y,s,12), ic(x,s,17), ic(y,s,7), col, 2)
+    d_line(ic(x,s,9), ic(y,s,20), ic(x,s,15), ic(y,s,20), col, 2)
+    d_line(ic(x,s,12), ic(y,s,17), ic(x,s,12), ic(y,s,20), col, 2)
+  } else if pool_eq(off, ln, "editor") {
+    d_outline(ic(x,s,6), ic(y,s,3), s * 12 / 24, s * 18 / 24, col)
+    d_line(ic(x,s,9), ic(y,s,8), ic(x,s,15), ic(y,s,8), col, 2)
+    d_line(ic(x,s,9), ic(y,s,12), ic(x,s,15), ic(y,s,12), col, 2)
+    d_line(ic(x,s,9), ic(y,s,16), ic(x,s,13), ic(y,s,16), col, 2)
+    d_line(ic(x,s,16), ic(y,s,15), ic(x,s,19), ic(y,s,18), col, 2)
+  } else if pool_eq(off, ln, "calculator") {
+    d_outline(ic(x,s,6), ic(y,s,3), s * 12 / 24, s * 18 / 24, col)
+    d_line(ic(x,s,9), ic(y,s,7), ic(x,s,15), ic(y,s,7), col, 2)
+    d_circle(ic(x,s,9), ic(y,s,11), imax(s * 1 / 24, 1), col)
+    d_circle(ic(x,s,12), ic(y,s,11), imax(s * 1 / 24, 1), col)
+    d_circle(ic(x,s,15), ic(y,s,11), imax(s * 1 / 24, 1), col)
+    d_circle(ic(x,s,9), ic(y,s,15), imax(s * 1 / 24, 1), col)
+    d_circle(ic(x,s,12), ic(y,s,15), imax(s * 1 / 24, 1), col)
+    d_circle(ic(x,s,15), ic(y,s,15), imax(s * 1 / 24, 1), col)
+  } else if pool_eq(off, ln, "calendar") {
+    d_outline(ic(x,s,4), ic(y,s,6), s * 16 / 24, s * 15 / 24, col)
+    d_line(ic(x,s,4), ic(y,s,10), ic(x,s,20), ic(y,s,10), col, 2)
+    d_line(ic(x,s,8), ic(y,s,3), ic(x,s,8), ic(y,s,7), col, 2)
+    d_line(ic(x,s,16), ic(y,s,3), ic(x,s,16), ic(y,s,7), col, 2)
+    d_circle(ic(x,s,8), ic(y,s,14), imax(s * 1 / 24, 1), col)
+    d_circle(ic(x,s,12), ic(y,s,14), imax(s * 1 / 24, 1), col)
+    d_circle(ic(x,s,16), ic(y,s,14), imax(s * 1 / 24, 1), col)
+    d_circle(ic(x,s,8), ic(y,s,18), imax(s * 1 / 24, 1), col)
+    d_circle(ic(x,s,12), ic(y,s,18), imax(s * 1 / 24, 1), col)
+  } else if pool_eq(off, ln, "alarm") {
+    d_line(ic(x,s,12), ic(y,s,13), ic(x,s,12), ic(y,s,9), col, 2)
+    d_line(ic(x,s,12), ic(y,s,13), ic(x,s,15), ic(y,s,15), col, 2)
+    d_line(ic(x,s,6), ic(y,s,5), ic(x,s,4), ic(y,s,3), col, 2)
+    d_line(ic(x,s,18), ic(y,s,5), ic(x,s,20), ic(y,s,3), col, 2)
+    d_line(ic(x,s,7), ic(y,s,19), ic(x,s,5), ic(y,s,21), col, 2)
+    d_line(ic(x,s,17), ic(y,s,19), ic(x,s,19), ic(y,s,21), col, 2)
+    d_ring(ic(x,s,12), ic(y,s,13), s * 7 / 24, col, 3, 0)
+  } else if pool_eq(off, ln, "screenshot") {
+    d_line(ic(x,s,4), ic(y,s,8), ic(x,s,4), ic(y,s,4), col, 2)
+    d_line(ic(x,s,4), ic(y,s,4), ic(x,s,8), ic(y,s,4), col, 2)
+    d_line(ic(x,s,16), ic(y,s,4), ic(x,s,20), ic(y,s,4), col, 2)
+    d_line(ic(x,s,20), ic(y,s,4), ic(x,s,20), ic(y,s,8), col, 2)
+    d_line(ic(x,s,20), ic(y,s,16), ic(x,s,20), ic(y,s,20), col, 2)
+    d_line(ic(x,s,20), ic(y,s,20), ic(x,s,16), ic(y,s,20), col, 2)
+    d_line(ic(x,s,8), ic(y,s,20), ic(x,s,4), ic(y,s,20), col, 2)
+    d_line(ic(x,s,4), ic(y,s,20), ic(x,s,4), ic(y,s,16), col, 2)
+    d_ring(ic(x,s,12), ic(y,s,12), s * 3 / 24, col, 3, 0)
+  } else if pool_eq(off, ln, "browser") {
+    d_line(ic(x,s,3), ic(y,s,12), ic(x,s,21), ic(y,s,12), col, 2)
+    d_line(ic(x,s,12), ic(y,s,3), ic(x,s,15), ic(y,s,6), col, 2)
+    d_line(ic(x,s,15), ic(y,s,6), ic(x,s,15), ic(y,s,18), col, 2)
+    d_line(ic(x,s,15), ic(y,s,18), ic(x,s,12), ic(y,s,21), col, 2)
+    d_line(ic(x,s,12), ic(y,s,21), ic(x,s,9), ic(y,s,18), col, 2)
+    d_line(ic(x,s,9), ic(y,s,18), ic(x,s,9), ic(y,s,6), col, 2)
+    d_line(ic(x,s,9), ic(y,s,6), ic(x,s,12), ic(y,s,3), col, 2)
+    d_ring(ic(x,s,12), ic(y,s,12), s * 9 / 24, col, 3, 0)
   } else {
     d_ring(x + s / 2, y + s / 2, s / 2 - 1, col, 3, 0)
+  }
+}
+// State overlay: base glyph in the state colour, then the
+// state mark. off/muted = diagonal slash over a dim glyph,
+// error = danger badge with a white cross, warning = warn
+// triangle badge, charging = warn bolt, presence = status
+// dot. Badges sit bottom-right and stay legible at 16px.
+fn emit_icon(x:i64, y:i64, s:i64, off:i64, ln:i64, col:i64) {
+  st := g_icon_state
+  bc := col
+  if st == IS_ACTIVE { bc = C_ACCENT }
+  if st == IS_OFF || st == IS_MUTED || st == IS_DISABLED ||
+     st == IS_OFFLINE { bc = C_DIM }
+  emit_icon_base(x, y, s, off, ln, bc)
+  if st == IS_OFF || st == IS_MUTED {
+    d_line(ic(x,s,4), ic(y,s,20), ic(x,s,20), ic(y,s,4), col, 2)
+  } else if st == IS_ERROR {
+    d_circle(ic(x,s,18), ic(y,s,18), imax(s * 5 / 24, 3), C_DANGER)
+    d_line(ic(x,s,16), ic(y,s,16), ic(x,s,20), ic(y,s,20), C_WHITE, 2)
+    d_line(ic(x,s,20), ic(y,s,16), ic(x,s,16), ic(y,s,20), C_WHITE, 2)
+  } else if st == IS_WARNING {
+    d_fill(ic(x,s,14), ic(y,s,19), imax(s * 9 / 24, 4), imax(s * 2 / 24, 1), C_WARN, 0)
+    d_line(ic(x,s,18), ic(y,s,12), ic(x,s,14), ic(y,s,20), C_WARN, 2)
+    d_line(ic(x,s,18), ic(y,s,12), ic(x,s,22), ic(y,s,20), C_WARN, 2)
+    d_line(ic(x,s,18), ic(y,s,15), ic(x,s,18), ic(y,s,18), C_ON_LIGHT, 2)
+  } else if st == IS_CHARGING {
+    d_line(ic(x,s,14), ic(y,s,3), ic(x,s,9), ic(y,s,13), C_WARN, 2)
+    d_line(ic(x,s,9), ic(y,s,13), ic(x,s,12), ic(y,s,13), C_WARN, 2)
+    d_line(ic(x,s,12), ic(y,s,13), ic(x,s,10), ic(y,s,21), C_WARN, 2)
+    d_line(ic(x,s,10), ic(y,s,21), ic(x,s,16), ic(y,s,11), C_WARN, 2)
+    d_line(ic(x,s,16), ic(y,s,11), ic(x,s,13), ic(y,s,11), C_WARN, 2)
+    d_line(ic(x,s,13), ic(y,s,11), ic(x,s,14), ic(y,s,3), C_WARN, 2)
+  } else if st == IS_UNREAD {
+    d_circle(ic(x,s,19), ic(y,s,5), imax(s * 4 / 24, 2), C_ACCENT)
+    d_ring(ic(x,s,19), ic(y,s,5), imax(s * 4 / 24, 2), C_BG, 2, 0)
+  } else if st == IS_ONLINE || st == IS_AWAY ||
+      st == IS_OFFLINE {
+    pc := C_OK
+    if st == IS_AWAY { pc = C_WARN }
+    if st == IS_OFFLINE { pc = C_DIM }
+    d_circle(ic(x,s,19), ic(y,s,19), imax(s * 4 / 24, 2), pc)
+    d_ring(ic(x,s,19), ic(y,s,19), imax(s * 4 / 24, 2), C_BG, 2, 0)
   }
 }
 
@@ -11700,7 +13363,11 @@ fn lower_scene() {
         cellx += g_vis_cell[vi]
       }
     } else if k == 2 {
+      g_icon_state = o_istate[i]
+      g_icon_level = o_ilevel[i]
       emit_icon(o_x[i], o_y[i], o_w[i], o_ioff[i], o_ilen[i], o_col[i])
+      g_icon_state = 0
+      g_icon_level = -1
     } else if k == 3 {
       d_line(o_x[i], o_y[i], o_w[i], o_h[i], o_col[i], 2)
     } else if k == 4 {
@@ -12120,12 +13787,19 @@ fn parse_tdl(data:[]u8) -> bool {
 }
 
 // ---- HTML + CSS codegen ----
+g_svg_state := 0
+g_svg_level := -1
 fn icon_inner(off:i64, ln:i64) -> []u8 {
   if pool_eq(off, ln, "folder") { ret "<path d='M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z'/>" }
   if pool_eq(off, ln, "file") { ret "<path d='M6 2h8l4 4v16H6z'/><path d='M14 2v4h4'/>" }
   if pool_eq(off, ln, "term") { ret "<rect x='3' y='4' width='18' height='16' rx='2'/><path d='M7 9l3 3-3 3'/><path d='M12 15h5'/>" }
   if pool_eq(off, ln, "clock") { ret "<circle cx='12' cy='12' r='9'/><path d='M12 7v5l3 2'/>" }
-  if pool_eq(off, ln, "wifi") { ret "<path d='M2 9a15 15 0 0 1 20 0'/><path d='M5.5 12.5a10 10 0 0 1 13 0'/><path d='M9 16a5 5 0 0 1 6 0'/><circle cx='12' cy='19' r='1' fill='currentColor'/>" }
+  if pool_eq(off, ln, "wifi") {
+    if g_svg_level == 0 { ret "<circle cx='12' cy='19' r='1' fill='currentColor'/>" }
+    if g_svg_level > 0 && g_svg_level <= 33 { ret "<path d='M9 16a5 5 0 0 1 6 0'/><circle cx='12' cy='19' r='1' fill='currentColor'/>" }
+    if g_svg_level > 33 && g_svg_level <= 66 { ret "<path d='M5.5 12.5a10 10 0 0 1 13 0'/><path d='M9 16a5 5 0 0 1 6 0'/><circle cx='12' cy='19' r='1' fill='currentColor'/>" }
+    ret "<path d='M2 9a15 15 0 0 1 20 0'/><path d='M5.5 12.5a10 10 0 0 1 13 0'/><path d='M9 16a5 5 0 0 1 6 0'/><circle cx='12' cy='19' r='1' fill='currentColor'/>"
+  }
   if pool_eq(off, ln, "gear") { ret "<circle cx='12' cy='12' r='3'/><path d='M12 2v3M12 19v3M2 12h3M19 12h3M4.5 4.5l2 2M17.5 17.5l2 2M19.5 4.5l-2 2M6.5 17.5l-2 2'/>" }
   if pool_eq(off, ln, "search") { ret "<circle cx='11' cy='11' r='7'/><path d='M21 21l-4.3-4.3'/>" }
   if pool_eq(off, ln, "home") { ret "<path d='M3 11l9-8 9 8'/><path d='M5 10v10h14V10'/>" }
@@ -12140,13 +13814,222 @@ fn icon_inner(off:i64, ln:i64) -> []u8 {
   if pool_eq(off, ln, "bell") { ret "<path d='M6 16v-5a6 6 0 0 1 12 0v5l1.5 3h-15z'/><path d='M10 21a2 2 0 0 0 4 0'/>" }
   if pool_eq(off, ln, "power") { ret "<path d='M12 3v8'/><path d='M6.3 6.5a8 8 0 1 0 11.4 0'/>" }
   if pool_eq(off, ln, "arrow") { ret "<path d='M4 12h15M13 6l6 6-6 6'/>" }
+  if pool_eq(off, ln, "documents") { ret "<path d='M9 3h10v13'/><rect x='5' y='6' width='11' height='15'/><path d='M8 11h5M8 15h5'/>" }
+  if pool_eq(off, ln, "downloads") { ret "<path d='M12 3v11M7 9l5 5 5-5'/><path d='M4 15v5h16v-5'/>" }
+  if pool_eq(off, ln, "internet") { ret "<circle cx='12' cy='12' r='9'/><path d='M3 12h18'/><ellipse cx='12' cy='12' rx='4' ry='9'/>" }
+  if pool_eq(off, ln, "login") { ret "<path d='M14 4h6v16h-6'/><path d='M3 12h12M10 7l5 5-5 5'/>" }
+  if pool_eq(off, ln, "logout") { ret "<path d='M10 4H4v16h6'/><path d='M9 12h12M16 7l5 5-5 5'/>" }
+  if pool_eq(off, ln, "bluetooth") { ret "<path d='M7 7l10 10-5 5V2l5 5L7 17'/>" }
+  if pool_eq(off, ln, "refresh") { ret "<path d='M20 12a8 8 0 1 1-2.3-5.6'/><path d='M20 3v5h-5'/>" }
+  if pool_eq(off, ln, "back") { ret "<path d='M20 12H5M11 6l-6 6 6 6'/>" }
+  if pool_eq(off, ln, "forward") { ret "<path d='M4 12h15M13 6l6 6-6 6'/>" }
+  if pool_eq(off, ln, "up") { ret "<path d='M12 20V5M6 11l6-6 6 6'/>" }
+  if pool_eq(off, ln, "down") { ret "<path d='M12 4v15M6 13l6 6 6-6'/>" }
+  if pool_eq(off, ln, "unknown") { ret "<rect x='6' y='3' width='12' height='18'/><path d='M9.5 9.5a2.5 2.5 0 1 1 3.4 2.3c-.6.3-.9.7-.9 1.7'/><circle cx='12' cy='17.5' r='0.5' fill='currentColor'/>" }
+  if pool_eq(off, ln, "tok") { ret "<rect x='6' y='3' width='12' height='18'/><path d='M12 7l4 5-4 5-4-5z'/><circle cx='12' cy='12' r='1' fill='currentColor'/>" }
+  if pool_eq(off, ln, "stop") { ret "<path d='M8 3h8l5 5v8l-5 5H8l-5-5V8z'/><rect x='9' y='9' width='6' height='6'/>" }
+  if pool_eq(off, ln, "pdf") { ret "<rect x='5' y='3' width='14' height='18'/><path d='M15 3v4h4'/><path d='M7 18v-5h2v2H7M11 18v-5l2 1v3l-2 1M15 18v-5h2M15 15h1'/>" }
+  if pool_eq(off, ln, "epub") { ret "<rect x='5' y='3' width='14' height='18'/><path d='M8 3v18'/><path d='M14 3v3l1-1 1 1V3'/><path d='M15 11h-4v6h4M11 14h3'/>" }
+  if pool_eq(off, ln, "markdown") { ret "<rect x='4' y='4' width='16' height='16'/><path d='M7 16V9l3 4 3-4v7'/><path d='M17 9v6M15 13l2 2 2-2'/>" }
+  if pool_eq(off, ln, "play") { ret "<path d='M7 5l12 7-12 7z'/>" }
+  if pool_eq(off, ln, "pause") { ret "<rect x='7' y='5' width='3' height='14'/><rect x='14' y='5' width='3' height='14'/>" }
+  if pool_eq(off, ln, "prev") { ret "<path d='M5 6v12'/><path d='M19 6l-9 6 9 6z'/>" }
+  if pool_eq(off, ln, "next") { ret "<path d='M5 6l9 6-9 6z'/><path d='M19 6v12'/>" }
+  if pool_eq(off, ln, "rewind") { ret "<path d='M11 6l-7 6 7 6z'/><path d='M20 6l-7 6 7 6z'/>" }
+  if pool_eq(off, ln, "fastforward") { ret "<path d='M4 6l7 6-7 6z'/><path d='M13 6l7 6-7 6z'/>" }
+  if pool_eq(off, ln, "volume") {
+    if g_svg_level == 0 { ret "<path d='M4 10h4l5-4v12l-5-4H4z'/>" }
+    if g_svg_level > 0 && g_svg_level <= 50 { ret "<path d='M4 10h4l5-4v12l-5-4H4z'/><path d='M16 9a4 4 0 0 1 0 6'/>" }
+    ret "<path d='M4 10h4l5-4v12l-5-4H4z'/><path d='M16 9a4 4 0 0 1 0 6'/><path d='M18.5 6.5a8 8 0 0 1 0 11'/>"
+  }
+  if pool_eq(off, ln, "mute") { ret "<path d='M4 10h4l5-4v12l-5-4H4z'/><path d='M16 10l5 5M21 10l-5 5'/>" }
+  if pool_eq(off, ln, "fullscreen") { ret "<path d='M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5'/>" }
+  if pool_eq(off, ln, "repeat") { ret "<path d='M5 8h12M14 5l3 3-3 3'/><path d='M19 16H7M10 13l-3 3 3 3'/>" }
+  if pool_eq(off, ln, "shuffle") { ret "<path d='M4 7h5l6 10h5M17 14l3 3-3 3'/><path d='M4 17h5l6-10h5M17 4l3 3-3 3'/>" }
+  if pool_eq(off, ln, "record") { ret "<circle cx='12' cy='12' r='8'/><circle cx='12' cy='12' r='3' fill='currentColor'/>" }
+  if pool_eq(off, ln, "exe") { ret "<rect x='4' y='4' width='16' height='16'/><path d='M4 9L20 9'/><path d='M10 12L10 17'/><path d='M10 17L15 14'/><path d='M15 14L10 12'/>" }
+  if pool_eq(off, ln, "bin") { ret "<rect x='7' y='7' width='10' height='10'/><rect x='10' y='10' width='4' height='4'/><path d='M9 3L9 7'/><path d='M15 3L15 7'/><path d='M9 17L9 21'/><path d='M15 17L15 21'/><path d='M3 9L7 9'/><path d='M3 15L7 15'/><path d='M17 9L21 9'/><path d='M17 15L21 15'/>" }
+  if pool_eq(off, ln, "deb") { ret "<path d='M12 3L20 7'/><path d='M20 7L20 17'/><path d='M20 17L12 21'/><path d='M12 21L4 17'/><path d='M4 17L4 7'/><path d='M4 7L12 3'/><circle cx='12' cy='12' r='4'/><circle cx='12' cy='12' r='1' fill='currentColor'/><path d='M16 9L18 7'/>" }
+  if pool_eq(off, ln, "rpm") { ret "<circle cx='12' cy='12' r='9'/><circle cx='12' cy='12' r='3'/><path d='M12 3L12 9'/><path d='M5 17L9 14'/><path d='M19 17L15 14'/>" }
+  if pool_eq(off, ln, "appimage") { ret "<rect x='5' y='3' width='14' height='18'/><path d='M5 17L10 11'/><path d='M10 11L13 14'/><path d='M13 14L16 10'/><path d='M16 10L19 17'/><circle cx='9' cy='7' r='2'/>" }
+  if pool_eq(off, ln, "flatpak") { ret "<path d='M4 8L12 4'/><path d='M12 4L20 8'/><path d='M20 8L20 16'/><path d='M20 16L12 20'/><path d='M12 20L4 16'/><path d='M4 16L4 8'/><path d='M4 8L12 12'/><path d='M20 8L12 12'/><path d='M12 12L12 20'/>" }
+  if pool_eq(off, ln, "snap-layout") { ret "<path d='M13 3L7 13'/><path d='M7 13L11 13'/><path d='M11 13L9 21'/><path d='M9 21L17 10'/><path d='M17 10L13 10'/><path d='M13 10L13 3'/>" }
+  if pool_eq(off, ln, "msi") { ret "<rect x='5' y='3' width='14' height='18'/><path d='M5 7L19 7'/><path d='M12 10L16 14'/><path d='M16 14L12 18'/><path d='M12 18L8 14'/><path d='M8 14L12 10'/><circle cx='12' cy='14' r='1' fill='currentColor'/>" }
+  if pool_eq(off, ln, "dmg") { ret "<circle cx='12' cy='12' r='9'/><path d='M12 7L12 14'/><path d='M9 11L12 14'/><path d='M15 11L12 14'/>" }
+  if pool_eq(off, ln, "pkg") { ret "<rect x='4' y='7' width='16' height='13'/><path d='M4 7L8 3'/><path d='M8 3L16 3'/><path d='M16 3L20 7'/><path d='M12 3L12 20'/><path d='M4 13L20 13'/>" }
+  if pool_eq(off, ln, "apk") { ret "<rect x='5' y='8' width='14' height='11'/><path d='M12 8L12 4'/><circle cx='12' cy='4' r='1' fill='currentColor'/><circle cx='9' cy='13' r='1' fill='currentColor'/><circle cx='15' cy='13' r='1' fill='currentColor'/><path d='M9 17L15 17'/><path d='M5 12L3 12'/><path d='M19 12L21 12'/>" }
+  if pool_eq(off, ln, "jar") { ret "<rect x='7' y='6' width='10' height='15'/><path d='M6 6L18 6'/><path d='M6 3L18 3'/><circle cx='12' cy='13' r='4'/><path d='M12 9L10 13'/><path d='M10 13L12 17'/>" }
+  if pool_eq(off, ln, "iso") { ret "<circle cx='12' cy='12' r='9'/><circle cx='12' cy='12' r='3'/><path d='M6 6L9 9'/><path d='M15 15L18 18'/>" }
+  if pool_eq(off, ln, "archive") { ret "<rect x='4' y='5' width='16' height='15'/><path d='M4 9L20 9'/><path d='M10 12L14 12'/><path d='M10 15L14 15'/><path d='M10 18L14 18'/>" }
+  if pool_eq(off, ln, "disk") { ret "<rect x='5' y='3' width='14' height='18'/><rect x='9' y='3' width='6' height='7'/><rect x='8' y='14' width='8' height='7'/><circle cx='16' cy='7' r='1' fill='currentColor'/>" }
+  if pool_eq(off, ln, "torrent") { ret "<path d='M6 4L6 14'/><path d='M6 14L9 19'/><path d='M9 19L15 19'/><path d='M15 19L18 14'/><path d='M18 14L18 4'/><path d='M6 4L10 4'/><path d='M10 4L10 9'/><path d='M6 9L10 9'/><path d='M14 4L18 4'/><path d='M14 4L14 9'/><path d='M14 9L18 9'/>" }
+  if pool_eq(off, ln, "audio") { ret "<rect x='6' y='3' width='12' height='18'/><path d='M9 10L9 14'/><path d='M12 8L12 16'/><path d='M15 10L15 14'/>" }
+  if pool_eq(off, ln, "video") { ret "<rect x='3' y='6' width='18' height='12'/><path d='M10 9L10 15'/><path d='M10 15L15 12'/><path d='M15 12L10 9'/>" }
+  if pool_eq(off, ln, "image-file") { ret "<rect x='6' y='3' width='12' height='18'/><path d='M14 3L14 7'/><path d='M14 7L18 7'/><path d='M6 17L10 13'/><path d='M10 13L13 16'/><path d='M13 16L15 14'/><path d='M15 14L18 17'/><circle cx='9' cy='9' r='1' fill='currentColor'/>" }
+  if pool_eq(off, ln, "text") { ret "<rect x='6' y='3' width='12' height='18'/><path d='M9 8L15 8'/><path d='M9 12L15 12'/><path d='M9 16L13 16'/>" }
+  if pool_eq(off, ln, "word") { ret "<rect x='6' y='3' width='12' height='18'/><path d='M8 9L10 16'/><path d='M10 16L12 11'/><path d='M12 11L14 16'/><path d='M14 16L16 9'/>" }
+  if pool_eq(off, ln, "spreadsheet") { ret "<rect x='4' y='4' width='16' height='16'/><path d='M4 9L20 9'/><path d='M4 14L20 14'/><path d='M9 4L9 20'/><path d='M15 4L15 20'/>" }
+  if pool_eq(off, ln, "presentation") { ret "<rect x='3' y='4' width='18' height='13'/><path d='M12 17L12 20'/><path d='M8 20L16 20'/><path d='M8 14L8 10'/><path d='M12 14L12 8'/><path d='M16 14L16 11'/>" }
+  if pool_eq(off, ln, "csv") { ret "<rect x='4' y='5' width='16' height='14'/><path d='M12 5L12 19'/><path d='M4 12L20 12'/><circle cx='8' cy='9' r='1' fill='currentColor'/><circle cx='16' cy='9' r='1' fill='currentColor'/><circle cx='8' cy='16' r='1' fill='currentColor'/><circle cx='16' cy='16' r='1' fill='currentColor'/>" }
+  if pool_eq(off, ln, "json") { ret "<path d='M10 4L8 6'/><path d='M8 6L8 10'/><path d='M8 10L6 12'/><path d='M6 12L8 14'/><path d='M8 14L8 18'/><path d='M8 18L10 20'/><path d='M14 4L16 6'/><path d='M16 6L16 10'/><path d='M16 10L18 12'/><path d='M18 12L16 14'/><path d='M16 14L16 18'/><path d='M16 18L14 20'/>" }
+  if pool_eq(off, ln, "xml") { ret "<path d='M8 7L4 12'/><path d='M4 12L8 17'/><path d='M16 7L20 12'/><path d='M20 12L16 17'/><path d='M13 5L11 19'/>" }
+  if pool_eq(off, ln, "code") { ret "<rect x='3' y='4' width='18' height='16'/><path d='M8 9L6 12'/><path d='M6 12L8 15'/><path d='M16 9L18 12'/><path d='M18 12L16 15'/>" }
+  if pool_eq(off, ln, "script") { ret "<rect x='6' y='3' width='12' height='18'/><path d='M9 9L11 11'/><path d='M11 11L9 13'/><path d='M12 15L15 15'/>" }
+  if pool_eq(off, ln, "html") { ret "<rect x='5' y='3' width='14' height='18'/><path d='M14 3L14 7'/><path d='M14 7L19 7'/><path d='M9 11L7 14'/><path d='M7 14L9 17'/><path d='M15 11L17 14'/><path d='M17 14L15 17'/>" }
+  if pool_eq(off, ln, "css") { ret "<rect x='5' y='3' width='14' height='18'/><path d='M10 9L9 17'/><path d='M14 9L13 17'/><path d='M8 12L16 12'/><path d='M8 15L16 15'/>" }
+  if pool_eq(off, ln, "database") { ret "<path d='M6 5L6 19'/><path d='M18 5L18 19'/><path d='M6 5L9 3'/><path d='M9 3L15 3'/><path d='M15 3L18 5'/><path d='M6 5L9 7'/><path d='M9 7L15 7'/><path d='M15 7L18 5'/><path d='M6 12L9 14'/><path d='M9 14L15 14'/><path d='M15 14L18 12'/><path d='M6 19L9 21'/><path d='M9 21L15 21'/><path d='M15 21L18 19'/>" }
+  if pool_eq(off, ln, "font") { ret "<path d='M6 20L12 4'/><path d='M12 4L18 20'/><path d='M8 15L16 15'/>" }
+  if pool_eq(off, ln, "key") { ret "<circle cx='8' cy='9' r='4'/><path d='M11 12L20 20'/><path d='M15 15L18 13'/><path d='M18 18L21 16'/>" }
+  if pool_eq(off, ln, "certificate") { ret "<rect x='5' y='3' width='14' height='14'/><path d='M8 8L16 8'/><path d='M8 12L13 12'/><circle cx='12' cy='17' r='3'/><path d='M10 19L9 22'/><path d='M14 19L15 22'/>" }
+  if pool_eq(off, ln, "app") { ret "<rect x='4' y='4' width='7' height='7'/><rect x='13' y='4' width='7' height='7'/><rect x='4' y='13' width='7' height='7'/><rect x='13' y='13' width='7' height='7'/>" }
+  if pool_eq(off, ln, "library") { ret "<rect x='4' y='4' width='4' height='16'/><rect x='10' y='4' width='4' height='16'/><rect x='16' y='6' width='4' height='14'/><path d='M4 8L8 8'/><path d='M10 8L14 8'/>" }
+  if pool_eq(off, ln, "config") { ret "<path d='M5 7L19 7'/><circle cx='9' cy='7' r='2'/><path d='M5 12L19 12'/><circle cx='15' cy='12' r='2'/><path d='M5 17L19 17'/><circle cx='8' cy='17' r='2'/>" }
+  if pool_eq(off, ln, "log") { ret "<rect x='6' y='3' width='12' height='18'/><circle cx='9' cy='8' r='1' fill='currentColor'/><path d='M12 8L16 8'/><circle cx='9' cy='12' r='1' fill='currentColor'/><path d='M12 12L16 12'/><circle cx='9' cy='16' r='1' fill='currentColor'/><path d='M12 16L14 16'/>" }
+  if pool_eq(off, ln, "mic") { ret "<path d='M9 3L15 3'/><path d='M15 3L15 13'/><path d='M15 13L9 13'/><path d='M9 13L9 3'/><path d='M5 11L5 15'/><path d='M5 15L8 19'/><path d='M8 19L16 19'/><path d='M16 19L19 15'/><path d='M19 15L19 11'/><path d='M12 19L12 22'/>" }
+  if pool_eq(off, ln, "camera") { ret "<rect x='3' y='8' width='18' height='12'/><path d='M3 8L7 8'/><path d='M7 8L9 5'/><path d='M9 5L15 5'/><path d='M15 5L17 8'/><path d='M17 8L21 8'/><circle cx='12' cy='13' r='4'/>" }
+  if pool_eq(off, ln, "lock") { ret "<path d='M6 11L18 11'/><path d='M18 11L18 21'/><path d='M18 21L6 21'/><path d='M6 21L6 11'/><path d='M8 11L8 8'/><path d='M8 8L10 5'/><path d='M10 5L14 5'/><path d='M14 5L16 8'/><path d='M16 8L16 11'/><circle cx='12' cy='15' r='1' fill='currentColor'/><path d='M12 15v3'/>" }
+  if pool_eq(off, ln, "unlock") { ret "<path d='M6 11L18 11'/><path d='M18 11L18 21'/><path d='M18 21L6 21'/><path d='M6 21L6 11'/><path d='M8 11L8 7'/><path d='M8 7L10 4'/><path d='M10 4L14 4'/><path d='M14 4L17 7'/><circle cx='12' cy='15' r='1' fill='currentColor'/><path d='M12 15v3'/>" }
+  if pool_eq(off, ln, "eye") { ret "<path d='M2 12L6 6'/><path d='M6 6L18 6'/><path d='M18 6L22 12'/><path d='M22 12L18 18'/><path d='M18 18L6 18'/><path d='M6 18L2 12'/><circle cx='12' cy='12' r='3'/><circle cx='12' cy='12' r='1' fill='currentColor'/>" }
+  if pool_eq(off, ln, "sync") { ret "<path d='M19 9l-3-4-6-1-5 4'/><path d='M5 15l3 4 6 1 5-4'/><path d='M19 4v5h-5'/><path d='M5 20v-5h5'/>" }
+  if pool_eq(off, ln, "upload") { ret "<path d='M12 15L12 4'/><path d='M7 9L12 4'/><path d='M17 9L12 4'/><path d='M4 15L4 20'/><path d='M4 20L20 20'/><path d='M20 20L20 15'/>" }
+  if pool_eq(off, ln, "warning") { ret "<path d='M12 4L22 20'/><path d='M22 20L2 20'/><path d='M2 20L12 4'/><path d='M12 10L12 15'/><circle cx='12' cy='18' r='1' fill='currentColor'/>" }
+  if pool_eq(off, ln, "headphones") { ret "<rect x='3' y='13' width='4' height='7'/><rect x='17' y='13' width='4' height='7'/><path d='M4 16L4 12'/><path d='M4 12L7 6'/><path d='M7 6L17 6'/><path d='M17 6L20 12'/><path d='M20 12L20 16'/>" }
+  if pool_eq(off, ln, "battery") {
+    bl := g_svg_level
+    if bl < 0 { bl = 100 }
+    if bl == 0 { ret "<rect x='3' y='8' width='17' height='9'/><path d='M22 11v4'/>" }
+    if bl <= 20 { ret "<rect x='3' y='8' width='17' height='9'/><path d='M22 11v4'/><rect x='5' y='10' width='3' height='5' fill='var(--danger)' stroke='none'/>" }
+    if bl <= 40 { ret "<rect x='3' y='8' width='17' height='9'/><path d='M22 11v4'/><rect x='5' y='10' width='5' height='5' fill='var(--warn)' stroke='none'/>" }
+    if bl <= 65 { ret "<rect x='3' y='8' width='17' height='9'/><path d='M22 11v4'/><rect x='5' y='10' width='8' height='5' fill='currentColor' stroke='none'/>" }
+    if bl <= 90 { ret "<rect x='3' y='8' width='17' height='9'/><path d='M22 11v4'/><rect x='5' y='10' width='11' height='5' fill='currentColor' stroke='none'/>" }
+    ret "<rect x='3' y='8' width='17' height='9'/><path d='M22 11v4'/><rect x='5' y='10' width='13' height='5' fill='currentColor' stroke='none'/>"
+  }
+  if pool_eq(off, ln, "signal") {
+    sl := g_svg_level
+    if sl < 0 { sl = 100 }
+    if sl == 0 { ret "<rect x='4' y='15' width='3' height='5' stroke='var(--dim)'/><rect x='9' y='11' width='3' height='9' stroke='var(--dim)'/><rect x='14' y='7' width='3' height='13' stroke='var(--dim)'/><rect x='19' y='3' width='3' height='17' stroke='var(--dim)'/>" }
+    if sl <= 25 { ret "<rect x='4' y='15' width='3' height='5' fill='currentColor' stroke='none'/><rect x='9' y='11' width='3' height='9' stroke='var(--dim)'/><rect x='14' y='7' width='3' height='13' stroke='var(--dim)'/><rect x='19' y='3' width='3' height='17' stroke='var(--dim)'/>" }
+    if sl <= 50 { ret "<rect x='4' y='15' width='3' height='5' fill='currentColor' stroke='none'/><rect x='9' y='11' width='3' height='9' fill='currentColor' stroke='none'/><rect x='14' y='7' width='3' height='13' stroke='var(--dim)'/><rect x='19' y='3' width='3' height='17' stroke='var(--dim)'/>" }
+    if sl <= 75 { ret "<rect x='4' y='15' width='3' height='5' fill='currentColor' stroke='none'/><rect x='9' y='11' width='3' height='9' fill='currentColor' stroke='none'/><rect x='14' y='7' width='3' height='13' fill='currentColor' stroke='none'/><rect x='19' y='3' width='3' height='17' stroke='var(--dim)'/>" }
+    ret "<rect x='4' y='15' width='3' height='5' fill='currentColor' stroke='none'/><rect x='9' y='11' width='3' height='9' fill='currentColor' stroke='none'/><rect x='14' y='7' width='3' height='13' fill='currentColor' stroke='none'/><rect x='19' y='3' width='3' height='17' fill='currentColor' stroke='none'/>"
+  }
+  if pool_eq(off, ln, "minimize") { ret "<path d='M5 18L19 18'/>" }
+  if pool_eq(off, ln, "maximize") { ret "<rect x='6' y='6' width='12' height='12'/>" }
+  if pool_eq(off, ln, "restore") { ret "<rect x='4' y='8' width='12' height='12'/><path d='M8 8L8 4'/><path d='M8 4L20 4'/><path d='M20 4L20 16'/><path d='M20 16L16 16'/>" }
+  if pool_eq(off, ln, "close") { ret "<path d='M6 6L18 18'/><path d='M18 6L6 18'/>" }
+  if pool_eq(off, ln, "launcher") { ret "<path d='M12 3L16 9'/><path d='M16 9L16 15'/><path d='M16 15L12 18'/><path d='M12 18L8 15'/><path d='M8 15L8 9'/><path d='M8 9L12 3'/><path d='M8 13L4 18'/><path d='M4 18L8 17'/><path d='M16 13L20 18'/><path d='M20 18L16 17'/><circle cx='12' cy='10' r='2'/>" }
+  if pool_eq(off, ln, "task-view") { ret "<rect x='3' y='5' width='8' height='14'/><rect x='13' y='5' width='8' height='14'/>" }
+  if pool_eq(off, ln, "widgets") { ret "<rect x='3' y='3' width='8' height='8'/><rect x='13' y='3' width='8' height='8'/><rect x='3' y='13' width='8' height='8'/><circle cx='17' cy='17' r='4'/>" }
+  if pool_eq(off, ln, "split-left") { ret "<rect x='3' y='5' width='18' height='14'/><rect x='5' y='7' width='5' height='10' fill='currentColor' stroke='none'/><path d='M12 5L12 19'/>" }
+  if pool_eq(off, ln, "split-right") { ret "<rect x='3' y='5' width='18' height='14'/><rect x='14' y='7' width='5' height='10' fill='currentColor' stroke='none'/><path d='M12 5L12 19'/>" }
+  if pool_eq(off, ln, "snap-layout") { ret "<rect x='3' y='4' width='18' height='16'/><path d='M12 4L12 20'/><path d='M3 12L21 12'/>" }
+  if pool_eq(off, ln, "pin") { ret "<path d='M9 3L15 3'/><path d='M15 3L14 10'/><path d='M14 10L18 14'/><path d='M18 14L6 14'/><path d='M6 14L10 10'/><path d='M10 10L9 3'/><path d='M12 14L12 21'/>" }
+  if pool_eq(off, ln, "ethernet") { ret "<rect x='7' y='3' width='10' height='8'/><path d='M10 11L10 15'/><path d='M14 11L14 15'/><path d='M12 15L12 21'/><path d='M9 6L9 9'/><path d='M12 6L12 9'/><path d='M15 6L15 9'/>" }
+  if pool_eq(off, ln, "airplane") { ret "<path d='M12 3L14 10'/><path d='M14 10L21 14'/><path d='M21 14L21 17'/><path d='M14 15L14 19'/><path d='M14 19L17 21'/><path d='M17 21L12 20'/><path d='M12 20L7 21'/><path d='M7 21L10 19'/><path d='M10 19L10 15'/><path d='M10 15L3 17'/><path d='M3 17L3 14'/><path d='M3 14L10 10'/><path d='M10 10L12 3'/>" }
+  if pool_eq(off, ln, "vpn") { ret "<rect x='5' y='10' width='14' height='10'/><path d='M8 10L8 7'/><path d='M8 7L10 4'/><path d='M10 4L14 4'/><path d='M14 4L16 7'/><path d='M16 7L16 10'/><path d='M9 15L12 12'/><path d='M12 12L15 15'/>" }
+  if pool_eq(off, ln, "saver") { ret "<path d='M5 19L5 10'/><path d='M5 10L9 5'/><path d='M9 5L19 5'/><path d='M19 5L18 13'/><path d='M18 13L12 18'/><path d='M12 18L5 19'/><path d='M5 19L13 11'/>" }
+  if pool_eq(off, ln, "sleep") { ret "<path d='M19 15L14 20'/><path d='M14 20L7 18'/><path d='M7 18L4 12'/><path d='M4 12L7 5'/><path d='M7 5L12 3'/><path d='M12 3L9 8'/><path d='M9 8L11 14'/><path d='M11 14L16 16'/><path d='M16 16L19 15'/>" }
+  if pool_eq(off, ln, "restart") { ret "<path d='M20 12L18 6'/><path d='M18 6L12 4'/><path d='M12 4L6 7'/><path d='M6 7L4 13'/><path d='M4 13L7 19'/><path d='M7 19L13 20'/><path d='M13 20L19 17'/><path d='M20 3L20 8'/><path d='M20 8L15 8'/>" }
+  if pool_eq(off, ln, "shutdown") { ret "<path d='M12 2v8'/><path d='M7 6l-2 5 2 7 5 3 5-3 2-7-2-5'/>" }
+  if pool_eq(off, ln, "brightness") { ret "<path d='M12 2L12 5'/><path d='M12 19L12 22'/><path d='M2 12L5 12'/><path d='M19 12L22 12'/><path d='M5 5L7 7'/><path d='M17 17L19 19'/><path d='M19 5L17 7'/><path d='M7 17L5 19'/><circle cx='12' cy='12' r='4'/>" }
+  if pool_eq(off, ln, "moon") { ret "<path d='M20 15L15 20'/><path d='M15 20L8 18'/><path d='M8 18L5 12'/><path d='M5 12L8 5'/><path d='M8 5L13 3'/><path d='M13 3L10 8'/><path d='M10 8L12 14'/><path d='M12 14L17 16'/><path d='M17 16L20 15'/>" }
+  if pool_eq(off, ln, "quick-settings") { ret "<path d='M5 7L19 7'/><path d='M5 12L19 12'/><path d='M5 17L19 17'/><circle cx='9' cy='7' r='2'/><circle cx='15' cy='12' r='2'/><circle cx='8' cy='17' r='2'/>" }
+  if pool_eq(off, ln, "desktop") { ret "<rect x='3' y='4' width='18' height='13'/><path d='M12 17L12 20'/><path d='M8 20L16 20'/>" }
+  if pool_eq(off, ln, "pictures") { ret "<rect x='3' y='5' width='18' height='14'/><path d='M3 17L8 13'/><path d='M8 13L12 16'/><path d='M12 16L16 12'/><path d='M16 12L21 17'/><circle cx='9' cy='10' r='2'/>" }
+  if pool_eq(off, ln, "videos") { ret "<rect x='3' y='6' width='13' height='12'/><path d='M16 10L21 7'/><path d='M21 7L21 17'/><path d='M21 17L16 14'/>" }
+  if pool_eq(off, ln, "trash-full") { ret "<path d='M4 8L20 8'/><path d='M9 8L10 4'/><path d='M10 4L14 4'/><path d='M14 4L15 8'/><path d='M6 8L7 20'/><path d='M18 8L17 20'/><path d='M7 20L17 20'/><path d='M8 8L10 5'/><path d='M12 8L12 4'/><path d='M16 8L14 5'/>" }
+  if pool_eq(off, ln, "drive") { ret "<rect x='3' y='7' width='18' height='10'/><path d='M3 13L21 13'/><circle cx='17' cy='15' r='1' fill='currentColor'/>" }
+  if pool_eq(off, ln, "ssd") { ret "<rect x='6' y='3' width='12' height='18'/><path d='M9 7L15 7'/><path d='M9 11L15 11'/><circle cx='12' cy='16' r='1' fill='currentColor'/>" }
+  if pool_eq(off, ln, "usb") { ret "<path d='M9 3L15 3'/><path d='M15 3L15 8'/><path d='M15 8L9 8'/><path d='M9 8L9 3'/><path d='M9 8L9 21'/><path d='M15 8L15 21'/><path d='M9 21L15 21'/><path d='M11 5L11 6'/><path d='M13 5L13 6'/>" }
+  if pool_eq(off, ln, "optical") { ret "<path d='M6 6L9 9'/><path d='M15 15L18 18'/><circle cx='12' cy='12' r='9'/><circle cx='12' cy='12' r='3'/>" }
+  if pool_eq(off, ln, "network") { ret "<path d='M10 8L7 15'/><path d='M14 8L17 15'/><path d='M9 18L15 18'/><circle cx='12' cy='6' r='3'/><circle cx='6' cy='18' r='3'/><circle cx='18' cy='18' r='3'/>" }
+  if pool_eq(off, ln, "cloud") { ret "<path d='M7 19L17 19'/><path d='M17 19L20 16'/><path d='M20 16L19 12'/><path d='M19 12L15 10'/><path d='M15 10L12 6'/><path d='M12 6L8 8'/><path d='M8 8L5 12'/><path d='M5 12L4 16'/><path d='M4 16L7 19'/>" }
+  if pool_eq(off, ln, "new-folder") { ret "<path d='M3 7L3 19'/><path d='M3 19L21 19'/><path d='M21 19L21 8'/><path d='M21 8L11 8'/><path d='M11 8L9 5'/><path d='M9 5L3 5'/><path d='M3 5L3 7'/><path d='M12 11L12 16'/><path d='M10 14L15 14'/>" }
+  if pool_eq(off, ln, "cut") { ret "<path d='M8 9L20 18'/><path d='M8 15L20 6'/><circle cx='6' cy='7' r='3'/><circle cx='6' cy='17' r='3'/>" }
+  if pool_eq(off, ln, "copy") { ret "<rect x='8' y='8' width='12' height='12'/><path d='M16 8L16 4'/><path d='M16 4L4 4'/><path d='M4 4L4 16'/><path d='M4 16L8 16'/>" }
+  if pool_eq(off, ln, "paste") { ret "<rect x='6' y='5' width='14' height='16'/><path d='M10 5L10 3'/><path d='M10 3L16 3'/><path d='M16 3L16 5'/><path d='M9 11L17 11'/><path d='M9 15L15 15'/>" }
+  if pool_eq(off, ln, "rename") { ret "<path d='M5 19L6 14'/><path d='M6 14L16 4'/><path d='M16 4L20 8'/><path d='M20 8L10 18'/><path d='M10 18L5 19'/><path d='M14 6L18 10'/>" }
+  if pool_eq(off, ln, "share") { ret "<path d='M9 10L15 8'/><path d='M9 14L15 16'/><circle cx='6' cy='12' r='3'/><circle cx='18' cy='6' r='3'/><circle cx='18' cy='18' r='3'/>" }
+  if pool_eq(off, ln, "properties") { ret "<rect x='5' y='4' width='14' height='16'/><circle cx='9' cy='9' r='1' fill='currentColor'/><path d='M12 9h4'/><circle cx='9' cy='13' r='1' fill='currentColor'/><path d='M12 13h4'/><circle cx='9' cy='17' r='1' fill='currentColor'/><path d='M12 17h2'/>" }
+  if pool_eq(off, ln, "chevron") { ret "<path d='M9 5L16 12'/><path d='M16 12L9 19'/>" }
+  if pool_eq(off, ln, "remove") { ret "<path d='M5 12L19 12'/>" }
+  if pool_eq(off, ln, "edit") { ret "<path d='M4 20L5 15'/><path d='M5 15L15 5'/><path d='M15 5L19 9'/><path d='M19 9L9 19'/><path d='M9 19L4 20'/><path d='M13 7L17 11'/>" }
+  if pool_eq(off, ln, "save") { ret "<rect x='5' y='4' width='14' height='16'/><path d='M8 4L8 10'/><path d='M8 10L16 10'/><path d='M16 10L16 4'/><path d='M8 20L8 15'/><path d='M8 15L16 15'/><path d='M16 15L16 20'/>" }
+  if pool_eq(off, ln, "undo") { ret "<path d='M9 7L4 12'/><path d='M4 12L9 17'/><path d='M4 12L14 12'/><path d='M14 12L18 14'/><path d='M18 14L19 19'/>" }
+  if pool_eq(off, ln, "redo") { ret "<path d='M15 7L20 12'/><path d='M20 12L15 17'/><path d='M20 12L10 12'/><path d='M10 12L6 14'/><path d='M6 14L5 19'/>" }
+  if pool_eq(off, ln, "filter") { ret "<path d='M4 5L20 5'/><path d='M20 5L14 12'/><path d='M14 12L14 19'/><path d='M14 19L10 21'/><path d='M10 21L10 12'/><path d='M10 12L4 5'/>" }
+  if pool_eq(off, ln, "sort") { ret "<path d='M7 4L7 17'/><path d='M4 14L7 17'/><path d='M7 17L10 14'/><path d='M17 20L17 7'/><path d='M14 10L17 7'/><path d='M17 7L20 10'/>" }
+  if pool_eq(off, ln, "radio") { ret "<circle cx='12' cy='12' r='8'/><circle cx='12' cy='12' r='3' fill='currentColor'/>" }
+  if pool_eq(off, ln, "kebab") { ret "<circle cx='12' cy='5' r='2' fill='currentColor'/><circle cx='12' cy='12' r='2' fill='currentColor'/><circle cx='12' cy='19' r='2' fill='currentColor'/>" }
+  if pool_eq(off, ln, "meatball") { ret "<circle cx='5' cy='12' r='2' fill='currentColor'/><circle cx='12' cy='12' r='2' fill='currentColor'/><circle cx='19' cy='12' r='2' fill='currentColor'/>" }
+  if pool_eq(off, ln, "hamburger") { ret "<path d='M4 7L20 7'/><path d='M4 12L20 12'/><path d='M4 17L20 17'/>" }
+  if pool_eq(off, ln, "expand") { ret "<path d='M9 5L12 8'/><path d='M12 8L15 5'/><path d='M9 19L12 16'/><path d='M12 16L15 19'/>" }
+  if pool_eq(off, ln, "collapse") { ret "<path d='M9 8L12 5'/><path d='M12 5L15 8'/><path d='M9 16L12 19'/><path d='M12 19L15 16'/>" }
+  if pool_eq(off, ln, "shield") { ret "<path d='M12 3L19 6'/><path d='M19 6L19 12'/><path d='M19 12L16 18'/><path d='M16 18L12 21'/><path d='M12 21L8 18'/><path d='M8 18L5 12'/><path d='M5 12L5 6'/><path d='M5 6L12 3'/><path d='M9 12L11 14'/><path d='M11 14L15 9'/>" }
+  if pool_eq(off, ln, "info") { ret "<path d='M12 11L12 16'/><circle cx='12' cy='12' r='9'/><circle cx='12' cy='8' r='1' fill='currentColor'/>" }
+  if pool_eq(off, ln, "error") { ret "<path d='M9 9L15 15'/><path d='M15 9L9 15'/><circle cx='12' cy='12' r='9'/>" }
+  if pool_eq(off, ln, "success") { ret "<path d='M8 12L11 15'/><path d='M11 15L16 9'/><circle cx='12' cy='12' r='9'/>" }
+  if pool_eq(off, ln, "help") { ret "<path d='M9 9L11 7'/><path d='M11 7L14 7'/><path d='M14 7L15 10'/><path d='M15 10L12 13'/><path d='M12 13L12 15'/><circle cx='12' cy='12' r='9'/><circle cx='12' cy='18' r='1' fill='currentColor'/>" }
+  if pool_eq(off, ln, "loading") { ret "<path d='M12 4L12 7'/><path d='M18 6L16 8'/><path d='M20 12L17 12'/><circle cx='12' cy='12' r='8'/>" }
+  if pool_eq(off, ln, "monitor") { ret "<rect x='3' y='4' width='18' height='13'/><path d='M7 14L10 10'/><path d='M10 10L13 12'/><path d='M13 12L17 7'/><path d='M9 20L15 20'/><path d='M12 17L12 20'/>" }
+  if pool_eq(off, ln, "editor") { ret "<rect x='6' y='3' width='12' height='18'/><path d='M9 8L15 8'/><path d='M9 12L15 12'/><path d='M9 16L13 16'/><path d='M16 15L19 18'/>" }
+  if pool_eq(off, ln, "calculator") { ret "<rect x='6' y='3' width='12' height='18'/><path d='M9 7L15 7'/><circle cx='9' cy='11' r='1' fill='currentColor'/><circle cx='12' cy='11' r='1' fill='currentColor'/><circle cx='15' cy='11' r='1' fill='currentColor'/><circle cx='9' cy='15' r='1' fill='currentColor'/><circle cx='12' cy='15' r='1' fill='currentColor'/><circle cx='15' cy='15' r='1' fill='currentColor'/>" }
+  if pool_eq(off, ln, "calendar") { ret "<rect x='4' y='6' width='16' height='15'/><path d='M4 10L20 10'/><path d='M8 3L8 7'/><path d='M16 3L16 7'/><circle cx='8' cy='14' r='1' fill='currentColor'/><circle cx='12' cy='14' r='1' fill='currentColor'/><circle cx='16' cy='14' r='1' fill='currentColor'/><circle cx='8' cy='18' r='1' fill='currentColor'/><circle cx='12' cy='18' r='1' fill='currentColor'/>" }
+  if pool_eq(off, ln, "alarm") { ret "<path d='M12 13L12 9'/><path d='M12 13L15 15'/><path d='M6 5L4 3'/><path d='M18 5L20 3'/><path d='M7 19L5 21'/><path d='M17 19L19 21'/><circle cx='12' cy='13' r='7'/>" }
+  if pool_eq(off, ln, "screenshot") { ret "<path d='M4 8L4 4'/><path d='M4 4L8 4'/><path d='M16 4L20 4'/><path d='M20 4L20 8'/><path d='M20 16L20 20'/><path d='M20 20L16 20'/><path d='M8 20L4 20'/><path d='M4 20L4 16'/><circle cx='12' cy='12' r='3'/>" }
+  if pool_eq(off, ln, "browser") { ret "<path d='M3 12L21 12'/><path d='M12 3L15 6'/><path d='M15 6L15 18'/><path d='M15 18L12 21'/><path d='M12 21L9 18'/><path d='M9 18L9 6'/><path d='M9 6L12 3'/><circle cx='12' cy='12' r='9'/>" }
   ret "<circle cx='12' cy='12' r='8'/>"
+}
+fn icon_overlay_svg(st:i64) -> []u8 {
+  if st == IS_OFF || st == IS_MUTED {
+    ret "<path d='M4 20L20 4'/>"
+  }
+  if st == IS_ERROR {
+    ret "<circle cx='18' cy='18' r='5' fill='var(--danger)' stroke='none'/><path d='M16 16l4 4M20 16l-4 4' stroke='#fff'/>"
+  }
+  if st == IS_WARNING {
+    ret "<path d='M18 12l4 8H14z' fill='var(--warn)' stroke='var(--warn)'/><path d='M18 15v3' stroke='var(--on-light)'/>"
+  }
+  if st == IS_CHARGING {
+    ret "<path d='M14 3l-5 10h3l-2 8 6-10h-3z' fill='var(--warn)' stroke='var(--warn)'/>"
+  }
+  if st == IS_ONLINE {
+    ret "<circle cx='19' cy='19' r='4' fill='var(--ok)' stroke='var(--bg)'/>"
+  }
+  if st == IS_AWAY {
+    ret "<circle cx='19' cy='19' r='4' fill='var(--warn)' stroke='var(--bg)'/>"
+  }
+  if st == IS_OFFLINE {
+    ret "<circle cx='19' cy='19' r='4' fill='var(--dim)' stroke='var(--bg)'/>"
+  }
+  if st == IS_UNREAD {
+    ret "<circle cx='19' cy='5' r='4' fill='var(--accent)' stroke='var(--bg)'/>"
+  }
+  ret ""
 }
 fn out_icon_svg(off:i64, ln:i64) {
   if ln == 0 { ret }
-  out_s("<span class=\"t-ic\" aria-hidden=\"true\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\" focusable=\"false\">")
+  out_s("<span class=\"t-ic")
+  if g_svg_state != 0 {
+    out_s(" state-")
+    out_s(icon_state_name(g_svg_state))
+    out_s("\" data-state=\"")
+    out_s(icon_state_name(g_svg_state))
+  }
+  out_s("\" aria-hidden=\"true\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\" focusable=\"false\">")
   out_s(icon_inner(off, ln))
+  out_s(icon_overlay_svg(g_svg_state))
   out_s("</svg></span>")
+  g_svg_state = 0
+  g_svg_level = -1
+}
+fn out_icon_node(node:i64) {
+  g_svg_state = n_istate[node]
+  if has_flag(node, F_DISABLED) && g_svg_state == 0 {
+    g_svg_state = IS_DISABLED
+  }
+  g_svg_level = n_ilevel[node]
+  out_icon_svg(n_ioff[node], n_ilen[node])
 }
 fn align_css(a:i64) -> []u8 {
   if a == 0 { ret "flex-start" }
@@ -12736,7 +14619,7 @@ fn html_node(node:i64, is_root:bool) {
     html_attrs(node, is_root)
     if has_flag(node, F_DISABLED) { out_s(" disabled") }
     out_c('>')
-    out_icon_svg(n_ioff[node], n_ilen[node])
+    out_icon_node(node)
     html_lines(node, text_avail(node, n_rw[node]))
     out_s("</button>")
     ret
@@ -12745,7 +14628,7 @@ fn html_node(node:i64, is_root:bool) {
     out_s("<span")
     html_attrs(node, is_root)
     out_c('>')
-    out_icon_svg(n_ioff[node], n_ilen[node])
+    out_icon_node(node)
     if wraps(node) { out_s("<span class=\"t-lines\">") }
     html_lines(node, text_avail(node, n_rw[node]))
     if wraps(node) { out_s("</span>") }
@@ -12830,7 +14713,7 @@ fn html_node(node:i64, is_root:bool) {
     out_s("<li")
     html_attrs(node, is_root)
     out_c('>')
-    out_icon_svg(n_ioff[node], n_ilen[node])
+    out_icon_node(node)
     html_lines(node, text_avail(node, n_rw[node]))
     out_s("</li>")
     ret
@@ -12980,7 +14863,7 @@ fn html_node(node:i64, is_root:bool) {
     out_s("<span")
     html_attrs(node, is_root)
     out_c('>')
-    out_icon_svg(n_ioff[node], n_ilen[node])
+    out_icon_node(node)
     out_s("</span>")
     ret
   }
@@ -13056,7 +14939,7 @@ fn html_node(node:i64, is_root:bool) {
       if tnode_open(node) { out_s("▾") } else { out_s("▸") }
     }
     out_s("</span>")
-    out_icon_svg(n_ioff[node], n_ilen[node])
+    out_icon_node(node)
     html_lines(node, text_avail(node, n_rw[node]))
     out_s("</span>")
     if tnode_open(node) && n_first[node] >= 0 {
@@ -13219,7 +15102,7 @@ fn html_page() {
   out_s(".t-slider .t-fill{height:4px;border-radius:2px;background:var(--accent);position:relative}.t-slider .t-knob{position:absolute;right:-9px;top:50%;transform:translateY(-50%);width:18px;height:18px;border-radius:50%;background:#fff}\n")
   out_s(".t-progress{height:10px;width:160px;background:var(--t-track,var(--hover));border-radius:6px;overflow:hidden}.t-progress .t-fill{height:100%;background:var(--accent)}\n")
   out_s(".t-badge{display:inline-flex;align-items:center;justify-content:center;height:20px;padding:0 8px;border-radius:12px;background:var(--accent);color:#fff}.t-badge.danger{background:var(--danger);color:var(--on-light)}.t-badge.dim{background:var(--hover);color:var(--text)}\n")
-  out_s(".t-icon{display:inline-flex}.t-ic{display:inline-flex}.t-ic svg{width:20px;height:20px}\n")
+  out_s(".t-icon{display:inline-flex}.t-ic{display:inline-flex}.t-ic svg{width:20px;height:20px}.t-ic.state-active{color:var(--accent)}.t-ic.state-off,.t-ic.state-muted,.t-ic.state-disabled,.t-ic.state-offline{color:var(--dim)}\n")
   out_s(".t-image{width:160px;height:100px;background:linear-gradient(to top right,transparent calc(50% - 1px),var(--border) 50%,transparent calc(50% + 1px)),linear-gradient(to bottom right,transparent calc(50% - 1px),var(--border) 50%,transparent calc(50% + 1px)),var(--surface);border:1px solid var(--border);border-radius:10px}\n")
   out_s(".t-avatar{width:36px;height:36px;border-radius:50%;background:var(--purple);color:#fff;display:inline-flex;align-items:center;justify-content:center}\n")
   out_s(".t-spinner{width:24px;height:24px;border-radius:50%;border:3px solid var(--hover);border-top-color:var(--highlight);animation:t-spin 0.8s linear infinite}@keyframes t-spin{to{transform:rotate(360deg)}}\n")

@@ -87,6 +87,53 @@ var FileManagerModel = (function () {
     var dot = name.lastIndexOf(".");
     return dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
   }
+  // Extension -> tok-ui fixed-set icon name. Compound
+  // archive suffixes (.tar.gz and friends) resolve as
+  // archive; anything unrecognised is "unknown".
+  var EXT_ICONS = {
+    "7z": "archive", a: "library", aac: "audio", apk: "apk",
+    app: "app", appimage: "appimage", avi: "video", bash: "script",
+    bat: "script", bin: "bin", bmp: "image-file", bz2: "archive",
+    c: "code", cer: "certificate", cfg: "config", cmd: "script",
+    com: "exe", conf: "config", cpp: "code", crt: "certificate",
+    css: "css", csv: "csv", db: "database", deb: "deb",
+    desktop: "app", dll: "library", dmg: "dmg", doc: "word",
+    docx: "word", dylib: "library", env: "config", epub: "epub",
+    exe: "exe", fish: "script", flac: "audio", flatpak: "flatpak",
+    flatpakref: "flatpak", gif: "image-file", go: "code", gz: "archive",
+    h: "code", hpp: "code", htm: "html", html: "html",
+    ico: "image-file", img: "disk", ini: "config", iso: "iso",
+    jar: "jar", java: "code", jpeg: "image-file", jpg: "image-file",
+    js: "code", json: "json", jsonl: "json", key: "key",
+    log: "log", lua: "code", m4a: "audio", m4v: "video",
+    markdown: "markdown", md: "markdown", mjs: "code", mkv: "video",
+    mobi: "epub", mov: "video", mp3: "audio", mp4: "video",
+    msi: "msi", odp: "presentation", ods: "spreadsheet", odt: "word",
+    ogg: "audio", opus: "audio", otf: "font", p12: "certificate",
+    pdf: "pdf", pem: "key", pfx: "certificate", php: "code",
+    pkg: "pkg", png: "image-file", ppt: "presentation", pptx: "presentation",
+    ps1: "script", py: "code", qcow2: "disk", rar: "archive",
+    rb: "code", rpm: "rpm", rs: "code", rtf: "word",
+    run: "bin", scss: "css", sh: "script", snap: "snap",
+    so: "library", sql: "database", sqlite: "database", sqlite3: "database",
+    svg: "image-file", tar: "archive", text: "text", tgz: "archive",
+    tif: "image-file", tiff: "image-file", tok: "tok", toml: "config",
+    torrent: "torrent", ts: "code", tsv: "csv", ttf: "font",
+    txt: "text", vdi: "disk", vmdk: "disk", war: "jar",
+    wav: "audio", webm: "video", webp: "image-file", woff: "font",
+    woff2: "font", xls: "spreadsheet", xlsx: "spreadsheet", xml: "xml",
+    xz: "archive", yaml: "config", yml: "config", zip: "archive",
+    zsh: "script", zst: "archive"
+  };
+  function iconForName(name, kind) {
+    if (kind === "dir") return "folder";
+    if (typeof name !== "string" || !name) return "unknown";
+    var lower = name.toLowerCase();
+    if (/\.(tar\.(gz|xz|bz2|zst)|tgz)$/.test(lower))
+      return "archive";
+    var ext = extension(lower);
+    return EXT_ICONS[ext] || "unknown";
+  }
 
   function createFileManager(opts) {
     opts = opts || {};
@@ -1235,6 +1282,8 @@ var FileManagerModel = (function () {
   }
 
   return { createFileManager: createFileManager,
+    iconForName: iconForName,
+    EXT_ICONS: clone(EXT_ICONS),
     PANES: PANES.slice(0), KINDS: KINDS.slice(0),
     VIEW_MODES: VIEW_MODES.slice(0),
     SORT_COLUMNS: SORT_COLUMNS.slice(0) };

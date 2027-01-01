@@ -44,7 +44,20 @@ var MAX_ICONS = 24;
 var ICONS = ["folder", "file", "term", "clock", "wifi",
   "gear", "search", "home", "star", "plus", "x", "check",
   "trash", "music", "image", "user", "bell", "power",
-  "arrow"];
+  "arrow",
+  "documents", "downloads", "internet", "login",
+  "logout", "bluetooth", "refresh", "back",
+  "forward", "up", "down", "unknown",
+  "tok", "stop", "pdf", "epub", "markdown",
+    "play", "pause", "prev", "next", "rewind", "fastforward", "volume", "mute", "fullscreen", "repeat", "shuffle", "record",
+    "exe", "bin", "deb", "rpm", "appimage",
+    "flatpak", "snap", "msi", "dmg", "pkg",
+    "apk", "jar", "iso", "archive", "disk",
+    "torrent", "audio", "video", "image-file", "text",
+    "word", "spreadsheet", "presentation", "csv", "json",
+    "xml", "code", "script", "html", "css",
+    "database", "font", "key", "certificate", "app",
+    "library", "config", "log", "mic", "camera", "lock", "unlock", "eye", "battery", "signal", "sync", "upload", "warning", "headphones", "minimize", "maximize", "restore", "close", "launcher", "task-view", "widgets", "split-left", "split-right", "snap-layout", "pin", "ethernet", "airplane", "vpn", "saver", "sleep", "restart", "shutdown", "brightness", "moon", "quick-settings", "desktop", "pictures", "videos", "trash-full", "drive", "ssd", "usb", "optical", "network", "cloud", "new-folder", "cut", "copy", "paste", "rename", "share", "properties", "chevron", "remove", "edit", "save", "undo", "redo", "filter", "sort", "radio", "kebab", "meatball", "hamburger", "expand", "collapse", "shield", "info", "error", "success", "help", "loading", "monitor", "editor", "calculator", "calendar", "alarm", "screenshot", "browser"];;
 var FALLBACK = [
   { id: "launcher", title: "Apps", desc: "Open the launcher",
     icon: "home" },

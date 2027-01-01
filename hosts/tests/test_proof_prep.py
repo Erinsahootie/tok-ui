@@ -87,19 +87,20 @@ check("proof/readme matrix covers five hosts",
           ("HD 4600", "macOS", "Windows", "Android",
            "iOS")))
 check("proof/readme sandbox failure is honest",
-      "expected" in readme and "no GPU" in readme)
+      "expected" in readme and "without a GPU" in readme
+      and "not a defect" in readme)
 checklist = read("hosts", "proof", "CHECKLISTS.md")
 check("proof/checklists cover five hosts + evidence",
       all(s in checklist for s in
           ("HD 4600", "macOS", "Windows", "Android",
            "iOS", "Evidence")))
 check("proof/checklist adapter line + blockers",
-      "Adapter line seen" in checklist
-      and "BLOCKED" in checklist)
+      "Adapter line observed" in checklist
+      and "Blocked" in checklist)
 
 seam = read("docs", "chrome-seam.md")
 check("chrome/seam doc keeps Pluto boundary",
-      "Not Pluto" in seam and "mockup" in seam
+      "Not integrated" in seam and "prototype" in seam
       and "does not" in seam)
 check("chrome/seam doc props + intents contract",
       "onNavigate" in seam and "onBookmark" in seam

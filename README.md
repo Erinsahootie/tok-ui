@@ -59,7 +59,29 @@ window "rustos" {
 dialog/tabs, button/label/input/toggle/slider/progress/badge/
 icon/image/checkbox/radio/select/textarea, list/item,
 heading/avatar/spinner/toast, table/cell/tree/tnode/tooltip/
-contextmenu/sep), a 4px
+contextmenu/sep), a fixed set of 162 named icons drawn by
+tok-ui itself (including documents, downloads, internet,
+login, logout, bluetooth, refresh, back, forward, up, down,
+unknown-file, tok, stop, pdf, epub, markdown and media
+control (play, pause, prev, next, rewind, fastforward,
+volume, mute, fullscreen, repeat, shuffle, record) and
+file-type (exe, bin, deb, rpm, appimage, flatpak, snap,
+msi, dmg, pkg, apk, jar, iso, archive, disk, torrent,
+audio, video, image-file, text, word, spreadsheet,
+presentation, csv, json, xml, code, script, html, css,
+database, font, key, certificate, app, library, config,
+log), window/shell, tray/hardware, file-explorer, action
+and system-app glyphs, with icon states (`state=off/error/
+warning/active/muted/disabled/charging/online/away/offline/
+unread`, e.g. `icon wifi state=error`) and meter levels
+(`level=0..100` for wifi/volume/battery/signal), with an
+domain aliases (`net.wifi_off`, `pwr.battery_2`,
+`app.files`), stable numeric icon ids with contiguous
+level blocks, an alpha glyph-atlas export
+(`tools/icon_atlas.py`), and an extension-to-icon mapping
+in the
+file-manager model;
+see SPEC.md), a 4px
 spacing scale, neutral theme tokens (alternate theme by explicit opt-in), and two bundled fonts:
 Tok Mono (bundled font originating in RustyIDE; stroke data and bitmaps)
 and Sightline (bundled screenshot-readable monospace font,

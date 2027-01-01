@@ -98,6 +98,8 @@ flag  ::= IDENT                      (from the flag set below)
 | `align` | `start center end stretch` | cross-axis alignment |
 | `justify` | `start center end between` | main-axis distribution |
 | `icon` | icon name | leading icon (button/item/tab/label) |
+| `state` | `normal off error warning active muted disabled charging online away offline unread` | icon state (icon node or node with `icon=`; aliases `on`=active, `disconnected`=off, `greyed`/`grayed`=disabled) |
+| `level` | 0–100 | icon level for wifi/volume/battery/signal (icon node or node with `icon=`) |
 | `id` | ident/string | carried to HTML `id` / scene op `id` |
 | `shrink` | 0–16 | flex-shrink weight (default 1; 0 = rigid) |
 | `src` | string | image file (PNG/JPEG/GIF/PPM/PAM), relative to the .tui file |
@@ -196,9 +198,115 @@ Default behaviours (all overridable):
   fit=cover scale=nearest`) loads an image file at compile
   time (below). Bare `image` with no source is a
   placeholder box.
-- Icons are a fixed set, unknown name is a compile error:
-  `folder file term clock wifi gear search home star plus x
-  check trash music image user bell power arrow`.
+- Icons are a fixed set of 162 named icons, drawn by tok-ui
+  itself (native draw operations and HTML inline SVG; no
+  external assets, no host icon theme). An unknown name is
+  a compile error: `folder file term clock wifi gear search
+  home star plus x check trash music image user bell power
+  arrow documents downloads internet login logout bluetooth
+  refresh back forward up down unknown tok stop pdf epub
+  markdown play pause prev next rewind fastforward volume
+  mute fullscreen repeat shuffle record exe bin deb rpm
+  appimage flatpak snap msi dmg pkg apk jar iso archive
+  disk torrent audio video image-file text word
+  spreadsheet presentation csv json xml code script html
+  css database font key certificate app library config
+  log mic camera lock unlock eye battery signal sync upload warning headphones minimize maximize restore close launcher task-view widgets split-left split-right snap-layout pin ethernet airplane vpn saver sleep restart shutdown brightness moon quick-settings desktop pictures videos trash-full drive ssd usb optical network cloud new-folder cut copy paste rename share properties chevron remove edit save undo redo filter sort radio kebab meatball hamburger expand collapse shield info error success help loading monitor editor calculator calendar alarm screenshot browser`. `documents` is a
+  stacked-pages glyph, `downloads` an arrow into a tray,
+  `internet` a globe, `login`/`logout` an arrow entering or
+  leaving a doorway bracket, `refresh` a circular arrow
+  (restart/refresh), `back`/`forward`/`up`/`down` directional
+  arrows (`arrow` remains the rightward alias), and
+  `unknown` a file outline with a question mark for
+  unrecognised file types, `tok` a page with a diamond
+  token for `.tok` files, `stop` an octagon with an inner
+  square, `pdf` a page marked PDF, `epub` a book marked
+  with an E and bookmark, and `markdown` a page marked
+  with an M and a downward arrow. Media controls:
+  `play` and `pause`, `prev`/`next` track, `rewind` and
+  `fastforward`, `volume` and `mute`, `fullscreen`,
+  `repeat`, `shuffle`, and `record` (ring with filled
+  centre; `stop` above completes the transport set).
+  File-type icons: package and executable formats `exe`
+  (window with play mark), `bin` (chip), `deb` (package
+  with swirl), `rpm` (disc), `appimage` (page with
+  landscape), `flatpak` (open box), `snap` (lightning
+  bolt), `msi` (installer page), `dmg` (disc with
+  download arrow), `pkg` (taped parcel), `apk` (robot
+  head) and `jar` (jar with bean); `iso` (disc), `archive`
+  (zippered case), `disk` (floppy/disk image) and
+  `torrent` (magnet); `audio` (waveform page), `video`
+  (play frame) and `image-file` (picture page, distinct
+  from the `image` picture glyph); documents `text`,
+  `word` (W page), `spreadsheet` (grid), `presentation`
+  (chart board) and `csv` (dotted grid); data and code
+  `json` (braces), `xml` (angle brackets with slash),
+  `code` (bracket window), `script` (prompt page),
+  `html` (bracket page) and `css` (hash page); and
+  `database` (cylinder), `font` (letter A), `key`,
+  `certificate` (sealed page), `app` (four tiles),
+  `library` (book spines), `config` (sliders) and `log`
+  (dotted list). The file-manager model maps file
+  extensions to these names (`iconForName`, with the
+  `EXT_ICONS` table; compound archive suffixes such as
+  `.tar.gz` resolve as `archive`, directories as
+  `folder`, and unrecognised names as `unknown`). Icons use a consistent 24-unit
+  grid and 2-unit stroke, take the current text/theme-token
+  colour, remain legible at 16px, 24px and 32px, and paint
+  in the dim token colour when `disabled`.
+  Icon states are written with `state=` on an `icon` node or
+  any node carrying `icon=`, for example `icon wifi state=off`,
+  `icon wifi state=error`, `icon wifi disabled` (greyed, the
+  `disabled` flag) and `button "Wi-Fi" icon=wifi state=error`.
+  `off`/`muted` paint the glyph dim with a diagonal slash
+  (wifi/bluetooth/internet disconnected, mic/camera/eye/bell
+  off or muted); `error` adds a danger-token badge with a
+  white cross; `warning` adds a warn-token triangle badge;
+  `active` (alias `on`) paints the accent token (bluetooth
+  connected, mic live, download/upload/sync running, power
+  on); `disabled`/`greyed` paint the dim token; `charging`
+  adds a warn bolt (battery); `online`/`away`/`offline` add a
+  presence dot (user); `unread` adds an accent dot (bell).
+  `level=0..100` drives meter glyphs: `icon wifi level=20`
+  (weak arcs; 0 = dot only), `icon volume level=40`,
+  `icon battery level=15` (fill bar, danger at or below 20,
+  warn at or below 40; combine with `state=charging`), and
+  `icon signal level=75` (filled bars). Lock/unlock and
+  play/pause are separate glyphs (`icon lock`, `icon unlock`,
+  `icon play`, `icon pause`), as are `mute`, `moon`
+  (do-not-disturb/focus), `sleep`, `restart` and `shutdown`.
+  State and level are carried in the native scene
+  (`"state"`/`"level"` on icon ops), painted into the draw
+  list, and emitted in HTML as `state-*` classes with inline
+  SVG overlays using the same theme tokens. An unknown state,
+  a level outside 0..100, or `state=`/`level=` on a node
+  without an icon is a compile error.
+  Every icon also has a `domain.name_state` alias; short
+  names keep working and aliases canonicalise to the short
+  name in scene/HTML output. Domains: `win.*` (window/shell),
+  `shell.*`, `net.*`, `pwr.*`, `snd.*`, `nav.*`, `act.*`,
+  `ui.*`, `file.*`, `dev.*`, `app.*` — for example
+  `icon net.wifi`, `icon win.minimize`, `icon app.files`,
+  `button "Settings" icon=app.settings`. A state suffix
+  presets `state=`: `icon net.wifi_off`, `icon net.wifi_error`,
+  `icon shell.notifications_unread`, `icon snd.mic_muted`.
+  A level suffix presets `level=`: `net.wifi_0`..`net.wifi_4`,
+  `pwr.battery_0`..`pwr.battery_4`, `net.signal_0`..`net.signal_4`
+  (steps of 25) and `snd.volume_0`..`snd.volume_3`.
+  Icons carry stable numeric ids in scene output
+  (`"icon_id"`): canonical icons 0..161 in the order listed
+  above, then contiguous level blocks wifi 162..166,
+  battery 167..171, volume 172..175, signal 176..180, so a
+  level id is the block base plus the level step.
+  `tools/icon_atlas.py` exports a compact glyph atlas
+  (16 columns, padded cells, `--size 20|24`) as an alpha PNG
+  plus a JSON manifest with pixel rects and UVs for runtime
+  tinting; vector draw operations remain the source of
+  truth and the atlas is a derived cache. Cell size is
+  `size + 2*pad` (pad 4 by default); glyph `i` sits at
+  column `i % 16`, row `i // 16`, pixel rect
+  `(col*cell + pad, row*cell + pad, size, size)`, UV rect
+  that divided by the atlas dimensions.
 
 ## Design tokens
 
