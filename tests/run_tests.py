@@ -236,6 +236,17 @@ def main():
     check("all-elements/compiles-clean",
           ae_r.returncode == 0 and os.path.getsize(ae_ppm) > 0,
           f"rc={ae_r.returncode} err={ae_r.stderr.strip()}")
+    # closed sections expand in the browser: their content
+    # must carry full text, never the zero native box baked
+    # in as width:0px / a lone dot
+    check("all-elements/accordion-closed-content",
+          "Popover, dialog, tooltip, context menu, and toast below."
+          in ae_html_src
+          and "Not reachable" in ae_html_src
+          and all(f">{t}</li>" in ae_html_src
+                  for t in ("Copy", "Paste", "Delete"))
+          and 'style="width:0px;"' not in ae_html_src,
+          "closed section content truncated in HTML")
 
     # ---- rasterizer pixels ----
     r, scene, html, ppm = run('window "T" { button "Go" primary }', w=320, h=200)
@@ -5659,6 +5670,13 @@ console.log(JSON.stringify(calls));
           and 'aria-expanded="false"' in html
           and 'role="region" hidden' in html
           and ".t-section-head" in html, html[:300])
+    # expanding the closed section in HTML must reveal its
+    # full text at natural height: no zero-width bake-in
+    check("widget/accordion-closed-content",
+          "30 days" in html
+          and 'style="width:0px;"' not in html
+          and ".t-section-body{padding:8px 12px" in html,
+          html[html.find("returns"):html.find("returns") + 400])
     r, scene, html, _ = run(acc_src.replace(
         "accordion id=faq", "accordion multiple id=faq")
         .replace('section "Returns" id=returns',

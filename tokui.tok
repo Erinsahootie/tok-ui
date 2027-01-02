@@ -589,11 +589,27 @@ fn node_hidden(node:i64) -> bool {
   ret false
 }
 // self or any ancestor hidden at the compiled width: HTML
-// text must not ellipsize against the zero native box
+// text must not ellipsize against the zero native box.
+// Descendants of a closed section/tnode or a triggered
+// contextmenu count too: arrange zeroes their native
+// boxes, but the HTML body is only `hidden` until the
+// click expands it, so baking the zero box in would
+// truncate their text to a dot and pin width:0px. The
+// section/tnode row itself stays visible, so only
+// ancestors are checked for that case.
 fn html_hidden(node:i64) -> bool {
   n := node
   for n >= 0 {
     if node_hidden(n) { ret true }
+    n = n_parent[n]
+  }
+  n = n_parent[node]
+  for n >= 0 {
+    if (n_flags[n] / F_OPEN) % 2 == 0 &&
+       (n_kind[n] == K_SECTION || n_kind[n] == K_TNODE ||
+        (n_kind[n] == K_CONTEXTMENU && n_flen[n] > 0)) {
+      ret true
+    }
     n = n_parent[n]
   }
   ret false
