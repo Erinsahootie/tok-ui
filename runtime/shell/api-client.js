@@ -34,23 +34,31 @@ var ApiClient = (function () {
     "cookie|set-cookie|x-api-key|api-key|" +
     "x-auth-token|proxy-authorization)$", "i");
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(/[\u0000-\u001f\u007f]/g, " ")
       .replace(/\s+/g, " ")
       .replace(/^\s+|\s+$/g, "").slice(0, cap);
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
@@ -76,12 +84,15 @@ var ApiClient = (function () {
     }
     return null;
   }
+  // secretInText: returns the secret in text.
   function secretInText(text) {
     return /\b(password|passwd|secret|token|api[-_]?key)\s*[:=]/i
       .test(text) ||
       /\bBearer\s+[A-Za-z0-9._~+\/-]{8,}/.test(text);
   }
 
+  // createApiClient: creates the api client model with validated state
+  // and intents.
   function createApiClient(opts) {
     opts = isObj(opts) && !secretKeyIn(opts, 0)
       ? opts : {};
@@ -98,6 +109,7 @@ var ApiClient = (function () {
       assertions: 0, refusals: 0, invalid: 0 };
     var listeners = [];
 
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       if (code.indexOf("secret") === 0)
@@ -109,6 +121,7 @@ var ApiClient = (function () {
             ? input.slice(0, 64) : null,
           atMs: num(nowMs) }] };
     }
+    // cleanPairs: returns the clean pairs.
     function cleanPairs(raw, cap, isHeader) {
       if (raw === undefined) return [];
       if (!Array.isArray(raw) || raw.length > cap)
@@ -136,6 +149,7 @@ var ApiClient = (function () {
       }
       return out;
     }
+    // cleanAuth: authenticates the clean.
     function cleanAuth(raw) {
       if (raw === undefined || raw === null)
         return { kind: "none", ref: null };
@@ -158,6 +172,7 @@ var ApiClient = (function () {
           ? cleanText(raw.header, 64) ||
             "X-Api-Key" : null };
     }
+    // cleanRequest: requests the clean.
     function cleanRequest(raw) {
       var r = isObj(raw) ? raw : {};
       if (!ID_RE.test(r.id || "")) return null;
@@ -230,6 +245,7 @@ var ApiClient = (function () {
         timeoutMs: clamp(Math.floor(
           num(r.timeoutMs) || 30000), 100, 300000) };
     }
+    // defineCollection: returns the define collection.
     function defineCollection(raw) {
       raw = isObj(raw) ? raw : {};
       if (!ID_RE.test(raw.id || ""))
@@ -291,6 +307,7 @@ var ApiClient = (function () {
           requests: requests.length,
           atMs: num(raw.nowMs) }] };
     }
+    // upsertRequest: requests the upsert.
     function upsertRequest(raw) {
       raw = isObj(raw) ? raw : {};
       var col = collectionById[raw.collectionId];
@@ -387,6 +404,7 @@ var ApiClient = (function () {
           active: activeEnvId === env.id,
           atMs: num(raw.nowMs) }] };
     }
+    // setActiveEnvironment: sets the active environment.
     function setActiveEnvironment(raw) {
       raw = isObj(raw) ? raw : {};
       if (raw.environmentId !== null &&
@@ -404,6 +422,7 @@ var ApiClient = (function () {
           active: true,
           atMs: num(raw.nowMs) }] };
     }
+    // findRequest: finds the request.
     function findRequest(collectionId, requestId) {
       var col = collectionById[collectionId];
       if (!col) return null;
@@ -431,6 +450,7 @@ var ApiClient = (function () {
           return v.secret ? m : v.value;
         });
     }
+    // buildRequest: builds the request.
     function buildRequest(raw) {
       raw = isObj(raw) ? raw : {};
       var found = findRequest(raw.collectionId,
@@ -488,6 +508,7 @@ var ApiClient = (function () {
       return { ok: true, built: built,
         intents: [] };
     }
+    // sendRequest: sends the request.
     function sendRequest(raw) {
       var built = buildRequest(raw);
       if (!built.ok) return built;
@@ -521,6 +542,7 @@ var ApiClient = (function () {
           timeoutMs: built.built.timeoutMs,
           atMs: num(raw.nowMs) }] };
     }
+    // jsonPath: returns the json path.
     function jsonPath(obj, path) {
       if (!path) return undefined;
       var parts = path.replace(/^\$\.?/, "")
@@ -534,6 +556,7 @@ var ApiClient = (function () {
       }
       return cur;
     }
+    // applyResponse: applies the response.
     function applyResponse(raw) {
       raw = isObj(raw) ? raw : {};
       var sent = pending[raw.seq];
@@ -575,6 +598,7 @@ var ApiClient = (function () {
         num(raw.durationMs) || 0), 0, 3600000);
       var found = findRequest(sent.collectionId,
         sent.requestId);
+      // assertions: returns the assertions.
       var assertions = (found
         ? found.request.assertions : []).map(
         function (a) {
@@ -640,6 +664,7 @@ var ApiClient = (function () {
           assertions: assertions.length,
           atMs: num(raw.nowMs) }] };
     }
+    // exportRequest: exports the request.
     function exportRequest(raw) {
       var built = buildRequest(raw);
       if (!built.ok) return built;
@@ -696,6 +721,8 @@ var ApiClient = (function () {
       sendRequest: sendRequest,
       applyResponse: applyResponse,
       exportRequest: exportRequest,
+      // view: builds the read-only view of the current state.
+      // UI: api client surface descriptor/view.
       view: function () {
         return { collections: clone(collections),
           environments: clone(envs),
@@ -705,6 +732,8 @@ var ApiClient = (function () {
           responses: clone(responses),
           stats: clone(stats) };
       },
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: api client surface descriptor/view.
       descriptor: function () {
         var kids = [];
         collections.forEach(function (col) {
@@ -726,6 +755,8 @@ var ApiClient = (function () {
           children: [{ kind: "col",
             children: kids }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1,
           collections: clone(collections),
@@ -733,6 +764,7 @@ var ApiClient = (function () {
           activeEnvironmentId: activeEnvId,
           stats: clone(stats) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) || secretKeyIn(snap, 0) ||
             !Array.isArray(snap.collections))
@@ -766,6 +798,7 @@ var ApiClient = (function () {
           collections: collections.length,
           environments: envs.length };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

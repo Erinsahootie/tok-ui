@@ -34,26 +34,35 @@ var AnimationTimeline = (function () {
     "token|api[-_]?key|credential|private[-_]?key",
     "i");
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return Math.max(lo, Math.min(hi, v));
   }
+  // round6: rounds a number to six decimal places.
   function round6(v) {
     var r = Math.round(v * 1e6) / 1e6;
     return r === 0 ? 0 : r; // never -0
   }
+  // text: returns display text for a value.
   function text(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(/[\x00-\x1f\x7f]/g, " ")
       .replace(/^\s+|\s+$/g, "").slice(0, cap || 96);
   }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(v, depth) {
     if (!isObj(v) && !Array.isArray(v)) return false;
     if (depth > 6) return true;
@@ -75,6 +84,7 @@ var AnimationTimeline = (function () {
     return 3 * w * w * u * a + 3 * w * u * u * b +
       u * u * u;
   }
+  // ease: eases.
   function ease(name, t, points) {
     t = clamp(t, 0, 1);
     if (name === "linear") return t;
@@ -104,6 +114,7 @@ var AnimationTimeline = (function () {
     }
     return t;
   }
+  // validEasing: reports whether it is valid the easing.
   function validEasing(raw) {
     if (typeof raw === "string")
       return EASINGS.indexOf(raw) >= 0 &&
@@ -125,6 +136,8 @@ var AnimationTimeline = (function () {
     return null;
   }
 
+  // validateSettings: validates a settings object, returning an error or
+  // null.
   function validateSettings(raw, base) {
     var out = { reducedMotion: false, loop: false,
       playbackRate: 1 };
@@ -152,6 +165,8 @@ var AnimationTimeline = (function () {
       errors: errors };
   }
 
+  // createAnimationTimeline: creates the animation timeline model with
+  // validated state and intents.
   function createAnimationTimeline(opts) {
     opts = isObj(opts) ? opts : {};
     var checked = validateSettings(opts.settings,
@@ -170,11 +185,13 @@ var AnimationTimeline = (function () {
       loops: 0, cancels: 0 };
     var listeners = [];
 
+    // emit: notifies subscribers of a state change.
     function emit(event) {
       listeners.slice().forEach(function (fn) {
         try { fn(event); } catch (e) { /* host bug */ }
       });
     }
+    // cloneTrack: tracks the clone.
     function cloneTrack(t) {
       return { id: t.id, property: t.property,
         durationMs: t.durationMs, delayMs: t.delayMs,
@@ -188,6 +205,7 @@ var AnimationTimeline = (function () {
               : k.easing };
         }) };
     }
+    // normalizeTrack: normalizes the track.
     function normalizeTrack(raw) {
       if (!isObj(raw) || hasSecret(raw, 0))
         return null;
@@ -250,6 +268,7 @@ var AnimationTimeline = (function () {
         iterations: iterations, direction: direction,
         fill: fill, keyframes: frames };
     }
+    // addTrack: adds the track.
     function addTrack(raw) {
       var t = normalizeTrack(raw);
       if (!t) return { ok: false, error: "bad-track" };
@@ -263,6 +282,7 @@ var AnimationTimeline = (function () {
       order.push(t.id);
       return { ok: true, track: cloneTrack(t) };
     }
+    // removeTrack: removes the track.
     function removeTrack(id) {
       if (!tracks[id])
         return { ok: false, error: "unknown-track" };
@@ -285,6 +305,7 @@ var AnimationTimeline = (function () {
       }
       return total;
     }
+    // directed: returns the directed.
     function directed(t, iteration, frac) {
       var odd = iteration % 2 === 1;
       if (t.direction === "reverse") return 1 - frac;
@@ -294,6 +315,7 @@ var AnimationTimeline = (function () {
         return odd ? frac : 1 - frac;
       return frac;
     }
+    // valueAt: returns the value at.
     function valueAt(t, progress) {
       var frames = t.keyframes;
       if (progress <= frames[0].offset)
@@ -304,6 +326,7 @@ var AnimationTimeline = (function () {
         var a = frames[i], b = frames[i + 1];
         if (progress >= a.offset &&
             progress <= b.offset) {
+          // local: returns the local.
           var local = (progress - a.offset) /
             (b.offset - a.offset);
           var eased = ease(a.easing, local, a.points);
@@ -342,6 +365,7 @@ var AnimationTimeline = (function () {
       }
       var iteration = Math.floor(local /
         t.durationMs);
+      // frac: returns the frac.
       var frac = (local - iteration * t.durationMs) /
         t.durationMs;
       var progress = directed(t, iteration, frac);
@@ -349,6 +373,7 @@ var AnimationTimeline = (function () {
         progress: round6(progress), phase: "active",
         iteration: iteration };
     }
+    // sample: samples.
     function sample(posMs) {
       var pos = num(posMs);
       if (pos === null || pos < 0)
@@ -365,12 +390,14 @@ var AnimationTimeline = (function () {
       return { ok: true, positionMs: round6(pos),
         values: values };
     }
+    // frameIntent: returns the frame intent.
     function frameIntent(posMs, nowMs) {
       stats.frames++;
       return { type: "animation-frame",
         positionMs: round6(posMs),
         values: sample(posMs).values, atMs: nowMs };
     }
+    // setSettings: applies validated settings.
     function setSettings(raw) {
       var v = validateSettings(raw, settings);
       if (!v.settings)
@@ -379,6 +406,7 @@ var AnimationTimeline = (function () {
       return { ok: true, settings: view().settings,
         intents: [] };
     }
+    // play: plays.
     function play(raw) {
       raw = isObj(raw) ? raw : {};
       var nowMs = num(raw.nowMs);
@@ -425,6 +453,7 @@ var AnimationTimeline = (function () {
         positionMs: positionMs,
         intents: [frameIntent(positionMs, nowMs)] };
     }
+    // pause: pauses.
     function pause(raw) {
       raw = isObj(raw) ? raw : {};
       var nowMs = num(raw.nowMs);
@@ -439,6 +468,7 @@ var AnimationTimeline = (function () {
       return { ok: true, playing: false,
         positionMs: round6(positionMs), intents: [] };
     }
+    // seek: seeks in.
     function seek(raw) {
       raw = isObj(raw) ? raw : {};
       var pos = num(raw.positionMs);
@@ -459,6 +489,7 @@ var AnimationTimeline = (function () {
         positionMs: round6(positionMs),
         intents: [frameIntent(positionMs, nowMs)] };
     }
+    // cancel: cancels.
     function cancel(raw) {
       raw = isObj(raw) ? raw : {};
       var nowMs = num(raw.nowMs);
@@ -538,6 +569,8 @@ var AnimationTimeline = (function () {
         positionMs: round6(pos), intents: intents };
     }
 
+    // view: builds the read-only view of the current state.
+    // UI: animation timeline surface descriptor/view.
     function view() {
       var s = {};
       Object.keys(settings).forEach(function (k) {
@@ -566,6 +599,8 @@ var AnimationTimeline = (function () {
       tick: tick,
       sample: sample,
       view: view,
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: animation timeline surface descriptor/view.
       descriptor: function () {
         var kids = [{ kind: "label",
           label: "Animation " +
@@ -589,6 +624,8 @@ var AnimationTimeline = (function () {
           children: [{ kind: "col",
             children: kids }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1,
           settings: view().settings,
@@ -598,6 +635,7 @@ var AnimationTimeline = (function () {
           }),
           stats: view().stats };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) || hasSecret(snap, 0))
           return { ok: false, error: "bad-snapshot" };
@@ -635,6 +673,7 @@ var AnimationTimeline = (function () {
           tracks: order.length,
           positionMs: round6(positionMs) };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};
@@ -649,6 +688,7 @@ var AnimationTimeline = (function () {
 
   return { createAnimationTimeline:
       createAnimationTimeline,
+    // ease: eases.
     ease: function (name, t, points) {
       var e = validEasing(points
         ? { name: name, points: points } : name);

@@ -26,35 +26,47 @@ var GameQuestInventory = (function () {
   var OBJECTIVE_KINDS = ["collect", "defeat",
     "visit", "talk", "use"];
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
   }
+  // intIn: returns an integer in an inclusive range, or null.
   function intIn(v, lo, hi, fallback) {
     var n = num(v);
     return n === null ? fallback
       : clamp(Math.floor(n), lo, hi);
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(
       /[\u0000-\u0008\u000b-\u001f\u007f]/g, " ")
       .slice(0, cap);
   }
+  // oneLine: collapses text to a single trimmed line.
   function oneLine(v, cap) {
     return cleanText(v, cap).replace(/\s+/g, " ")
       .replace(/^\s+|\s+$/g, "");
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(raw) {
     var keys = ["apiKey", "token", "password",
       "secret", "authorization", "cookie",
@@ -65,17 +77,21 @@ var GameQuestInventory = (function () {
         return keys[i];
     return null;
   }
+  // slug: builds a slug id from display text.
   function slug(v) {
     var s = oneLine(v, 64).toLowerCase()
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-+|-+$/g, "");
     return s;
   }
+  // xpForLevel: returns the xp for level.
   function xpForLevel(level) {
     // Total XP to reach `level` (level 1 = 0).
     return 50 * (level - 1) * level;
   }
 
+  // createGameQuestInventory: creates the game quest inventory model
+  // with validated state and intents.
   function createGameQuestInventory(opts) {
     opts = isObj(opts) ? opts : {};
     var catalog = [], quests = [], offers = [];
@@ -99,6 +115,7 @@ var GameQuestInventory = (function () {
       invalid: 0 };
     var listeners = [];
 
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       return { ok: false, error: code,
@@ -107,6 +124,7 @@ var GameQuestInventory = (function () {
             ? input.slice(0, 64) : null,
           atMs: num(nowMs) }] };
     }
+    // findItem: finds the item.
     function findItem(id) {
       var found = null;
       catalog.forEach(function (item) {
@@ -114,6 +132,7 @@ var GameQuestInventory = (function () {
       });
       return found;
     }
+    // findQuest: finds the quest.
     function findQuest(id) {
       var found = null;
       quests.forEach(function (q) {
@@ -121,12 +140,14 @@ var GameQuestInventory = (function () {
       });
       return found;
     }
+    // countOf: counts the of.
     function countOf(itemId) {
       return inventory.reduce(function (n, stack) {
         return n + (stack.itemId === itemId
           ? stack.count : 0);
       }, 0);
     }
+    // weightGrams: returns the weight grams.
     function weightGrams() {
       return inventory.reduce(function (n, stack) {
         var item = findItem(stack.itemId);
@@ -134,6 +155,7 @@ var GameQuestInventory = (function () {
           stack.count : 0);
       }, 0);
     }
+    // logHistory: logs the history.
     function logHistory(entry) {
       history.push(entry);
       while (history.length > MAX_HISTORY)
@@ -160,6 +182,7 @@ var GameQuestInventory = (function () {
         return "overweight";
       return null;
     }
+    // addItems: adds the items.
     function addItems(item, count) {
       var left = count;
       if (item.stackable)
@@ -181,6 +204,7 @@ var GameQuestInventory = (function () {
         left -= take2;
       }
     }
+    // removeItems: removes the items.
     function removeItems(itemId, count) {
       var left = count;
       for (var i = inventory.length - 1; i >= 0 &&
@@ -194,6 +218,7 @@ var GameQuestInventory = (function () {
       }
       return count - left;
     }
+    // objectiveProgress: returns the objective progress.
     function objectiveProgress(quest) {
       return quest.objectives.map(function (o) {
         var have = o.kind === "collect"
@@ -205,6 +230,7 @@ var GameQuestInventory = (function () {
           done: have >= o.required };
       });
     }
+    // questState: returns the quest state.
     function questState(quest) {
       if (quest.state === "completed" ||
           quest.state === "failed")
@@ -220,12 +246,14 @@ var GameQuestInventory = (function () {
         function (o) { return o.done; });
       return ready ? "ready" : "active";
     }
+    // questView: returns the quest view.
     function questView(quest) {
       var copy = clone(quest);
       copy.state = questState(quest);
       copy.progress = objectiveProgress(quest);
       return copy;
     }
+    // grantXp: grants the xp.
     function grantXp(amount) {
       character.xp += amount;
       var before = character.level;
@@ -236,6 +264,7 @@ var GameQuestInventory = (function () {
       return character.level - before;
     }
 
+    // questOp: returns the quest op.
     function questOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "list";
@@ -421,6 +450,7 @@ var GameQuestInventory = (function () {
           quests: shown.length, atMs: num(raw.nowMs) }] };
     }
 
+    // inventoryView: returns the inventory view.
     function inventoryView() {
       return { stacks: inventory.map(function (s) {
           var item = findItem(s.itemId);
@@ -436,6 +466,7 @@ var GameQuestInventory = (function () {
         capacityGrams: character.capacityGrams,
         equipped: clone(equipped) };
     }
+    // inventoryOp: returns the inventory op.
     function inventoryOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "list";
@@ -606,6 +637,7 @@ var GameQuestInventory = (function () {
           atMs: num(raw.nowMs) }] };
     }
 
+    // derivedStats: returns the derived stats.
     function derivedStats() {
       var out = clone(character.baseStats);
       Object.keys(equipped).forEach(function (slot) {
@@ -617,6 +649,7 @@ var GameQuestInventory = (function () {
       });
       return out;
     }
+    // characterView: returns the character view.
     function characterView() {
       return { name: character.name,
         level: character.level, xp: character.xp,
@@ -635,6 +668,7 @@ var GameQuestInventory = (function () {
           return s === "active" || s === "ready";
         }).length };
     }
+    // characterOp: returns the character op.
     function characterOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "view";
@@ -695,6 +729,7 @@ var GameQuestInventory = (function () {
           atMs: num(raw.nowMs) }] };
     }
 
+    // shopOp: returns the shop op.
     function shopOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "list";
@@ -793,6 +828,7 @@ var GameQuestInventory = (function () {
           atMs: num(raw.nowMs) }] };
     }
 
+    // exportGame: exports the game.
     function exportGame(raw) {
       raw = isObj(raw) ? raw : {};
       var format = raw.format || "summary";
@@ -835,6 +871,8 @@ var GameQuestInventory = (function () {
       questOp: questOp, inventoryOp: inventoryOp,
       characterOp: characterOp, shopOp: shopOp,
       exportGame: exportGame,
+      // view: builds the read-only view of the current state.
+      // UI: game quest inventory surface descriptor/view.
       view: function () {
         return { character: characterView(),
           catalog: catalog.length, quests: quests.length,
@@ -842,6 +880,8 @@ var GameQuestInventory = (function () {
           offers: offers.length,
           counters: clone(stats) };
       },
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: game quest inventory surface descriptor/view.
       descriptor: function () {
         var c = characterView();
         return { kind: "panel",
@@ -852,6 +892,8 @@ var GameQuestInventory = (function () {
               " quests active, " + inventory.length +
               " stacks" }] }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1, catalog: clone(catalog),
           quests: clone(quests),
@@ -861,6 +903,7 @@ var GameQuestInventory = (function () {
           character: clone(character), seq: seq,
           counters: clone(stats) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) || !Array.isArray(snap.catalog) ||
             snap.catalog.length > MAX_ITEMS ||
@@ -942,6 +985,7 @@ var GameQuestInventory = (function () {
           stacks: inventory.length,
           level: character.level };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

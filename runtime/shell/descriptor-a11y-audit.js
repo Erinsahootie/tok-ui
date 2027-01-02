@@ -72,14 +72,19 @@ var DescriptorA11yAudit = (function () {
   var MAX_DEPTH = 12;
   var MAX_CHILDREN = 64;
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // text: returns display text for a value.
   function text(v) {
     return typeof v === "string" ? v.trim() : "";
   }
 
+  // auditDescriptor: audits a descriptor tree for accessibility
+  // problems.
   function auditDescriptor(tree, opts) {
     opts = opts || {};
     var icons = Array.isArray(opts.icons)
@@ -92,17 +97,20 @@ var DescriptorA11yAudit = (function () {
     var focusOrder = [];
     var seenIds = {}, seenNodes = [];
 
+    // err: builds an error result.
     function err(rule, node, path) {
       errors.push({ rule: rule,
         id: isObj(node) && node.id || null,
         path: path });
     }
+    // warn: builds a warning entry.
     function warn(rule, node, path) {
       warnings.push({ rule: rule,
         id: isObj(node) && node.id || null,
         path: path });
     }
 
+    // richPlain: returns the rich plain.
     function richPlain(markup) {
       // returns plain text, or null on bad markup/link
       var out = "", marks = 0, i = 0;
@@ -139,6 +147,7 @@ var DescriptorA11yAudit = (function () {
       }
       return marks === 0 ? out : null;
     }
+    // walk: walks the entry tree depth-first.
     function walk(node, path, depth, parentKind) {
       if (!isObj(node)) {
         err("not-a-node", null, path);
@@ -237,6 +246,7 @@ var DescriptorA11yAudit = (function () {
         var mx = node.max === undefined ? 100 : node.max;
         var st = node.step === undefined ? 1 : node.step;
         var val = node.value === undefined ? mn : node.value;
+        // isInt: reports whether a value is an integer.
         function isInt(v) {
           return typeof v === "number" &&
             isFinite(v) && Math.round(v) === v;

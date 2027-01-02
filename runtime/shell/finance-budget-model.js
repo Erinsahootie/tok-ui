@@ -20,37 +20,48 @@ var FinanceBudgetModel = (function () {
     "utilities", "health", "entertainment", "shopping",
     "income", "transfer", "fees", "other"];
 
+  // clean: returns trimmed, control-character-free text capped in
+  // length, or null.
   function clean(s, cap) {
     if (typeof s !== "string") return null;
     s = s.replace(/[\x00-\x1f\x7f]/g, "")
       .replace(/^\s+|\s+$/g, "");
     return s ? s.slice(0, cap) : null;
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return (typeof v === "number" && isFinite(v)) ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return Math.max(lo, Math.min(hi, v));
   }
+  // pad: zero-pads a number to two digits.
   function pad(n) { return (n < 10 ? "0" : "") + n; }
+  // monthKey: returns the month key.
   function monthKey(epochMs, offsetMin) {
     var d = new Date(epochMs + offsetMin * 60000);
     return d.getUTCFullYear() + "-" +
       pad(d.getUTCMonth() + 1);
   }
+  // monthStartMs: returns the month start ms.
   function monthStartMs(key, offsetMin) {
     var m = /^(\d{4})-(\d{2})$/.exec(key || "");
     if (!m || +m[2] < 1 || +m[2] > 12) return null;
     return Date.UTC(+m[1], +m[2] - 1, 1) -
       offsetMin * 60000;
   }
+  // shiftMonth: returns the shift month.
   function shiftMonth(key, delta) {
     var m = /^(\d{4})-(\d{2})$/.exec(key || "");
     if (!m) return null;
+    // total: returns the total.
     var total = (+m[1]) * 12 + (+m[2] - 1) + delta;
     var year = Math.floor(total / 12);
     return year + "-" + pad(total - year * 12 + 1);
   }
+  // daysInMonth: returns the days in month.
   function daysInMonth(key) {
     var m = /^(\d{4})-(\d{2})$/.exec(key || "");
     if (!m) return 30;
@@ -80,11 +91,13 @@ var FinanceBudgetModel = (function () {
     s = s.replace(/,/g, "").replace(/^\$/, "");
     var m = /^(-?)(\d+)(?:\.(\d{1,2}))?$/.exec(s);
     if (!m) return null;
+    // cents: returns the cents.
     var cents = (+m[2]) * 100 +
       (m[3] ? +((m[3] + "0").slice(0, 2)) : 0);
     if (cents > MAX_CENTS) return null;
     return m[1] === "-" ? -cents : cents;
   }
+  // cleanTags: returns a cleaned, capped tag list.
   function cleanTags(raw) {
     var out = [], seen = {};
     if (!(raw instanceof Array)) return out;
@@ -98,6 +111,8 @@ var FinanceBudgetModel = (function () {
     return out;
   }
 
+  // createFinanceBudget: creates the finance budget model with validated
+  // state and intents.
   function createFinanceBudget(opts) {
     opts = opts || {};
     var offsetMin = clamp(Math.round(
@@ -115,16 +130,19 @@ var FinanceBudgetModel = (function () {
     var lastSyncAskMs = null;
     var listeners = [];
 
+    // emit: notifies subscribers of a state change.
     function emit(kind, id) {
       for (var i = 0; i < listeners.length; i++)
         listeners[i]({ kind: kind, id: id || null });
     }
+    // validCents: reports whether it is valid the cents.
     function validCents(v, allowZero) {
       return num(v) !== null &&
         Math.round(v) === v &&
         Math.abs(v) <= MAX_CENTS &&
         (allowZero ? v >= 0 : v > 0);
     }
+    // accountView: returns the account view.
     function accountView(a) {
       var bal = balanceOf(a.id);
       return { id: a.id, name: a.name, kind: a.kind,
@@ -146,6 +164,7 @@ var FinanceBudgetModel = (function () {
       if (t.toAccountId === accountId) v += t.amountCents;
       return v;
     }
+    // balanceOf: returns the balance of.
     function balanceOf(accountId) {
       var a = accounts[accountId];
       if (!a) return 0;
@@ -155,6 +174,7 @@ var FinanceBudgetModel = (function () {
       });
       return bal;
     }
+    // txnView: returns the txn view.
     function txnView(t) {
       return { id: t.id, kind: t.kind,
         accountId: t.accountId, toAccountId: t.toAccountId,
@@ -167,6 +187,7 @@ var FinanceBudgetModel = (function () {
         splits: t.splits ? t.splits.slice(0) : null,
         externalId: t.externalId };
     }
+    // cleanSplits: returns the clean splits.
     function cleanSplits(raw, amountCents) {
       if (raw === undefined || raw === null)
         return { splits: null };
@@ -207,6 +228,7 @@ var FinanceBudgetModel = (function () {
     }
 
     var model = {
+      // currency: returns the currency.
       currency: function () { return currency; },
       // ---- accounts ----
       addAccount: function (raw) {
@@ -237,6 +259,7 @@ var FinanceBudgetModel = (function () {
         return { ok: true,
           account: accountView(accounts[id]) };
       },
+      // archiveAccount: archives the account.
       archiveAccount: function (id, archived) {
         var a = accounts[id];
         if (!a) return { ok: false, error: "unknown-id" };
@@ -244,6 +267,7 @@ var FinanceBudgetModel = (function () {
         emit("account", id);
         return { ok: true, account: accountView(a) };
       },
+      // accounts: returns the accounts.
       accounts: function (includeArchived) {
         return accountOrder.filter(function (id) {
           return includeArchived || !accounts[id].archived;
@@ -316,6 +340,7 @@ var FinanceBudgetModel = (function () {
         return { ok: true, transaction: txnView(t),
           balanceCents: balanceOf(t.accountId) };
       },
+      // removeTransaction: removes the transaction.
       removeTransaction: function (id) {
         var t = txns[id];
         if (!t) return { ok: false, error: "unknown-id" };
@@ -325,6 +350,7 @@ var FinanceBudgetModel = (function () {
         emit("transaction", id);
         return { ok: true };
       },
+      // setCleared: sets the cleared.
       setCleared: function (id, cleared) {
         var t = txns[id];
         if (!t) return { ok: false, error: "unknown-id" };
@@ -332,6 +358,7 @@ var FinanceBudgetModel = (function () {
         emit("transaction", id);
         return { ok: true, transaction: txnView(t) };
       },
+      // transactions: returns the transactions.
       transactions: function (filter) {
         filter = filter || {};
         var n = clamp(Math.round(num(filter.limit) ||
@@ -383,6 +410,7 @@ var FinanceBudgetModel = (function () {
         return { ok: errors.length === 0, added: added,
           duplicates: duplicates, errors: errors };
       },
+      // requestSync: requests the sync.
       requestSync: function (nowMs, force) {
         var now = Math.round(num(nowMs) || 0);
         if (!force && lastSyncAskMs !== null &&
@@ -425,6 +453,7 @@ var FinanceBudgetModel = (function () {
           net: formatMoney(income - expense, currency),
           byCategory: cats };
       },
+      // setBudget: sets the budget.
       setBudget: function (category, monthlyCents) {
         if (CATEGORIES.indexOf(category) < 0 ||
             category === "income" ||
@@ -447,6 +476,7 @@ var FinanceBudgetModel = (function () {
         return { ok: true, category: category,
           budgetCents: monthlyCents };
       },
+      // budgetStatus: budgets the status.
       budgetStatus: function (month, nowMs) {
         var key = month || monthKey(
           Math.round(num(nowMs) || 0), offsetMin);
@@ -524,6 +554,7 @@ var FinanceBudgetModel = (function () {
         return { ok: true,
           recurring: recurringView(recurring[id]) };
       },
+      // removeRecurring: removes the recurring.
       removeRecurring: function (id) {
         if (!recurring[id])
           return { ok: false, error: "unknown-id" };
@@ -533,6 +564,7 @@ var FinanceBudgetModel = (function () {
         emit("recurring", id);
         return { ok: true };
       },
+      // recurring: returns the recurring.
       recurring: function () {
         return recurringOrder.map(function (id) {
           return recurringView(recurring[id]); });
@@ -555,6 +587,7 @@ var FinanceBudgetModel = (function () {
         }
         return null;
       },
+      // upcoming: returns the upcoming.
       upcoming: function (nowMs, days) {
         var now = Math.round(num(nowMs) || 0);
         var horizon = now + clamp(Math.round(
@@ -600,6 +633,7 @@ var FinanceBudgetModel = (function () {
         });
         return { ok: true, intents: intents };
       },
+      // payRecurring: pays the recurring.
       payRecurring: function (id, nowMs) {
         var r = recurring[id];
         if (!r) return { ok: false, error: "unknown-id" };
@@ -633,6 +667,7 @@ var FinanceBudgetModel = (function () {
         goalOrder.push(id); emit("goal", id);
         return { ok: true, goal: goalView(goals[id]) };
       },
+      // contribute: returns the contribute.
       contribute: function (id, amountCents, nowMs) {
         var g = goals[id];
         if (!g) return { ok: false, error: "unknown-id" };
@@ -649,10 +684,13 @@ var FinanceBudgetModel = (function () {
           reached: before < g.targetCents &&
             g.currentCents >= g.targetCents };
       },
+      // goals: returns the goals.
       goals: function (nowMs) {
         return goalOrder.map(function (id) {
           return goalView(goals[id], nowMs); });
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { seq: seq, currency: currency,
           tzOffsetMinutes: offsetMin,
@@ -684,6 +722,7 @@ var FinanceBudgetModel = (function () {
               deadlineMs: g.deadlineMs }; }),
           firedKeys: Object.keys(firedKeys) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!snap || typeof snap !== "object")
           return { ok: false, errors: ["not-an-object"] };
@@ -738,6 +777,7 @@ var FinanceBudgetModel = (function () {
         emit("restore", null);
         return { ok: errors.length === 0, errors: errors };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         listeners.push(fn);
         return function () {
@@ -746,6 +786,7 @@ var FinanceBudgetModel = (function () {
         };
       }
     };
+    // recurringView: returns the recurring view.
     function recurringView(r) {
       return { id: r.id, name: r.name, kind: r.kind,
         accountId: r.accountId,
@@ -754,6 +795,7 @@ var FinanceBudgetModel = (function () {
         category: r.category, dayOfMonth: r.dayOfMonth,
         active: r.active };
     }
+    // goalView: returns the goal view.
     function goalView(g, nowMs) {
       var pct = g.targetCents > 0 ? clamp(Math.round(
         g.currentCents / g.targetCents * 100), 0, 999) : 0;

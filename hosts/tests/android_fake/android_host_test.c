@@ -28,10 +28,14 @@ static int event_count;
 static int render_count, render_w, render_h, render_stride;
 static volatile int entry_done, entry_rc;
 static ANativeWindow *g_test_window;
+/* has_posted: reports whether a frame has been posted. */
 static int has_posted(void) {
   return g_test_window && fake_window_posted(g_test_window) >= 1;
 }
 
+/* app_render: host seam: renders the current frame into the host pixel
+ * buffer. */
+/* UI: host seam — window events and frame rendering. */
 static int app_render(void *user, uint8_t *rgba, int w, int h,
                       int stride) {
   (void)user;
@@ -48,6 +52,8 @@ static int app_render(void *user, uint8_t *rgba, int w, int h,
   return 0;
 }
 
+/* app_event: test application event callback. */
+/* UI: host seam — window events and frame rendering. */
 static int app_event(void *user, const TokuiHostEvent *ev) {
   (void)user;
   pthread_mutex_lock(&lock);
@@ -58,6 +64,7 @@ static int app_event(void *user, const TokuiHostEvent *ev) {
   return 1;
 }
 
+/* tokui_android_entry: test application entry point. */
 int tokui_android_entry(void) {
   TokuiHostApp app;
   app.user = NULL; app.render = app_render; app.event = app_event;
@@ -66,6 +73,7 @@ int tokui_android_entry(void) {
   return entry_rc;
 }
 
+/* wait_until: waits until a condition holds or a timeout passes. */
 static int wait_until(int (*pred)(void), const char *what) {
   for (int i = 0; i < 500; i++) {
     if (pred()) return 1;
@@ -74,12 +82,15 @@ static int wait_until(int (*pred)(void), const char *what) {
   printf("TIMEOUT waiting for %s\n", what);
   return 0;
 }
+/* has_render: reports whether a render was requested. */
+/* UI: host seam — window events and frame rendering. */
 static int has_render(void) {
   pthread_mutex_lock(&lock);
   int n = render_count;
   pthread_mutex_unlock(&lock);
   return n >= 1;
 }
+/* has_text: reports whether text input arrived. */
 static int has_text(void) {
   pthread_mutex_lock(&lock);
   int found = 0;
@@ -88,7 +99,9 @@ static int has_text(void) {
   pthread_mutex_unlock(&lock);
   return found;
 }
+/* is_done: returns the is done. */
 static int is_done(void) { return entry_done; }
+/* has_focus: reports whether focus arrived. */
 static int has_focus(void) {
   pthread_mutex_lock(&lock);
   int found = 0;
@@ -97,12 +110,15 @@ static int has_focus(void) {
   pthread_mutex_unlock(&lock);
   return found;
 }
+/* find_event: finds a recorded event by type. */
+/* UI: host seam — window events and frame rendering. */
 static const TokuiHostEvent *find_event(TokuiHostEventType t, int nth) {
   for (int i = 0; i < event_count; i++)
     if (events[i].type == t && nth-- == 0) return &events[i];
   return NULL;
 }
 
+/* main: program entry point. */
 int main(int argc, char **argv) {
   const char *mode = argc > 1 ? argv[1] : "back";
   int rgb565 = strcmp(mode, "rgb565") == 0;

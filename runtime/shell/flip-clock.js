@@ -1,4 +1,4 @@
-// Digital flip clock UI element (Erin 2026-12-23,
+// Digital flip clock UI element (Alpha 2026-12-23,
 // reference photo 09:41:28): pure JS, ES5. Split-flap
 // digit cards -- near-black rounded cards, bold white
 // digits, a hairline split across the middle, colon
@@ -29,7 +29,7 @@
 //     gradient-ready tokens + turquoise colon dots).
 //   - geometry(width, height): card/colon rects in
 //     paint order, splitY, radius, fontSize -- host
-//     paints exactly what Erin pointed at, any size.
+//     paints exactly what Alpha pointed at, any size.
 //   - a11y: label "09:41:28", role "timer",
 //     live "off" (a per-second live region is noise;
 //     host may announce on demand). Validation never
@@ -44,23 +44,31 @@ var FlipClock = (function () {
       split: "#000000", colon: "#40e0d0",
       suffix: "#40e0d0" }
   };
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v, fallback) {
     var n = Number(v);
     return isFinite(n) ? n : fallback;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : (v > hi ? hi : v);
   }
+  // round6: rounds a number to six decimal places.
   function round6(v) {
     var r = Math.round(v * 1e6) / 1e6;
     return r === 0 ? 0 : r;
   }
+  // pad2: zero-pads a number to two digits.
   function pad2(n) { return (n < 10 ? "0" : "") + n; }
+  // easeInOut: eases the in out.
   function easeInOut(t) {
     return t < 0.5 ? 2 * t * t
       : 1 - Math.pow(-2 * t + 2, 2) / 2;
   }
 
+  // createFlipClock: creates the flip clock model with validated state
+  // and intents.
   function createFlipClock(opts) {
     opts = opts || {};
     var hour12 = !!opts.hour12;
@@ -76,6 +84,7 @@ var FlipClock = (function () {
     var suffix = "";      // "AM" | "PM" | ""
     var listeners = [];
 
+    // emit: notifies subscribers of a state change.
     function emit(type, extra) {
       var ev = { type: type };
       if (extra) for (var k in extra) ev[k] = extra[k];
@@ -83,12 +92,14 @@ var FlipClock = (function () {
         try { listeners[i](ev); } catch (e) { /* host */ }
       }
     }
+    // units: returns the units.
     function units() {
       return showSeconds
         ? ["hour", "hour", "minute", "minute",
            "second", "second"]
         : ["hour", "hour", "minute", "minute"];
     }
+    // label: labels.
     function label() {
       if (!digits) return "--:--" +
         (showSeconds ? ":--" : "");
@@ -100,6 +111,7 @@ var FlipClock = (function () {
     }
 
     var model = {
+      // setTime: sets the time.
       setTime: function (epochMs, tzOffsetMin, nowMs) {
         var t = num(epochMs, NaN);
         if (!isFinite(t))
@@ -111,6 +123,7 @@ var FlipClock = (function () {
         suffix = hour12 ? (h < 12 ? "AM" : "PM") : "";
         if (hour12) h = h % 12 || 12;
         var hs = hour12 && h < 10 ? " " + h : pad2(h);
+        // next: returns the next entry.
         var next = (hs + pad2(d.getUTCMinutes()) +
           pad2(d.getUTCSeconds())).split("");
         var changed = [];
@@ -135,6 +148,8 @@ var FlipClock = (function () {
           changed: changed };
       },
 
+      // view: builds the read-only view of the current state.
+      // UI: flip clock surface descriptor/view.
       view: function (nowMs) {
         var now = num(nowMs, 0);
         var us = units();
@@ -228,6 +243,7 @@ var FlipClock = (function () {
           totalWidth: round6(total) };
       },
 
+      // setPrefs: sets the prefs.
       setPrefs: function (prefs) {
         prefs = prefs || {};
         if (prefs.hour12 !== undefined)
@@ -245,11 +261,14 @@ var FlipClock = (function () {
           flipStart = [null, null, null, null, null, null];
         return model.snapshot();
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { hour12: hour12, seconds: showSeconds,
           flipMs: flipMs, reducedMotion: reducedMotion,
           theme: theme };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!snap || typeof snap !== "object" ||
             Array.isArray(snap))
@@ -257,6 +276,7 @@ var FlipClock = (function () {
         model.setPrefs(snap);
         return { ok: true, snapshot: model.snapshot() };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         listeners.push(fn);
         return function () {

@@ -22,19 +22,26 @@ var DrawingPaintModel = (function () {
     "triangle", "text"];
   var EXPORT_FORMATS = ["png", "svg", "jpg", "webp"];
 
+  // clean: returns trimmed, control-character-free text capped in
+  // length, or null.
   function clean(s, cap) {
     if (typeof s !== "string") return null;
     s = s.replace(/[\x00-\x1f\x7f]/g, "")
       .replace(/^\s+|\s+$/g, "");
     return s ? s.slice(0, cap) : null;
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return (typeof v === "number" && isFinite(v)) ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return Math.max(lo, Math.min(hi, v));
   }
+  // inList: reports whether a value is in an allowed list.
   function inList(list, v) { return list.indexOf(v) >= 0; }
+  // clone: deep-clones a plain data value.
   function clone(v) { return JSON.parse(JSON.stringify(v)); }
   // #RRGGBB or #RRGGBBAA, normalised uppercase.
   function cleanColour(v) {
@@ -44,6 +51,8 @@ var DrawingPaintModel = (function () {
       s.toUpperCase() : null;
   }
 
+  // createDrawing: creates the drawing model with validated state and
+  // intents.
   function createDrawing(opts) {
     opts = opts || {};
     var title = clean(opts.title, 200) || "Untitled drawing";
@@ -63,6 +72,7 @@ var DrawingPaintModel = (function () {
     var seq = 0, dirty = false, savedMs = null;
     var undoStack = [], redoStack = [], listeners = [];
 
+    // emit: notifies subscribers of a state change.
     function emit(kind, id) {
       for (var i = 0; i < listeners.length; i++) {
         try {
@@ -71,22 +81,27 @@ var DrawingPaintModel = (function () {
         } catch (e) { /* host listener bug */ }
       }
     }
+    // layerIndex: indexes the layer.
     function layerIndex(id) {
       for (var i = 0; i < layers.length; i++)
         if (layers[i].id === id) return i;
       return -1;
     }
+    // layerById: returns the layer by id.
     function layerById(id) {
       var i = layerIndex(id);
       return i < 0 ? null : layers[i];
     }
+    // activeLayer: returns the active layer.
     function activeLayer() { return layerById(activeLayerId); }
+    // totalElements: returns the total elements.
     function totalElements() {
       var n = 0;
       layers.forEach(function (l) {
         n += l.elements.length; });
       return n;
     }
+    // totalPoints: returns the total points.
     function totalPoints() {
       var n = 0;
       layers.forEach(function (l) {
@@ -95,12 +110,14 @@ var DrawingPaintModel = (function () {
       });
       return n;
     }
+    // state: returns the current state.
     function state() {
       return { title: title, canvas: clone(canvas),
         layers: clone(layers), activeLayerId: activeLayerId,
         tool: clone(tool), palette: palette.slice(0),
         selection: clone(selection), seq: seq };
     }
+    // applyState: applies a validated state object.
     function applyState(s) {
       title = s.title; canvas = clone(s.canvas);
       layers = clone(s.layers);
@@ -108,12 +125,14 @@ var DrawingPaintModel = (function () {
       tool = clone(s.tool); palette = s.palette.slice(0);
       selection = clone(s.selection); seq = s.seq || seq;
     }
+    // pushUndo: pushes the current state onto the undo stack.
     function pushUndo() {
       undoStack.push(state());
       if (undoStack.length > MAX_HISTORY)
         undoStack.shift();
       redoStack = []; dirty = true;
     }
+    // clampPoint: clamps the point.
     function clampPoint(p) {
       if (!p || typeof p !== "object" ||
           num(p.x) === null || num(p.y) === null)
@@ -121,6 +140,7 @@ var DrawingPaintModel = (function () {
       return { x: clamp(Math.round(p.x), 0, canvas.w),
         y: clamp(Math.round(p.y), 0, canvas.h) };
     }
+    // boundsOf: returns the bounds of.
     function boundsOf(el) {
       if (el.points && el.points.length) {
         var xs = el.points.map(function (p) { return p.x; });
@@ -135,6 +155,7 @@ var DrawingPaintModel = (function () {
       }
       return { x: el.x, y: el.y, w: el.w, h: el.h };
     }
+    // validateElement: validates the element.
     function validateElement(raw) {
       if (!raw || typeof raw !== "object")
         return { error: "not-an-object" };
@@ -201,6 +222,7 @@ var DrawingPaintModel = (function () {
       base.bounds = boundsOf(base);
       return { element: base };
     }
+    // validateLayer: validates the layer.
     function validateLayer(raw) {
       raw = raw || {};
       if (typeof raw !== "object")
@@ -231,6 +253,7 @@ var DrawingPaintModel = (function () {
           "normal",
         elements: elements } };
     }
+    // layerView: returns the layer view.
     function layerView(l, index) {
       return { id: l.id, index: index, name: l.name,
         visible: l.visible, locked: l.locked,
@@ -238,6 +261,7 @@ var DrawingPaintModel = (function () {
         elements: l.elements.length,
         active: l.id === activeLayerId };
     }
+    // editableLayer: returns the editable layer.
     function editableLayer(id) {
       var l = id ? layerById(id) : activeLayer();
       if (!l) return { error: "unknown-layer" };
@@ -246,14 +270,18 @@ var DrawingPaintModel = (function () {
     }
 
     var model = {
+      // title: returns the title.
       title: function () { return title; },
+      // setTitle: sets the title.
       setTitle: function (next) {
         var t = clean(next, 200);
         if (!t) return { ok: false, error: "bad-title" };
         pushUndo(); title = t; emit("title", null);
         return { ok: true, title: title };
       },
+      // canvas: returns the canvas.
       canvas: function () { return clone(canvas); },
+      // resizeCanvas: resizes the canvas.
       resizeCanvas: function (w, h, background) {
         if (num(w) === null || num(h) === null)
           return { ok: false, error: "bad-size" };
@@ -268,7 +296,9 @@ var DrawingPaintModel = (function () {
         emit("canvas", null);
         return { ok: true, canvas: clone(canvas) };
       },
+      // layers: returns the layers.
       layers: function () { return layers.map(layerView); },
+      // layer: returns the layer.
       layer: function (id) {
         var i = layerIndex(id);
         if (i < 0) return null;
@@ -276,16 +306,19 @@ var DrawingPaintModel = (function () {
         view.elementList = clone(layers[i].elements);
         return view;
       },
+      // activeLayer: returns the active layer.
       activeLayer: function () {
         var l = activeLayer();
         return l ? layerView(l, layerIndex(l.id)) : null;
       },
+      // setActiveLayer: sets the active layer.
       setActiveLayer: function (id) {
         if (!layerById(id))
           return { ok: false, error: "unknown-layer" };
         activeLayerId = id; emit("layer", id);
         return { ok: true, layer: model.activeLayer() };
       },
+      // addLayer: adds the layer.
       addLayer: function (raw, atIndex) {
         var v = validateLayer(raw || {});
         if (v.error) return { ok: false, error: v.error };
@@ -304,6 +337,7 @@ var DrawingPaintModel = (function () {
         emit("layer", v.layer.id);
         return { ok: true, layer: layerView(v.layer, at) };
       },
+      // updateLayer: updates the layer.
       updateLayer: function (id, patch) {
         var l = layerById(id);
         if (!l) return { ok: false, error: "unknown-layer" };
@@ -329,6 +363,7 @@ var DrawingPaintModel = (function () {
         return { ok: true,
           layer: layerView(l, layerIndex(id)) };
       },
+      // deleteLayer: deletes the layer.
       deleteLayer: function (id, confirm) {
         var i = layerIndex(id);
         if (i < 0) return { ok: false, error: "unknown-layer" };
@@ -345,6 +380,7 @@ var DrawingPaintModel = (function () {
         emit("layer", id);
         return { ok: true };
       },
+      // duplicateLayer: returns the duplicate layer.
       duplicateLayer: function (id) {
         var i = layerIndex(id);
         if (i < 0) return { ok: false, error: "unknown-layer" };
@@ -357,6 +393,7 @@ var DrawingPaintModel = (function () {
           e.id = "el" + (++seq); });
         return model.addLayer(copy, i + 1);
       },
+      // moveLayer: moves the layer.
       moveLayer: function (id, toIndex) {
         var i = layerIndex(id);
         if (i < 0) return { ok: false, error: "unknown-layer" };
@@ -369,6 +406,7 @@ var DrawingPaintModel = (function () {
         emit("layer", id);
         return { ok: true, index: at };
       },
+      // mergeDown: returns the merge down.
       mergeDown: function (id) {
         var i = layerIndex(id);
         if (i < 0) return { ok: false, error: "unknown-layer" };
@@ -395,6 +433,7 @@ var DrawingPaintModel = (function () {
           layer: layerView(below, i - 1),
           merged: top.elements.length };
       },
+      // clearLayer: clears the layer.
       clearLayer: function (id, confirm) {
         var checked = editableLayer(id);
         if (checked.error)
@@ -417,11 +456,13 @@ var DrawingPaintModel = (function () {
         raw.kind = "stroke";
         return addElement(raw, layerId);
       },
+      // addShape: adds the shape.
       addShape: function (raw, layerId) {
         raw = raw || {};
         raw.kind = "shape";
         return addElement(raw, layerId);
       },
+      // deleteElement: deletes the element.
       deleteElement: function (layerId, elementId) {
         var checked = editableLayer(layerId);
         if (checked.error)
@@ -437,6 +478,7 @@ var DrawingPaintModel = (function () {
         emit("element", elementId);
         return { ok: true };
       },
+      // moveElement: moves the element.
       moveElement: function (layerId, elementId, dx, dy) {
         var found = findElement(layerId, elementId);
         if (found.error) return { ok: false,
@@ -458,6 +500,7 @@ var DrawingPaintModel = (function () {
         emit("element", elementId);
         return { ok: true, element: clone(el) };
       },
+      // resizeElement: resizes the element.
       resizeElement: function (layerId, elementId, w, h) {
         var found = findElement(layerId, elementId);
         if (found.error) return { ok: false,
@@ -473,6 +516,7 @@ var DrawingPaintModel = (function () {
         emit("element", elementId);
         return { ok: true, element: clone(found.element) };
       },
+      // selectAt: selects the at.
       selectAt: function (x, y) {
         if (num(x) === null || num(y) === null)
           return { ok: false, error: "bad-point" };
@@ -496,7 +540,9 @@ var DrawingPaintModel = (function () {
         emit("selection", null);
         return { ok: true, selection: null };
       },
+      // selection: returns the selection.
       selection: function () { return clone(selection); },
+      // clearSelection: clears the selection.
       clearSelection: function () {
         selection = null; emit("selection", null);
         return { ok: true };
@@ -504,6 +550,7 @@ var DrawingPaintModel = (function () {
 
       // ---- tool + palette ----
       tool: function () { return clone(tool); },
+      // setTool: sets the tool.
       setTool: function (patch) {
         patch = patch || {};
         if (patch.name !== undefined &&
@@ -525,7 +572,9 @@ var DrawingPaintModel = (function () {
         emit("tool", null);
         return { ok: true, tool: clone(tool) };
       },
+      // palette: returns the palette.
       palette: function () { return palette.slice(0); },
+      // addPaletteColour: adds the palette colour.
       addPaletteColour: function (colour) {
         var c = cleanColour(colour);
         if (!c) return { ok: false, error: "bad-colour" };
@@ -538,6 +587,7 @@ var DrawingPaintModel = (function () {
         return { ok: true, palette: palette.slice(0),
           added: true };
       },
+      // pickColourAt: picks the colour at.
       pickColourAt: function (x, y) {
         var hit = model.selectAt(x, y);
         if (!hit.selection)
@@ -567,6 +617,7 @@ var DrawingPaintModel = (function () {
         });
         return { canvas: clone(canvas), elements: out };
       },
+      // stats: returns counts summarising the model state.
       stats: function () {
         return { layers: layers.length,
           visibleLayers: layers.filter(function (l) {
@@ -584,12 +635,14 @@ var DrawingPaintModel = (function () {
           elements: totalElements(),
           atMs: Math.round(num(nowMs) || 0) } };
       },
+      // reportSaved: records that the host persisted a snapshot.
       reportSaved: function (nowMs) {
         dirty = false;
         savedMs = Math.round(num(nowMs) || 0);
         emit("saved", null);
         return { ok: true, savedMs: savedMs };
       },
+      // requestExport: asks the host to export data via an intent.
       requestExport: function (format) {
         var f = String(format || "png").toLowerCase();
         if (!inList(EXPORT_FORMATS, f))
@@ -599,8 +652,11 @@ var DrawingPaintModel = (function () {
           canvas: clone(canvas),
           elements: model.flatten().elements.length } };
       },
+      // canUndo: reports whether undo is available.
       canUndo: function () { return undoStack.length > 0; },
+      // canRedo: reports whether redo is available.
       canRedo: function () { return redoStack.length > 0; },
+      // undo: undoes the last change.
       undo: function () {
         if (!undoStack.length)
           return { ok: false, error: "nothing-to-undo" };
@@ -610,6 +666,7 @@ var DrawingPaintModel = (function () {
         return { ok: true, layers: layers.length,
           elements: totalElements() };
       },
+      // redo: redoes the last undone change.
       redo: function () {
         if (!redoStack.length)
           return { ok: false, error: "nothing-to-redo" };
@@ -619,6 +676,8 @@ var DrawingPaintModel = (function () {
         return { ok: true, layers: layers.length,
           elements: totalElements() };
       },
+      // view: builds the read-only view of the current state.
+      // UI: drawing paint surface descriptor/view.
       view: function () {
         return { title: title, canvas: clone(canvas),
           layers: model.layers(),
@@ -627,9 +686,12 @@ var DrawingPaintModel = (function () {
           selection: clone(selection), stats: model.stats(),
           canUndo: model.canUndo(), canRedo: model.canRedo() };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         var s = state(); s.savedMs = savedMs; return s;
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!snap || typeof snap !== "object" ||
             !(snap.layers instanceof Array) ||
@@ -690,6 +752,7 @@ var DrawingPaintModel = (function () {
         emit("restore", null);
         return { ok: true, errors: [] };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         listeners.push(fn);
         return function () {
@@ -699,6 +762,7 @@ var DrawingPaintModel = (function () {
       }
     };
 
+    // addElement: adds the element.
     function addElement(raw, layerId) {
       var checked = editableLayer(layerId);
       if (checked.error)
@@ -722,6 +786,7 @@ var DrawingPaintModel = (function () {
       return { ok: true, element: clone(v.element),
         layerId: checked.layer.id };
     }
+    // findElement: finds the element.
     function findElement(layerId, elementId) {
       var checked = editableLayer(layerId);
       if (checked.error) return checked;

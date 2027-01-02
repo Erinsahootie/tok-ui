@@ -23,40 +23,53 @@ var CircuitElectronics = (function () {
   var PRESETS = ["led-loop", "voltage-divider",
     "parallel-lamps", "switch-lamp"];
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
   }
+  // intIn: returns an integer in an inclusive range, or null.
   function intIn(v, lo, hi, fallback) {
     var n = num(v);
     return n === null ? fallback
       : clamp(Math.floor(n), lo, hi);
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(
       /[\u0000-\u0008\u000b-\u001f\u007f]/g, " ")
       .slice(0, cap);
   }
+  // oneLine: collapses text to a single trimmed line.
   function oneLine(v, cap) {
     return cleanText(v, cap).replace(/\s+/g, " ")
       .replace(/^\s+|\s+$/g, "");
   }
+  // nodeName: returns the node name.
   function nodeName(v) {
     var s = oneLine(v, 32).toLowerCase()
       .replace(/[^a-z0-9_-]/g, "");
     return s;
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(raw) {
     var keys = ["apiKey", "token", "password",
       "secret", "authorization", "cookie"];
@@ -66,10 +79,13 @@ var CircuitElectronics = (function () {
         return keys[i];
     return null;
   }
+  // round6: rounds a number to six decimal places.
   function round6(v) {
     return Math.round(v * 1000000) / 1000000;
   }
 
+  // createCircuitElectronics: creates the circuit electronics model with
+  // validated state and intents.
   function createCircuitElectronics(opts) {
     opts = isObj(opts) ? opts : {};
     var components = [], wires = [], probes = [];
@@ -79,6 +95,7 @@ var CircuitElectronics = (function () {
       invalid: 0 };
     var listeners = [];
 
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       return { ok: false, error: code,
@@ -88,6 +105,7 @@ var CircuitElectronics = (function () {
             ? input.slice(0, 64) : null,
           atMs: num(nowMs) }] };
     }
+    // findComponent: finds the component.
     function findComponent(id) {
       var found = null;
       components.forEach(function (c) {
@@ -109,6 +127,7 @@ var CircuitElectronics = (function () {
       if (c.kind === "capacitor") return 1000000000;
       return 0.01; // inductor
     }
+    // cleanComponent: returns the clean component.
     function cleanComponent(raw, existing) {
       raw = isObj(raw) ? raw : {};
       var base = existing || { kind: "resistor",
@@ -119,6 +138,7 @@ var CircuitElectronics = (function () {
         x: 0, y: 0, rotationDeg: 0 };
       var kind = KINDS.indexOf(raw.kind) >= 0
         ? raw.kind : base.kind;
+      // pick: picks.
       function pick(key, lo, hi) {
         return num(raw[key]) === null ? base[key]
           : clamp(raw[key], lo, hi);
@@ -142,8 +162,10 @@ var CircuitElectronics = (function () {
         rotationDeg: intIn(raw.rotationDeg, 0, 359,
           base.rotationDeg) };
     }
+    // nodeSet: sets the node.
     function nodeSet() {
       var seen = {}, list = [];
+      // note: returns the note.
       function note(n) {
         if (!seen[n]) { seen[n] = true; list.push(n); }
       }
@@ -162,6 +184,7 @@ var CircuitElectronics = (function () {
     // name prefers "gnd" so ground stays ground.
     function aliases() {
       var parent = {};
+      // find: finds an entry by id.
       function find(n) {
         if (parent[n] === undefined) parent[n] = n;
         var root = n;
@@ -188,6 +211,7 @@ var CircuitElectronics = (function () {
       return map;
     }
 
+    // solve: returns the solve.
     function solve() {
       var map = aliases();
       var canon = [], seen = {};
@@ -361,6 +385,7 @@ var CircuitElectronics = (function () {
         totalPowerWatts: round6(totalPower) };
       return solution;
     }
+    // probeReadings: returns the probe readings.
     function probeReadings() {
       if (!solution) solve();
       var map = aliases();
@@ -382,6 +407,7 @@ var CircuitElectronics = (function () {
           reading: reading, unit: unit };
       });
     }
+    // addComponent: adds the component.
     function addComponent(raw) {
       var c = cleanComponent(raw, null);
       seq++;
@@ -390,6 +416,7 @@ var CircuitElectronics = (function () {
       components.push(c);
       return c;
     }
+    // applyPreset: applies the preset.
     function applyPreset(name) {
       components = []; wires = []; probes = [];
       solution = null;
@@ -433,6 +460,7 @@ var CircuitElectronics = (function () {
       }
     }
 
+    // componentOp: returns the component op.
     function componentOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "list";
@@ -507,6 +535,7 @@ var CircuitElectronics = (function () {
           nodes: nodeSet().length,
           atMs: num(raw.nowMs) }] };
     }
+    // wireOp: returns the wire op.
     function wireOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "list";
@@ -551,6 +580,7 @@ var CircuitElectronics = (function () {
           nodes: nodeSet().length,
           atMs: num(raw.nowMs) }] };
     }
+    // solveOp: returns the solve op.
     function solveOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "solve";
@@ -571,6 +601,7 @@ var CircuitElectronics = (function () {
           totalPowerWatts: result.totalPowerWatts,
           atMs: num(raw.nowMs) }] };
     }
+    // probeOp: returns the probe op.
     function probeOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "list";
@@ -620,6 +651,7 @@ var CircuitElectronics = (function () {
           probes: probes.length,
           atMs: num(raw.nowMs) }] };
     }
+    // exportCircuit: exports the circuit.
     function exportCircuit(raw) {
       raw = isObj(raw) ? raw : {};
       var format = raw.format || "summary";
@@ -676,6 +708,8 @@ var CircuitElectronics = (function () {
       componentOp: componentOp, wireOp: wireOp,
       solveOp: solveOp, probeOp: probeOp,
       exportCircuit: exportCircuit,
+      // view: builds the read-only view of the current state.
+      // UI: circuit electronics surface descriptor/view.
       view: function () {
         return { components: components.length,
           wires: wires.length, probes: probes.length,
@@ -683,6 +717,8 @@ var CircuitElectronics = (function () {
           solution: solution ? clone(solution) : null,
           counters: clone(stats) };
       },
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: circuit electronics surface descriptor/view.
       descriptor: function () {
         return { kind: "panel",
           id: "circuit-electronics",
@@ -691,12 +727,15 @@ var CircuitElectronics = (function () {
               " components, " + wires.length +
               " wires" }] }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1,
           components: clone(components),
           wires: clone(wires), probes: clone(probes),
           seq: seq, counters: clone(stats) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) ||
             !Array.isArray(snap.components) ||
@@ -747,6 +786,7 @@ var CircuitElectronics = (function () {
           solved: result.ok,
           warnings: result.warnings.length };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

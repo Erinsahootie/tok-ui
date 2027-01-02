@@ -21,21 +21,29 @@ var GanttProjectTimeline = (function () {
   var ZOOMS = { day: 32, week: 12, month: 4,
     quarter: 2 };
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // int: returns the int.
   function int(v) {
     var n = num(v);
     return n === null ? null : Math.floor(n);
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
   }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(v, depth) {
     if (!isObj(v) && !Array.isArray(v)) return false;
     if (depth > 8) return true;
@@ -47,16 +55,21 @@ var GanttProjectTimeline = (function () {
     }
     return false;
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(/[\u0000-\u001f\u007f]/g, " ")
       .replace(/\s+/g, " ")
       .replace(/^\s+|\s+$/g, "").slice(0, cap);
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
 
+  // createGanttProjectTimeline: creates the gantt project timeline model
+  // with validated state and intents.
   function createGanttProjectTimeline(opts) {
     opts = isObj(opts) && !hasSecret(opts, 0)
       ? opts : {};
@@ -66,6 +79,7 @@ var GanttProjectTimeline = (function () {
       removed: 0, cascaded: 0, invalid: 0 };
     var listeners = [];
 
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       return { ok: false, error: code,
@@ -75,6 +89,7 @@ var GanttProjectTimeline = (function () {
             ? input.slice(0, 64) : null,
           atMs: num(nowMs) }] };
     }
+    // taskOf: returns the task of.
     function taskOf(p, id) {
       var found = null;
       p.tasks.forEach(function (t) {
@@ -82,6 +97,7 @@ var GanttProjectTimeline = (function () {
       });
       return found;
     }
+    // endDay: ends the day.
     function endDay(t) {
       return t.startDay + t.durationDays;
     }
@@ -97,11 +113,13 @@ var GanttProjectTimeline = (function () {
           to.durationDays;
       return endDay(from) + dep.lagDays; // fs
     }
+    // successors: returns the successors.
     function successors(p, id) {
       return p.deps.filter(function (d) {
         return d.fromId === id;
       });
     }
+    // reaches: returns the reaches.
     function reaches(p, fromId, targetId) {
       var seen = Object.create(null), stack = [fromId];
       while (stack.length) {
@@ -115,6 +133,7 @@ var GanttProjectTimeline = (function () {
       }
       return false;
     }
+    // topo: returns the topo.
     function topo(p) {
       var indeg = Object.create(null), order = [];
       p.tasks.forEach(function (t) { indeg[t.id] = 0; });
@@ -157,6 +176,7 @@ var GanttProjectTimeline = (function () {
       });
       return shifted;
     }
+    // violations: returns the violations.
     function violations(p) {
       var out = [];
       p.deps.forEach(function (d) {
@@ -212,6 +232,7 @@ var GanttProjectTimeline = (function () {
         lf[id] = latest;
       });
       return p.tasks.map(function (t) {
+        // slack: returns the slack.
         var slack = (lf[t.id] - t.durationDays) -
           es[t.id];
         return { taskId: t.id,
@@ -226,6 +247,7 @@ var GanttProjectTimeline = (function () {
           (a.taskId < b.taskId ? -1 : 1);
       });
     }
+    // cleanTask: returns the clean task.
     function cleanTask(raw, existing) {
       raw = isObj(raw) ? raw : {};
       var base = existing || {};
@@ -263,6 +285,7 @@ var GanttProjectTimeline = (function () {
         group: cleanText(raw.group !== undefined
           ? raw.group : base.group, 64) };
     }
+    // defineProject: projects the define.
     function defineProject(raw) {
       raw = isObj(raw) ? raw : {};
       if (!ID_RE.test(raw.id || "") ||
@@ -316,6 +339,7 @@ var GanttProjectTimeline = (function () {
       return { ok: true, id: p.id,
         tasks: p.tasks.length, intents: [] };
     }
+    // cleanDep: returns the clean dep.
     function cleanDep(p, raw) {
       raw = isObj(raw) ? raw : {};
       var kind = raw.kind === undefined ? "fs"
@@ -334,9 +358,11 @@ var GanttProjectTimeline = (function () {
       return dup ? null : { fromId: raw.fromId,
         toId: raw.toId, kind: kind, lagDays: lag };
     }
+    // projectOf: projects the of.
     function projectOf(raw) {
       return byId[isObj(raw) ? raw.projectId : null];
     }
+    // addTask: adds the task.
     function addTask(raw) {
       raw = isObj(raw) ? raw : {};
       var p = projectOf(raw);
@@ -365,6 +391,7 @@ var GanttProjectTimeline = (function () {
           durationDays: t.durationDays,
           progress: t.progress, atMs: num(raw.nowMs) }] };
     }
+    // moveTask: moves the task.
     function moveTask(raw) {
       raw = isObj(raw) ? raw : {};
       var p = projectOf(raw);
@@ -393,6 +420,7 @@ var GanttProjectTimeline = (function () {
           via: raw.via || "program",
           atMs: num(raw.nowMs) }] };
     }
+    // resizeTask: resizes the task.
     function resizeTask(raw) {
       raw = isObj(raw) ? raw : {};
       var p = projectOf(raw);
@@ -424,6 +452,7 @@ var GanttProjectTimeline = (function () {
           via: raw.via || "resize",
           atMs: num(raw.nowMs) }] };
     }
+    // setProgress: sets the progress.
     function setProgress(raw) {
       raw = isObj(raw) ? raw : {};
       var p = projectOf(raw);
@@ -451,6 +480,7 @@ var GanttProjectTimeline = (function () {
           projectProgress: projectProgress,
           atMs: num(raw.nowMs) }] };
     }
+    // addDependency: adds the dependency.
     function addDependency(raw) {
       raw = isObj(raw) ? raw : {};
       var p = projectOf(raw);
@@ -476,6 +506,7 @@ var GanttProjectTimeline = (function () {
           toId: d.toId, action: "add",
           lagDays: d.lagDays, atMs: num(raw.nowMs) }] };
     }
+    // removeDependency: removes the dependency.
     function removeDependency(raw) {
       raw = isObj(raw) ? raw : {};
       var p = projectOf(raw);
@@ -499,6 +530,7 @@ var GanttProjectTimeline = (function () {
           toId: d.toId, action: "remove",
           lagDays: d.lagDays, atMs: num(raw.nowMs) }] };
     }
+    // removeTask: removes the task.
     function removeTask(raw) {
       raw = isObj(raw) ? raw : {};
       var p = projectOf(raw);
@@ -521,6 +553,7 @@ var GanttProjectTimeline = (function () {
           removedDeps: before - p.deps.length,
           atMs: num(raw.nowMs) }] };
     }
+    // setBaseline: sets the baseline.
     function setBaseline(raw) {
       raw = isObj(raw) ? raw : {};
       var p = projectOf(raw);
@@ -534,6 +567,7 @@ var GanttProjectTimeline = (function () {
       return { ok: true, projectId: p.id,
         tasks: p.tasks.length, intents: [] };
     }
+    // setView: sets the view.
     function setView(raw) {
       raw = isObj(raw) ? raw : {};
       var p = projectOf(raw);
@@ -548,6 +582,7 @@ var GanttProjectTimeline = (function () {
         zoom: p.zoom, pxPerDay: ZOOMS[p.zoom],
         todayDay: p.todayDay, intents: [] };
     }
+    // setFilter: sets the active filter.
     function setFilter(raw) {
       raw = isObj(raw) ? raw : {};
       var p = projectOf(raw);
@@ -561,6 +596,7 @@ var GanttProjectTimeline = (function () {
       return { ok: true, projectId: p.id,
         filter: clone(p.filter), intents: [] };
     }
+    // beginDrag: begins the drag.
     function beginDrag(raw) {
       raw = isObj(raw) ? raw : {};
       var p = projectOf(raw);
@@ -574,6 +610,7 @@ var GanttProjectTimeline = (function () {
       return { ok: true, projectId: p.id,
         drag: clone(p.drag), intents: [] };
     }
+    // updateDrag: updates the drag.
     function updateDrag(raw) {
       raw = isObj(raw) ? raw : {};
       var p = projectOf(raw);
@@ -593,6 +630,7 @@ var GanttProjectTimeline = (function () {
       return { ok: true, projectId: p.id,
         drag: clone(p.drag), intents: [] };
     }
+    // dropTask: handles dropping the task.
     function dropTask(raw) {
       raw = isObj(raw) ? raw : {};
       var p = projectOf(raw);
@@ -608,6 +646,7 @@ var GanttProjectTimeline = (function () {
         taskId: drag.taskId, startDay: drag.startDay,
         via: "drag", nowMs: raw.nowMs });
     }
+    // cancelDrag: cancels the drag.
     function cancelDrag(raw) {
       raw = isObj(raw) ? raw : {};
       var p = projectOf(raw);
@@ -618,6 +657,7 @@ var GanttProjectTimeline = (function () {
       return { ok: true, projectId: p.id,
         cancelled: had, intents: [] };
     }
+    // projectView: projects the view.
     function projectView(p) {
       var sched = schedule(p);
       var crit = Object.create(null);
@@ -702,6 +742,8 @@ var GanttProjectTimeline = (function () {
     (Array.isArray(opts.projects)
       ? opts.projects : []).forEach(defineProject);
 
+    // view: builds the read-only view of the current state.
+    // UI: gantt project timeline surface descriptor/view.
     function view() {
       return { projects: projects.map(projectView),
         stats: clone(stats) };
@@ -718,11 +760,14 @@ var GanttProjectTimeline = (function () {
       setFilter: setFilter, beginDrag: beginDrag,
       updateDrag: updateDrag, dropTask: dropTask,
       cancelDrag: cancelDrag,
+      // criticalPath: returns the critical path.
       criticalPath: function (raw) {
         var p = projectOf(isObj(raw) ? raw : {});
         return p ? projectView(p).criticalPath : [];
       },
       view: view,
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: gantt project timeline surface descriptor/view.
       descriptor: function () {
         var kids = [];
         view().projects.forEach(function (p) {
@@ -744,6 +789,8 @@ var GanttProjectTimeline = (function () {
           children: [{ kind: "col",
             children: kids }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1,
           projects: projects.map(function (p) {
@@ -755,6 +802,7 @@ var GanttProjectTimeline = (function () {
               baseline: clone(p.baseline) };
           }), stats: clone(stats) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) || hasSecret(snap, 0) ||
             !Array.isArray(snap.projects))
@@ -778,6 +826,7 @@ var GanttProjectTimeline = (function () {
           });
         return { ok: true, projects: projects.length };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

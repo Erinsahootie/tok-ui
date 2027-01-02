@@ -37,17 +37,24 @@ var DebuggerUi = (function () {
   var BP_KINDS = { line: 1, function: 1, data: 1,
     exception: 1 };
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
   }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(v, depth) {
     if (!isObj(v) && !Array.isArray(v)) return false;
     if (depth > 8) return true;
@@ -59,21 +66,26 @@ var DebuggerUi = (function () {
     }
     return false;
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(/[\u0000-\u001f\u007f]/g, " ")
       .replace(/\s+/g, " ")
       .replace(/^\s+|\s+$/g, "").slice(0, cap);
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
+  // cleanPath: returns a normalised path, or null when unsafe.
   function cleanPath(v) {
     if (typeof v !== "string") return null;
     var p = v.replace(/[\u0000-\u001f\u007f]/g, "")
       .slice(0, 512);
     return p || null;
   }
+  // cleanLocation: returns the clean location.
   function cleanLocation(raw) {
     raw = isObj(raw) ? raw : {};
     var path = cleanPath(raw.path);
@@ -85,6 +97,8 @@ var DebuggerUi = (function () {
         1, 100000) };
   }
 
+  // createDebuggerUi: creates the debugger ui model with validated state
+  // and intents.
   function createDebuggerUi(opts) {
     opts = isObj(opts) && !hasSecret(opts, 0)
       ? opts : {};
@@ -95,6 +109,7 @@ var DebuggerUi = (function () {
       expired: 0, invalid: 0 };
     var listeners = [];
 
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       return { ok: false, error: code,
@@ -104,9 +119,11 @@ var DebuggerUi = (function () {
             ? input.slice(0, 64) : null,
           atMs: num(nowMs) }] };
     }
+    // sessionOf: returns the session of.
     function sessionOf(raw) {
       return byId[isObj(raw) ? raw.sessionId : null];
     }
+    // cleanConfig: returns the clean config.
     function cleanConfig(raw) {
       raw = isObj(raw) ? raw : {};
       var envNames = [];
@@ -127,6 +144,7 @@ var DebuggerUi = (function () {
         stopOnEntry: raw.stopOnEntry === true,
         envNames: envNames };
     }
+    // defineSession: returns the define session.
     function defineSession(raw) {
       raw = isObj(raw) ? raw : {};
       if (!ID_RE.test(raw.id || "") ||
@@ -180,6 +198,7 @@ var DebuggerUi = (function () {
       return { ok: true, sessionId: s.id,
         state: s.state, intents: [] };
     }
+    // breakpointOf: returns the breakpoint of.
     function breakpointOf(s, id) {
       var found = null;
       s.breakpoints.forEach(function (b) {
@@ -187,6 +206,7 @@ var DebuggerUi = (function () {
       });
       return found;
     }
+    // watchOf: watches the of.
     function watchOf(s, id) {
       var found = null;
       s.watches.forEach(function (w) {
@@ -194,6 +214,7 @@ var DebuggerUi = (function () {
       });
       return found;
     }
+    // cleanBreakpoint: returns the clean breakpoint.
     function cleanBreakpoint(raw) {
       raw = isObj(raw) ? raw : {};
       if (!ID_RE.test(raw.id || "") ||
@@ -221,6 +242,7 @@ var DebuggerUi = (function () {
         hitCount: clamp(Math.floor(
           num(raw.hitCount) || 0), 0, 1000000000) };
     }
+    // cleanWatch: watches the clean.
     function cleanWatch(raw) {
       raw = isObj(raw) ? raw : {};
       var expr = cleanText(raw.expression, 256);
@@ -279,6 +301,7 @@ var DebuggerUi = (function () {
           envNames: s.config.envNames.slice(),
           atMs: num(raw.nowMs) }] };
     }
+    // control: returns the control.
     function control(raw) {
       raw = isObj(raw) ? raw : {};
       var s = sessionOf(raw);
@@ -324,6 +347,7 @@ var DebuggerUi = (function () {
           line: loc ? loc.line : null,
           atMs: num(raw.nowMs) }] };
     }
+    // breakpointAction: returns the breakpoint action.
     function breakpointAction(raw) {
       raw = isObj(raw) ? raw : {};
       var s = sessionOf(raw);
@@ -373,6 +397,7 @@ var DebuggerUi = (function () {
           logMessage: bp.logMessage,
           atMs: num(raw.nowMs) }] };
     }
+    // threadOf: returns the thread of.
     function threadOf(s, threadId) {
       var found = null;
       s.threads.forEach(function (t) {
@@ -380,6 +405,7 @@ var DebuggerUi = (function () {
       });
       return found;
     }
+    // cleanFrames: returns the clean frames.
     function cleanFrames(rawFrames) {
       var frames = [];
       (Array.isArray(rawFrames)
@@ -520,9 +546,11 @@ var DebuggerUi = (function () {
         event: event, state: s.state,
         stopReason: s.stopReason, intents: [] };
     }
+    // cleanVariables: returns the clean variables.
     function cleanVariables(rawVars) {
       var out = [];
       var budget = { left: MAX_VARS };
+      // walk: walks the entry tree depth-first.
       function walk(list, depth) {
         var result = [];
         (Array.isArray(list) ? list : [])
@@ -549,9 +577,11 @@ var DebuggerUi = (function () {
       out = walk(rawVars, 0);
       return out;
     }
+    // nextRequestId: returns the next request id.
     function nextRequestId(s) {
       return "req-" + (s.nextRequest++);
     }
+    // evaluate: evaluates the current state or expression.
     function evaluate(raw) {
       raw = isObj(raw) ? raw : {};
       var s = sessionOf(raw);
@@ -590,6 +620,7 @@ var DebuggerUi = (function () {
           frameId: s.activeFrameId,
           atMs: num(raw.nowMs) }] };
     }
+    // watchAction: watches the action.
     function watchAction(raw) {
       raw = isObj(raw) ? raw : {};
       var s = sessionOf(raw);
@@ -627,6 +658,7 @@ var DebuggerUi = (function () {
           expression: watch.expression,
           atMs: num(raw.nowMs) }] };
     }
+    // inspect: inspects.
     function inspect(raw) {
       raw = isObj(raw) ? raw : {};
       var s = sessionOf(raw);
@@ -708,6 +740,7 @@ var DebuggerUi = (function () {
       return { ok: true, sessionId: s.id,
         expired: expired, intents: [] };
     }
+    // sessionView: returns the session view.
     function sessionView(s) {
       return { id: s.id, label: s.label,
         adapter: s.adapter, state: s.state,
@@ -727,6 +760,8 @@ var DebuggerUi = (function () {
     (Array.isArray(opts.sessions)
       ? opts.sessions : []).forEach(defineSession);
 
+    // view: builds the read-only view of the current state.
+    // UI: debugger ui surface descriptor/view.
     function view() {
       return { sessions: sessions.map(sessionView),
         stats: clone(stats) };
@@ -739,6 +774,8 @@ var DebuggerUi = (function () {
       applyHostEvent: applyHostEvent,
       evaluate: evaluate, watchAction: watchAction,
       inspect: inspect, tick: tick, view: view,
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: debugger ui surface descriptor/view.
       descriptor: function () {
         var kids = [];
         view().sessions.forEach(function (s) {
@@ -765,6 +802,8 @@ var DebuggerUi = (function () {
           children: [{ kind: "col",
             children: kids }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1,
           sessions: sessions.map(function (s) {
@@ -783,6 +822,7 @@ var DebuggerUi = (function () {
               }) };
           }), stats: clone(stats) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) || hasSecret(snap, 0) ||
             !Array.isArray(snap.sessions))
@@ -806,6 +846,7 @@ var DebuggerUi = (function () {
           });
         return { ok: true, sessions: sessions.length };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

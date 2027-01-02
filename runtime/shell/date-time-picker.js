@@ -21,14 +21,20 @@ var DateTimePicker = (function () {
     "token|api[-_]?key|credential|private[-_]?key",
     "i");
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(v, depth) {
     if (!isObj(v) && !Array.isArray(v)) return false;
     if (depth > 6) return true;
@@ -40,15 +46,18 @@ var DateTimePicker = (function () {
     }
     return false;
   }
+  // pad2: zero-pads a number to two digits.
   function pad2(n) {
     return (n < 10 ? "0" : "") + n;
   }
+  // isLeap: reports whether the leap condition holds.
   function isLeap(y) {
     return y % 4 === 0 &&
       (y % 100 !== 0 || y % 400 === 0);
   }
   var MONTH_DAYS = [31, 28, 31, 30, 31, 30, 31,
     31, 30, 31, 30, 31];
+  // daysInMonth: returns the days in month.
   function daysInMonth(y, m) {
     return m === 2 && isLeap(y) ? 29
       : MONTH_DAYS[m - 1];
@@ -65,6 +74,7 @@ var DateTimePicker = (function () {
       Math.floor(yoe / 100) + doy;
     return era * 146097 + doe - 719468;
   }
+  // civilFromDays: converts a day count to a civil date.
   function civilFromDays(z) {
     var zz = z + 719468;
     var era = Math.floor(zz / 146097);
@@ -82,11 +92,13 @@ var DateTimePicker = (function () {
     return { year: m <= 2 ? y + 1 : y, month: m,
       day: d };
   }
+  // weekdayOf: returns the weekday of.
   function weekdayOf(y, m, d) {
     // 1970-01-01 was a Thursday (4, Sunday=0).
     var w = (daysFromCivil(y, m, d) + 4) % 7;
     return w < 0 ? w + 7 : w;
   }
+  // validDate: reports whether it is valid the date.
   function validDate(v) {
     if (!isObj(v)) return null;
     var y = num(v.year), m = num(v.month),
@@ -100,6 +112,7 @@ var DateTimePicker = (function () {
         d > daysInMonth(y, m)) return null;
     return { year: y, month: m, day: d };
   }
+  // validTime: reports whether it is valid the time.
   function validTime(v) {
     if (!isObj(v)) return null;
     var h = num(v.hour), mi = num(v.minute),
@@ -112,10 +125,12 @@ var DateTimePicker = (function () {
         s < 0 || s > 59) return null;
     return { hour: h, minute: mi, second: s };
   }
+  // dateKey: returns the date key.
   function dateKey(d) {
     return d.year + "-" + pad2(d.month) + "-" +
       pad2(d.day);
   }
+  // parseISO: parses the iso.
   function parseISO(str) {
     if (typeof str !== "string") return null;
     var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(str);
@@ -143,6 +158,7 @@ var DateTimePicker = (function () {
     }
     return null;
   }
+  // toISO: returns the to iso.
   function toISO(date, time, mode) {
     if (mode === "time")
       return time ? pad2(time.hour) + ":" +
@@ -156,10 +172,12 @@ var DateTimePicker = (function () {
       ":" + pad2(time.minute) + ":" +
       pad2(time.second) : base;
   }
+  // cmpDate: returns the cmp date.
   function cmpDate(a, b) {
     return daysFromCivil(a.year, a.month, a.day) -
       daysFromCivil(b.year, b.month, b.day);
   }
+  // cmpValue: returns the cmp value.
   function cmpValue(a, b) {
     // {date,time} either may be null per mode.
     if (a.date && b.date) {
@@ -173,6 +191,8 @@ var DateTimePicker = (function () {
     return ta - tb;
   }
 
+  // createDateTimePicker: creates the date time picker model with
+  // validated state and intents.
   function createDateTimePicker(opts) {
     opts = isObj(opts) && !hasSecret(opts, 0)
       ? opts : {};
@@ -218,6 +238,7 @@ var DateTimePicker = (function () {
       monthMoves: 0 };
     var listeners = [];
 
+    // parseBound: parses the bound.
     function parseBound(raw) {
       if (typeof raw === "string") {
         var p = parseISO(raw);
@@ -232,11 +253,13 @@ var DateTimePicker = (function () {
       }
       return null;
     }
+    // emit: notifies subscribers of a state change.
     function emit(event) {
       listeners.slice().forEach(function (fn) {
         try { fn(event); } catch (e) { /* host bug */ }
       });
     }
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       return { ok: false, error: code,
@@ -246,11 +269,13 @@ var DateTimePicker = (function () {
             ? input.slice(0, 64) : null,
           atMs: num(nowMs) }] };
     }
+    // dateDisabled: reports whether it is disabled the date.
     function dateDisabled(d) {
       return !!disabledDates[dateKey(d)] ||
         !!disabledWeekdays[weekdayOf(d.year,
           d.month, d.day)];
     }
+    // checkValue: checks the value.
     function checkValue(v) {
       // Returns error code or null.
       if (mode !== "time" && !v.date)
@@ -267,6 +292,7 @@ var DateTimePicker = (function () {
         return "after-max";
       return null;
     }
+    // cloneValue: returns the clone value.
     function cloneValue(v) {
       if (!v) return null;
       return { date: v.date ? { year: v.date.year,
@@ -277,6 +303,7 @@ var DateTimePicker = (function () {
           second: v.time.second } : null,
         iso: toISO(v.date, v.time, mode) };
     }
+    // changeIntent: builds the change intent for the host.
     function changeIntent(nowMs) {
       stats.changes++;
       var v = cloneValue(value);
@@ -284,6 +311,7 @@ var DateTimePicker = (function () {
         value: v, iso: v ? v.iso : null,
         mode: mode, atMs: num(nowMs) };
     }
+    // setValue: sets the value.
     function setValue(raw) {
       raw = isObj(raw) ? raw : {};
       var parsed = null;
@@ -329,6 +357,7 @@ var DateTimePicker = (function () {
       return { ok: true, value: cloneValue(value),
         intents: [changeIntent(raw.nowMs)] };
     }
+    // pickDate: picks the date.
     function pickDate(raw) {
       raw = isObj(raw) ? raw : {};
       var d = typeof raw.iso === "string"
@@ -381,6 +410,7 @@ var DateTimePicker = (function () {
       return { ok: true, value: cloneValue(value),
         intents: [changeIntent(raw.nowMs)] };
     }
+    // setTime: sets the time.
     function setTime(raw) {
       raw = isObj(raw) ? raw : {};
       if (mode === "date" || mode === "range")
@@ -441,6 +471,7 @@ var DateTimePicker = (function () {
       return { ok: true, value: cloneValue(value),
         intents: [changeIntent(raw.nowMs)] };
     }
+    // monthGrid: returns the month grid.
     function monthGrid(year, month) {
       var y = num(year) === null ? viewYear
         : Math.floor(year);
@@ -450,6 +481,7 @@ var DateTimePicker = (function () {
           m < 1 || m > 12)
         return { ok: false, error: "bad-month" };
       var firstWeekday = weekdayOf(y, m, 1);
+      // lead: returns the lead.
       var lead = (firstWeekday - weekStart + 7) % 7;
       var startDays = daysFromCivil(y, m, 1) - lead;
       var cells = [];
@@ -457,6 +489,7 @@ var DateTimePicker = (function () {
         var d = civilFromDays(startDays + i);
         var inMonth = d.month === m && d.year === y;
         var probe = { date: d, time: null };
+        // outOfBounds: returns the out of bounds.
         var outOfBounds = (min && min.date &&
             cmpDate(d, min.date) < 0) ||
           (max && max.date && cmpDate(d, max.date) > 0);
@@ -478,6 +511,7 @@ var DateTimePicker = (function () {
       return { ok: true, year: y, month: m,
         weekStart: weekStart, cells: cells };
     }
+    // moveMonth: moves the month.
     function moveMonth(raw) {
       raw = isObj(raw) ? raw : {};
       var delta = num(raw.delta);
@@ -498,6 +532,7 @@ var DateTimePicker = (function () {
         intents: [{ type: "date-time-view",
           year: y, month: m, atMs: num(raw.nowMs) }] };
     }
+    // moveCursor: moves the cursor by a delta, clamped to the list.
     function moveCursor(raw) {
       raw = isObj(raw) ? raw : {};
       var key = typeof raw.key === "string"
@@ -551,6 +586,7 @@ var DateTimePicker = (function () {
       return { ok: true, cursor: dateKey(cursor),
         intents: intents };
     }
+    // setOpen: sets whether the surface is open.
     function setOpen(raw) {
       raw = isObj(raw) ? raw : {};
       open = raw.open === undefined ? !open
@@ -559,6 +595,7 @@ var DateTimePicker = (function () {
         intents: [{ type: "date-time-open",
           open: open, atMs: num(raw.nowMs) }] };
     }
+    // formatDisplay: formats the display.
     function formatDisplay() {
       if (mode === "range") {
         if (!rangeStart) return "";
@@ -581,6 +618,8 @@ var DateTimePicker = (function () {
       }
       return parts.join(" ");
     }
+    // view: builds the read-only view of the current state.
+    // UI: date time picker surface descriptor/view.
     function view() {
       return { mode: mode, hourCycle: hourCycle,
         minuteStep: minuteStep, weekStart: weekStart,
@@ -631,6 +670,8 @@ var DateTimePicker = (function () {
       moveCursor: moveCursor,
       setOpen: setOpen,
       view: view,
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: date time picker surface descriptor/view.
       descriptor: function () {
         var grid = monthGrid();
         var kids = [{ kind: "label",
@@ -652,6 +693,8 @@ var DateTimePicker = (function () {
           children: [{ kind: "col",
             children: kids }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1, mode: mode,
           hourCycle: hourCycle,
@@ -678,6 +721,7 @@ var DateTimePicker = (function () {
           // open never snapshots.
           stats: view().stats };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) || hasSecret(snap, 0))
           return { ok: false, error: "bad-snapshot" };
@@ -739,6 +783,7 @@ var DateTimePicker = (function () {
         return { ok: true, dropped: dropped,
           value: cloneValue(value) };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

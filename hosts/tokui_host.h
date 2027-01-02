@@ -129,16 +129,31 @@ int tokui_host_run(const char *title, int w, int h,
  * return -1 where the platform needs a pasteboard dance the
  * demo does not drive yet -- callers must cope. */
 long tokui_host_clipboard_get(char *buf, long cap);
+/* tokui_host_clipboard_set: sets the host clipboard text. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 int tokui_host_clipboard_set(const char *utf8, long len);
 
+/* tokui_host_set_cursor: sets the named host cursor. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 void tokui_host_set_cursor(TokuiHostCursor cursor);
+/* tokui_host_quit: asks the host event loop to quit. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 void tokui_host_quit(void); /* ask the loop to exit */
 /* Window controls (the app's own titlebar buttons):
  * minimize / maximize-restore toggle. 0 accepted,
  * -1 unsupported on this host, -4 not ready. The
  * compositor/OS confirms via RESIZE/state events. */
 int tokui_host_minimize(void);
+/* tokui_host_maximize_toggle: toggles the host window between
+ * maximised and restored. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 int tokui_host_maximize_toggle(void);
+/* Window ops from the app-icon menu: 1 focus, 2 move
+ * (interactive, uses the last input serial), 3 bring
+ * forward, 4 push back. 0 = requested, -1 = the
+ * platform/compositor does not allow it (Wayland owns
+ * focus and stacking; move is the one client request). */
+int tokui_host_window_op(int op);
 
 /* ---- host contract v2: fullscreen, outputs, dialogs ----
  * Additive over v1: a v1 app links unchanged. Every v2
@@ -254,18 +269,37 @@ typedef struct {
  * bit means the host implements the call; the call can
  * still return NOT_READY before the window exists. */
 int tokui_host_capabilities(void);
+/* tokui_host_fullscreen_set: requests host full-screen on an output. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 int tokui_host_fullscreen_set(int on, int output_id);
+/* tokui_host_fullscreen_state: returns the confirmed host full-screen
+ * state. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 int tokui_host_fullscreen_state(void);
+/* tokui_host_fullscreen_output: returns the output the host window is
+ * full-screen on. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 int tokui_host_fullscreen_output(void);
+/* tokui_host_output_count: returns how many host outputs there are. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 int tokui_host_output_count(void);
+/* tokui_host_output_get: reads one host output description. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 int tokui_host_output_get(int index, TokuiHostOutput *out);
+/* tokui_host_window_placement: reads the host window placement. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 int tokui_host_window_placement(TokuiHostPlacement *out);
+/* tokui_host_file_dialog: requests a native host file dialog. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 int tokui_host_file_dialog(
     const TokuiHostFileDialogRequest *req,
     int *request_id_out);
 /* Last dialog outcome: NOT_READY before any request,
  * BUSY while one is in flight, otherwise its result. */
 int tokui_host_file_dialog_result_code(void);
+/* tokui_host_file_dialog_result_count: returns how many paths the file
+ * dialog chose. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 int tokui_host_file_dialog_result_count(void);
 /* Bytes needed for path index (copying min(cap), no NUL
  * added, like clipboard get); -1 for a bad index. */
@@ -289,6 +323,9 @@ static inline int tokui_host_fullscreen_pending_state(
              ? state
              : TOKUI_FS_PENDING_EXIT;
 }
+/* tokui_host_output_contains: returns the host output display
+ * contains. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 static inline int tokui_host_output_contains(
     const TokuiHostOutput *out, int x, int y) {
   return out && x >= out->x && y >= out->y &&
@@ -694,6 +731,7 @@ static inline long tokui_utf16_from_utf8(const char *utf8, long len,
   return n;
 }
 
+/* tokui_utf8_from_utf16: returns the utf8 from utf16. */
 static inline long tokui_utf8_from_utf16(const uint16_t *in, long len,
                                          char *out, long cap) {
   long i = 0, n = 0;
@@ -788,6 +826,7 @@ static inline int tokui_scaled_size(int logical, int scale) {
   if (scale > 4) scale = 4;
   return logical * scale;
 }
+/* tokui_clamp_scale: clamps the scale. */
 static inline int tokui_clamp_scale(int scale) {
   return scale < 1 ? 1 : (scale > 4 ? 4 : scale);
 }
@@ -800,6 +839,7 @@ static inline int tokui_repeat_interval_ms(int rate) {
   if (rate > 100) rate = 100;
   return 1000 / rate;
 }
+/* tokui_repeat_delay_ms: returns the repeat delay ms. */
 static inline int tokui_repeat_delay_ms(int rate, int delay) {
   if (rate <= 0) return 0;
   if (delay < 0) delay = 0;
@@ -827,6 +867,8 @@ static inline int tokui_repeat_delay_ms(int rate, int delay) {
  * the same w/h when only the safe area or software-keyboard
  * height changed; re-query the two getters below then. */
 int tokui_ios_entry(void);
+/* tokui_host_ios_show_keyboard: returns the host ios show keyboard. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 void tokui_host_ios_show_keyboard(int show);
 /* Safe-area insets (notch/home indicator) in device px. */
 void tokui_host_ios_safe_area_insets(int *left, int *top,
@@ -845,6 +887,9 @@ int tokui_host_ios_keyboard_height(void);
  * Title and initial w/h are advisory: the window is the
  * activity surface, size arrives as RESIZE. */
 int tokui_android_entry(void);
+/* tokui_host_android_show_keyboard: shows or hides the Android soft
+ * keyboard. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 void tokui_host_android_show_keyboard(int show);
 #endif
 

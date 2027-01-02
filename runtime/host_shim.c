@@ -1,3 +1,4 @@
+/* runtime: returns the runtime. */
 // Host shim for the tok-ui component runtime (Stage 3 / runtime v1).
 //
 // tok-js reaches its host only through externs: the JIT trampoline
@@ -68,6 +69,7 @@ __attribute__((constructor)) static void rt_ignore_sigpipe(void) {
   signal(SIGPIPE, SIG_IGN);
 }
 
+/* trampoline: returns the trampoline. */
 // ---- JIT trampoline (same ABI as tok-js/jit_shim.c) ----
 // The tok-js JIT emits x86-64 machine code. On any other arch
 // (riscv64-linux guest first) the runtime must run the
@@ -81,6 +83,7 @@ long rt_jit_supported(void) {
     return 0;
 #endif
 }
+/* tok_jit_alloc: jIT trampoline seam: alloc. */
 void *tok_jit_alloc(long size) {
     long page = 4096;
     long n = (size + page - 1) / page * page;
@@ -88,19 +91,23 @@ void *tok_jit_alloc(long size) {
                    MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     return p == MAP_FAILED ? NULL : p;
 }
+/* tok_jit_seal: jIT trampoline seam: seal. */
 long tok_jit_seal(void *p, long size) {
     long page = 4096;
     long n = (size + page - 1) / page * page;
     return mprotect(p, n, PROT_READ | PROT_EXEC) == 0 ? 0 : -1;
 }
+/* tok_jit_call_d: jIT trampoline seam: call d. */
 double tok_jit_call_d(void *fn, double *args) {
     double (*f)(double *) = (double (*)(double *))fn;
     return f(args);
 }
+/* tok_jit_call2: jIT trampoline seam: call2. */
 double tok_jit_call2(void *fn, double *args, long *bail) {
     double (*f)(double *, long *) = (double (*)(double *, long *))fn;
     return f(args, bail);
 }
+/* rt_math_round: math seam: round for the runtime. */
 static double rt_math_round(double x) {
     if (x != x || x == INFINITY || x == -INFINITY || x == 0.0) return x;
     double f = floor(x);
@@ -109,12 +116,14 @@ static double rt_math_round(double x) {
     if (r == 0.0 && x < 0.0) return -0.0;
     return r;
 }
+/* rt_math_pow: math seam: pow for the runtime. */
 static double rt_math_pow(double x, double y) {
     if (y != y) return NAN;
     if ((x == 1.0 || x == -1.0) && (y == INFINITY || y == -INFINITY))
         return NAN;
     return pow(x, y);
 }
+/* tok_libm_addr: returns the token libm address. */
 long tok_libm_addr(long id) {
     switch (id) {
     case 1: return (long)(void *)rt_math_pow;
@@ -137,24 +146,30 @@ long tok_libm_addr(long id) {
 // (mirroring tok-js/jit_shim.c). Without them the runtime no
 // longer links against current tok-js at all.
 long tok_jit_supported(void) { return rt_jit_supported(); }
+/* tok_jit_free_all: jIT trampoline seam: free all. */
 long tok_jit_free_all(void) { return 0; } /* mappings leak to exit */
 long tok_wasm_dispatch(long ctx, long event, long index,
                        long args, long results);
 typedef long (*rt_wasm_fn)(long *ctx, long *args, long *results);
+/* tok_wasm_call: returns the token wasm call. */
 long tok_wasm_call(long fn, long ctx, long args, long results) {
     rt_wasm_fn f = (rt_wasm_fn)(uintptr_t)fn;
     return f((long *)(uintptr_t)ctx, (long *)(uintptr_t)args,
              (long *)(uintptr_t)results);
 }
+/* rt_wasm_host: returns the wasm host. */
 static long rt_wasm_host(long *ctx, long event, long index,
                          long *args, long *results) {
     return tok_wasm_dispatch((long)(uintptr_t)ctx, event, index,
                              (long)(uintptr_t)args,
                              (long)(uintptr_t)results);
 }
+/* tok_wasm_host_addr: returns the token wasm host address. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 long tok_wasm_host_addr(void) {
     return (long)(uintptr_t)(void *)rt_wasm_host;
 }
+/* tok_wasm_mem_alloc: allocates the token wasm mem. */
 void *tok_wasm_mem_alloc(long bytes) {
     if (bytes <= 0) bytes = 4096;
     long n = (bytes + 4095) / 4096 * 4096;
@@ -162,32 +177,38 @@ void *tok_wasm_mem_alloc(long bytes) {
                    MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     return p == MAP_FAILED ? NULL : p;
 }
+/* tok_wasm_mem_free: frees the token wasm mem. */
 long tok_wasm_mem_free(long p, long bytes) {
     if (!p) return 0;
     long n = (bytes + 4095) / 4096 * 4096;
     if (n <= 0) n = 4096;
     return munmap((void *)(uintptr_t)p, (size_t)n);
 }
+/* tok_wasm_log: logs the token wasm. */
 void tok_wasm_log(const char *msg, long len) {
     if (len > 0) fwrite(msg, 1, (size_t)len, stderr);
     fputc('\n', stderr);
     fflush(stderr);
 }
+/* tok_wasm_sync_in: returns the token wasm sync in. */
 long tok_wasm_sync_in(long dst, double *src, long n) {
     unsigned char *d = (unsigned char *)(uintptr_t)dst;
     for (long i = 0; i < n; i++) d[i] = (unsigned char)src[i];
     return 0;
 }
+/* tok_wasm_sync_out: appends text to the interface source being built. */
 long tok_wasm_sync_out(double *dst, long src, long n) {
     const unsigned char *s = (const unsigned char *)(uintptr_t)src;
     for (long i = 0; i < n; i++) dst[i] = (double)s[i];
     return 0;
 }
+/* tok_wasm_entries_fill: fills the token wasm entries. */
 long tok_wasm_entries_fill(long dst, long n, long v) {
     long *d = (long *)(uintptr_t)dst;
     for (long i = 0; i < n; i++) d[i] = v;
     return 0;
 }
+/* tok_wasm_fill_bytes: returns the token wasm filled rectangle bytes. */
 long tok_wasm_fill_bytes(long dst, long n, long v) {
     if (!dst || n <= 0) return 0;
     memset((void *)(uintptr_t)dst, (int)(v & 0xff), (size_t)n);
@@ -201,24 +222,59 @@ void pluto_console(long level, const char *msg, long len) {
     fputc('\n', out);
     fflush(out);
 }
+/* host_copy: copies text into a host buffer within its capacity. */
 static long host_copy(const char *s, char *buf, long cap) {
     long n = (long)strlen(s);
     long w = n < cap ? n : cap;
     if (w > 0) memcpy(buf, s, (size_t)w);
     return n;
 }
+/* pluto_host_title: inert host default for title; the runtime queues
+ * real requests. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 long pluto_host_title(char *buf, long cap) { return host_copy("", buf, cap); }
+/* pluto_host_set_title: inert host default for set title; the runtime
+ * queues real requests. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 long pluto_host_set_title(const char *v, long n) { (void)v; (void)n; return 0; }
+/* pluto_host_url: inert host default for url; the runtime queues real
+ * requests. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 long pluto_host_url(char *buf, long cap) { return host_copy("about:blank", buf, cap); }
+/* pluto_host_navigate: inert host default for navigate; the runtime
+ * queues real requests. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 long pluto_host_navigate(const char *v, long n, long r) { (void)v; (void)n; (void)r; return 0; }
+/* pluto_host_reload: inert host default for reload; the runtime queues
+ * real requests. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 long pluto_host_reload(void) { return 0; }
+/* pluto_host_user_agent: inert host default for user agent; the
+ * runtime queues real requests. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 long pluto_host_user_agent(char *buf, long cap) { return host_copy("", buf, cap); }
+/* pluto_host_language: inert host default for language; the runtime
+ * queues real requests. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 long pluto_host_language(char *buf, long cap) { return host_copy("en-US", buf, cap); }
+/* pluto_host_online: inert host default for online; the runtime queues
+ * real requests. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 long pluto_host_online(void) { return 1; }
+/* pluto_host_ready_state: inert host default for ready state; the
+ * runtime queues real requests. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 long pluto_host_ready_state(char *buf, long cap) { return host_copy("complete", buf, cap); }
+/* pluto_host_window_name: inert host default for window name; the
+ * runtime queues real requests. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 long pluto_host_window_name(char *buf, long cap) { return host_copy("", buf, cap); }
+/* pluto_host_set_window_name: inert host default for set window name;
+ * the runtime queues real requests. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 long pluto_host_set_window_name(const char *v, long n) { (void)v; (void)n; return 0; }
 
+/* queues: returns the queues. */
 // ---- JS -> host queues (drained by runtime.tok) ----
 #define RT_QUEUE 64
 #define RT_MAX_RENDERS 16
@@ -233,6 +289,7 @@ static char *rt_action_queue[RT_QUEUE];
 static long rt_action_queue_len[RT_QUEUE];
 static int rt_a_head = 0, rt_a_tail = 0;
 
+/* name: returns the name. */
 // Pending renders, one per component name (latest per name wins).
 // combined is "name\nsource"; name_len splits it. seq orders by
 // last update: polls take the stalest first, and a 17th distinct
@@ -247,6 +304,7 @@ static struct rt_render rt_renders[RT_MAX_RENDERS];
 static int rt_render_count = 0;
 static unsigned long rt_render_seq = 0;
 
+/* call: returns the call. */
 // Milliseconds since the first call (static start, set lazily).
 // Monotonic; the zero point is the first rt_elapsed_ms/op-2003
 // call, so the host should call it once at startup to pin zero
@@ -261,6 +319,7 @@ long rt_elapsed_ms(void) {
            (ts.tv_nsec - start.tv_nsec) / 1000000L;
 }
 
+/* full: returns the full. */
 // Push an owned line onto a ring; -1 when full (caller frees).
 static int ring_push(char **q, long *lens, int *head, int *tail,
                      char *line, long total) {
@@ -299,6 +358,9 @@ static char *join3(const char *x, long xn, char sep,
     return line;
 }
 
+/* pluto_host_call: inert host default for call; the runtime queues
+ * real requests. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 long pluto_host_call(long op, long a, const char *b, long bn,
                      const char *c, long cn, char *out, long cap) {
     (void)a; (void)out; (void)cap;
@@ -429,6 +491,7 @@ long pluto_host_call(long op, long a, const char *b, long bn,
     return -1;
 }
 
+/* externs: returns the externs. */
 // ---- Tok host externs (declared in runtime.tok) ----
 // Copy the oldest queued services request ("id\tmethod\tparams")
 // into buf; return its full length (0 = queue empty). Too small a
@@ -437,12 +500,14 @@ long rt_poll_request(char *buf, long cap) {
     return ring_poll(rt_queue, rt_queue_len,
                      &rt_q_head, &rt_q_tail, buf, cap);
 }
+/* action: returns the action. */
 // Copy the oldest queued shell action ("ctxName\taction\ttarget")
 // into buf; same contract as rt_poll_request.
 long rt_poll_shell(char *buf, long cap) {
     return ring_poll(rt_shell_queue, rt_shell_queue_len,
                      &rt_s_head, &rt_s_tail, buf, cap);
 }
+/* render: renders. */
 // Take one pending render (stalest first). with_name: copy
 // "name\nsource", else the source only. 0 = none pending. Too
 // small a buffer returns the needed length and consumes nothing.
@@ -475,6 +540,7 @@ long rt_poll_action(char *buf, long cap) {
     return ring_poll(rt_action_queue, rt_action_queue_len,
                      &rt_a_head, &rt_a_tail, buf, cap);
 }
+/* buf: returns the buffer. */
 // Copy env var `name`'s value into buf (no NUL added).
 //   -1        absent (or name is NULL)
 //   0..cap    value length; that many bytes were copied
@@ -495,16 +561,19 @@ long rt_env(const char *name, long namelen, char *buf, long cap) {
     if (n > 0) memcpy(buf, v, (size_t)n);
     return n;
 }
+/* rt_now_ms: returns the current the ms. */
 long rt_now_ms(void) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return ts.tv_sec * 1000L + ts.tv_nsec / 1000000L;
 }
+/* rt_sleep_ms: sleeps for the ms. */
 long rt_sleep_ms(long ms) {
     if (ms > 0) usleep((useconds_t)ms * 1000);
     return 0;
 }
 
+/* address: returns the address. */
 // Copy n bytes from a raw address (the tokui library out
 // buffer, tokui_out_addr) into a Tok slice. Tok slice ABI:
 // (ptr, len, src, n). Returns n, -1 if it would overflow.
@@ -514,6 +583,7 @@ long rt_memcpy(char *dst, long cap, long src, long n) {
     return n;
 }
 
+/* door: returns the door. */
 // ---- agent door (A1): listen socket + clock, no policy ----
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -539,9 +609,11 @@ long rt_listen(const char *path, long pathlen) {
     }
     return fd;
 }
+/* connection: returns the connection. */
 // Accept one pending connection (call after poll readable).
 long rt_accept(long fd) {
     int c = accept((int)fd, NULL, NULL);
     return c;
 }
+/* rt_unix_now: returns the current the unix. */
 long rt_unix_now(void) { return (long)time(NULL); }

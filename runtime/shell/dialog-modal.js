@@ -27,14 +27,20 @@ var DialogModal = (function () {
     "token|api[-_]?key|credential|private[-_]?key",
     "i");
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(v, depth) {
     if (!isObj(v) && !Array.isArray(v)) return false;
     if (depth > 8) return true;
@@ -49,12 +55,15 @@ var DialogModal = (function () {
     }
     return false;
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(/[\u0000-\u001f\u007f]/g, " ")
       .replace(/\s+/g, " ")
       .replace(/^\s+|\s+$/g, "").slice(0, cap);
   }
+  // cleanDef: returns the clean def.
   function cleanDef(raw) {
     if (!isObj(raw) || hasSecret(raw, 0)) return null;
     var id = typeof raw.id === "string" ? raw.id : "";
@@ -129,10 +138,13 @@ var DialogModal = (function () {
         ? true : !!raw.dismissible,
       initialFocus: initial };
   }
+  // cloneDef: returns the clone def.
   function cloneDef(def) {
     return JSON.parse(JSON.stringify(def));
   }
 
+  // createDialogModal: creates the dialog modal model with validated
+  // state and intents.
   function createDialogModal(opts) {
     opts = isObj(opts) && !hasSecret(opts, 0)
       ? opts : {};
@@ -144,6 +156,7 @@ var DialogModal = (function () {
       blocked: 0, invalid: 0 };
     var listeners = [];
 
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       return { ok: false, error: code,
@@ -153,6 +166,7 @@ var DialogModal = (function () {
             ? input.slice(0, 64) : null,
           atMs: num(nowMs) }] };
     }
+    // define: returns the define.
     function define(raw) {
       var def = cleanDef(raw);
       if (!def)
@@ -178,10 +192,12 @@ var DialogModal = (function () {
     (Array.isArray(opts.dialogs) ? opts.dialogs : [])
       .forEach(function (raw) { define(raw); });
 
+    // top: returns the top.
     function top() {
       return stack.length ? stack[stack.length - 1]
         : null;
     }
+    // focusables: returns the focusables.
     function focusables(entry) {
       var def = byId[entry.defId];
       var out = def.fields.map(function (f) {
@@ -192,6 +208,7 @@ var DialogModal = (function () {
       });
       return out;
     }
+    // pushOpen: pushes the open.
     function pushOpen(def, raw) {
       var entry = { defId: def.id, values: {},
         focusId: null,
@@ -219,6 +236,7 @@ var DialogModal = (function () {
           returnFocusId: entry.returnFocusId,
           atMs: num(raw.nowMs) }] };
     }
+    // open: opens.
     function open(raw) {
       raw = isObj(raw) ? raw : {};
       var def = byId[raw.id];
@@ -248,6 +266,7 @@ var DialogModal = (function () {
       }
       return pushOpen(def, raw);
     }
+    // promote: returns the promote.
     function promote(nowMs, intents) {
       while (!stack.length && queue.length) {
         var next = queue.shift();
@@ -259,6 +278,7 @@ var DialogModal = (function () {
         });
       }
     }
+    // closeTop: closes the top.
     function closeTop(raw, reason, buttonId) {
       var entry = top();
       if (!entry)
@@ -282,6 +302,7 @@ var DialogModal = (function () {
       result.depth = stack.length;
       return result;
     }
+    // blocked: returns the blocked.
     function blocked(entry, via, nowMs) {
       stats.blocked++;
       return { ok: false, error: "not-dismissible",
@@ -290,6 +311,7 @@ var DialogModal = (function () {
           id: entry.defId, via: via,
           atMs: num(nowMs) }] };
     }
+    // dismiss: dismisses.
     function dismiss(raw, via) {
       raw = isObj(raw) ? raw : {};
       var entry = top();
@@ -299,6 +321,7 @@ var DialogModal = (function () {
         return blocked(entry, via, raw.nowMs);
       return closeTop(raw, via, null);
     }
+    // press: returns the press.
     function press(raw) {
       raw = isObj(raw) ? raw : {};
       var entry = top();
@@ -320,6 +343,7 @@ var DialogModal = (function () {
         return submit(raw, button.id);
       return closeTop(raw, "button", button.id);
     }
+    // setValue: sets the value.
     function setValue(raw) {
       raw = isObj(raw) ? raw : {};
       var entry = top();
@@ -339,6 +363,7 @@ var DialogModal = (function () {
       return { ok: true, id: field.id,
         length: raw.value.length, intents: [] };
     }
+    // submit: returns the submit.
     function submit(raw, buttonId) {
       raw = isObj(raw) ? raw : {};
       var entry = top();
@@ -380,6 +405,7 @@ var DialogModal = (function () {
       closed.credentialFields = present;
       return closed;
     }
+    // key: returns the key.
     function key(raw) {
       raw = isObj(raw) ? raw : {};
       var entry = top();
@@ -416,6 +442,8 @@ var DialogModal = (function () {
       }
       return invalid("bad-key", k, raw.nowMs);
     }
+    // view: builds the read-only view of the current state.
+    // UI: dialog modal surface descriptor/view.
     function view() {
       return { dialogs: defs.map(function (d) {
           return { id: d.id, kind: d.kind,
@@ -457,16 +485,21 @@ var DialogModal = (function () {
       setValue: setValue, submit: function (raw) {
         return submit(raw, null);
       },
+      // dismiss: dismisses.
       dismiss: function (raw) {
         return dismiss(raw, "dismiss");
       },
+      // escape: escapes.
       escape: function (raw) {
         return dismiss(raw, "escape");
       },
+      // backdrop: returns the backdrop.
       backdrop: function (raw) {
         return dismiss(raw, "backdrop");
       },
       key: key, view: view,
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: dialog modal surface descriptor/view.
       descriptor: function () {
         var v = view();
         var current = v.stack.length
@@ -498,12 +531,15 @@ var DialogModal = (function () {
           children: [{ kind: "col",
             children: kids }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1,
           dialogs: defs.map(cloneDef),
           // stack/queue/values/focus never snapshot.
           stats: view().stats };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) || hasSecret(snap, 0) ||
             !Array.isArray(snap.dialogs))
@@ -524,6 +560,7 @@ var DialogModal = (function () {
           });
         return { ok: true, dialogs: defs.length };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

@@ -92,17 +92,24 @@ var GeologyEarthModel = (function () {
       "sediment"],
     metamorphic: ["magma", "sediment"]
   };
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(
@@ -110,18 +117,23 @@ var GeologyEarthModel = (function () {
       .slice(0, cap).replace(/\s+/g, " ")
       .replace(/^\s+|\s+$/g, "");
   }
+  // slug: builds a slug id from display text.
   function slug(v) {
     return cleanText(v, 80).toLowerCase()
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-+|-+$/g, "").slice(0, 64);
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
+  // round: rounds a number to the model precision.
   function round(v, places) {
     var f = Math.pow(10, places);
     return Math.round(v * f) / f;
   }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(raw) {
     if (!isObj(raw)) return null;
     var keys = ["apiKey", "token", "password",
@@ -160,6 +172,8 @@ var GeologyEarthModel = (function () {
       toMa: parseFloat(p[2]), note: p[3] };
   });
 
+  // createGeologyEarthModel: creates the geology earth model model with
+  // validated state and intents.
   function createGeologyEarthModel(opts) {
     opts = isObj(opts) ? opts : {};
     var custom = [], marks = {}, seq = 0;
@@ -167,6 +181,7 @@ var GeologyEarthModel = (function () {
       plateOps: 0, quakeOps: 0, exports: 0,
       invalid: 0 };
     var listeners = [];
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       return { ok: false, error: code,
@@ -176,9 +191,11 @@ var GeologyEarthModel = (function () {
             ? input.slice(0, 64) : null,
           atMs: num(nowMs) }] };
     }
+    // rockCatalog: returns the rock catalog.
     function rockCatalog() {
       return ROCKS.concat(custom);
     }
+    // findRock: finds the rock.
     function findRock(key) {
       var text = cleanText(key, 80).toLowerCase();
       var found = null;
@@ -188,6 +205,7 @@ var GeologyEarthModel = (function () {
       });
       return found;
     }
+    // findPlate: finds the plate.
     function findPlate(key) {
       var text = cleanText(key, 80).toLowerCase();
       var found = null;
@@ -197,6 +215,7 @@ var GeologyEarthModel = (function () {
       });
       return found;
     }
+    // layerOp: returns the layer op.
     function layerOp(raw) {
       raw = isObj(raw) ? raw : {};
       if (hasSecret(raw))
@@ -287,6 +306,7 @@ var GeologyEarthModel = (function () {
         atMs: num(raw.nowMs) }];
       return result;
     }
+    // rockOp: returns the rock op.
     function rockOp(raw) {
       raw = isObj(raw) ? raw : {};
       if (hasSecret(raw))
@@ -477,6 +497,7 @@ var GeologyEarthModel = (function () {
       });
       return result;
     }
+    // plateOp: returns the plate op.
     function plateOp(raw) {
       raw = isObj(raw) ? raw : {};
       if (hasSecret(raw))
@@ -562,6 +583,7 @@ var GeologyEarthModel = (function () {
         atMs: num(raw.nowMs) }];
       return result;
     }
+    // quakeOp: returns the quake op.
     function quakeOp(raw) {
       raw = isObj(raw) ? raw : {};
       if (hasSecret(raw))
@@ -649,6 +671,7 @@ var GeologyEarthModel = (function () {
         atMs: num(raw.nowMs) }];
       return result;
     }
+    // exportEarth: exports the earth.
     function exportEarth(raw) {
       raw = isObj(raw) ? raw : {};
       var format = cleanText(raw.format, 16) ||
@@ -683,6 +706,8 @@ var GeologyEarthModel = (function () {
           length: text.length,
           atMs: num(raw.nowMs) }] };
     }
+    // view: builds the read-only view of the current state.
+    // UI: geology earth explorer surface descriptor/view.
     function view() {
       return { layers: LAYERS.length,
         rocks: rockCatalog().length,
@@ -702,12 +727,16 @@ var GeologyEarthModel = (function () {
       layerOp: layerOp, rockOp: rockOp,
       plateOp: plateOp, quakeOp: quakeOp,
       exportEarth: exportEarth, view: view,
+      // stats: returns counts summarising the model state.
       stats: function () { return clone(stats); },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1, seq: seq,
           custom: clone(custom), marks: clone(marks),
           counters: clone(stats) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) ||
             !Array.isArray(snap.custom) ||
@@ -745,6 +774,7 @@ var GeologyEarthModel = (function () {
         return { ok: true, custom: custom.length,
           rocks: rockCatalog().length };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

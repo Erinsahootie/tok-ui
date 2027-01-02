@@ -105,14 +105,20 @@ var EmojiSymbolPicker = (function () {
     "i");
   var ID_RE = /^[a-z][a-z0-9-]{0,63}$/;
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(v, depth) {
     if (!isObj(v) && !Array.isArray(v)) return false;
     if (depth > 6) return true;
@@ -124,6 +130,8 @@ var EmojiSymbolPicker = (function () {
     }
     return false;
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, cap) {
     if (typeof v !== "string") return null;
     var s = v.replace(/[\u0000-\u001f\u007f]/g, " ")
@@ -131,6 +139,7 @@ var EmojiSymbolPicker = (function () {
       .replace(/^\s+|\s+$/g, "");
     return s && s.length <= cap ? s : null;
   }
+  // codepoints: returns the codepoints.
   function codepoints(glyph) {
     var out = [];
     for (var i = 0; i < glyph.length; i++) {
@@ -149,6 +158,7 @@ var EmojiSymbolPicker = (function () {
     }
     return out;
   }
+  // validGlyph: reports whether it is valid the glyph.
   function validGlyph(g) {
     if (typeof g !== "string" || !g ||
         g.length > 16) return false;
@@ -159,6 +169,7 @@ var EmojiSymbolPicker = (function () {
         return false;
     return true;
   }
+  // stripTone: returns the strip tone.
   function stripTone(glyph) {
     var mods = ["\uD83C\uDFFB", "\uD83C\uDFFC",
       "\uD83C\uDFFD", "\uD83C\uDFFE",
@@ -167,6 +178,7 @@ var EmojiSymbolPicker = (function () {
       glyph = glyph.split(mods[i]).join("");
     return glyph;
   }
+  // applyTone: applies the tone.
   function applyTone(entry, tone) {
     var glyph = stripTone(entry.glyph);
     if (!entry.toneable || tone === "none" ||
@@ -177,6 +189,7 @@ var EmojiSymbolPicker = (function () {
     return glyph.slice(0, len) + TONES[tone] +
       glyph.slice(len);
   }
+  // cleanEntry: returns the clean entry.
   function cleanEntry(raw, custom) {
     if (!isObj(raw) || hasSecret(raw, 0)) return null;
     var id = typeof raw.id === "string" ? raw.id : "";
@@ -200,6 +213,8 @@ var EmojiSymbolPicker = (function () {
       toneable: !!raw.toneable, custom: !!custom };
   }
 
+  // createEmojiSymbolPicker: creates the emoji symbol picker model with
+  // validated state and intents.
   function createEmojiSymbolPicker(opts) {
     opts = isObj(opts) && !hasSecret(opts, 0)
       ? opts : {};
@@ -217,6 +232,7 @@ var EmojiSymbolPicker = (function () {
       invalid: 0 };
     var listeners = [];
 
+    // addEntry: adds the entry.
     function addEntry(entry) {
       if (!entry || byId[entry.id] ||
           entries.length >= MAX_ENTRIES) return false;
@@ -234,6 +250,7 @@ var EmojiSymbolPicker = (function () {
       .forEach(function (raw) {
         addEntry(cleanEntry(raw, true));
       });
+    // seedIds: returns the seed ids.
     function seedIds(list, cap) {
       var out = [];
       (Array.isArray(list) ? list : [])
@@ -247,6 +264,7 @@ var EmojiSymbolPicker = (function () {
       MAX_FAVORITES);
     recent = seedIds(opts.recent, MAX_RECENT);
 
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       return { ok: false, error: code,
@@ -255,6 +273,7 @@ var EmojiSymbolPicker = (function () {
             ? input.slice(0, 64) : null,
           atMs: num(nowMs) }] };
     }
+    // present: returns the present.
     function present(entry) {
       var glyph = applyTone(entry, tone);
       return { id: entry.id, glyph: glyph,
@@ -266,6 +285,7 @@ var EmojiSymbolPicker = (function () {
         favorite: favorites.indexOf(entry.id) >= 0,
         codepoints: codepoints(glyph) };
     }
+    // score: returns the score.
     function score(entry, tokens) {
       var name = entry.name.toLowerCase();
       var words = name.split(/\s+/);
@@ -289,6 +309,7 @@ var EmojiSymbolPicker = (function () {
       }
       return total;
     }
+    // filtered: returns the filtered.
     function filtered() {
       var tokens = query.toLowerCase()
         .split(/\s+/).filter(Boolean).slice(0, 8);
@@ -311,6 +332,7 @@ var EmojiSymbolPicker = (function () {
         return present(r.entry);
       });
     }
+    // categories: returns the categories.
     function categories() {
       var seen = Object.create(null), out = [];
       entries.forEach(function (e) {
@@ -324,6 +346,7 @@ var EmojiSymbolPicker = (function () {
         return { id: c, count: seen[c] };
       });
     }
+    // filterIntent: filters the intent.
     function filterIntent(nowMs) {
       stats.searches++;
       var rows = filtered();
@@ -336,6 +359,7 @@ var EmojiSymbolPicker = (function () {
           tone: tone, count: rows.length,
           atMs: num(nowMs) }] };
     }
+    // setQuery: sets the search query.
     function setQuery(raw) {
       raw = isObj(raw) ? raw : {};
       query = typeof raw.query === "string"
@@ -343,6 +367,7 @@ var EmojiSymbolPicker = (function () {
       cursor = 0;
       return filterIntent(raw.nowMs);
     }
+    // setCategory: sets the category.
     function setCategory(raw) {
       raw = isObj(raw) ? raw : {};
       if (raw.category !== null &&
@@ -356,6 +381,7 @@ var EmojiSymbolPicker = (function () {
       cursor = 0;
       return filterIntent(raw.nowMs);
     }
+    // setTone: sets the tone.
     function setTone(raw) {
       raw = isObj(raw) ? raw : {};
       if (!Object.prototype.hasOwnProperty
@@ -365,6 +391,7 @@ var EmojiSymbolPicker = (function () {
       tone = raw.tone;
       return filterIntent(raw.nowMs);
     }
+    // insert: inserts.
     function insert(raw) {
       raw = isObj(raw) ? raw : {};
       var rows = filtered();
@@ -388,6 +415,7 @@ var EmojiSymbolPicker = (function () {
           codepoints: codepoints(glyph),
           atMs: num(raw.nowMs) }] };
     }
+    // moveCursor: moves the cursor by a delta, clamped to the list.
     function moveCursor(raw) {
       raw = isObj(raw) ? raw : {};
       var rows = filtered();
@@ -410,6 +438,7 @@ var EmojiSymbolPicker = (function () {
       return { ok: true, cursor: cursor,
         entry: rows[cursor], intents: [] };
     }
+    // toggleFavorite: toggles the favorite.
     function toggleFavorite(raw) {
       raw = isObj(raw) ? raw : {};
       var entry = byId[raw.id];
@@ -433,6 +462,7 @@ var EmojiSymbolPicker = (function () {
           count: favorites.length,
           atMs: num(raw.nowMs) }] };
     }
+    // addEntries: adds the entries.
     function addEntries(raw) {
       raw = isObj(raw) ? raw : {};
       var list = Array.isArray(raw.entries)
@@ -446,6 +476,7 @@ var EmojiSymbolPicker = (function () {
         dropped: dropped, count: entries.length,
         intents: [] };
     }
+    // setOpen: sets whether the surface is open.
     function setOpen(raw) {
       raw = isObj(raw) ? raw : {};
       open = raw.open === undefined ? !open
@@ -454,6 +485,8 @@ var EmojiSymbolPicker = (function () {
         intents: [{ type: "emoji-open", open: open,
           atMs: num(raw.nowMs) }] };
     }
+    // view: builds the read-only view of the current state.
+    // UI: emoji symbol picker surface descriptor/view.
     function view() {
       var rows = filtered();
       return { open: open, query: query,
@@ -476,6 +509,8 @@ var EmojiSymbolPicker = (function () {
       addEntries: addEntries, setOpen: setOpen,
       entries: filtered, categories: categories,
       view: view,
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: emoji symbol picker surface descriptor/view.
       descriptor: function () {
         var rows = filtered().slice(0, columns * 2);
         var kids = [{ kind: "label",
@@ -495,6 +530,8 @@ var EmojiSymbolPicker = (function () {
           children: [{ kind: "col",
             children: kids }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1, tone: tone,
           columns: columns,
@@ -511,6 +548,7 @@ var EmojiSymbolPicker = (function () {
           // query/category/cursor/open never snapshot.
           stats: view().stats };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) || hasSecret(snap, 0))
           return { ok: false, error: "bad-snapshot" };
@@ -545,6 +583,7 @@ var EmojiSymbolPicker = (function () {
           });
         return { ok: true, total: entries.length };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

@@ -31,29 +31,39 @@ var ClipboardOcrQueue = (function () {
     "application/pdf"];
   var LANG_RE = /^[a-z]{2,3}(-[a-z]{2})?$/;
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g,
       " ").slice(0, cap);
   }
+  // oneLine: collapses text to a single trimmed line.
   function oneLine(v, cap) {
     return cleanText(v, cap).replace(/\s+/g, " ")
       .replace(/^\s+|\s+$/g, "");
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
+  // cleanupText: returns the cleanup text.
   function cleanupText(text, opts) {
     var out = text.replace(/\r\n/g, "\n")
       .replace(/[ \t]+/g, " ")
@@ -67,7 +77,9 @@ var ClipboardOcrQueue = (function () {
       }).join("\n\n");
     return out.replace(/^\s+|\s+$/g, "");
   }
+  // extractEntities: returns the extract entities.
   function extractEntities(text) {
+    // collect: returns the collect.
     function collect(re, cap) {
       var out = [], seen = Object.create(null), m;
       while ((m = re.exec(text)) !== null) {
@@ -95,6 +107,7 @@ var ClipboardOcrQueue = (function () {
         /[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{1,2}\/[0-9]{1,2}\/[0-9]{2,4}/g,
         64) };
   }
+  // redactText: returns the redact text.
   function redactText(text, kinds) {
     var out = text;
     if (kinds.indexOf("email") >= 0)
@@ -117,6 +130,7 @@ var ClipboardOcrQueue = (function () {
         "[url]");
     return out;
   }
+  // checkBlocks: checks the blocks.
   function checkBlocks(rawBlocks, job) {
     if (rawBlocks === undefined)
       return { blocks: [] };
@@ -158,6 +172,8 @@ var ClipboardOcrQueue = (function () {
     return { blocks: blocks, words: words };
   }
 
+  // createClipboardOcrQueue: creates the clipboard ocr queue model with
+  // validated state and intents.
   function createClipboardOcrQueue(opts) {
     opts = isObj(opts) ? opts : {};
     var settings = {
@@ -173,6 +189,7 @@ var ClipboardOcrQueue = (function () {
       invalid: 0 };
     var listeners = [];
 
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       return { ok: false, error: code,
@@ -182,6 +199,7 @@ var ClipboardOcrQueue = (function () {
             ? input.slice(0, 64) : null,
           atMs: num(nowMs) }] };
     }
+    // find: finds an entry by id.
     function find(id) {
       var found = null;
       jobs.forEach(function (j) {
@@ -189,11 +207,13 @@ var ClipboardOcrQueue = (function () {
       });
       return found;
     }
+    // running: returns the running.
     function running() {
       return jobs.filter(function (j) {
         return j.state === "running";
       }).length;
     }
+    // publicJob: returns the public job.
     function publicJob(j, withText) {
       var out = { id: j.id, source: j.source,
         ref: j.ref, mime: j.mime,
@@ -214,6 +234,7 @@ var ClipboardOcrQueue = (function () {
       if (withText && j.blocks) out.blocks = j.blocks;
       return out;
     }
+    // enqueue: returns the enqueue.
     function enqueue(raw) {
       raw = isObj(raw) ? raw : {};
       if (raw.sensitive)
@@ -300,6 +321,7 @@ var ClipboardOcrQueue = (function () {
           state: "queued", duplicate: false,
           atMs: num(raw.nowMs) }] };
     }
+    // planFor: plans the for.
     function planFor(job) {
       // A plan for the host, named as such: this
       // model never touches pixels.
@@ -313,6 +335,8 @@ var ClipboardOcrQueue = (function () {
         lang: job.lang,
         preserveLayout: true };
     }
+    // dispatch: dispatches.
+    // UI: clipboard ocr queue element events.
     function dispatch(raw) {
       raw = isObj(raw) ? raw : {};
       var now = num(raw.nowMs);
@@ -354,6 +378,7 @@ var ClipboardOcrQueue = (function () {
             atMs: now };
         }) };
     }
+    // report: reports.
     function report(raw) {
       raw = isObj(raw) ? raw : {};
       var job = find(raw.jobId);
@@ -464,6 +489,7 @@ var ClipboardOcrQueue = (function () {
           warnings: warnings.length,
           atMs: num(raw.nowMs) }] };
     }
+    // queueOp: queues the op.
     function queueOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "list";
@@ -558,6 +584,7 @@ var ClipboardOcrQueue = (function () {
           running: running(),
           atMs: num(raw.nowMs) }] };
     }
+    // exportText: exports the text.
     function exportText(raw) {
       raw = isObj(raw) ? raw : {};
       var job = find(raw.jobId);
@@ -612,6 +639,8 @@ var ClipboardOcrQueue = (function () {
       report: report,
       queueOp: queueOp,
       exportText: exportText,
+      // view: builds the read-only view of the current state.
+      // UI: clipboard ocr queue surface descriptor/view.
       view: function () {
         return { jobs: jobs.map(function (j) {
             return publicJob(j, false);
@@ -619,6 +648,8 @@ var ClipboardOcrQueue = (function () {
           settings: clone(settings),
           counters: clone(stats) };
       },
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: clipboard ocr queue surface descriptor/view.
       descriptor: function () {
         return { kind: "panel",
           id: "clipboard-ocr-queue",
@@ -627,6 +658,8 @@ var ClipboardOcrQueue = (function () {
               " OCR jobs, " + running() +
               " running" }] }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1,
           jobs: jobs.map(function (j) {
@@ -642,6 +675,7 @@ var ClipboardOcrQueue = (function () {
           settings: clone(settings), seq: seq,
           counters: clone(stats) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) || !Array.isArray(snap.jobs) ||
             snap.jobs.length > MAX_JOBS * 2)
@@ -714,6 +748,7 @@ var ClipboardOcrQueue = (function () {
             return j.state === "done" && !j.text;
           }).length };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

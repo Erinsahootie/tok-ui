@@ -17,15 +17,20 @@ var BrowserModel = (function () {
   var MAX_ID = 64, MAX_TITLE = 200, MAX_URL = 2048;
   var DAY = 86400000;
 
+  // clean: returns trimmed, control-character-free text capped in
+  // length, or null.
   function clean(s, cap) {
     if (typeof s !== "string") return null;
     s = s.replace(/[\x00-\x1f\x7f]/g, "")
       .replace(/^\s+|\s+$/g, "");
     return s ? s.slice(0, cap) : null;
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return (typeof v === "number" && isFinite(v)) ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return Math.max(lo, Math.min(hi, v));
   }
@@ -69,11 +74,14 @@ var BrowserModel = (function () {
     return { url: (local ? "http://" : "https://") + s,
       kind: "url" };
   }
+  // hostOf: returns the host of.
   function hostOf(url) {
     var m = /^https?:\/\/([^\/?#:]+)/i.exec(url || "");
     return m ? m[1].toLowerCase() : "";
   }
 
+  // createBrowser: creates the browser model with validated state and
+  // intents.
   function createBrowser(opts) {
     opts = opts || {};
     var searchTemplate = opts.searchTemplate || null;
@@ -87,10 +95,12 @@ var BrowserModel = (function () {
     var seq = 0;
     var listeners = [];
 
+    // emit: notifies subscribers of a state change.
     function emit(kind, id) {
       for (var i = 0; i < listeners.length; i++)
         listeners[i]({ kind: kind, id: id || null });
     }
+    // tabView: returns the tab view.
     function tabView(t) {
       var cur = t.stack[t.index] || null;
       return { id: t.id, title: cur ? cur.title : "New tab",
@@ -104,6 +114,7 @@ var BrowserModel = (function () {
         lastActiveMs: t.lastActiveMs,
         active: t.id === activeId };
     }
+    // recordHistory: records the history.
     function recordHistory(url, title, nowMs) {
       if (!url || url === "about:blank") return;
       var now = Math.round(num(nowMs) || 0);
@@ -123,11 +134,13 @@ var BrowserModel = (function () {
         delete history[gone];
       }
     }
+    // navigateIntent: navigates to the intent.
     function navigateIntent(t, url, kind) {
       return { type: "browser-navigate", tabId: t.id,
         url: url, kind: kind || "url",
         private: t.private };
     }
+    // pushEntry: pushes the entry.
     function pushEntry(t, url, title, nowMs) {
       t.stack = t.stack.slice(0, t.index + 1);
       t.stack.push({ url: url,
@@ -141,9 +154,11 @@ var BrowserModel = (function () {
     }
 
     var model = {
+      // normalizeUrl: normalizes the url.
       normalizeUrl: function (input) {
         return normalizeUrl(input, searchTemplate);
       },
+      // setSearchTemplate: sets the search template.
       setSearchTemplate: function (tpl) {
         var t = clean(tpl, MAX_URL);
         if (!t || t.indexOf("{q}") < 0 ||
@@ -190,17 +205,22 @@ var BrowserModel = (function () {
           intent: url === "about:blank" ? null :
             navigateIntent(t, url, kind) };
       },
+      // tab: returns the tab.
       tab: function (id) {
         return tabs[id] ? tabView(tabs[id]) : null;
       },
+      // tabs: returns the open tabs.
       tabs: function () {
         return tabOrder.map(function (id) {
           return tabView(tabs[id]); });
       },
+      // activeTab: returns the active tab.
       activeTab: function () {
         return activeId && tabs[activeId] ?
           tabView(tabs[activeId]) : null;
       },
+      // activateTab: activates the tab.
+      // UI: browser element events.
       activateTab: function (id, nowMs) {
         if (!tabs[id])
           return { ok: false, error: "unknown-id" };
@@ -210,6 +230,7 @@ var BrowserModel = (function () {
         emit("tab", id);
         return { ok: true, tab: tabView(tabs[id]) };
       },
+      // cycleTab: returns the cycle tab.
       cycleTab: function (delta, nowMs) {
         if (!tabOrder.length)
           return { ok: false, error: "no-tabs" };
@@ -218,6 +239,7 @@ var BrowserModel = (function () {
         var to = ((at + (num(delta) || 1)) % n + n) % n;
         return model.activateTab(tabOrder[to], nowMs);
       },
+      // moveTab: moves the tab.
       moveTab: function (id, toIndex) {
         var at = tabOrder.indexOf(id);
         if (at < 0) return { ok: false, error: "unknown-id" };
@@ -234,6 +256,7 @@ var BrowserModel = (function () {
         emit("tab", id);
         return { ok: true, order: tabOrder.slice(0) };
       },
+      // setPinned: sets the pinned.
       setPinned: function (id, pinned) {
         var t = tabs[id];
         if (!t) return { ok: false, error: "unknown-id" };
@@ -253,6 +276,7 @@ var BrowserModel = (function () {
         return { ok: true, tab: tabView(t),
           order: tabOrder.slice(0) };
       },
+      // closeTab: closes the tab.
       closeTab: function (id) {
         var t = tabs[id];
         if (!t) return { ok: false, error: "unknown-id" };
@@ -273,6 +297,7 @@ var BrowserModel = (function () {
         return { ok: true, activeId: activeId,
           closedCount: closed.length };
       },
+      // closeOthers: closes the others.
       closeOthers: function (keepId) {
         if (!tabs[keepId])
           return { ok: false, error: "unknown-id" };
@@ -284,6 +309,7 @@ var BrowserModel = (function () {
         activeId = keepId; emit("tab", keepId);
         return { ok: true, closed: ids.length };
       },
+      // reopenClosed: reopens the closed.
       reopenClosed: function (nowMs) {
         var entry = closed.pop();
         if (!entry)
@@ -324,6 +350,7 @@ var BrowserModel = (function () {
         return { ok: true, tab: tabView(t),
           intent: navigateIntent(t, n.url, n.kind) };
       },
+      // back: returns the back.
       back: function (id) {
         var t = tabs[id || activeId];
         if (!t) return { ok: false, error: "unknown-id" };
@@ -335,6 +362,7 @@ var BrowserModel = (function () {
           intent: navigateIntent(t,
             t.stack[t.index].url, "history") };
       },
+      // forward: returns the forward.
       forward: function (id) {
         var t = tabs[id || activeId];
         if (!t) return { ok: false, error: "unknown-id" };
@@ -346,6 +374,7 @@ var BrowserModel = (function () {
           intent: navigateIntent(t,
             t.stack[t.index].url, "history") };
       },
+      // reload: reloads.
       reload: function (id) {
         var t = tabs[id || activeId];
         if (!t) return { ok: false, error: "unknown-id" };
@@ -356,6 +385,7 @@ var BrowserModel = (function () {
           intent: cur ? navigateIntent(t, cur.url,
             "reload") : null };
       },
+      // stop: stops.
       stop: function (id) {
         var t = tabs[id || activeId];
         if (!t) return { ok: false, error: "unknown-id" };
@@ -388,6 +418,7 @@ var BrowserModel = (function () {
         emit("tab", id);
         return { ok: true, tab: tabView(t) };
       },
+      // setZoom: sets the zoom.
       setZoom: function (id, zoom) {
         var t = tabs[id || activeId];
         if (!t) return { ok: false, error: "unknown-id" };
@@ -411,6 +442,7 @@ var BrowserModel = (function () {
         folderOrder.push(fid); emit("bookmark", fid);
         return { ok: true, folder: { id: fid, title: t } };
       },
+      // deleteFolder: deletes the folder.
       deleteFolder: function (id, moveTo) {
         if (!folders[id])
           return { ok: false, error: "unknown-id" };
@@ -425,6 +457,7 @@ var BrowserModel = (function () {
         emit("bookmark", id);
         return { ok: true };
       },
+      // folders: returns the folders.
       folders: function () {
         return folderOrder.map(function (id) {
           return { id: id, title: folders[id].title,
@@ -432,6 +465,7 @@ var BrowserModel = (function () {
               return bookmarks[b].folderId === id;
             }).length }; });
       },
+      // addBookmark: adds the bookmark.
       addBookmark: function (raw, nowMs) {
         raw = raw || {};
         var n = normalizeUrl(raw.url, searchTemplate);
@@ -461,6 +495,7 @@ var BrowserModel = (function () {
         return { ok: true,
           bookmark: bookmarkView(bookmarks[id]) };
       },
+      // bookmarkTab: bookmarks the tab.
       bookmarkTab: function (id, folderId, nowMs) {
         var t = tabs[id || activeId];
         if (!t) return { ok: false, error: "unknown-id" };
@@ -472,6 +507,7 @@ var BrowserModel = (function () {
         return model.addBookmark({ url: cur.url,
           title: cur.title, folderId: folderId }, nowMs);
       },
+      // removeBookmark: removes the bookmark.
       removeBookmark: function (id) {
         if (!bookmarks[id])
           return { ok: false, error: "unknown-id" };
@@ -480,6 +516,7 @@ var BrowserModel = (function () {
         emit("bookmark", id);
         return { ok: true };
       },
+      // moveBookmark: moves the bookmark.
       moveBookmark: function (id, folderId) {
         if (!bookmarks[id])
           return { ok: false, error: "unknown-id" };
@@ -490,6 +527,7 @@ var BrowserModel = (function () {
         return { ok: true,
           bookmark: bookmarkView(bookmarks[id]) };
       },
+      // bookmarks: returns the bookmarks.
       bookmarks: function (folderId) {
         return bookmarkOrder.filter(function (id) {
           return folderId === undefined ||
@@ -497,6 +535,7 @@ var BrowserModel = (function () {
         }).map(function (id) {
           return bookmarkView(bookmarks[id]); });
       },
+      // isBookmarked: reports whether the bookmarked condition holds.
       isBookmarked: function (url) {
         var n = normalizeUrl(url, searchTemplate);
         if (n.error) return false;
@@ -506,6 +545,7 @@ var BrowserModel = (function () {
             return true;
         return false;
       },
+      // searchBookmarks: searches the bookmarks.
       searchBookmarks: function (query) {
         var q = clean(query, MAX_TITLE);
         if (!q) return model.bookmarks();
@@ -521,6 +561,7 @@ var BrowserModel = (function () {
         return historyOrder.slice(-n).reverse().map(
           function (url) { return historyView(history[url]); });
       },
+      // searchHistory: searches the history.
       searchHistory: function (query) {
         var q = clean(query, MAX_TITLE);
         if (!q) return model.history(100);
@@ -531,6 +572,7 @@ var BrowserModel = (function () {
               h.url.toLowerCase().indexOf(q) >= 0; })
           .slice(0, 100);
       },
+      // mostVisited: returns the most visited.
       mostVisited: function (nowMs, limit) {
         var now = num(nowMs) || 0;
         var n = clamp(Math.round(num(limit) || 8), 1, 50);
@@ -548,6 +590,7 @@ var BrowserModel = (function () {
           return b.score - a.score ||
             b.lastVisitMs - a.lastVisitMs; }).slice(0, n);
       },
+      // clearHistory: clears the history.
       clearHistory: function (sinceMs) {
         var since = num(sinceMs);
         var gone = historyOrder.filter(function (url) {
@@ -570,6 +613,7 @@ var BrowserModel = (function () {
         q = q.toLowerCase();
         var n = clamp(Math.round(num(limit) || 8), 1, 20);
         var scored = [], seen = {}, i;
+        // consider: returns the consider.
         function consider(url, title, source, visits) {
           if (seen[url]) return;
           var score = -1;
@@ -602,6 +646,8 @@ var BrowserModel = (function () {
           return { url: s.url, title: s.title,
             source: s.source }; });
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { seq: seq, searchTemplate: searchTemplate,
           activeIndex: tabOrder.filter(function (id) {
@@ -625,6 +671,7 @@ var BrowserModel = (function () {
               visits: e.visits,
               lastVisitMs: e.lastVisitMs }; }) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!snap || typeof snap !== "object")
           return { ok: false, errors: ["not-an-object"] };
@@ -712,6 +759,7 @@ var BrowserModel = (function () {
         emit("restore", null);
         return { ok: errors.length === 0, errors: errors };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         listeners.push(fn);
         return function () {
@@ -720,10 +768,12 @@ var BrowserModel = (function () {
         };
       }
     };
+    // bookmarkView: bookmarks the view.
     function bookmarkView(b) {
       return { id: b.id, url: b.url, title: b.title,
         folderId: b.folderId, addedMs: b.addedMs };
     }
+    // historyView: returns the history view.
     function historyView(e) {
       return { url: e.url, title: e.title,
         visits: e.visits, lastVisitMs: e.lastVisitMs };

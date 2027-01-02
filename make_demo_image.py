@@ -11,10 +11,12 @@ W, H = 96, 64
 px = bytearray(W * H * 3)
 
 def put(x, y, rgb):
+    """Writes a value to the output."""
     i = (y * W + x) * 3
     px[i:i + 3] = bytes(rgb)
 
 def lerp(a, b, t):
+    """Linearly interpolates between two values."""
     return tuple(round(a[i] + (b[i] - a[i]) * t) for i in range(3))
 
 for y in range(H):

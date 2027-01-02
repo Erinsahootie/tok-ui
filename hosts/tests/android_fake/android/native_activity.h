@@ -52,13 +52,25 @@ enum {
   ANATIVEACTIVITY_HIDE_SOFT_INPUT_IMPLICIT_ONLY = 0x0001,
   ANATIVEACTIVITY_HIDE_SOFT_INPUT_NOT_ALWAYS = 0x0002
 };
+/* ANativeActivity_onCreate: nativeActivity creation callback: starts
+ * the host thread. */
 void ANativeActivity_onCreate(ANativeActivity *, void *, size_t);
+/* ANativeActivity_finish: platform test double for
+ * ANativeActivity_finish. */
 void ANativeActivity_finish(ANativeActivity *);
+/* ANativeActivity_setWindowFormat: platform test double for
+ * ANativeActivity_setWindowFormat. */
 void ANativeActivity_setWindowFormat(ANativeActivity *, int32_t);
 enum { AWINDOW_FLAG_FULLSCREEN = 0x00000400 };
+/* ANativeActivity_setWindowFlags: platform test double for
+ * ANativeActivity_setWindowFlags. */
 void ANativeActivity_setWindowFlags(ANativeActivity *,
                                     uint32_t add,
                                     uint32_t remove);
+/* ANativeActivity_showSoftInput: platform test double for
+ * ANativeActivity_showSoftInput. */
 void ANativeActivity_showSoftInput(ANativeActivity *, uint32_t);
+/* ANativeActivity_hideSoftInput: platform test double for
+ * ANativeActivity_hideSoftInput. */
 void ANativeActivity_hideSoftInput(ANativeActivity *, uint32_t);
 #endif

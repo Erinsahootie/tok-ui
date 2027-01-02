@@ -25,25 +25,34 @@ var EbookLibraryModel = (function () {
     "pink", "violet"];
   var DAY = 86400000;
 
+  // clean: returns trimmed, control-character-free text capped in
+  // length, or null.
   function clean(s, cap) {
     if (typeof s !== "string") return null;
     s = s.replace(/[\x00-\x1f\x7f]/g, "")
       .replace(/^\s+|\s+$/g, "");
     return s ? s.slice(0, cap) : null;
   }
+  // cleanBody: returns control-character-free body text capped in
+  // length, or null.
   function cleanBody(s, cap) {
     if (typeof s !== "string") return null;
     s = s.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "")
       .replace(/^\s+|\s+$/g, "");
     return s ? s.slice(0, cap) : null;
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return (typeof v === "number" && isFinite(v)) ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return Math.max(lo, Math.min(hi, v));
   }
+  // inList: reports whether a value is in an allowed list.
   function inList(list, v) { return list.indexOf(v) >= 0; }
+  // cleanTags: returns a cleaned, capped tag list.
   function cleanTags(raw) {
     var out = [], seen = {};
     if (!(raw instanceof Array)) return out;
@@ -75,13 +84,17 @@ var EbookLibraryModel = (function () {
     }
     return null;
   }
+  // dayKey: returns the day key.
   function dayKey(ms, offsetMin) {
     var d = new Date(ms + offsetMin * 60000);
+    // pad: zero-pads a number to two digits.
     function pad(n) { return (n < 10 ? "0" : "") + n; }
     return d.getUTCFullYear() + "-" +
       pad(d.getUTCMonth() + 1) + "-" + pad(d.getUTCDate());
   }
 
+  // createEbookLibrary: creates the ebook library model with validated
+  // state and intents.
   function createEbookLibrary(opts) {
     opts = opts || {};
     var offsetMin = clamp(Math.round(
@@ -110,11 +123,13 @@ var EbookLibraryModel = (function () {
     var seq = 0;
     var listeners = [];
 
+    // emit: notifies subscribers of a state change.
     function emit(kind, id) {
       for (var i = 0; i < listeners.length; i++)
         listeners[i]({ kind: kind, id: id || null,
           openBookId: openBookId });
     }
+    // validateBook: validates the book.
     function validateBook(raw, nowMs) {
       if (!raw || typeof raw !== "object")
         return { error: "not-an-object" };
@@ -173,12 +188,14 @@ var EbookLibraryModel = (function () {
         externalId: clean(raw.externalId, MAX_ID) || null,
         collectionIds: [] } };
     }
+    // pctOf: returns the pct of.
     function pctOf(b) {
       if (!b.totalPages) return b.status === "finished" ?
         100 : 0;
       return clamp(Math.round(b.page / b.totalPages * 100),
         0, 100);
     }
+    // bookView: returns the book view.
     function bookView(b) {
       return { id: b.id, title: b.title, author: b.author,
         series: b.series, seriesIndex: b.seriesIndex,
@@ -197,12 +214,14 @@ var EbookLibraryModel = (function () {
         highlightCount: highlights.filter(function (h) {
           return h.bookId === b.id; }).length };
     }
+    // pacePagesPerMinute: returns the pace pages per minute.
     function pacePagesPerMinute() {
       return totalMinutes > 0 ?
         totalPagesRead / totalMinutes : null;
     }
 
     var model = {
+      // settings: returns the current settings.
       settings: function () {
         return { fontSize: settings.fontSize,
           lineHeight: settings.lineHeight,
@@ -210,6 +229,7 @@ var EbookLibraryModel = (function () {
           font: settings.font, columns: settings.columns,
           dailyGoalMinutes: settings.dailyGoalMinutes };
       },
+      // updateSettings: updates the settings.
       updateSettings: function (patch) {
         patch = patch || {};
         var errors = [];
@@ -295,9 +315,11 @@ var EbookLibraryModel = (function () {
         return { ok: errors.length === 0, added: added,
           duplicates: duplicates, errors: errors };
       },
+      // book: returns the book.
       book: function (id) {
         return books[id] ? bookView(books[id]) : null;
       },
+      // removeBook: removes the book.
       removeBook: function (id) {
         var b = books[id];
         if (!b) return { ok: false, error: "unknown-id" };
@@ -315,6 +337,7 @@ var EbookLibraryModel = (function () {
           intent: { type: "ebook-delete", id: id,
             isbn: b.isbn } };
       },
+      // updateBook: updates the book.
       updateBook: function (id, patch) {
         var b = books[id];
         if (!b) return { ok: false, error: "unknown-id" };
@@ -357,6 +380,7 @@ var EbookLibraryModel = (function () {
         return { ok: errors.length === 0, errors: errors,
           book: bookView(b) };
       },
+      // list: builds a descriptor list node.
       list: function (opts) {
         opts = opts || {};
         var out = order.map(function (id) {
@@ -401,6 +425,7 @@ var EbookLibraryModel = (function () {
           out.length), 0, MAX_BOOKS);
         return out.slice(0, limit).map(bookView);
       },
+      // search: searches entries by query text.
       search: function (query) {
         var q = clean(query, MAX_TITLE);
         if (!q) return [];
@@ -425,6 +450,7 @@ var EbookLibraryModel = (function () {
         return scored.map(function (s) {
           var v = bookView(s.b); v.score = s.score; return v; });
       },
+      // continueReading: returns the continue reading.
       continueReading: function (limit) {
         return model.list({ status: "reading",
           sort: "recent",
@@ -447,6 +473,7 @@ var EbookLibraryModel = (function () {
         return { ok: true,
           collection: model.collection(cid) };
       },
+      // collection: returns the collection.
       collection: function (id) {
         var c = collections[id];
         if (!c) return null;
@@ -455,10 +482,12 @@ var EbookLibraryModel = (function () {
         return { id: c.id, name: c.name,
           count: members.length, bookIds: members };
       },
+      // collections: returns the collections.
       collections: function () {
         return collectionOrder.map(function (id) {
           return model.collection(id); });
       },
+      // deleteCollection: deletes the collection.
       deleteCollection: function (id) {
         if (!collections[id])
           return { ok: false, error: "unknown-id" };
@@ -471,6 +500,7 @@ var EbookLibraryModel = (function () {
         emit("collections", id);
         return { ok: true, deleted: id };
       },
+      // addToCollection: adds the to collection.
       addToCollection: function (collectionId, bookId) {
         if (!collections[collectionId])
           return { ok: false, error: "unknown-collection" };
@@ -481,6 +511,7 @@ var EbookLibraryModel = (function () {
         emit("collections", collectionId);
         return { ok: true, book: bookView(b) };
       },
+      // removeFromCollection: removes the from collection.
       removeFromCollection: function (collectionId, bookId) {
         var b = books[bookId];
         if (!b) return { ok: false, error: "unknown-id" };
@@ -504,6 +535,7 @@ var EbookLibraryModel = (function () {
           intent: { type: "ebook-download", id: id,
             isbn: b.isbn, format: b.format } };
       },
+      // reportDownload: reports the download.
       reportDownload: function (id, raw) {
         raw = raw || {};
         var b = books[id];
@@ -549,6 +581,7 @@ var EbookLibraryModel = (function () {
             page: b.page, format: b.format,
             settings: model.settings() } };
       },
+      // closeBook: closes the book.
       closeBook: function (nowMs) {
         if (!openBookId)
           return { ok: false, error: "nothing-open" };
@@ -612,6 +645,7 @@ var EbookLibraryModel = (function () {
             startPage: b ? b.page : 0 } : null;
         return out;
       },
+      // reportReading: reports the reading.
       reportReading: function (minutes, pages, nowMs) {
         if (num(minutes) === null || minutes < 0 ||
             minutes > 1440)
@@ -629,6 +663,7 @@ var EbookLibraryModel = (function () {
           goalMet: readingDays[key] >=
             settings.dailyGoalMinutes };
       },
+      // readingStats: returns the reading stats.
       readingStats: function (nowMs) {
         var now = Math.round(num(nowMs) || 0);
         var today = readingDays[dayKey(now, offsetMin)] || 0;
@@ -677,6 +712,7 @@ var EbookLibraryModel = (function () {
         bookmarks.push(mark); emit("marks", bookId);
         return { ok: true, bookmark: mark };
       },
+      // bookmarks: returns the bookmarks.
       bookmarks: function (bookId) {
         return bookmarks.filter(function (m) {
           return !bookId || m.bookId === bookId;
@@ -686,6 +722,7 @@ var EbookLibraryModel = (function () {
           return { id: m.id, bookId: m.bookId,
             page: m.page, note: m.note, atMs: m.atMs }; });
       },
+      // removeBookmark: removes the bookmark.
       removeBookmark: function (id) {
         for (var i = 0; i < bookmarks.length; i++)
           if (bookmarks[i].id === id) {
@@ -694,6 +731,7 @@ var EbookLibraryModel = (function () {
           }
         return { ok: false, error: "unknown-id" };
       },
+      // addHighlight: adds the highlight.
       addHighlight: function (bookId, raw, nowMs) {
         raw = raw || {};
         var b = books[bookId];
@@ -714,6 +752,7 @@ var EbookLibraryModel = (function () {
         highlights.push(h); emit("marks", bookId);
         return { ok: true, highlight: h };
       },
+      // highlights: returns the highlights.
       highlights: function (bookId) {
         return highlights.filter(function (h) {
           return !bookId || h.bookId === bookId;
@@ -725,6 +764,7 @@ var EbookLibraryModel = (function () {
             colour: h.colour, note: h.note,
             atMs: h.atMs }; });
       },
+      // searchHighlights: searches the highlights.
       searchHighlights: function (query) {
         var q = clean(query, MAX_TITLE);
         if (!q) return [];
@@ -738,6 +778,7 @@ var EbookLibraryModel = (function () {
           return h;
         });
       },
+      // removeHighlight: removes the highlight.
       removeHighlight: function (id) {
         for (var i = 0; i < highlights.length; i++)
           if (highlights[i].id === id) {
@@ -746,6 +787,8 @@ var EbookLibraryModel = (function () {
           }
         return { ok: false, error: "unknown-id" };
       },
+      // view: builds the read-only view of the current state.
+      // UI: ebook library surface descriptor/view.
       view: function (nowMs) {
         return { openBookId: openBookId,
           openBook: openBookId ? bookView(books[openBookId]) :
@@ -755,6 +798,8 @@ var EbookLibraryModel = (function () {
           stats: model.readingStats(nowMs) };
       },
 
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { seq: seq, tzOffsetMinutes: offsetMin,
           settings: model.settings(),
@@ -785,6 +830,7 @@ var EbookLibraryModel = (function () {
           totalPagesRead: totalPagesRead,
           totalMinutes: totalMinutes };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!snap || typeof snap !== "object")
           return { ok: false, errors: ["not-an-object"] };
@@ -870,6 +916,7 @@ var EbookLibraryModel = (function () {
         emit("restore", null);
         return { ok: errors.length === 0, errors: errors };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         listeners.push(fn);
         return function () {

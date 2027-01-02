@@ -32,9 +32,15 @@ static NSWindow *g_win; /* set in tokui_host_run */
 @end
 
 @implementation TokuiView
+/* isFlipped: reports a flipped (top-left origin) coordinate system. */
+/* UI: host seam — window and input events. */
 - (BOOL)isFlipped { return YES; } /* top-left origin */
+/* acceptsFirstResponder: accepts first-responder status for key events. */
+/* UI: host seam — window and input events. */
 - (BOOL)acceptsFirstResponder { return YES; }
 
+/* send: sends one host event to the application. */
+/* UI: host seam — window and input events. */
 - (void)send:(TokuiHostEvent *)ev {
   if (g_app && g_app->event(g_app->user, ev)) {
     g_dirty = 1;
@@ -42,6 +48,8 @@ static NSWindow *g_win; /* set in tokui_host_run */
   }
 }
 
+/* drawRect: draws the application frame into the view. */
+/* UI: host seam — window and input events. */
 - (void)drawRect:(NSRect)dirty {
   (void)dirty;
   NSSize size = [self bounds].size;
@@ -77,6 +85,8 @@ static NSWindow *g_win; /* set in tokui_host_run */
   g_dirty = 0;
 }
 
+/* fillPoint: fills an event point from a platform event. */
+/* UI: host seam — window and input events. */
 - (void)fillPoint:(TokuiHostEvent *)ev from:(NSEvent *)event {
   NSPoint p = [self convertPoint:[event locationInWindow]
                         fromView:nil];
@@ -87,6 +97,8 @@ static NSWindow *g_win; /* set in tokui_host_run */
   ev->scale = scale;
 }
 
+/* modsFrom: returns the modifier-key mask from a platform event. */
+/* UI: host seam — window and input events. */
 - (int)modsFrom:(NSEvent *)event {
   NSEventModifierFlags f = [event modifierFlags];
   int m = 0;
@@ -97,30 +109,40 @@ static NSWindow *g_win; /* set in tokui_host_run */
   return m;
 }
 
+/* mouseMoved: handles mouse movement as a host pointer event. */
+/* UI: host seam — window and input events. */
 - (void)mouseMoved:(NSEvent *)event {
   TokuiHostEvent ev; memset(&ev, 0, sizeof ev);
   ev.type = TOKUI_EV_POINTER_MOVE;
   [self fillPoint:&ev from:event];
   [self send:&ev];
 }
+/* mouseDown: handles a mouse press as a host pointer event. */
+/* UI: host seam — window and input events. */
 - (void)mouseDown:(NSEvent *)event {
   TokuiHostEvent ev; memset(&ev, 0, sizeof ev);
   ev.type = TOKUI_EV_POINTER_DOWN; ev.button = 0;
   [self fillPoint:&ev from:event];
   [self send:&ev];
 }
+/* rightMouseDown: handles a right mouse press as a host pointer event. */
+/* UI: host seam — window and input events. */
 - (void)rightMouseDown:(NSEvent *)event {
   TokuiHostEvent ev; memset(&ev, 0, sizeof ev);
   ev.type = TOKUI_EV_POINTER_DOWN; ev.button = 1;
   [self fillPoint:&ev from:event];
   [self send:&ev];
 }
+/* mouseUp: handles a mouse release as a host pointer event. */
+/* UI: host seam — window and input events. */
 - (void)mouseUp:(NSEvent *)event {
   TokuiHostEvent ev; memset(&ev, 0, sizeof ev);
   ev.type = TOKUI_EV_POINTER_UP; ev.button = 0;
   [self fillPoint:&ev from:event];
   [self send:&ev];
 }
+/* scrollWheel: handles scroll-wheel input as a host scroll event. */
+/* UI: host seam — window and input events. */
 - (void)scrollWheel:(NSEvent *)event {
   TokuiHostEvent ev; memset(&ev, 0, sizeof ev);
   ev.type = TOKUI_EV_SCROLL;
@@ -129,6 +151,8 @@ static NSWindow *g_win; /* set in tokui_host_run */
   [self fillPoint:&ev from:event];
   [self send:&ev];
 }
+/* keyDown: handles a key press as host key and text events. */
+/* UI: host seam — window and input events. */
 - (void)keyDown:(NSEvent *)event {
   TokuiHostEvent ev; memset(&ev, 0, sizeof ev);
   ev.type = TOKUI_EV_KEY_DOWN;
@@ -153,6 +177,8 @@ static NSWindow *g_win; /* set in tokui_host_run */
     }
   }
 }
+/* keyUp: handles a key release as a host key event. */
+/* UI: host seam — window and input events. */
 - (void)keyUp:(NSEvent *)event {
   TokuiHostEvent ev; memset(&ev, 0, sizeof ev);
   ev.type = TOKUI_EV_KEY_UP;
@@ -168,17 +194,23 @@ static NSWindow *g_win; /* set in tokui_host_run */
 @end
 
 @implementation TokuiDelegate
+/* applicationShouldTerminateAfterLastWindowClosed: terminates the application when the last window closes. */
+/* UI: host seam — window and input events. */
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:
     (NSApplication *)sender {
   (void)sender;
   return YES;
 }
+/* windowWillClose: handles the window closing: quits the host loop. */
+/* UI: host seam — window and input events. */
 - (void)windowWillClose:(NSNotification *)note {
   (void)note;
   TokuiHostEvent ev; memset(&ev, 0, sizeof ev);
   ev.type = TOKUI_EV_QUIT;
   if (g_app) g_app->event(g_app->user, &ev);
 }
+/* sendFullscreen: sends a full-screen state change event. */
+/* UI: host seam — window and input events. */
 - (void)sendFullscreen:(int)state {
   TokuiHostEvent ev; memset(&ev, 0, sizeof ev);
   ev.type = TOKUI_EV_FULLSCREEN;
@@ -186,6 +218,8 @@ static NSWindow *g_win; /* set in tokui_host_run */
   ev.output_id = tokui_host_fullscreen_output();
   if (g_app) g_app->event(g_app->user, &ev);
 }
+/* windowDidEnterFullScreen: handles entering full screen. */
+/* UI: host seam — window and input events. */
 - (void)windowDidEnterFullScreen:(NSNotification *)note {
   (void)note;
   NSScreen *screen = [[note object] screen];
@@ -195,17 +229,23 @@ static NSWindow *g_win; /* set in tokui_host_run */
   if (tokui_v2_fs_set(TOKUI_FS_FULLSCREEN, idx))
     [self sendFullscreen:TOKUI_FS_FULLSCREEN];
 }
+/* windowDidExitFullScreen: handles exiting full screen. */
+/* UI: host seam — window and input events. */
 - (void)windowDidExitFullScreen:(NSNotification *)note {
   (void)note;
   if (tokui_v2_fs_set(TOKUI_FS_WINDOWED, -1))
     [self sendFullscreen:TOKUI_FS_WINDOWED];
 }
+/* windowDidFailToEnterFullScreen: handles a failed full-screen request. */
+/* UI: host seam — window and input events. */
 - (void)windowDidFailToEnterFullScreen:
     (NSNotification *)note {
   (void)note;
   if (tokui_v2_fs_set(TOKUI_FS_WINDOWED, -1))
     [self sendFullscreen:TOKUI_FS_WINDOWED];
 }
+/* screenParametersChanged: handles display configuration changes. */
+/* UI: host seam — window and input events. */
 - (void)screenParametersChanged:(NSNotification *)note {
   (void)note;
   TokuiHostEvent ev; memset(&ev, 0, sizeof ev);
@@ -216,6 +256,8 @@ static NSWindow *g_win; /* set in tokui_host_run */
         indexOfObject:[g_win screen]];
   if (g_app) g_app->event(g_app->user, &ev);
 }
+/* windowDidResize: handles the window did resize platform callback. */
+/* UI: host seam — window and input events. */
 - (void)windowDidResize:(NSNotification *)note {
   NSWindow *win = [note object];
   NSSize size = [[win contentView] bounds].size;
@@ -232,6 +274,8 @@ static NSWindow *g_win; /* set in tokui_host_run */
 }
 @end
 
+/* tokui_host_run: runs the host window and event loop for an application. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 int tokui_host_run(const char *title, int w, int h,
                    TokuiHostApp *app) {
   g_app = app;
@@ -269,10 +313,14 @@ int tokui_host_run(const char *title, int w, int h,
   return 0;
 }
 
+/* tokui_host_quit: asks the host event loop to quit. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 void tokui_host_quit(void) {
   [NSApp terminate:nil];
 }
 
+/* tokui_host_set_cursor: sets the named host cursor. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 void tokui_host_set_cursor(TokuiHostCursor cursor) {
   NSCursor *c = [NSCursor arrowCursor];
   if (cursor == TOKUI_CURSOR_TEXT) c = [NSCursor IBeamCursor];
@@ -285,6 +333,8 @@ void tokui_host_set_cursor(TokuiHostCursor cursor) {
   [c set];
 }
 
+/* tokui_host_clipboard_get: reads the host clipboard text into a buffer. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 long tokui_host_clipboard_get(char *buf, long cap) {
   NSPasteboard *pb = [NSPasteboard generalPasteboard];
   NSString *s = [pb stringForType:NSPasteboardTypeString];
@@ -296,6 +346,8 @@ long tokui_host_clipboard_get(char *buf, long cap) {
   return need;
 }
 
+/* tokui_host_clipboard_set: sets the host clipboard text. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 int tokui_host_clipboard_set(const char *utf8, long len) {
   NSPasteboard *pb = [NSPasteboard generalPasteboard];
   NSString *s = [[NSString alloc] initWithBytes:utf8
@@ -322,6 +374,7 @@ static int cocoa_flip_y(NSRect rect) {
   return (int)(primary_h -
                (rect.origin.y + rect.size.height));
 }
+/* cocoa_current_output: returns the cocoa current index output display. */
 static int cocoa_current_output(void) {
   if (!g_win || ![g_win screen]) return -1;
   NSUInteger idx =
@@ -329,6 +382,8 @@ static int cocoa_current_output(void) {
   return idx == NSNotFound ? -1 : (int)idx;
 }
 
+/* tokui_host_capabilities: returns the host capability bits. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 int tokui_host_capabilities(void) {
   return TOKUI_HOST_CAP_FULLSCREEN |
          TOKUI_HOST_CAP_OUTPUTS |
@@ -337,6 +392,8 @@ int tokui_host_capabilities(void) {
          TOKUI_HOST_CAP_PLACEMENT;
 }
 
+/* tokui_host_fullscreen_set: requests host full-screen on an output. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 int tokui_host_fullscreen_set(int on, int output_id) {
   if (!g_win) return TOKUI_HOST_NOT_READY;
   NSArray<NSScreen *> *screens = [NSScreen screens];
@@ -380,9 +437,13 @@ int tokui_host_fullscreen_set(int on, int output_id) {
   return TOKUI_HOST_OK;
 }
 
+/* tokui_host_output_count: returns how many host outputs there are. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 int tokui_host_output_count(void) {
   return (int)[NSScreen screens].count;
 }
+/* tokui_host_output_get: reads one host output description. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 int tokui_host_output_get(int index,
                           TokuiHostOutput *out) {
   if (!out || index < 0) return TOKUI_HOST_INVALID;
@@ -417,6 +478,8 @@ int tokui_host_output_get(int index,
   }
   return TOKUI_HOST_OK;
 }
+/* tokui_host_window_placement: reads the host window placement. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 int tokui_host_window_placement(TokuiHostPlacement *out) {
   if (!out) return TOKUI_HOST_INVALID;
   if (!g_win) return TOKUI_HOST_NOT_READY;
@@ -436,6 +499,8 @@ int tokui_host_window_placement(TokuiHostPlacement *out) {
   return TOKUI_HOST_OK;
 }
 
+/* tokui_host_file_dialog: requests a native host file dialog. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 int tokui_host_file_dialog(
     const TokuiHostFileDialogRequest *req,
     int *request_id_out) {
@@ -523,4 +588,9 @@ int tokui_host_file_dialog(
 
 /* Window controls: not wired on this host yet. */
 int tokui_host_minimize(void) { return -1; }
+/* tokui_host_maximize_toggle: toggles the host window between maximised and restored. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 int tokui_host_maximize_toggle(void) { return -1; }
+/* tokui_host_window_op: performs a host window operation. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
+int tokui_host_window_op(int op) { (void)op; return -1; }

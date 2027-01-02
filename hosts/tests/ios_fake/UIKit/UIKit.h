@@ -38,6 +38,7 @@ typedef struct {
 } UIEdgeInsets;
 extern const CGRect CGRectZero;
 extern const UIEdgeInsets UIEdgeInsetsZero;
+/* CGRectMake: platform test double for CGRectMake. */
 static inline CGRect CGRectMake(CGFloat x, CGFloat y,
                                 CGFloat w, CGFloat h) {
   CGRect r = {{x, y}, {w, h}};
@@ -59,10 +60,15 @@ typedef enum {
 } CGColorRenderingIntent;
 typedef void (*CGDataProviderReleaseDataCallback)(
     void *info, const void *data, size_t size);
+/* CGColorSpaceCreateDeviceRGB: platform test double for
+ * CGColorSpaceCreateDeviceRGB. */
 CGColorSpaceRef CGColorSpaceCreateDeviceRGB(void);
+/* CGDataProviderCreateWithData: platform test double for
+ * CGDataProviderCreateWithData. */
 CGDataProviderRef CGDataProviderCreateWithData(
     void *info, const void *data, size_t size,
     CGDataProviderReleaseDataCallback release_callback);
+/* CGImageCreate: platform test double for CGImageCreate. */
 CGImageRef CGImageCreate(size_t width, size_t height,
                          size_t bits_per_component,
                          size_t bits_per_pixel,
@@ -72,15 +78,28 @@ CGImageRef CGImageCreate(size_t width, size_t height,
                          CGDataProviderRef provider,
                          const CGFloat *decode, bool interpolate,
                          CGColorRenderingIntent intent);
+/* CGContextSaveGState: platform test double for CGContextSaveGState. */
 void CGContextSaveGState(CGContextRef ctx);
+/* CGContextRestoreGState: platform test double for
+ * CGContextRestoreGState. */
 void CGContextRestoreGState(CGContextRef ctx);
+/* CGContextTranslateCTM: platform test double for
+ * CGContextTranslateCTM. */
 void CGContextTranslateCTM(CGContextRef ctx, CGFloat tx, CGFloat ty);
+/* CGContextScaleCTM: platform test double for CGContextScaleCTM. */
 void CGContextScaleCTM(CGContextRef ctx, CGFloat sx, CGFloat sy);
+/* CGContextDrawImage: platform test double for CGContextDrawImage. */
 void CGContextDrawImage(CGContextRef ctx, CGRect rect,
                         CGImageRef image);
+/* CGImageRelease: platform test double for CGImageRelease. */
 void CGImageRelease(CGImageRef image);
+/* CGDataProviderRelease: platform test double for
+ * CGDataProviderRelease. */
 void CGDataProviderRelease(CGDataProviderRef provider);
+/* CGColorSpaceRelease: platform test double for CGColorSpaceRelease. */
 void CGColorSpaceRelease(CGColorSpaceRef space);
+/* CFAbsoluteTimeGetCurrent: platform test double for
+ * CFAbsoluteTimeGetCurrent. */
 double CFAbsoluteTimeGetCurrent(void);
 
 @class NSString, NSArray, NSDictionary, NSSet, NSNotification;
@@ -94,7 +113,9 @@ double CFAbsoluteTimeGetCurrent(void);
 @protocol NSObject
 @end
 
+/* NSLog: platform test double for NSLog. */
 void NSLog(NSString *format, ...);
+/* NSStringFromClass: platform test double for NSStringFromClass. */
 NSString *NSStringFromClass(Class cls);
 
 @interface NSObject
@@ -353,9 +374,12 @@ typedef enum { UIReturnKeyDefault = 0 } UIReturnKeyType;
 + (UIApplication *)sharedApplication;
 @end
 
+/* UIApplicationMain: returns the UIApplicationMain. */
 int UIApplicationMain(int argc, char *argv[],
                       NSString *principal_class_name,
                       NSString *delegate_class_name);
+/* UIGraphicsGetCurrentContext: returns the
+ * UIGraphicsGetCurrentContext. */
 CGContextRef UIGraphicsGetCurrentContext(void);
 
 #endif

@@ -45,17 +45,24 @@ var GestureTouch = (function () {
     rotateStepDeg: [1, 45], palmMaxPx: [0, 400]
   };
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // round2: rounds a number to two decimal places.
   function round2(v) {
     return Math.round(v * 100) / 100;
   }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(v, depth) {
     if (!isObj(v) && !Array.isArray(v)) return false;
     if (depth > 6) return true;
@@ -67,6 +74,8 @@ var GestureTouch = (function () {
     }
     return false;
   }
+  // validateSettings: validates a settings object, returning an error or
+  // null.
   function validateSettings(raw, base) {
     var out = {}, errors = [];
     Object.keys(DEFAULTS).forEach(function (k) {
@@ -98,6 +107,8 @@ var GestureTouch = (function () {
       errors: errors };
   }
 
+  // createGestureTouch: creates the gesture touch model with validated
+  // state and intents.
   function createGestureTouch(opts) {
     opts = isObj(opts) ? opts : {};
     var checked = validateSettings(opts.settings,
@@ -117,11 +128,13 @@ var GestureTouch = (function () {
     var counts = Object.create(null);
     var listeners = [];
 
+    // emit: notifies subscribers of a state change.
     function emit(event) {
       listeners.slice().forEach(function (fn) {
         try { fn(event); } catch (e) { /* host bug */ }
       });
     }
+    // record: records an entry or event.
     function record(intent) {
       counts[intent.gesture] =
         (counts[intent.gesture] || 0) + 1;
@@ -134,10 +147,12 @@ var GestureTouch = (function () {
         gesture: intent.gesture });
       return intent;
     }
+    // dist: returns the dist.
     function dist(ax, ay, bx, by) {
       var dx = bx - ax, dy = by - ay;
       return Math.sqrt(dx * dx + dy * dy);
     }
+    // pairState: returns the pair state.
     function pairState() {
       if (order.length !== 2) return null;
       var a = contacts[order[0]];
@@ -149,6 +164,7 @@ var GestureTouch = (function () {
           180 / Math.PI,
         cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2 };
     }
+    // angleDelta: returns the angle delta.
     function angleDelta(from, to) {
       var d = to - from;
       while (d > 180) d -= 360;
@@ -156,6 +172,7 @@ var GestureTouch = (function () {
       return d;
     }
 
+    // feed: returns the feed.
     function feed(raw) {
       if (!isObj(raw) || hasSecret(raw, 0))
         return { ok: false, error: "bad-event",
@@ -371,6 +388,7 @@ var GestureTouch = (function () {
       return { ok: true, intents: intents };
     }
 
+    // setSettings: applies validated settings.
     function setSettings(raw) {
       var v = validateSettings(raw, settings);
       if (!v.settings)
@@ -386,6 +404,8 @@ var GestureTouch = (function () {
       return { ok: true, settings: view().settings };
     }
 
+    // view: builds the read-only view of the current state.
+    // UI: gesture touch surface descriptor/view.
     function view() {
       var s = {};
       Object.keys(settings).forEach(function (k) {
@@ -404,6 +424,8 @@ var GestureTouch = (function () {
       tick: tick,
       setSettings: setSettings,
       view: view,
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: gesture touch surface descriptor/view.
       descriptor: function () {
         var kids = [{ kind: "label",
           label: settings.enabled
@@ -426,11 +448,14 @@ var GestureTouch = (function () {
           children: [{ kind: "col",
             children: kids }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1,
           settings: view().settings,
           counts: view().counts };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) || hasSecret(snap, 0))
           return { ok: false, error: "bad-snapshot" };
@@ -458,6 +483,7 @@ var GestureTouch = (function () {
         history = [];
         return { ok: true, dropped: dropped };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

@@ -12,18 +12,24 @@ var GalleryModel = (function () {
   var MAX_ID = 64, MAX_TITLE = 120, MAX_URI = 512;
   var MAX_TAG = 32;
 
+  // clean: returns trimmed, control-character-free text capped in
+  // length, or null.
   function clean(s, cap) {
     if (typeof s !== "string") return null;
     s = s.replace(/[\x00-\x1f\x7f]/g, "")
       .replace(/^\s+|\s+$/g, "");
     return s ? s.slice(0, cap) : null;
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return (typeof v === "number" && isFinite(v)) ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return Math.max(lo, Math.min(hi, v));
   }
+  // cleanTags: returns a cleaned, capped tag list.
   function cleanTags(list) {
     var out = [], i;
     if (!(list instanceof Array)) return out;
@@ -46,6 +52,8 @@ var GalleryModel = (function () {
       (m < 10 ? "0" : "") + m;
   }
 
+  // createGallery: creates the gallery model with validated state and
+  // intents.
   function createGallery() {
     var photos = {};     // id -> photo
     var order = [];      // insertion order of photo ids
@@ -55,10 +63,12 @@ var GalleryModel = (function () {
     var viewer = null;   // {id, list:[ids], zoom, rotation}
     var listeners = [];
 
+    // emit: notifies subscribers of a state change.
     function emit(kind, id) {
       for (var i = 0; i < listeners.length; i++)
         listeners[i]({ kind: kind, id: id || null });
     }
+    // validatePhoto: validates the photo.
     function validatePhoto(raw) {
       if (!raw || typeof raw !== "object")
         return { error: "not-an-object" };
@@ -84,6 +94,7 @@ var GalleryModel = (function () {
           raw.rotation : 0,
         trashed: !!raw.trashed } };
     }
+    // photoView: returns the photo view.
     function photoView(p) {
       return { id: p.id, uri: p.uri, title: p.title,
         takenMs: p.takenMs, width: p.width,
@@ -93,10 +104,12 @@ var GalleryModel = (function () {
         trashed: p.trashed, selected: !!selected[p.id],
         aspect: p.height ? p.width / p.height : null };
     }
+    // liveIds: returns the live ids.
     function liveIds() {
       return order.filter(function (id) {
         return !photos[id].trashed; });
     }
+    // albumView: returns the album view.
     function albumView(a) {
       var live = a.photoIds.filter(function (id) {
         return photos[id] && !photos[id].trashed; });
@@ -106,6 +119,7 @@ var GalleryModel = (function () {
         count: live.length, coverId: cover,
         photoIds: live };
     }
+    // sortIds: sorts the ids.
     function sortIds(ids, sort) {
       var out = ids.slice(0);
       out.sort(function (x, y) {
@@ -122,12 +136,14 @@ var GalleryModel = (function () {
       });
       return out;
     }
+    // views: returns the views.
     function views(ids) {
       return ids.map(function (id) {
         return photoView(photos[id]); });
     }
 
     var model = {
+      // addPhotos: adds the photos.
       addPhotos: function (list) {
         if (!(list instanceof Array))
           return { ok: false, errors: ["not-an-array"] };
@@ -150,10 +166,13 @@ var GalleryModel = (function () {
         return { ok: errors.length === 0, errors: errors,
           added: added, count: order.length };
       },
+      // photo: returns the photo.
       photo: function (id) {
         return photos[id] ? photoView(photos[id]) : null;
       },
+      // count: counts.
       count: function () { return liveIds().length; },
+      // trashCount: counts the trash.
       trashCount: function () {
         return order.length - liveIds().length;
       },
@@ -171,6 +190,7 @@ var GalleryModel = (function () {
             return photos[id].rating >= 4; });
         return views(sortIds(ids, sort));
       },
+      // byMonth: returns the by month.
       byMonth: function () {
         var buckets = {}, keys = [], i;
         var ids = sortIds(liveIds(), "newest");
@@ -184,6 +204,7 @@ var GalleryModel = (function () {
           return { month: k, count: buckets[k].length,
             photos: views(buckets[k]) }; });
       },
+      // search: searches entries by query text.
       search: function (query) {
         var q = clean(query, MAX_TITLE);
         if (!q) return model.view("all");
@@ -210,6 +231,7 @@ var GalleryModel = (function () {
         return views(scored.slice(0, 200).map(
           function (s) { return s.id; }));
       },
+      // tags: returns the tags.
       tags: function () {
         var seen = {}, out = [], i, j;
         var ids = liveIds();
@@ -233,12 +255,14 @@ var GalleryModel = (function () {
         return { photos: all.slice(p * per, p * per + per),
           page: p, pages: pages, total: all.length };
       },
+      // setFavourite: sets the favourite.
       setFavourite: function (id, fav) {
         if (!photos[id])
           return { ok: false, error: "unknown-id" };
         photos[id].favourite = !!fav; emit("photo", id);
         return { ok: true, photo: photoView(photos[id]) };
       },
+      // setRating: sets the rating.
       setRating: function (id, rating) {
         if (!photos[id])
           return { ok: false, error: "unknown-id" };
@@ -249,6 +273,7 @@ var GalleryModel = (function () {
         emit("photo", id);
         return { ok: true, rating: photos[id].rating };
       },
+      // setTags: sets the tags.
       setTags: function (id, tags) {
         if (!photos[id])
           return { ok: false, error: "unknown-id" };
@@ -256,6 +281,7 @@ var GalleryModel = (function () {
         emit("photo", id);
         return { ok: true, tags: photos[id].tags.slice(0) };
       },
+      // rename: renames.
       rename: function (id, title) {
         if (!photos[id])
           return { ok: false, error: "unknown-id" };
@@ -279,6 +305,7 @@ var GalleryModel = (function () {
         albumOrder.push(aid); emit("album", aid);
         return { ok: true, album: albumView(albums[aid]) };
       },
+      // renameAlbum: renames the album.
       renameAlbum: function (id, title) {
         if (!albums[id])
           return { ok: false, error: "unknown-id" };
@@ -287,6 +314,7 @@ var GalleryModel = (function () {
         albums[id].title = t; emit("album", id);
         return { ok: true, album: albumView(albums[id]) };
       },
+      // deleteAlbum: deletes the album.
       deleteAlbum: function (id) {
         if (!albums[id])
           return { ok: false, error: "unknown-id" };
@@ -295,17 +323,21 @@ var GalleryModel = (function () {
         emit("album", id);
         return { ok: true };
       },
+      // albums: returns the albums.
       albums: function () {
         return albumOrder.map(function (id) {
           return albumView(albums[id]); });
       },
+      // album: returns the album.
       album: function (id) {
         return albums[id] ? albumView(albums[id]) : null;
       },
+      // albumPhotos: returns the album photos.
       albumPhotos: function (id) {
         if (!albums[id]) return null;
         return views(albumView(albums[id]).photoIds);
       },
+      // addToAlbum: adds the to album.
       addToAlbum: function (albumId, photoIds) {
         var a = albums[albumId];
         if (!a) return { ok: false, error: "unknown-id" };
@@ -325,6 +357,7 @@ var GalleryModel = (function () {
         return { ok: true, added: added, skipped: skipped,
           album: albumView(a) };
       },
+      // removeFromAlbum: removes the from album.
       removeFromAlbum: function (albumId, photoIds) {
         var a = albums[albumId];
         if (!a) return { ok: false, error: "unknown-id" };
@@ -341,6 +374,7 @@ var GalleryModel = (function () {
         return { ok: true, removed: removed,
           album: albumView(a) };
       },
+      // moveInAlbum: moves the in album.
       moveInAlbum: function (albumId, photoId, toIndex) {
         var a = albums[albumId];
         if (!a) return { ok: false, error: "unknown-id" };
@@ -354,6 +388,7 @@ var GalleryModel = (function () {
         emit("album", albumId);
         return { ok: true, album: albumView(a) };
       },
+      // setCover: sets the cover.
       setCover: function (albumId, photoId) {
         var a = albums[albumId];
         if (!a) return { ok: false, error: "unknown-id" };
@@ -362,6 +397,7 @@ var GalleryModel = (function () {
         a.coverId = photoId; emit("album", albumId);
         return { ok: true, album: albumView(a) };
       },
+      // albumsOf: returns the albums of.
       albumsOf: function (photoId) {
         return albumOrder.filter(function (id) {
           return albums[id].photoIds.indexOf(photoId) >= 0;
@@ -376,9 +412,11 @@ var GalleryModel = (function () {
         emit("selection", id);
         return { ok: true, selected: model.selectedIds() };
       },
+      // toggleSelect: toggles the select.
       toggleSelect: function (id) {
         return model.select(id, !selected[id]);
       },
+      // selectAll: selects the all.
       selectAll: function (ids) {
         var list = ids instanceof Array ? ids : liveIds();
         selected = {};
@@ -388,14 +426,17 @@ var GalleryModel = (function () {
         emit("selection", null);
         return { ok: true, selected: model.selectedIds() };
       },
+      // clearSelection: clears the selection.
       clearSelection: function () {
         selected = {}; emit("selection", null);
         return { ok: true, selected: [] };
       },
+      // selectedIds: returns the selected ids.
       selectedIds: function () {
         return order.filter(function (id) {
           return selected[id] && !photos[id].trashed; });
       },
+      // batchFavourite: returns the batch favourite.
       batchFavourite: function (fav) {
         var ids = model.selectedIds(), i;
         for (i = 0; i < ids.length; i++)
@@ -403,6 +444,7 @@ var GalleryModel = (function () {
         emit("photos", null);
         return { ok: true, count: ids.length };
       },
+      // batchTag: tags the batch.
       batchTag: function (tag, add) {
         var t = clean(tag, MAX_TAG);
         if (!t) return { ok: false, error: "bad-tag" };
@@ -419,6 +461,7 @@ var GalleryModel = (function () {
         emit("photos", null);
         return { ok: true, count: ids.length, tag: t };
       },
+      // batchAddToAlbum: returns the batch add to album.
       batchAddToAlbum: function (albumId) {
         return model.addToAlbum(albumId,
           model.selectedIds());
@@ -439,10 +482,12 @@ var GalleryModel = (function () {
         emit("photos", null);
         return { ok: true, trashed: n };
       },
+      // trashed: returns the trashed.
       trashed: function () {
         return views(order.filter(function (id) {
           return photos[id].trashed; }));
       },
+      // restoreFromTrash: restores the from trash.
       restoreFromTrash: function (ids) {
         var list = ids instanceof Array ? ids : [];
         var n = 0, i;
@@ -453,6 +498,7 @@ var GalleryModel = (function () {
         emit("photos", null);
         return { ok: true, restored: n };
       },
+      // emptyTrash: returns the empty trash.
       emptyTrash: function () {
         var gone = order.filter(function (id) {
           return photos[id].trashed; });
@@ -478,6 +524,7 @@ var GalleryModel = (function () {
       openViewer: function (id, listIds) {
         if (!photos[id] || photos[id].trashed)
           return { ok: false, error: "unknown-id" };
+        // list: builds a descriptor list node.
         var list = (listIds instanceof Array ? listIds :
           sortIds(liveIds(), "newest")).filter(
           function (x) {
@@ -490,6 +537,7 @@ var GalleryModel = (function () {
           intent: { type: "gallery-open", id: id,
             uri: photos[id].uri } };
       },
+      // viewerState: returns the viewer state.
       viewerState: function () {
         if (!viewer) return null;
         var at = viewer.list.indexOf(viewer.id);
@@ -500,6 +548,7 @@ var GalleryModel = (function () {
           hasNext: at >= 0 && at < viewer.list.length - 1,
           zoom: viewer.zoom, rotation: viewer.rotation };
       },
+      // viewerStep: steps the viewer.
       viewerStep: function (delta) {
         if (!viewer)
           return { ok: false, error: "no-viewer" };
@@ -513,6 +562,7 @@ var GalleryModel = (function () {
         return { ok: true, viewer: model.viewerState(),
           moved: to !== at };
       },
+      // viewerZoom: zooms the viewer.
       viewerZoom: function (zoom) {
         if (!viewer)
           return { ok: false, error: "no-viewer" };
@@ -537,10 +587,13 @@ var GalleryModel = (function () {
             uri: photos[id].uri, action: "rotate",
             rotation: photos[id].rotation } };
       },
+      // closeViewer: closes the viewer.
       closeViewer: function () {
         viewer = null; emit("viewer", null);
         return { ok: true };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { photos: order.map(function (id) {
             var p = photos[id];
@@ -556,6 +609,7 @@ var GalleryModel = (function () {
               photoIds: a.photoIds.slice(0),
               coverId: a.coverId }; }) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!snap || typeof snap !== "object")
           return { ok: false, errors: ["not-an-object"] };
@@ -601,6 +655,7 @@ var GalleryModel = (function () {
         emit("restore", null);
         return { ok: errors.length === 0, errors: errors };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         listeners.push(fn);
         return function () {

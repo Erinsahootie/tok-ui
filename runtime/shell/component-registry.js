@@ -3,7 +3,7 @@
 //
 // Why: shell components are hardcoded today -- taskbar.js,
 // launcher.js and dock.js each carry their own fixed app
-// list, and no component declares what it may do. Erin's
+// list, and no component declares what it may do. the maintainer's
 // direction (2026-12-23) is a desktop built from web
 // components hooked into hardware services, in an agentic
 // OS: agent identities with capability scopes, visible
@@ -119,21 +119,26 @@ var ComponentRegistry = (function () {
       sharp: true }
   };
 
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, max) {
     var s = String(v == null ? "" : v)
       .replace(/[\u0000-\u001f\u007f]/g, " ")
       .replace(/^\s+|\s+$/g, "");
     return s.length > max ? s.slice(0, max) : s;
   }
+  // validId: reports whether an id is well-formed.
   function validId(id) {
     return typeof id === "string" && id.length > 0 &&
       id.length <= CAPS.maxId && ID_RE.test(id);
   }
+  // isIcon: reports whether a value is a valid icon name.
   function isIcon(name) {
     for (var i = 0; i < ICONS.length; i++)
       if (ICONS[i] === name) return true;
     return false;
   }
+  // copy: copies.
   function copy(v) {
     return v == null ? v : JSON.parse(JSON.stringify(v));
   }
@@ -143,6 +148,7 @@ var ComponentRegistry = (function () {
   //   qualifier (root/comp or null), sharp, summary}
   // or {ok:false, error}. Never throws.
   function parseGrant(raw) {
+    // bad: returns the bad.
     function bad(why) {
       return { ok: false,
         error: "bad grant " + JSON.stringify(String(raw)) +
@@ -281,6 +287,7 @@ var ComponentRegistry = (function () {
     return { icon: icon, error: note };
   }
 
+  // validEntryPath: reports whether it is valid the entry path.
   function validEntryPath(p, ext) {
     if (typeof p !== "string" || !p) return false;
     if (p.length > CAPS.maxEntryPath) return false;
@@ -300,6 +307,7 @@ var ComponentRegistry = (function () {
   // are never silently edited.
   function validateManifest(raw) {
     var errors = [];
+    // fatal: returns the fatal.
     function fatal(why) {
       errors.push(why);
       return { ok: false, manifest: null, errors: errors };
@@ -540,6 +548,7 @@ var ComponentRegistry = (function () {
     var order = [];      // registration order
     var listeners = [];
 
+    // emit: notifies subscribers of a state change.
     function emit(type, id, extra) {
       var ev = { type: type, id: id || null };
       if (extra) for (var k in extra) ev[k] = extra[k];
@@ -592,9 +601,11 @@ var ComponentRegistry = (function () {
         }
         return out;
       },
+      // seed: returns the seed.
       seed: function () {
         return registry.registerAll(copy(SEED_COMPONENTS));
       },
+      // unregister: unregisters.
       unregister: function (id) {
         if (!byId[id]) return false;
         delete byId[id];
@@ -603,16 +614,21 @@ var ComponentRegistry = (function () {
         emit("unregister", id, { count: order.length });
         return true;
       },
+      // clear: clears.
       clear: function () {
         byId = {};
         order = [];
         emit("clear", null, { count: 0 });
       },
+      // has: reports whether it has .
       has: function (id) { return !!byId[id]; },
+      // get: returns.
       get: function (id) {
         return byId[id] ? copy(byId[id]) : null;
       },
+      // count: counts.
       count: function () { return order.length; },
+      // ids: returns the ids.
       ids: function () { return order.slice(0); },
       // list() registration order; list({sort:"title"|"id"})
       list: function (listOpts) {
@@ -733,6 +749,7 @@ var ComponentRegistry = (function () {
         return { type: "publish-dock", app: m.id,
           icons: copy(m.dock.icons) };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};
@@ -742,6 +759,8 @@ var ComponentRegistry = (function () {
           if (at >= 0) listeners.splice(at, 1);
         };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1, count: order.length,
           components: registry.list() };
@@ -768,6 +787,8 @@ var ComponentRegistry = (function () {
     return registry;
   }
 
+  // createSeededRegistry: creates the seeded registry model with
+  // validated state and intents.
   function createSeededRegistry(opts) {
     var registry = createRegistry(opts);
     registry.seed();

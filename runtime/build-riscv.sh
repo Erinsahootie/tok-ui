@@ -6,7 +6,7 @@
 #
 # Needs sibling checkouts: ../../tok-lang, ../../tok-js
 # (override TOK_LANG / TOK_JS) and a RISC-V musl cross
-# compiler. On Joel's box that is
+# compiler. On the reference machine's box that is
 #   /opt/riscv64-linux-musl-cross/bin/riscv64-linux-musl-gcc
 # (override RISCV_CC). If the gcc driver cannot run but its
 # sysroot is present (sandbox: musl.cc host binaries are

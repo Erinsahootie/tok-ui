@@ -3,9 +3,9 @@
 // fallback shows the same placeholders when the parent
 // provides no row slot.
 var items = ui.props.items || [
-  { name: "violet", owner: "Erin" },
-  { name: "turquoise", owner: "Joel" },
-  { name: "vibrant blue", owner: "Erin" }
+  { name: "violet", owner: "Alpha" },
+  { name: "turquoise", owner: "Beta" },
+  { name: "vibrant blue", owner: "Alpha" }
 ];
 ui.template(function () {
   var out = 'panel { col pad=3 gap=2 { ' +

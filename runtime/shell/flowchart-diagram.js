@@ -28,20 +28,28 @@ var FlowchartDiagram = (function () {
     io: [160, 64], document: [160, 72],
     subprocess: [180, 64], connector: [48, 48] };
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
   }
+  // snap: snaps.
   function snap(v) {
     return Math.round(v / GRID) * GRID;
   }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(v, depth) {
     if (!isObj(v) && !Array.isArray(v)) return false;
     if (depth > 8) return true;
@@ -53,16 +61,21 @@ var FlowchartDiagram = (function () {
     }
     return false;
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(/[\u0000-\u001f\u007f]/g, " ")
       .replace(/\s+/g, " ")
       .replace(/^\s+|\s+$/g, "").slice(0, cap);
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
 
+  // createFlowchartDiagram: creates the flowchart diagram model with
+  // validated state and intents.
   function createFlowchartDiagram(opts) {
     opts = isObj(opts) && !hasSecret(opts, 0)
       ? opts : {};
@@ -72,6 +85,7 @@ var FlowchartDiagram = (function () {
       removed: 0, validations: 0, invalid: 0 };
     var listeners = [];
 
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       return { ok: false, error: code,
@@ -81,6 +95,7 @@ var FlowchartDiagram = (function () {
             ? input.slice(0, 64) : null,
           atMs: num(nowMs) }] };
     }
+    // nodeOf: returns the node of.
     function nodeOf(d, id) {
       var found = null;
       d.nodes.forEach(function (n) {
@@ -88,16 +103,19 @@ var FlowchartDiagram = (function () {
       });
       return found;
     }
+    // outEdges: returns the out edges.
     function outEdges(d, id) {
       return d.edges.filter(function (e) {
         return e.fromId === id;
       });
     }
+    // inEdges: returns the in edges.
     function inEdges(d, id) {
       return d.edges.filter(function (e) {
         return e.toId === id;
       });
     }
+    // reachable: returns the reachable.
     function reachable(d, fromId) {
       var seen = Object.create(null);
       var stack = [fromId];
@@ -111,6 +129,7 @@ var FlowchartDiagram = (function () {
       }
       return seen;
     }
+    // cleanNode: returns the clean node.
     function cleanNode(raw, existing) {
       raw = isObj(raw) ? raw : {};
       var base = existing || {};
@@ -138,6 +157,7 @@ var FlowchartDiagram = (function () {
         x: clamp(x, -100000, 100000),
         y: clamp(y, -100000, 100000), w: w, h: h };
     }
+    // cleanEdge: returns the clean edge.
     function cleanEdge(d, raw) {
       raw = isObj(raw) ? raw : {};
       var fromPort = raw.fromPort === undefined
@@ -167,6 +187,7 @@ var FlowchartDiagram = (function () {
         fromPort: fromPort, toPort: toPort,
         label: label };
     }
+    // defineDiagram: returns the define diagram.
     function defineDiagram(raw) {
       raw = isObj(raw) ? raw : {};
       if (!ID_RE.test(raw.id || "") ||
@@ -216,9 +237,11 @@ var FlowchartDiagram = (function () {
       return { ok: true, id: d.id,
         nodes: d.nodes.length, intents: [] };
     }
+    // diagramOf: returns the diagram of.
     function diagramOf(raw) {
       return byId[isObj(raw) ? raw.diagramId : null];
     }
+    // addNode: adds the node.
     function addNode(raw) {
       raw = isObj(raw) ? raw : {};
       var d = diagramOf(raw);
@@ -245,6 +268,7 @@ var FlowchartDiagram = (function () {
           kind: n.kind, x: n.x, y: n.y,
           atMs: num(raw.nowMs) }] };
     }
+    // moveNode: moves the node.
     function moveNode(raw) {
       raw = isObj(raw) ? raw : {};
       var d = diagramOf(raw);
@@ -269,6 +293,7 @@ var FlowchartDiagram = (function () {
           fromY: from.y, via: raw.via || "program",
           atMs: num(raw.nowMs) }] };
     }
+    // removeNode: removes the node.
     function removeNode(raw) {
       raw = isObj(raw) ? raw : {};
       var d = diagramOf(raw);
@@ -293,6 +318,7 @@ var FlowchartDiagram = (function () {
           removedEdges: before - d.edges.length,
           atMs: num(raw.nowMs) }] };
     }
+    // addEdge: adds the edge.
     function addEdge(raw) {
       raw = isObj(raw) ? raw : {};
       var d = diagramOf(raw);
@@ -314,6 +340,7 @@ var FlowchartDiagram = (function () {
           toId: e.toId, label: e.label,
           atMs: num(raw.nowMs) }] };
     }
+    // removeEdge: removes the edge.
     function removeEdge(raw) {
       raw = isObj(raw) ? raw : {};
       var d = diagramOf(raw);
@@ -418,6 +445,7 @@ var FlowchartDiagram = (function () {
           errors.push({ code: "no-path-to-end",
             nodeId: n.id });
       });
+      // byCode: returns the by code.
       var byCode = function (a, b) {
         return a.code < b.code ? -1
           : a.code > b.code ? 1
@@ -429,6 +457,7 @@ var FlowchartDiagram = (function () {
       return { ok: !errors.length, errors: errors,
         warnings: warnings };
     }
+    // validate: validates.
     function validate(raw) {
       raw = isObj(raw) ? raw : {};
       var d = diagramOf(raw);
@@ -496,6 +525,7 @@ var FlowchartDiagram = (function () {
             (a.id < b.id ? -1 : 1);
         });
         row.forEach(function (n, i) {
+          // across: returns the across.
           var across = (i - (row.length - 1) / 2) *
             220;
           var along = Number(key) * 140;
@@ -521,6 +551,7 @@ var FlowchartDiagram = (function () {
           errors: clone(v.errors),
           atMs: num(raw.nowMs) }] };
     }
+    // portPoint: returns the port point.
     function portPoint(n, port) {
       if (port === "top")
         return { x: n.x + n.w / 2, y: n.y };
@@ -530,6 +561,7 @@ var FlowchartDiagram = (function () {
         return { x: n.x + n.w, y: n.y + n.h / 2 };
       return { x: n.x + n.w / 2, y: n.y + n.h };
     }
+    // route: routes.
     function route(d, e) {
       var a = portPoint(nodeOf(d, e.fromId),
         e.fromPort);
@@ -545,6 +577,7 @@ var FlowchartDiagram = (function () {
       return [a, { x: a.x, y: midY },
         { x: b.x, y: midY }, b];
     }
+    // selectNode: selects the node.
     function selectNode(raw) {
       raw = isObj(raw) ? raw : {};
       var d = diagramOf(raw);
@@ -556,6 +589,7 @@ var FlowchartDiagram = (function () {
       return { ok: true, diagramId: d.id,
         selectedId: d.selectedId, intents: [] };
     }
+    // beginDrag: begins the drag.
     function beginDrag(raw) {
       raw = isObj(raw) ? raw : {};
       var d = diagramOf(raw);
@@ -566,6 +600,7 @@ var FlowchartDiagram = (function () {
       return { ok: true, diagramId: d.id,
         drag: clone(d.drag), intents: [] };
     }
+    // updateDrag: updates the drag.
     function updateDrag(raw) {
       raw = isObj(raw) ? raw : {};
       var d = diagramOf(raw);
@@ -576,6 +611,7 @@ var FlowchartDiagram = (function () {
       return { ok: true, diagramId: d.id,
         drag: clone(d.drag), intents: [] };
     }
+    // dropNode: handles dropping the node.
     function dropNode(raw) {
       raw = isObj(raw) ? raw : {};
       var d = diagramOf(raw);
@@ -587,6 +623,7 @@ var FlowchartDiagram = (function () {
         nodeId: drag.nodeId, x: drag.x, y: drag.y,
         via: "drag", nowMs: raw.nowMs });
     }
+    // cancelDrag: cancels the drag.
     function cancelDrag(raw) {
       raw = isObj(raw) ? raw : {};
       var d = diagramOf(raw);
@@ -597,6 +634,7 @@ var FlowchartDiagram = (function () {
       return { ok: true, diagramId: d.id,
         cancelled: had, intents: [] };
     }
+    // diagramView: returns the diagram view.
     function diagramView(d) {
       var v = validateDiagram(d);
       var bounds = null;
@@ -641,6 +679,8 @@ var FlowchartDiagram = (function () {
     (Array.isArray(opts.diagrams)
       ? opts.diagrams : []).forEach(defineDiagram);
 
+    // view: builds the read-only view of the current state.
+    // UI: flowchart diagram surface descriptor/view.
     function view() {
       return { diagrams: diagrams.map(diagramView),
         stats: clone(stats) };
@@ -654,6 +694,8 @@ var FlowchartDiagram = (function () {
       beginDrag: beginDrag, updateDrag: updateDrag,
       dropNode: dropNode, cancelDrag: cancelDrag,
       view: view,
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: flowchart diagram surface descriptor/view.
       descriptor: function () {
         var kids = [];
         view().diagrams.forEach(function (d) {
@@ -676,6 +718,8 @@ var FlowchartDiagram = (function () {
           children: [{ kind: "col",
             children: kids }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1,
           diagrams: diagrams.map(function (d) {
@@ -685,6 +729,7 @@ var FlowchartDiagram = (function () {
               edges: clone(d.edges) };
           }), stats: clone(stats) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) || hasSecret(snap, 0) ||
             !Array.isArray(snap.diagrams))
@@ -709,6 +754,7 @@ var FlowchartDiagram = (function () {
         return { ok: true,
           diagrams: diagrams.length };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

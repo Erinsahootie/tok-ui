@@ -52,14 +52,20 @@ var FontPicker = (function () {
     "i");
   var ID_RE = /^[a-z][a-z0-9-]{0,63}$/;
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(v, depth) {
     if (!isObj(v) && !Array.isArray(v)) return false;
     if (depth > 6) return true;
@@ -71,9 +77,11 @@ var FontPicker = (function () {
     }
     return false;
   }
+  // round2: rounds a number to two decimal places.
   function round2(v) {
     return Math.round(v * 100) / 100;
   }
+  // cleanFamily: returns the clean family.
   function cleanFamily(raw, custom) {
     if (!isObj(raw) || hasSecret(raw, 0)) return null;
     var id = typeof raw.id === "string" ? raw.id : "";
@@ -117,6 +125,7 @@ var FontPicker = (function () {
       weights: weights, styles: styles, axes: axes,
       custom: !!custom };
   }
+  // cloneFamily: returns the clone family.
   function cloneFamily(f) {
     var axes = {};
     Object.keys(f.axes).forEach(function (k) {
@@ -130,6 +139,8 @@ var FontPicker = (function () {
       custom: f.custom };
   }
 
+  // createFontPicker: creates the font picker model with validated state
+  // and intents.
   function createFontPicker(opts) {
     opts = isObj(opts) && !hasSecret(opts, 0)
       ? opts : {};
@@ -146,6 +157,7 @@ var FontPicker = (function () {
       searches: 0 };
     var listeners = [];
 
+    // addFamily: adds the family.
     function addFamily(f) {
       if (!f || byId[f.id] ||
           families.length >= MAX_FAMILIES)
@@ -168,6 +180,7 @@ var FontPicker = (function () {
           favorites.push(id);
       });
 
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       return { ok: false, error: code,
@@ -176,10 +189,12 @@ var FontPicker = (function () {
             ? input.slice(0, 64) : null,
           atMs: num(nowMs) }] };
     }
+    // current: returns the current.
     function current() {
       return byId[state.familyId] ||
         byId["system-sans"];
     }
+    // resolved: returns the resolved.
     function resolved() {
       var f = current();
       if (f.available) return f;
@@ -189,6 +204,7 @@ var FontPicker = (function () {
           return families[i];
       return byId["system-sans"];
     }
+    // stack: returns the stack.
     function stack() {
       var f = current(), r = resolved();
       var names = [f.family];
@@ -196,12 +212,14 @@ var FontPicker = (function () {
       names.push(GENERIC[f.category]);
       return names;
     }
+    // present: returns the present.
     function present(f) {
       var c = cloneFamily(f);
       c.favorite = favorites.indexOf(f.id) >= 0;
       c.selected = f.id === state.familyId;
       return c;
     }
+    // filtered: returns the filtered.
     function filtered() {
       var tokens = query.toLowerCase()
         .split(/\s+/).filter(Boolean).slice(0, 8);
@@ -231,6 +249,7 @@ var FontPicker = (function () {
         return present(r.f);
       });
     }
+    // typography: returns the typography.
     function typography() {
       var f = current(), r = resolved();
       return { familyId: f.id, family: f.family,
@@ -248,6 +267,7 @@ var FontPicker = (function () {
         previewText: state.previewText,
         preview: applyTransform(state.previewText) };
     }
+    // applyTransform: applies the transform.
     function applyTransform(text) {
       if (state.transform === "uppercase")
         return text.toUpperCase();
@@ -258,6 +278,7 @@ var FontPicker = (function () {
           function (c) { return c.toUpperCase(); });
       return text;
     }
+    // changeIntent: builds the change intent for the host.
     function changeIntent(nowMs) {
       stats.changes++;
       var t = typography();
@@ -373,6 +394,7 @@ var FontPicker = (function () {
       state = next;
       return null;
     }
+    // setTypography: sets the typography.
     function setTypography(raw) {
       raw = isObj(raw) ? raw : {};
       var err = applyState(raw);
@@ -381,6 +403,7 @@ var FontPicker = (function () {
       return { ok: true, typography: typography(),
         intents: [changeIntent(raw.nowMs)] };
     }
+    // setQuery: sets the search query.
     function setQuery(raw) {
       raw = isObj(raw) ? raw : {};
       if (raw.category !== undefined &&
@@ -397,6 +420,7 @@ var FontPicker = (function () {
       return { ok: true, count: rows.length,
         families: rows, intents: [] };
     }
+    // toggleFavorite: toggles the favorite.
     function toggleFavorite(raw) {
       raw = isObj(raw) ? raw : {};
       if (!byId[raw.id])
@@ -420,6 +444,7 @@ var FontPicker = (function () {
           count: favorites.length,
           atMs: num(raw.nowMs) }] };
     }
+    // libraryOp: returns the library op.
     function libraryOp(raw) {
       raw = isObj(raw) ? raw : {};
       if (raw.action === "remove") {
@@ -457,6 +482,7 @@ var FontPicker = (function () {
           count: families.length,
           atMs: num(raw.nowMs) }] };
     }
+    // setOpen: sets whether the surface is open.
     function setOpen(raw) {
       raw = isObj(raw) ? raw : {};
       open = raw.open === undefined ? !open
@@ -465,6 +491,7 @@ var FontPicker = (function () {
         intents: [{ type: "font-open", open: open,
           atMs: num(raw.nowMs) }] };
     }
+    // css: returns the css.
     function css() {
       var t = typography();
       var quoted = t.stack.map(function (name) {
@@ -495,6 +522,7 @@ var FontPicker = (function () {
           }).join(", ") + ";");
       return parts.join("\n");
     }
+    // scale: scales.
     function scale(raw) {
       raw = isObj(raw) ? raw : {};
       var base = num(raw.base);
@@ -514,6 +542,8 @@ var FontPicker = (function () {
       return { base: base, ratio: ratio,
         sizes: out };
     }
+    // view: builds the read-only view of the current state.
+    // UI: font picker surface descriptor/view.
     function view() {
       return { open: open, query: query,
         category: category,
@@ -532,6 +562,7 @@ var FontPicker = (function () {
 
     return {
       setTypography: setTypography,
+      // selectFamily: selects the family.
       selectFamily: function (raw) {
         raw = isObj(raw) ? raw : {};
         return setTypography({ familyId: raw.id ||
@@ -540,16 +571,20 @@ var FontPicker = (function () {
       setQuery: setQuery,
       toggleFavorite: toggleFavorite,
       libraryOp: libraryOp,
+      // addFamily: adds the family.
       addFamily: function (raw) {
         raw = isObj(raw) ? raw : {};
         raw.action = "add"; return libraryOp(raw);
       },
+      // removeFamily: removes the family.
       removeFamily: function (raw) {
         raw = isObj(raw) ? raw : {};
         raw.action = "remove"; return libraryOp(raw);
       },
       setOpen: setOpen, css: css, scale: scale,
       families: filtered, view: view,
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: font picker surface descriptor/view.
       descriptor: function () {
         var t = typography();
         var kids = [{ kind: "label",
@@ -569,6 +604,8 @@ var FontPicker = (function () {
           children: [{ kind: "col",
             children: kids }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1,
           typography: JSON.parse(JSON.stringify(
@@ -580,6 +617,7 @@ var FontPicker = (function () {
           // query/category/open never snapshot.
           stats: view().stats };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) || hasSecret(snap, 0))
           return { ok: false, error: "bad-snapshot" };
@@ -611,6 +649,7 @@ var FontPicker = (function () {
           });
         return { ok: true, typography: typography() };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

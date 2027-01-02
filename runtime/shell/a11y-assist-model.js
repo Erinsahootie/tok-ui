@@ -34,6 +34,8 @@ var AccessibilityAssistModel = (function () {
     "token", "apikey", "credential", "credentials",
     "pin", "otp", "totp", "seed"];
 
+  // clean: returns trimmed, control-character-free text capped in
+  // length, or null.
   function clean(s, cap) {
     if (typeof s !== "string") return null;
     s = s.replace(/[\x00-\x1f\x7f]/g, " ")
@@ -41,17 +43,25 @@ var AccessibilityAssistModel = (function () {
       .replace(/^\s+|\s+$/g, "");
     return s ? s.slice(0, cap) : null;
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return (typeof v === "number" && isFinite(v)) ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return Math.max(lo, Math.min(hi, v));
   }
+  // inList: reports whether a value is in an allowed list.
   function inList(list, v) { return list.indexOf(v) >= 0; }
+  // clone: deep-clones a plain data value.
   function clone(v) { return JSON.parse(JSON.stringify(v)); }
+  // fieldKey: returns the normalised key used to spot secret fields.
   function fieldKey(k) {
     return String(k).toLowerCase().replace(/[^a-z0-9]/g, "");
   }
+  // secretFieldIn: reports whether an object carries a secret-named
+  // field.
   function secretFieldIn(raw) {
     if (!raw || typeof raw !== "object") return null;
     var keys = Object.keys(raw);
@@ -69,6 +79,8 @@ var AccessibilityAssistModel = (function () {
     return clamp(Math.round(n * 4) / 4, 1, 16);
   }
 
+  // createAssist: creates the assist model with validated state and
+  // intents.
   function createAssist(opts) {
     opts = opts || {};
     var magnifier = { enabled: false, zoom: 2,
@@ -90,6 +102,7 @@ var AccessibilityAssistModel = (function () {
     var seq = 0;
     var undoStack = [], redoStack = [], listeners = [];
 
+    // emit: notifies subscribers of a state change.
     function emit(kind, id) {
       for (var i = 0; i < listeners.length; i++) {
         try {
@@ -101,20 +114,24 @@ var AccessibilityAssistModel = (function () {
         } catch (e) { /* host listener bug */ }
       }
     }
+    // settingsState: returns the settings state.
     function settingsState() {
       return { magnifier: clone(magnifier),
         reader: clone(reader) };
     }
+    // applySettings: applies the settings.
     function applySettings(s) {
       magnifier = clone(s.magnifier);
       reader = clone(s.reader);
     }
+    // pushUndo: pushes the current state onto the undo stack.
     function pushUndo() {
       undoStack.push(settingsState());
       if (undoStack.length > MAX_SETTINGS_HISTORY)
         undoStack.shift();
       redoStack = [];
     }
+    // validateMagnifier: validates the magnifier.
     function validateMagnifier(raw, prior) {
       raw = raw || {};
       var next = clone(prior);
@@ -154,6 +171,7 @@ var AccessibilityAssistModel = (function () {
         });
       return { magnifier: next };
     }
+    // validateReader: validates the reader.
     function validateReader(raw, prior) {
       raw = raw || {};
       var next = clone(prior);
@@ -213,7 +231,9 @@ var AccessibilityAssistModel = (function () {
         next.announceHints = !!raw.announceHints;
       return { reader: next };
     }
+    // utteranceView: returns the utterance view.
     function utteranceView(u) { return clone(u); }
+    // pushHistory: pushes the history.
     function pushHistory(u, outcome, nowMs) {
       history.push({ id: u.id,
         text: u.text.slice(0, MAX_HISTORY_TEXT),
@@ -239,6 +259,7 @@ var AccessibilityAssistModel = (function () {
       });
       return best;
     }
+    // speakIntent: returns the speak intent.
     function speakIntent(u) {
       return { type: "reader-speak", utteranceId: u.id,
         text: u.text, priority: u.priority,
@@ -249,8 +270,11 @@ var AccessibilityAssistModel = (function () {
     }
 
     var model = {
+      // magnifier: returns the magnifier.
       magnifier: function () { return clone(magnifier); },
+      // reader: returns the reader.
       reader: function () { return clone(reader); },
+      // setMagnifier: sets the magnifier.
       setMagnifier: function (patch) {
         if (!patch || typeof patch !== "object")
           return { ok: false, error: "not-an-object" };
@@ -312,6 +336,7 @@ var AccessibilityAssistModel = (function () {
           focusInside: fx >= x && fx <= x + srcW &&
             fy >= y && fy <= y + srcH };
       },
+      // setReader: sets the reader.
       setReader: function (patch) {
         if (!patch || typeof patch !== "object")
           return { ok: false, error: "not-an-object" };
@@ -360,6 +385,7 @@ var AccessibilityAssistModel = (function () {
         // announce twice).
         var source = clean(raw.source, MAX_ID) ||
           "shell";
+        // duplicate: returns the duplicate.
         var duplicate = (speaking &&
             speaking.text === text &&
             speaking.source === source) ||
@@ -419,6 +445,7 @@ var AccessibilityAssistModel = (function () {
           queued: queue.length,
           speaking: speaking ? speaking.id : null };
       },
+      // reportSpeechStarted: reports the speech started.
       reportSpeechStarted: function (id, nowMs) {
         if (!speaking || speaking.id !== id)
           return { ok: false, error: "not-speaking" };
@@ -453,6 +480,7 @@ var AccessibilityAssistModel = (function () {
           speaking: speaking ? speaking.id : null,
           queued: queue.length };
       },
+      // cancelSpeech: cancels the speech.
       cancelSpeech: function (id, nowMs) {
         var now = Math.round(num(nowMs) || 0);
         if (id === undefined || id === null) {
@@ -496,6 +524,7 @@ var AccessibilityAssistModel = (function () {
         emit("speech-cancel", id);
         return { ok: true, cancelled: 1, intents: [] };
       },
+      // pauseSpeech: pauses the speech.
       pauseSpeech: function () {
         if (paused)
           return { ok: false, error: "already-paused" };
@@ -505,6 +534,7 @@ var AccessibilityAssistModel = (function () {
           type: "reader-pause",
           utteranceId: speaking ? speaking.id : null } };
       },
+      // resumeSpeech: resumes the speech.
       resumeSpeech: function (nowMs) {
         if (!paused)
           return { ok: false, error: "not-paused" };
@@ -523,6 +553,7 @@ var AccessibilityAssistModel = (function () {
         return { ok: true, intents: intents,
           speaking: speaking ? speaking.id : null };
       },
+      // queue: queues.
       queue: function () {
         var order = { assertive: 0, status: 1,
           polite: 2 };
@@ -532,11 +563,14 @@ var AccessibilityAssistModel = (function () {
             a.queuedMs - b.queuedMs;
         }).map(utteranceView);
       },
+      // speaking: returns the speaking.
       speaking: function () {
         return speaking ? utteranceView(speaking) :
           null;
       },
+      // isPaused: reports whether the paused condition holds.
       isPaused: function () { return paused; },
+      // history: returns the change history.
       history: function (limit) {
         var n = num(limit) === null ? 20 :
           clamp(Math.round(limit), 1, MAX_HISTORY);
@@ -574,9 +608,11 @@ var AccessibilityAssistModel = (function () {
         emit("position", nodeId);
         return { ok: true, position: clone(position) };
       },
+      // position: positions.
       position: function () {
         return position ? clone(position) : null;
       },
+      // requestNavigate: requests the navigate.
       requestNavigate: function (direction) {
         if (!reader.enabled)
           return { ok: false, error: "reader-disabled" };
@@ -590,6 +626,7 @@ var AccessibilityAssistModel = (function () {
           direction: direction,
           from: position ? clone(position) : null } };
       },
+      // health: returns a health summary of the model state.
       health: function () {
         var failed = history.filter(function (h) {
           return h.outcome === "failed";
@@ -610,11 +647,14 @@ var AccessibilityAssistModel = (function () {
           historyCount: history.length,
           failedUtterances: failed };
       },
+      // stats: returns counts summarising the model state.
       stats: function () {
         return { health: model.health(),
           magnifier: clone(magnifier),
           reader: clone(reader) };
       },
+      // view: builds the read-only view of the current state.
+      // UI: a11y assist surface descriptor/view.
       view: function () {
         return { magnifier: clone(magnifier),
           reader: clone(reader),
@@ -626,8 +666,11 @@ var AccessibilityAssistModel = (function () {
           canUndo: model.canUndo(),
           canRedo: model.canRedo() };
       },
+      // canUndo: reports whether undo is available.
       canUndo: function () { return undoStack.length > 0; },
+      // canRedo: reports whether redo is available.
       canRedo: function () { return redoStack.length > 0; },
+      // undo: undoes the last change.
       undo: function () {
         if (!undoStack.length)
           return { ok: false, error: "nothing-to-undo" };
@@ -638,6 +681,7 @@ var AccessibilityAssistModel = (function () {
           magnifier: clone(magnifier),
           reader: clone(reader) };
       },
+      // redo: redoes the last undone change.
       redo: function () {
         if (!redoStack.length)
           return { ok: false, error: "nothing-to-redo" };
@@ -648,11 +692,14 @@ var AccessibilityAssistModel = (function () {
           magnifier: clone(magnifier),
           reader: clone(reader) };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { magnifier: clone(magnifier),
           reader: clone(reader),
           history: clone(history), seq: seq };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap, nowMs) {
         if (!snap || typeof snap !== "object" ||
             !snap.magnifier ||
@@ -721,6 +768,7 @@ var AccessibilityAssistModel = (function () {
         emit("restore", null);
         return { ok: true, errors: [] };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         listeners.push(fn);
         return function () {

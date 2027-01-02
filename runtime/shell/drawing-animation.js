@@ -23,35 +23,47 @@ var DrawingAnimation = (function () {
   var TOOLS = ["pen", "pencil", "brush", "eraser",
     "line", "rect", "ellipse", "fill"];
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
   }
+  // intIn: returns an integer in an inclusive range, or null.
   function intIn(v, lo, hi, fallback) {
     var n = num(v);
     return n === null ? fallback
       : clamp(Math.floor(n), lo, hi);
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(
       /[\u0000-\u0008\u000b-\u001f\u007f]/g, " ")
       .slice(0, cap);
   }
+  // oneLine: collapses text to a single trimmed line.
   function oneLine(v, cap) {
     return cleanText(v, cap).replace(/\s+/g, " ")
       .replace(/^\s+|\s+$/g, "");
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(raw) {
     var keys = ["apiKey", "token", "password",
       "secret", "authorization", "cookie"];
@@ -61,12 +73,15 @@ var DrawingAnimation = (function () {
         return keys[i];
     return null;
   }
+  // cleanColor: returns the clean color.
   function cleanColor(v, fallback) {
     return typeof v === "string" &&
       /^#[0-9a-fA-F]{6}$/.test(v)
       ? v.toUpperCase() : fallback;
   }
 
+  // createDrawingAnimation: creates the drawing animation model with
+  // validated state and intents.
   function createDrawingAnimation(opts) {
     opts = isObj(opts) ? opts : {};
     var projects = [], activeId = null;
@@ -79,6 +94,7 @@ var DrawingAnimation = (function () {
       invalid: 0 };
     var listeners = [];
 
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       return { ok: false, error: code,
@@ -88,6 +104,7 @@ var DrawingAnimation = (function () {
             ? input.slice(0, 64) : null,
           atMs: num(nowMs) }] };
     }
+    // findProject: finds the project.
     function findProject(id) {
       var found = null;
       projects.forEach(function (p) {
@@ -95,22 +112,27 @@ var DrawingAnimation = (function () {
       });
       return found;
     }
+    // active: returns the active entry.
     function active() {
       return activeId ? findProject(activeId) : null;
     }
+    // totalStrokes: returns the total strokes.
     function totalStrokes(project) {
       return project.frames.reduce(function (n, f) {
         return n + f.strokes.length;
       }, 0);
     }
+    // frameDurationMs: returns the frame duration ms.
     function frameDurationMs(project, frame) {
       return frame.hold * 1000 / project.fps;
     }
+    // totalDurationMs: returns the total duration ms.
     function totalDurationMs(project) {
       return project.frames.reduce(function (n, f) {
         return n + frameDurationMs(project, f);
       }, 0);
     }
+    // projectView: projects the view.
     function projectView(p) {
       var copy = clone(p);
       copy.totalDurationMs = Math.round(
@@ -118,6 +140,7 @@ var DrawingAnimation = (function () {
       copy.totalStrokes = totalStrokes(p);
       return copy;
     }
+    // pushUndo: pushes the current state onto the undo stack.
     function pushUndo(project) {
       undoStack.push({ projectId: project.id,
         frames: clone(project.frames) });
@@ -125,6 +148,7 @@ var DrawingAnimation = (function () {
         undoStack.shift();
     }
 
+    // projectOp: projects the op.
     function projectOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "list";
@@ -239,6 +263,7 @@ var DrawingAnimation = (function () {
           atMs: num(raw.nowMs) }] };
     }
 
+    // cleanStroke: returns the clean stroke.
     function cleanStroke(raw, project) {
       raw = isObj(raw) ? raw : {};
       var layer = null;
@@ -275,6 +300,7 @@ var DrawingAnimation = (function () {
           0, 1000, 1000),
         points: points } };
     }
+    // frameAt: returns the frame at.
     function frameAt(project, raw) {
       var at = raw.frameIndex !== undefined
         ? intIn(raw.frameIndex, -1, MAX_FRAMES, -1)
@@ -282,6 +308,7 @@ var DrawingAnimation = (function () {
       return at >= 0 && at < project.frames.length
         ? at : -1;
     }
+    // frameOp: returns the frame op.
     function frameOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "view";
@@ -429,6 +456,7 @@ var DrawingAnimation = (function () {
           atMs: num(raw.nowMs) }] };
     }
 
+    // layerOp: returns the layer op.
     function layerOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "list";
@@ -520,6 +548,7 @@ var DrawingAnimation = (function () {
           atMs: num(raw.nowMs) }] };
     }
 
+    // playbackView: returns the playback view.
     function playbackView(project) {
       return { state: playback.state,
         frameIndex: playback.frameIndex,
@@ -532,6 +561,7 @@ var DrawingAnimation = (function () {
         totalDurationMs: project ? Math.round(
           totalDurationMs(project)) : 0 };
     }
+    // advance: advances.
     function advance(project, steps) {
       var ended = false;
       for (var i = 0; i < steps; i++) {
@@ -562,6 +592,7 @@ var DrawingAnimation = (function () {
       }
       return ended;
     }
+    // playbackOp: returns the playback op.
     function playbackOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "view";
@@ -663,6 +694,7 @@ var DrawingAnimation = (function () {
           atMs: num(raw.nowMs) }] };
     }
 
+    // exportAnimation: exports the animation.
     function exportAnimation(raw) {
       raw = isObj(raw) ? raw : {};
       var format = raw.format || "summary";
@@ -722,6 +754,8 @@ var DrawingAnimation = (function () {
       projectOp: projectOp, frameOp: frameOp,
       layerOp: layerOp, playbackOp: playbackOp,
       exportAnimation: exportAnimation,
+      // view: builds the read-only view of the current state.
+      // UI: drawing animation surface descriptor/view.
       view: function () {
         var p = active();
         return { projects: projects.length,
@@ -731,6 +765,8 @@ var DrawingAnimation = (function () {
           playback: playbackView(p),
           counters: clone(stats) };
       },
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: drawing animation surface descriptor/view.
       descriptor: function () {
         var p = active();
         return { kind: "panel",
@@ -741,6 +777,8 @@ var DrawingAnimation = (function () {
               "/" + p.frames.length + " (" +
               playback.state + ")" : "no project" }] }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         var snapPlayback = clone(playback);
         if (snapPlayback.state === "playing")
@@ -751,6 +789,7 @@ var DrawingAnimation = (function () {
           activeId: activeId, playback: snapPlayback,
           seq: seq, counters: clone(stats) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) ||
             !Array.isArray(snap.projects) ||
@@ -843,6 +882,7 @@ var DrawingAnimation = (function () {
         return { ok: true, projects: projects.length,
           activeId: activeId, playbackPaused: paused };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

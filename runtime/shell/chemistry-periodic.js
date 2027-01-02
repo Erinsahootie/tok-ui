@@ -158,35 +158,47 @@ var ChemistryPeriodic = (function () {
     ["6s", 2], ["4f", 14], ["5d", 10], ["6p", 6],
     ["7s", 2], ["5f", 14], ["6d", 10], ["7p", 6]];
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
   }
+  // intIn: returns an integer in an inclusive range, or null.
   function intIn(v, lo, hi, fallback) {
     var n = num(v);
     return n === null ? fallback
       : clamp(Math.floor(n), lo, hi);
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(
       /[\u0000-\u0008\u000b-\u001f\u007f]/g, " ")
       .slice(0, cap);
   }
+  // oneLine: collapses text to a single trimmed line.
   function oneLine(v, cap) {
     return cleanText(v, cap).replace(/\s+/g, " ")
       .replace(/^\s+|\s+$/g, "");
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(raw) {
     var keys = ["apiKey", "token", "password",
       "secret", "authorization", "cookie"];
@@ -196,10 +208,12 @@ var ChemistryPeriodic = (function () {
         return keys[i];
     return null;
   }
+  // round: rounds a number to the model precision.
   function round(v, places) {
     var f = Math.pow(10, places);
     return Math.round(v * f) / f;
   }
+  // gcd: returns the gcd.
   function gcd(a, b) {
     a = Math.abs(a); b = Math.abs(b);
     while (b) { var t = a % b; a = b; b = t; }
@@ -231,6 +245,7 @@ var ChemistryPeriodic = (function () {
   BY_NAME.cesium = BY_SYMBOL.Cs;
   BY_NAME.sulphur = BY_SYMBOL.S;
 
+  // electronConfig: returns the electron config.
   function electronConfig(z) {
     var left = z, parts = [], shells = {};
     AUFBAU.forEach(function (orbital) {
@@ -251,6 +266,7 @@ var ChemistryPeriodic = (function () {
         ? shellList[shellList.length - 1] : 0,
       aufbauApproximate: true };
   }
+  // elementView: returns the element view.
   function elementView(e, favorite) {
     var view = clone(e);
     var cfg = electronConfig(e.atomicNumber);
@@ -281,6 +297,7 @@ var ChemistryPeriodic = (function () {
         chargeMatch[0].length);
     }
     var pos = 0, failed = false;
+    // parseCount: parses the count.
     function parseCount() {
       var start = pos;
       while (pos < text.length &&
@@ -290,6 +307,7 @@ var ChemistryPeriodic = (function () {
       if (n <= 0 || n > 10000) failed = true;
       return n;
     }
+    // parseGroup: parses the group.
     function parseGroup(closer) {
       var counts = {};
       while (pos < text.length) {
@@ -353,9 +371,11 @@ var ChemistryPeriodic = (function () {
     return { counts: total, charge: charge,
       atoms: atoms };
   }
+  // hillFormula: returns the hill formula.
   function hillFormula(counts) {
     var symbols = Object.keys(counts);
     symbols.sort(function (a, b) {
+      // rank: ranks.
       var rank = function (s) {
         return counts.C ? (s === "C" ? 0
           : s === "H" ? 1 : 2) : 2;
@@ -367,6 +387,7 @@ var ChemistryPeriodic = (function () {
       return s + (counts[s] > 1 ? counts[s] : "");
     }).join("");
   }
+  // compoundView: returns the compound view.
   function compoundView(formula) {
     var parsed = parseFormula(formula);
     if (!parsed) return null;
@@ -405,6 +426,8 @@ var ChemistryPeriodic = (function () {
       empiricalFormula: hillFormula(empirical) };
   }
 
+  // createChemistryPeriodic: creates the chemistry periodic model with
+  // validated state and intents.
   function createChemistryPeriodic(opts) {
     opts = isObj(opts) ? opts : {};
     var favorites = [], saved = [], lab = [];
@@ -414,6 +437,7 @@ var ChemistryPeriodic = (function () {
       invalid: 0 };
     var listeners = [];
 
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       return { ok: false, error: code,
@@ -423,6 +447,7 @@ var ChemistryPeriodic = (function () {
             ? input.slice(0, 64) : null,
           atMs: num(nowMs) }] };
     }
+    // findElement: finds the element.
     function findElement(key) {
       if (typeof key === "number")
         return ELEMENTS[key - 1] || null;
@@ -435,6 +460,7 @@ var ChemistryPeriodic = (function () {
       return BY_NAME[text.toLowerCase()] || null;
     }
 
+    // elementOp: returns the element op.
     function elementOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "list";
@@ -532,6 +558,7 @@ var ChemistryPeriodic = (function () {
           favorites: favorites.length,
           atMs: num(raw.nowMs) }] };
     }
+    // compoundOp: returns the compound op.
     function compoundOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "analyze";
@@ -631,19 +658,23 @@ var ChemistryPeriodic = (function () {
           var sign = i < reactants.length ? 1 : -1;
           return [sign * sp.charge, 1];
         }));
+      // norm: returns the norm.
       function norm(fr) {
         if (fr[0] === 0) return [0, 1];
         var g = gcd(fr[0], fr[1]);
         var sign = fr[1] < 0 ? -1 : 1;
         return [sign * fr[0] / g, sign * fr[1] / g];
       }
+      // sub: returns the sub.
       function sub(a, b) {
         return norm([a[0] * b[1] - b[0] * a[1],
           a[1] * b[1]]);
       }
+      // mul: returns the mul.
       function mul(a, b) {
         return norm([a[0] * b[0], a[1] * b[1]]);
       }
+      // div: returns the div.
       function div(a, b) {
         return norm([a[0] * b[1], a[1] * b[0]]);
       }
@@ -699,6 +730,7 @@ var ChemistryPeriodic = (function () {
         return n / divisor;
       });
     }
+    // reactionOp: returns the reaction op.
     function reactionOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "balance";
@@ -713,7 +745,9 @@ var ChemistryPeriodic = (function () {
       if (sides.length !== 2)
         return invalid("bad-equation", equation,
           raw.nowMs);
+      // parseSide: parses the side.
       function parseSide(text) {
+        // terms: returns the terms.
         var terms = (/\s\+\s/.test(text)
           ? text.split(/\s+\+\s+/)
           : text.split("+")).map(
@@ -748,6 +782,8 @@ var ChemistryPeriodic = (function () {
         sp.side = i < reactants.length
           ? "reactant" : "product";
       });
+      // render: renders the interface source for the current state.
+      // UI: chemistry periodic surface descriptor/view.
       function render(list) {
         return list.map(function (sp) {
           return (sp.coefficient > 1
@@ -807,6 +843,7 @@ var ChemistryPeriodic = (function () {
             null,
           atMs: num(raw.nowMs) }] };
     }
+    // labOp: returns the lab op.
     function labOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "list";
@@ -917,6 +954,7 @@ var ChemistryPeriodic = (function () {
           hazardEntries: hazardCount,
           atMs: num(raw.nowMs) }] };
     }
+    // exportChem: exports the chem.
     function exportChem(raw) {
       raw = isObj(raw) ? raw : {};
       var format = raw.format || "summary";
@@ -955,12 +993,16 @@ var ChemistryPeriodic = (function () {
       elementOp: elementOp, compoundOp: compoundOp,
       reactionOp: reactionOp, labOp: labOp,
       exportChem: exportChem,
+      // view: builds the read-only view of the current state.
+      // UI: chemistry periodic surface descriptor/view.
       view: function () {
         return { elements: ELEMENTS.length,
           favorites: clone(favorites),
           saved: saved.length, lab: lab.length,
           counters: clone(stats) };
       },
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: chemistry periodic surface descriptor/view.
       descriptor: function () {
         return { kind: "panel",
           id: "chemistry-periodic",
@@ -969,12 +1011,15 @@ var ChemistryPeriodic = (function () {
               " elements, " + saved.length +
               " saved compounds" }] }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1,
           favorites: clone(favorites),
           saved: clone(saved), lab: clone(lab),
           seq: seq, counters: clone(stats) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) || !Array.isArray(snap.saved) ||
             snap.saved.length > MAX_SAVED ||
@@ -1026,6 +1071,7 @@ var ChemistryPeriodic = (function () {
         return { ok: true, favorites: favorites.length,
           saved: saved.length, lab: lab.length };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

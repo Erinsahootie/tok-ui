@@ -29,18 +29,24 @@
 // for the edge) for slide animation.
 var DockVisibilityModel = (function () {
   var EDGES = { left: 1, right: 1, top: 1, bottom: 1 };
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v, fallback) {
     var n = Number(v);
     return isFinite(n) ? n : fallback;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : (v > hi ? hi : v);
   }
+  // rectsOverlap: returns the rects overlap.
   function rectsOverlap(a, b) {
     return a.x < b.x + b.w && b.x < a.x + a.w &&
       a.y < b.y + b.h && b.y < a.y + a.h;
   }
 
+  // createDockVisibility: creates the dock visibility model with
+  // validated state and intents.
   function createDockVisibility(opts) {
     opts = opts || {};
     var edge = EDGES[opts.edge] ? opts.edge : "left";
@@ -70,6 +76,7 @@ var DockVisibilityModel = (function () {
     var reason = "initial";
     var listeners = [];
 
+    // dockRect: returns the dock rect.
     function dockRect() {
       if (edge === "left")
         return { x: 0, y: 0, w: size, h: screen.h };
@@ -81,6 +88,7 @@ var DockVisibilityModel = (function () {
       return { x: 0, y: screen.h - size, w: screen.w,
         h: size };
     }
+    // revealRect: returns the reveal rect.
     function revealRect() {
       var r = dockRect();
       if (edge === "left") r.w = edgePx;
@@ -90,15 +98,18 @@ var DockVisibilityModel = (function () {
       else { r.y = screen.h - edgePx; r.h = edgePx; }
       return r;
     }
+    // overlaps: reports whether two ranges or rectangles overlap.
     function overlaps() {
       return !!(focusedRect &&
         rectsOverlap(focusedRect, dockRect()));
     }
+    // heldOpen: opens the held.
     function heldOpen() {
       return pinned || !autoHide || pointerInDock ||
         dockFocused ||
         (hideMode === "overlap" && !overlaps());
     }
+    // emit: notifies subscribers of a state change.
     function emit(type) {
       var ev = { type: type, visible: visible,
         reason: reason };
@@ -106,6 +117,7 @@ var DockVisibilityModel = (function () {
         try { listeners[i](ev); } catch (e) { /* host bug */ }
       }
     }
+    // show: shows.
     function show(why) {
       hideAt = null;
       revealAt = null;
@@ -113,6 +125,7 @@ var DockVisibilityModel = (function () {
         emit("dock-show"); }
       else reason = why;
     }
+    // scheduleHide: schedules the hide.
     function scheduleHide(now, why) {
       if (!visible || heldOpen()) { hideAt = null; return; }
       if (hideAt === null) {
@@ -145,6 +158,8 @@ var DockVisibilityModel = (function () {
     }
 
     var model = {
+      // view: builds the read-only view of the current state.
+      // UI: dock visibility surface descriptor/view.
       view: function () {
         var hidden = !visible;
         var off = hidden ? -(size - peekPx) : 0;
@@ -180,12 +195,14 @@ var DockVisibilityModel = (function () {
         settle(now);
         return model.view();
       },
+      // pointerLeave: leaves the pointer.
       pointerLeave: function (nowMs) {
         pointerInDock = false;
         pointerAtEdge = false;
         settle(num(nowMs, 0), "pointer-left-screen");
         return model.view();
       },
+      // setDockFocused: sets the dock focused.
       setDockFocused: function (focused, nowMs) {
         dockFocused = !!focused;
         settle(num(nowMs, 0), "dock-focus-lost");
@@ -203,22 +220,26 @@ var DockVisibilityModel = (function () {
           overlaps() ? "focused-overlap" : "pointer-away");
         return model.view();
       },
+      // setPinned: sets the pinned.
       setPinned: function (value, nowMs) {
         pinned = !!value;
         settle(num(nowMs, 0), "unpinned");
         return model.view();
       },
+      // setAutoHide: sets the auto hide.
       setAutoHide: function (value, nowMs) {
         autoHide = !!value;
         settle(num(nowMs, 0), "auto-hide-on");
         return model.view();
       },
+      // setHideMode: sets the hide mode.
       setHideMode: function (mode, nowMs) {
         if (mode === "always" || mode === "overlap")
           hideMode = mode;
         settle(num(nowMs, 0), "hide-mode");
         return model.view();
       },
+      // setScreen: sets the screen.
       setScreen: function (w, h, nowMs) {
         screen.w = Math.max(200, num(w, screen.w));
         screen.h = Math.max(200, num(h, screen.h));
@@ -254,6 +275,7 @@ var DockVisibilityModel = (function () {
           autoHide: autoHide, pinned: pinned,
           hideMode: hideMode, visible: visible };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!snap || typeof snap !== "object" ||
             Array.isArray(snap))
@@ -293,6 +315,7 @@ var DockVisibilityModel = (function () {
         return { ok: true, snapshot: model.snapshot(),
           view: model.view() };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         listeners.push(fn);
         return function () {

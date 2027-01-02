@@ -61,16 +61,22 @@ var CommandPalette = (function () {
     "database", "font", "key", "certificate", "app",
     "library", "config", "log", "mic", "camera", "lock", "unlock", "eye", "battery", "signal", "sync", "upload", "warning", "headphones", "minimize", "maximize", "restore", "close", "launcher", "task-view", "widgets", "split-left", "split-right", "snap-layout", "pin", "ethernet", "airplane", "vpn", "saver", "sleep", "restart", "shutdown", "brightness", "moon", "quick-settings", "desktop", "pictures", "videos", "trash-full", "drive", "ssd", "usb", "optical", "network", "cloud", "new-folder", "cut", "copy", "paste", "rename", "share", "properties", "chevron", "remove", "edit", "save", "undo", "redo", "filter", "sort", "radio", "kebab", "meatball", "hamburger", "expand", "collapse", "shield", "info", "error", "success", "help", "loading", "monitor", "editor", "calculator", "calendar", "alarm", "screenshot", "browser"];;
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // text: returns display text for a value.
   function text(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(/[\x00-\x1f\x7f]/g, " ")
       .replace(/^\s+|\s+$/g, "").slice(0, cap || 96);
   }
+  // dict: returns a new empty dictionary object.
   function dict() { return Object.create(null); }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(v, depth) {
     if (!isObj(v) && !Array.isArray(v)) return false;
     if (depth > 6) return true;
@@ -82,6 +88,7 @@ var CommandPalette = (function () {
     }
     return false;
   }
+  // cloneAction: returns the clone action.
   function cloneAction(a) {
     var out = {};
     Object.keys(a).forEach(function (k) {
@@ -91,6 +98,7 @@ var CommandPalette = (function () {
     });
     return out;
   }
+  // isSubsequence: reports whether the subsequence condition holds.
   function isSubsequence(needle, hay) {
     var at = 0;
     for (var i = 0; i < hay.length &&
@@ -99,6 +107,8 @@ var CommandPalette = (function () {
     return at === needle.length;
   }
 
+  // createCommandPalette: creates the command palette model with
+  // validated state and intents.
   function createCommandPalette(opts) {
     opts = isObj(opts) ? opts : {};
     var maxResults = opts.maxResults > 0
@@ -110,11 +120,13 @@ var CommandPalette = (function () {
     var selectedId = null;
     var listeners = [];
 
+    // emit: notifies subscribers of a state change.
     function emit(event) {
       listeners.slice().forEach(function (fn) {
         try { fn(event); } catch (e) { /* host bug */ }
       });
     }
+    // normalizeEntry: normalizes the entry.
     function normalizeEntry(raw) {
       if (!isObj(raw) || hasSecret(raw, 0))
         return null;
@@ -140,6 +152,7 @@ var CommandPalette = (function () {
         shortcut: text(raw.shortcut, 32) || null,
         disabled: !!raw.disabled, action: action };
     }
+    // addEntries: adds the entries.
     function addEntries(list) {
       var added = 0, dropped = 0;
       (Array.isArray(list) ? list : [])
@@ -201,6 +214,7 @@ var CommandPalette = (function () {
               name: text(a.name || a.id, 64) } };
         }));
     }
+    // fromSettings: returns the from settings.
     function fromSettings(settings) {
       var list = Array.isArray(settings) ? settings
         : settings &&
@@ -223,6 +237,7 @@ var CommandPalette = (function () {
               category: text(s.category, 64) } };
         }));
     }
+    // fromRegistry: returns the from registry.
     function fromRegistry(registry) {
       var list = Array.isArray(registry) ? registry
         : registry &&
@@ -250,6 +265,7 @@ var CommandPalette = (function () {
                 ? e.round : null } };
         }));
     }
+    // registerCommand: registers the command.
     function registerCommand(raw) {
       raw = isObj(raw) ? raw : {};
       var entry = normalizeEntry({
@@ -275,6 +291,7 @@ var CommandPalette = (function () {
       return { ok: true, id: entry.id };
     }
 
+    // usageScore: prints usage for the score.
     function usageScore(id, nowMs) {
       var u = usage[id];
       if (!u) return 0;
@@ -286,6 +303,7 @@ var CommandPalette = (function () {
       return Math.min(u.count, 50) +
         Math.max(0, 10 - ageDays);
     }
+    // parseQuery: parses the query.
     function parseQuery(raw) {
       var q = text(raw, 128);
       var source = null;
@@ -300,6 +318,7 @@ var CommandPalette = (function () {
         tokens: q.toLowerCase().split(/\s+/)
           .filter(function (t) { return !!t; }) };
     }
+    // scoreEntry: returns the score entry.
     function scoreEntry(entry, tokens) {
       var title = entry.title.toLowerCase();
       var hay = title + " " +
@@ -324,6 +343,7 @@ var CommandPalette = (function () {
       }
       return total;
     }
+    // search: searches entries by query text.
     function search(rawQuery, searchOpts) {
       searchOpts = isObj(searchOpts) ? searchOpts : {};
       var parsed = parseQuery(
@@ -364,6 +384,7 @@ var CommandPalette = (function () {
             selected: s.entry.id === selectedId };
         });
     }
+    // refreshSelection: refreshes the selection.
     function refreshSelection() {
       var results = search(query);
       var selectable = results.filter(
@@ -376,6 +397,7 @@ var CommandPalette = (function () {
       return results;
     }
 
+    // open: opens.
     function open(rawQuery) {
       openState = true;
       query = text(rawQuery, 128);
@@ -385,6 +407,7 @@ var CommandPalette = (function () {
       return { ok: true, query: query,
         results: results, selectedId: selectedId };
     }
+    // close: closes.
     function close() {
       var was = openState;
       openState = false;
@@ -393,6 +416,7 @@ var CommandPalette = (function () {
       if (was) emit({ event: "palette-close" });
       return { ok: true, wasOpen: was };
     }
+    // setQuery: sets the search query.
     function setQuery(rawQuery) {
       query = text(rawQuery, 128);
       selectedId = null;
@@ -400,6 +424,7 @@ var CommandPalette = (function () {
       return { ok: true, query: query,
         results: results, selectedId: selectedId };
     }
+    // move: moves.
     function move(delta) {
       var results = search(query).filter(
         function (r) { return !r.disabled; });
@@ -417,6 +442,7 @@ var CommandPalette = (function () {
       return { ok: true, selectedId: selectedId,
         index: nextAt, total: results.length };
     }
+    // select: selects an entry by id.
     function select(id) {
       var entry = byId[id];
       if (!entry)
@@ -427,6 +453,8 @@ var CommandPalette = (function () {
       selectedId = id;
       return { ok: true, selectedId: id };
     }
+    // activate: activates.
+    // UI: command palette element events.
     function activate(raw) {
       raw = isObj(raw) ? raw : {};
       var id = text(raw.id, 128) || selectedId;
@@ -463,6 +491,8 @@ var CommandPalette = (function () {
         source: entry.source, title: entry.title,
         action: action };
     }
+    // handleKey: handles the key.
+    // UI: command palette element events.
     function handleKey(key, keyOpts) {
       keyOpts = isObj(keyOpts) ? keyOpts : {};
       if (!openState)
@@ -498,6 +528,8 @@ var CommandPalette = (function () {
       return { handled: false, action: "none" };
     }
 
+    // descriptor: builds the interface descriptor for the current state.
+    // UI: command palette surface descriptor/view.
     function descriptor() {
       var results = openState ? search(query) : [];
       var kids = [{ kind: "label",
@@ -537,7 +569,10 @@ var CommandPalette = (function () {
       select: select,
       activate: activate,
       handleKey: handleKey,
+      // isOpen: reports whether the open condition holds.
       isOpen: function () { return openState; },
+      // view: builds the read-only view of the current state.
+      // UI: command palette surface descriptor/view.
       view: function () {
         return { open: openState, query: query,
           selectedId: selectedId,
@@ -551,6 +586,8 @@ var CommandPalette = (function () {
           }) };
       },
       descriptor: descriptor,
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         var savedUsage = {};
         Object.keys(usage).forEach(function (id) {
@@ -559,6 +596,7 @@ var CommandPalette = (function () {
         });
         return { version: 1, usage: savedUsage };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) || hasSecret(snap, 0))
           return { ok: false, error: "bad-snapshot" };
@@ -588,6 +626,7 @@ var CommandPalette = (function () {
         return { ok: true, dropped: dropped,
           usage: Object.keys(usage).length };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

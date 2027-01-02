@@ -40,23 +40,33 @@ var BluetoothDevicesModel = (function () {
   var SERVICE_RE =
     /^[0-9a-f]{4}$|^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
+  // clean: returns trimmed, control-character-free text capped in
+  // length, or null.
   function clean(s, cap) {
     if (typeof s !== "string") return null;
     s = s.replace(/[\x00-\x1f\x7f]/g, "")
       .replace(/^\s+|\s+$/g, "");
     return s ? s.slice(0, cap) : null;
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return (typeof v === "number" && isFinite(v)) ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return Math.max(lo, Math.min(hi, v));
   }
+  // inList: reports whether a value is in an allowed list.
   function inList(list, v) { return list.indexOf(v) >= 0; }
+  // clone: deep-clones a plain data value.
   function clone(v) { return JSON.parse(JSON.stringify(v)); }
+  // fieldKey: returns the normalised key used to spot secret fields.
   function fieldKey(k) {
     return String(k).toLowerCase().replace(/[^a-z0-9]/g, "");
   }
+  // secretFieldIn: reports whether an object carries a secret-named
+  // field.
   function secretFieldIn(raw) {
     if (!raw || typeof raw !== "object") return null;
     var keys = Object.keys(raw);
@@ -78,6 +88,7 @@ var BluetoothDevicesModel = (function () {
       out.push(hex.slice(i, i + 2).toUpperCase());
     return out.join(":");
   }
+  // validateServices: validates the services.
   function validateServices(raw) {
     if (raw === undefined || raw === null)
       return { services: [] };
@@ -97,6 +108,8 @@ var BluetoothDevicesModel = (function () {
     return { services: out };
   }
 
+  // createBluetooth: creates the bluetooth model with validated state
+  // and intents.
   function createBluetooth(opts) {
     opts = opts || {};
     var scanTimeoutMs = clamp(Math.round(
@@ -113,6 +126,7 @@ var BluetoothDevicesModel = (function () {
     // {address, displayCode, method, deadlineMs}
     var undoStack = [], redoStack = [], listeners = [];
 
+    // emit: notifies subscribers of a state change.
     function emit(kind, id) {
       for (var i = 0; i < listeners.length; i++) {
         try {
@@ -124,6 +138,7 @@ var BluetoothDevicesModel = (function () {
         } catch (e) { /* host listener bug */ }
       }
     }
+    // prefsState: returns the prefs state.
     function prefsState() {
       return { settings: clone(settings),
         prefs: devices.map(function (d) {
@@ -132,6 +147,7 @@ var BluetoothDevicesModel = (function () {
             autoConnect: d.autoConnect };
         }) };
     }
+    // applyPrefs: applies the prefs.
     function applyPrefs(s) {
       settings = clone(s.settings);
       s.prefs.forEach(function (p) {
@@ -142,27 +158,32 @@ var BluetoothDevicesModel = (function () {
         d.autoConnect = p.autoConnect;
       });
     }
+    // pushUndo: pushes the current state onto the undo stack.
     function pushUndo() {
       undoStack.push(prefsState());
       if (undoStack.length > MAX_HISTORY) undoStack.shift();
       redoStack = [];
     }
+    // adapterById: returns the adapter by id.
     function adapterById(id) {
       for (var i = 0; i < adapters.length; i++)
         if (adapters[i].id === id) return adapters[i];
       return null;
     }
+    // deviceByAddress: returns the device by address.
     function deviceByAddress(address) {
       for (var i = 0; i < devices.length; i++)
         if (devices[i].address === address)
           return devices[i];
       return null;
     }
+    // anyPowered: returns the any powered.
     function anyPowered() {
       return adapters.some(function (a) {
         return a.powered;
       });
     }
+    // validateAdapter: validates the adapter.
     function validateAdapter(raw) {
       if (!raw || typeof raw !== "object")
         return { error: "not-an-object" };
@@ -178,6 +199,7 @@ var BluetoothDevicesModel = (function () {
         powered: raw.powered !== false,
         discovering: !!raw.discovering } };
     }
+    // validateDevice: validates the device.
     function validateDevice(raw, nowMs, prior) {
       if (!raw || typeof raw !== "object")
         return { error: "not-an-object" };
@@ -238,6 +260,7 @@ var BluetoothDevicesModel = (function () {
           (pairState === "failed" && prior ?
             prior.pairError : null) } };
     }
+    // deviceView: returns the device view.
     function deviceView(d, nowMs) {
       var v = clone(d);
       v.displayName = d.alias || d.name;
@@ -251,6 +274,7 @@ var BluetoothDevicesModel = (function () {
         v.seenAgeMs !== null && v.seenAgeMs > 300000;
       return v;
     }
+    // expireScan: scans the expire.
     function expireScan(nowMs) {
       if (scan && num(nowMs) !== null &&
           nowMs >= scan.deadlineMs) {
@@ -262,6 +286,7 @@ var BluetoothDevicesModel = (function () {
       }
       return false;
     }
+    // expireConfirm: confirms the expire.
     function expireConfirm(nowMs) {
       if (pendingConfirm && num(nowMs) !== null &&
           nowMs >= pendingConfirm.deadlineMs) {
@@ -279,6 +304,7 @@ var BluetoothDevicesModel = (function () {
     }
 
     var model = {
+      // reportAdapters: reports the adapters.
       reportAdapters: function (rawList, nowMs) {
         if (!(rawList instanceof Array) ||
             rawList.length > MAX_ADAPTERS)
@@ -306,6 +332,7 @@ var BluetoothDevicesModel = (function () {
         return { ok: true,
           adapters: model.adapters() };
       },
+      // adapters: returns the adapters.
       adapters: function () { return clone(adapters); },
       // Host discovery report: merges by address,
       // preferences (alias/trust/blocked/auto-connect)
@@ -343,6 +370,7 @@ var BluetoothDevicesModel = (function () {
         return { ok: true, added: added,
           devices: model.devices(nowMs) };
       },
+      // devices: returns the devices.
       devices: function (nowMs, filter) {
         expireScan(nowMs);
         expireConfirm(nowMs);
@@ -377,12 +405,15 @@ var BluetoothDevicesModel = (function () {
           return deviceView(d, nowMs);
         });
       },
+      // device: returns the device.
       device: function (address, nowMs) {
         var d = deviceByAddress(
           normalizeAddress(address) || "");
         return d ? deviceView(d, nowMs) : null;
       },
+      // settings: returns the current settings.
       settings: function () { return clone(settings); },
+      // setSettings: applies validated settings.
       setSettings: function (patch) {
         if (!patch || typeof patch !== "object")
           return { ok: false, error: "not-an-object" };
@@ -408,6 +439,7 @@ var BluetoothDevicesModel = (function () {
           intent: { type: "bluetooth-settings",
             settings: clone(settings) } };
       },
+      // requestPower: requests the power.
       requestPower: function (adapterId, powered) {
         var a = adapterById(clean(adapterId, MAX_ID) ||
           "");
@@ -417,6 +449,7 @@ var BluetoothDevicesModel = (function () {
           type: "bluetooth-power", adapterId: a.id,
           powered: !!powered } };
       },
+      // requestScan: requests the scan.
       requestScan: function (nowMs, adapterId) {
         expireScan(nowMs);
         if (!anyPowered())
@@ -441,6 +474,7 @@ var BluetoothDevicesModel = (function () {
             adapterId: a.id,
             timeoutMs: scanTimeoutMs } };
       },
+      // stopScan: stops the scan.
       stopScan: function () {
         if (!scan)
           return { ok: false, error: "not-scanning" };
@@ -452,6 +486,7 @@ var BluetoothDevicesModel = (function () {
         return { ok: true, intent: {
           type: "bluetooth-scan-stop", adapterId: id } };
       },
+      // scanState: scans the state.
       scanState: function (nowMs) {
         expireScan(nowMs);
         return scan ? clone(scan) : null;
@@ -484,6 +519,7 @@ var BluetoothDevicesModel = (function () {
           intent: { type: "bluetooth-pair",
             address: d.address } };
       },
+      // reportPairConfirm: reports the pair confirm.
       reportPairConfirm: function (address, raw,
           nowMs) {
         raw = raw || {};
@@ -517,11 +553,13 @@ var BluetoothDevicesModel = (function () {
         return { ok: true,
           confirmation: clone(pendingConfirm) };
       },
+      // pendingConfirmation: returns the pending confirmation.
       pendingConfirmation: function (nowMs) {
         expireConfirm(nowMs);
         return pendingConfirm ?
           clone(pendingConfirm) : null;
       },
+      // confirmPairing: confirms the pairing.
       confirmPairing: function (accept, nowMs) {
         expireConfirm(nowMs);
         if (!pendingConfirm)
@@ -539,6 +577,7 @@ var BluetoothDevicesModel = (function () {
           type: "bluetooth-pair-confirm",
           address: address, accept: !!accept } };
       },
+      // reportPairResult: reports the pair result.
       reportPairResult: function (address, result,
           nowMs) {
         result = result || {};
@@ -566,6 +605,7 @@ var BluetoothDevicesModel = (function () {
         return { ok: true,
           device: deviceView(d, nowMs) };
       },
+      // requestConnect: requests the connect.
       requestConnect: function (address) {
         var d = deviceByAddress(
           normalizeAddress(address) || "");
@@ -584,6 +624,7 @@ var BluetoothDevicesModel = (function () {
           type: "bluetooth-connect",
           address: d.address } };
       },
+      // requestDisconnect: requests the disconnect.
       requestDisconnect: function (address) {
         var d = deviceByAddress(
           normalizeAddress(address) || "");
@@ -595,6 +636,7 @@ var BluetoothDevicesModel = (function () {
           type: "bluetooth-disconnect",
           address: d.address } };
       },
+      // reportConnection: reports the connection.
       reportConnection: function (address, connected,
           nowMs) {
         var d = deviceByAddress(
@@ -633,6 +675,7 @@ var BluetoothDevicesModel = (function () {
           type: "bluetooth-forget",
           address: d.address } };
       },
+      // setPreference: sets the preference.
       setPreference: function (address, patch) {
         var d = deviceByAddress(
           normalizeAddress(address) || "");
@@ -678,6 +721,7 @@ var BluetoothDevicesModel = (function () {
             !d.blocked && !d.connected;
         }).map(function (d) { return d.address; });
       },
+      // pruneStale: returns the prune stale.
       pruneStale: function (nowMs, maxAgeMs) {
         var now = Math.round(num(nowMs) || 0);
         var maxAge = clamp(Math.round(
@@ -692,6 +736,7 @@ var BluetoothDevicesModel = (function () {
         return { ok: true,
           removed: before - devices.length };
       },
+      // health: returns a health summary of the model state.
       health: function (nowMs) {
         expireScan(nowMs);
         expireConfirm(nowMs);
@@ -721,10 +766,13 @@ var BluetoothDevicesModel = (function () {
           lowBattery: lowBattery,
           pairFailed: failed };
       },
+      // stats: returns counts summarising the model state.
       stats: function (nowMs) {
         return { health: model.health(nowMs),
           settings: clone(settings) };
       },
+      // view: builds the read-only view of the current state.
+      // UI: bluetooth devices surface descriptor/view.
       view: function (nowMs) {
         return { adapters: model.adapters(),
           devices: model.devices(nowMs),
@@ -735,8 +783,11 @@ var BluetoothDevicesModel = (function () {
           canUndo: model.canUndo(),
           canRedo: model.canRedo() };
       },
+      // canUndo: reports whether undo is available.
       canUndo: function () { return undoStack.length > 0; },
+      // canRedo: reports whether redo is available.
       canRedo: function () { return redoStack.length > 0; },
+      // undo: undoes the last change.
       undo: function () {
         if (!undoStack.length)
           return { ok: false, error: "nothing-to-undo" };
@@ -745,6 +796,7 @@ var BluetoothDevicesModel = (function () {
         emit("undo", null);
         return { ok: true, settings: clone(settings) };
       },
+      // redo: redoes the last undone change.
       redo: function () {
         if (!redoStack.length)
           return { ok: false, error: "nothing-to-redo" };
@@ -753,6 +805,8 @@ var BluetoothDevicesModel = (function () {
         emit("redo", null);
         return { ok: true, settings: clone(settings) };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { adapters: adapters.map(function (a) {
             var c = clone(a);
@@ -773,6 +827,7 @@ var BluetoothDevicesModel = (function () {
           scanTimeoutMs: scanTimeoutMs,
           confirmTimeoutMs: confirmTimeoutMs };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap, nowMs) {
         if (!snap || typeof snap !== "object" ||
             !(snap.adapters instanceof Array) ||
@@ -868,6 +923,7 @@ var BluetoothDevicesModel = (function () {
         emit("restore", null);
         return { ok: true, errors: [] };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         listeners.push(fn);
         return function () {

@@ -1,6 +1,6 @@
 // Dynamic dock model (rustos UI R1): pure JS, no host, no DOM.
 //
-// Erin's paradigm (2026-12-21): a left vertical dock owned by
+// the maintainer's paradigm (2026-12-21): a left vertical dock owned by
 // the OS whose icons are published by the active app (Pluto
 // bookmarks, a paint app's brushes, risky console/debug,
 // RustyIDE designer/code). Switching the active app swaps the
@@ -92,6 +92,8 @@ var DockModel = (function () {
       desc: "Agents and grants", icon: "gear" }
   ];
 
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, max) {
     var s = String(v == null ? "" : v)
       .replace(/[\u0000-\u001f\u007f]/g, " ")
@@ -99,10 +101,12 @@ var DockModel = (function () {
     if (s.length > max) s = s.slice(0, max);
     return s;
   }
+  // validId: reports whether an id is well-formed.
   function validId(id) {
     return typeof id === "string" && id.length > 0 &&
       id.length <= CAPS.maxId && ID_RE.test(id);
   }
+  // isIcon: reports whether a value is a valid icon name.
   function isIcon(name) {
     for (var i = 0; i < ICONS.length; i++)
       if (ICONS[i] === name) return true;
@@ -164,11 +168,13 @@ var DockModel = (function () {
     return out;
   }
 
+  // tooltipFor: returns the tooltip for.
   function tooltipFor(icon) {
     if (!icon) return "";
     return icon.desc ? icon.title + " - " + icon.desc
                      : icon.title;
   }
+  // copyIcon: copies the icon.
   function copyIcon(icon, app) {
     return { id: icon.id, title: icon.title, desc: icon.desc,
       icon: icon.icon, badge: icon.badge,
@@ -176,6 +182,7 @@ var DockModel = (function () {
       tooltip: tooltipFor(icon),
       dispatchId: "dock:" + app + ":" + icon.id };
   }
+  // copyList: copies the list.
   function copyList(icons, app) {
     var out = [];
     for (var i = 0; i < icons.length; i++)
@@ -183,6 +190,7 @@ var DockModel = (function () {
     return out;
   }
 
+  // createDock: creates the dock model with validated state and intents.
   function createDock(opts) {
     opts = opts || {};
     var maxIcons = opts.maxIcons || CAPS.maxIcons;
@@ -197,6 +205,7 @@ var DockModel = (function () {
       opts.fallbackIcons || DEFAULT_FALLBACK, maxIcons);
     var fallback = fb.icons;
 
+    // emit: notifies subscribers of a state change.
     function emit(type, app, extra) {
       var ev = { type: type, app: app || null };
       if (extra) for (var k in extra) ev[k] = extra[k];
@@ -238,6 +247,7 @@ var DockModel = (function () {
         return { ok: true, errors: r.errors,
           icons: copyList(r.icons, app), dropped: r.dropped };
       },
+      // unpublish: returns the unpublish.
       unpublish: function (app) {
         if (!apps[app]) return false;
         delete apps[app];
@@ -254,11 +264,15 @@ var DockModel = (function () {
         emit("active", active);
         return dock.view();
       },
+      // activeApp: returns the active app.
       activeApp: function () { return active; },
+      // publishedApps: returns the published apps.
       publishedApps: function () { return appOrder.slice(0); },
+      // iconsFor: returns the icons for.
       iconsFor: function (app) {
         return apps[app] ? copyList(apps[app], app) : [];
       },
+      // setFallback: sets the fallback.
       setFallback: function (icons) {
         var r = validateIcons(icons, maxIcons);
         if (Array.isArray(icons)) fallback = r.icons;
@@ -267,11 +281,13 @@ var DockModel = (function () {
           errors: r.errors, icons: copyList(fallback, "shell"),
           dropped: r.dropped };
       },
+      // setOsDock: sets the os dock.
       setOsDock: function (present) {
         osDock = !!present;
         emit("os-dock", null, { present: osDock });
         return osDock;
       },
+      // hasOsDock: reports whether it has os dock.
       hasOsDock: function () { return osDock; },
 
       // What the OS dock column shows right now.
@@ -301,11 +317,13 @@ var DockModel = (function () {
           icons: copyList(fallback, app || "shell") };
       },
 
+      // setEditing: sets the editing.
       setEditing: function (on) {
         editing = !!on;
         emit("editing", active, { editing: editing });
         return editing;
       },
+      // editing: returns the editing.
       editing: function () { return editing; },
 
       // Edit-mode mutations on a named app's set (the dock
@@ -333,6 +351,7 @@ var DockModel = (function () {
         return { ok: true, errors: r.error ? [r.error] : [],
           icons: copyList(list, app) };
       },
+      // removeIcon: removes the icon.
       removeIcon: function (app, id) {
         var list = apps[app];
         if (!list) return false;
@@ -345,6 +364,7 @@ var DockModel = (function () {
         }
         return false;
       },
+      // moveIcon: moves the icon.
       moveIcon: function (app, id, toIndex) {
         var list = apps[app];
         if (!list) return false;
@@ -359,6 +379,7 @@ var DockModel = (function () {
         emit("move", app, { id: id, from: from, to: to });
         return true;
       },
+      // updateIcon: updates the icon.
       updateIcon: function (app, id, patch) {
         var list = apps[app];
         if (!list || !patch) return { ok: false,
@@ -406,6 +427,7 @@ var DockModel = (function () {
         }
         return null;
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         listeners.push(fn);
         return function () {
@@ -413,6 +435,8 @@ var DockModel = (function () {
           if (at >= 0) listeners.splice(at, 1);
         };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         var out = { active: active, editing: editing,
           osDock: osDock, apps: {},
@@ -436,6 +460,7 @@ var DockModel = (function () {
           return { ok: false, reason: "bad-snapshot" };
         var errors = [], dropped = 0;
         var nextApps = {}, nextOrder = [];
+        // rawApps: returns the raw apps.
         var rawApps = (snap.apps &&
           typeof snap.apps === "object" &&
           !Array.isArray(snap.apps)) ? snap.apps : {};

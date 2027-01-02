@@ -12,6 +12,7 @@ static int passed, failed;
   else { failed++; printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #cond); } \
 } while (0)
 
+/* main: program entry point. */
 int main(void) {
   /* Same physical key, three platforms, one code. */
   CHECK(tokui_key_from_win32_vk('A') == TOKUI_KEY_A);

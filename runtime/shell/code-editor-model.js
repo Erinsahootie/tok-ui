@@ -27,30 +27,41 @@ var CodeEditorModel = (function () {
     shell: "#", css: "/*", html: "<!--" };
   var SEVERITIES = ["error", "warning", "info", "hint"];
 
+  // clean: returns trimmed, control-character-free text capped in
+  // length, or null.
   function clean(s, cap) {
     if (typeof s !== "string") return null;
     s = s.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "")
       .replace(/^\s+|\s+$/g, "");
     return s ? s.slice(0, cap) : null;
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return (typeof v === "number" && isFinite(v)) ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return Math.max(lo, Math.min(hi, v));
   }
+  // inList: reports whether a value is in an allowed list.
   function inList(list, v) { return list.indexOf(v) >= 0; }
+  // clone: deep-clones a plain data value.
   function clone(v) { return JSON.parse(JSON.stringify(v)); }
+  // languageForPath: returns the language for path.
   function languageForPath(path) {
     var m = /\.([A-Za-z0-9]+)$/.exec(path || "");
     return m && EXT_LANG[m[1].toLowerCase()] ?
       EXT_LANG[m[1].toLowerCase()] : "text";
   }
+  // normaliseText: normalises the text.
   function normaliseText(text) {
     return String(text).replace(/\r\n?/g, "\n")
       .replace(/\x00/g, "");
   }
 
+  // createEditor: creates the editor model with validated state and
+  // intents.
   function createEditor(opts) {
     opts = opts || {};
     var files = [], activeId = null, seq = 0;
@@ -60,6 +71,7 @@ var CodeEditorModel = (function () {
     var dirty = false, savedMs = null;
     var undoStack = [], redoStack = [], listeners = [];
 
+    // emit: notifies subscribers of a state change.
     function emit(kind, id) {
       for (var i = 0; i < listeners.length; i++) {
         try {
@@ -68,22 +80,28 @@ var CodeEditorModel = (function () {
         } catch (e) { /* host listener bug */ }
       }
     }
+    // fileIndex: indexes the file.
     function fileIndex(id) {
       for (var i = 0; i < files.length; i++)
         if (files[i].id === id) return i;
       return -1;
     }
+    // fileById: returns the file by id.
     function fileById(id) {
       var i = fileIndex(id);
       return i < 0 ? null : files[i];
     }
+    // activeFile: returns the active file.
     function activeFile() { return fileById(activeId); }
+    // linesOf: returns the lines of.
     function linesOf(f) { return f.text.split("\n"); }
+    // totalChars: returns the total chars.
     function totalChars() {
       var n = 0;
       files.forEach(function (f) { n += f.text.length; });
       return n;
     }
+    // clampCursor: clamps the cursor.
     function clampCursor(f, line, col) {
       var lines = linesOf(f);
       var l = clamp(Math.round(num(line) || 0), 0,
@@ -91,12 +109,14 @@ var CodeEditorModel = (function () {
       return { line: l, col: clamp(Math.round(num(col) || 0),
         0, lines[l].length) };
     }
+    // offsetOf: returns the offset of.
     function offsetOf(f, pos) {
       var lines = linesOf(f), n = 0;
       for (var i = 0; i < pos.line; i++)
         n += lines[i].length + 1;
       return n + pos.col;
     }
+    // posOf: returns the pos of.
     function posOf(f, offset) {
       var lines = linesOf(f), n = clamp(offset, 0,
         f.text.length);
@@ -107,19 +127,23 @@ var CodeEditorModel = (function () {
       return { line: lines.length - 1,
         col: lines[lines.length - 1].length };
     }
+    // state: returns the current state.
     function state() {
       return { files: clone(files), activeId: activeId,
         settings: clone(settings), seq: seq };
     }
+    // applyState: applies a validated state object.
     function applyState(s) {
       files = clone(s.files); activeId = s.activeId;
       settings = clone(s.settings); seq = s.seq || seq;
     }
+    // pushUndo: pushes the current state onto the undo stack.
     function pushUndo() {
       undoStack.push(state());
       if (undoStack.length > MAX_HISTORY) undoStack.shift();
       redoStack = []; dirty = true;
     }
+    // validateFile: validates the file.
     function validateFile(raw) {
       if (!raw || typeof raw !== "object")
         return { error: "not-an-object" };
@@ -172,6 +196,7 @@ var CodeEditorModel = (function () {
       });
       return { file: f };
     }
+    // validateDiagnostics: validates the diagnostics.
     function validateDiagnostics(f, list) {
       if (!(list instanceof Array))
         return { error: "bad-diagnostics" };
@@ -200,6 +225,7 @@ var CodeEditorModel = (function () {
       });
       return { diagnostics: out };
     }
+    // fileView: returns the file view.
     function fileView(f, index) {
       var lines = linesOf(f);
       return { id: f.id, index: index, path: f.path,
@@ -213,17 +239,20 @@ var CodeEditorModel = (function () {
           return d.severity === "error"; }).length,
         active: f.id === activeId };
     }
+    // editable: returns the editable.
     function editable(id) {
       var f = id ? fileById(id) : activeFile();
       if (!f) return { error: "unknown-file" };
       if (f.readOnly) return { error: "read-only" };
       return { file: f };
     }
+    // selectionRange: returns the selection range.
     function selectionRange(f) {
       var a = offsetOf(f, f.anchor), b = offsetOf(f, f.cursor);
       return a <= b ? { start: a, end: b } :
         { start: b, end: a };
     }
+    // setText: sets the text.
     function setText(f, text, cursorOffset) {
       f.text = text; f.dirty = true;
       f.cursor = posOf(f, cursorOffset);
@@ -239,7 +268,9 @@ var CodeEditorModel = (function () {
     }
 
     var model = {
+      // files: returns the files.
       files: function () { return files.map(fileView); },
+      // file: returns the file.
       file: function (id) {
         var i = fileIndex(id);
         if (i < 0) return null;
@@ -250,10 +281,12 @@ var CodeEditorModel = (function () {
         view.bookmarks = files[i].bookmarks.slice(0);
         return view;
       },
+      // activeFile: returns the active file.
       activeFile: function () {
         var f = activeFile();
         return f ? fileView(f, fileIndex(f.id)) : null;
       },
+      // openFile: opens the file.
       openFile: function (raw) {
         var v = validateFile(raw);
         if (v.error) return { ok: false, error: v.error };
@@ -277,6 +310,7 @@ var CodeEditorModel = (function () {
         return { ok: true,
           file: fileView(v.file, files.length - 1) };
       },
+      // closeFile: closes the file.
       closeFile: function (id, confirm) {
         var i = fileIndex(id);
         if (i < 0) return { ok: false, error: "unknown-file" };
@@ -289,12 +323,14 @@ var CodeEditorModel = (function () {
         emit("file", id);
         return { ok: true, activeId: activeId };
       },
+      // setActiveFile: sets the active file.
       setActiveFile: function (id) {
         if (!fileById(id))
           return { ok: false, error: "unknown-file" };
         activeId = id; emit("file", id);
         return { ok: true, file: model.activeFile() };
       },
+      // moveFile: moves the file.
       moveFile: function (id, toIndex) {
         var i = fileIndex(id);
         if (i < 0) return { ok: false, error: "unknown-file" };
@@ -306,6 +342,7 @@ var CodeEditorModel = (function () {
         files.splice(at, 0, f); emit("file", id);
         return { ok: true, index: at };
       },
+      // setLanguage: sets the language.
       setLanguage: function (id, language) {
         var f = fileById(id);
         if (!f) return { ok: false, error: "unknown-file" };
@@ -325,6 +362,7 @@ var CodeEditorModel = (function () {
         return { ok: true, cursor: clone(f.cursor),
           selection: model.selectionText(f.id) };
       },
+      // selectRange: selects the range.
       selectRange: function (startLine, startCol, endLine,
           endCol, id) {
         var f = id ? fileById(id) : activeFile();
@@ -336,12 +374,14 @@ var CodeEditorModel = (function () {
           anchor: clone(f.anchor),
           selection: model.selectionText(f.id) };
       },
+      // selectionText: returns the selection text.
       selectionText: function (id) {
         var f = id ? fileById(id) : activeFile();
         if (!f) return "";
         var r = selectionRange(f);
         return f.text.slice(r.start, r.end);
       },
+      // insertText: inserts the text.
       insertText: function (text, id) {
         var checked = editable(id);
         if (checked.error)
@@ -362,11 +402,13 @@ var CodeEditorModel = (function () {
         return { ok: true, cursor: clone(f.cursor),
           chars: f.text.length };
       },
+      // deleteSelection: deletes the selection.
       deleteSelection: function (id) {
         if (!model.selectionText(id))
           return { ok: false, error: "no-selection" };
         return model.insertText("", id);
       },
+      // indentLines: returns the indent lines.
       indentLines: function (outdent, id) {
         var checked = editable(id);
         if (checked.error)
@@ -396,6 +438,7 @@ var CodeEditorModel = (function () {
         emit("edit", f.id);
         return { ok: true, lines: hi - lo + 1 };
       },
+      // toggleComment: toggles the comment.
       toggleComment: function (id) {
         var checked = editable(id);
         if (checked.error)
@@ -432,6 +475,7 @@ var CodeEditorModel = (function () {
         emit("edit", f.id);
         return { ok: true, commented: !allCommented };
       },
+      // duplicateLine: returns the duplicate line.
       duplicateLine: function (id) {
         var checked = editable(id);
         if (checked.error)
@@ -449,6 +493,7 @@ var CodeEditorModel = (function () {
         emit("edit", f.id);
         return { ok: true, cursor: clone(f.cursor) };
       },
+      // moveLine: moves the line.
       moveLine: function (delta, id) {
         var checked = editable(id);
         if (checked.error)
@@ -498,6 +543,7 @@ var CodeEditorModel = (function () {
         }
         return { ok: true, hits: hits, count: hits.length };
       },
+      // replaceAll: replaces the all.
       replaceAll: function (query, replacement, opts, id) {
         var checked = editable(id);
         if (checked.error)
@@ -533,10 +579,12 @@ var CodeEditorModel = (function () {
         return { ok: true,
           counts: model.diagnosticCounts(f.id) };
       },
+      // diagnostics: returns the diagnostics.
       diagnostics: function (id) {
         var f = id ? fileById(id) : activeFile();
         return f ? clone(f.diagnostics) : [];
       },
+      // diagnosticCounts: returns the diagnostic counts.
       diagnosticCounts: function (id) {
         var counts = { error: 0, warning: 0, info: 0,
           hint: 0, total: 0 };
@@ -545,6 +593,7 @@ var CodeEditorModel = (function () {
         });
         return counts;
       },
+      // nextDiagnostic: returns the next diagnostic.
       nextDiagnostic: function (severity, id) {
         var f = id ? fileById(id) : activeFile();
         if (!f) return { ok: false, error: "unknown-file" };
@@ -565,6 +614,7 @@ var CodeEditorModel = (function () {
         model.setCursor(next.line, next.col, false, f.id);
         return { ok: true, diagnostic: clone(next) };
       },
+      // outline: returns the outline.
       outline: function (id) {
         var f = id ? fileById(id) : activeFile();
         if (!f) return [];
@@ -579,6 +629,7 @@ var CodeEditorModel = (function () {
         });
         return out;
       },
+      // toggleMark: toggles the mark.
       toggleMark: function (kind, line, id) {
         var f = id ? fileById(id) : activeFile();
         if (!f) return { ok: false, error: "unknown-file" };
@@ -600,6 +651,7 @@ var CodeEditorModel = (function () {
 
       // ---- settings / intents / stats ----
       settings: function () { return clone(settings); },
+      // updateSettings: updates the settings.
       updateSettings: function (patch) {
         patch = patch || {};
         if (patch.theme !== undefined &&
@@ -623,6 +675,7 @@ var CodeEditorModel = (function () {
         emit("settings", null);
         return { ok: true, settings: clone(settings) };
       },
+      // requestSave: asks the host to persist a snapshot via an intent.
       requestSave: function (nowMs, id) {
         var list = id ? [fileById(id)] :
           files.filter(function (f) { return f.dirty; });
@@ -634,6 +687,7 @@ var CodeEditorModel = (function () {
               chars: f.text.length }; }),
           atMs: Math.round(num(nowMs) || 0) } };
       },
+      // reportSaved: records that the host persisted a snapshot.
       reportSaved: function (nowMs, id) {
         files.forEach(function (f) {
           if (!id || f.id === id) f.dirty = false; });
@@ -642,6 +696,7 @@ var CodeEditorModel = (function () {
         emit("saved", id || null);
         return { ok: true, savedMs: savedMs, dirty: dirty };
       },
+      // requestFormat: requests the format.
       requestFormat: function (id) {
         var f = id ? fileById(id) : activeFile();
         if (!f) return { ok: false, error: "unknown-file" };
@@ -649,6 +704,7 @@ var CodeEditorModel = (function () {
           fileId: f.id, path: f.path, language: f.language,
           tabSize: settings.tabSize } };
       },
+      // requestDefinition: requests the definition.
       requestDefinition: function (id) {
         var f = id ? fileById(id) : activeFile();
         if (!f) return { ok: false, error: "unknown-file" };
@@ -666,6 +722,7 @@ var CodeEditorModel = (function () {
           path: f.path, symbol: word,
           line: f.cursor.line, col: start } };
       },
+      // stats: returns counts summarising the model state.
       stats: function () {
         var lines = 0, words = 0;
         files.forEach(function (f) {
@@ -681,8 +738,11 @@ var CodeEditorModel = (function () {
             return n + f.diagnostics.length; }, 0),
           dirty: dirty, savedMs: savedMs };
       },
+      // canUndo: reports whether undo is available.
       canUndo: function () { return undoStack.length > 0; },
+      // canRedo: reports whether redo is available.
       canRedo: function () { return redoStack.length > 0; },
+      // undo: undoes the last change.
       undo: function () {
         if (!undoStack.length)
           return { ok: false, error: "nothing-to-undo" };
@@ -691,6 +751,7 @@ var CodeEditorModel = (function () {
         dirty = true; emit("undo", null);
         return { ok: true, files: files.length };
       },
+      // redo: redoes the last undone change.
       redo: function () {
         if (!redoStack.length)
           return { ok: false, error: "nothing-to-redo" };
@@ -699,15 +760,20 @@ var CodeEditorModel = (function () {
         dirty = true; emit("redo", null);
         return { ok: true, files: files.length };
       },
+      // view: builds the read-only view of the current state.
+      // UI: code editor surface descriptor/view.
       view: function () {
         return { files: model.files(),
           activeFile: model.activeFile(),
           settings: clone(settings), stats: model.stats(),
           canUndo: model.canUndo(), canRedo: model.canRedo() };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         var s = state(); s.savedMs = savedMs; return s;
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!snap || typeof snap !== "object" ||
             !(snap.files instanceof Array))
@@ -747,6 +813,7 @@ var CodeEditorModel = (function () {
         emit("restore", null);
         return { ok: true, errors: [] };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         listeners.push(fn);
         return function () {

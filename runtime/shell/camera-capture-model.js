@@ -19,28 +19,38 @@ var CameraCaptureModel = (function () {
   var TIMERS = [0, 3, 10];
   var ASPECTS = ["4:3", "16:9", "1:1", "full"];
 
+  // clean: returns trimmed, control-character-free text capped in
+  // length, or null.
   function clean(s, cap) {
     if (typeof s !== "string") return null;
     s = s.replace(/[\x00-\x1f\x7f]/g, "")
       .replace(/^\s+|\s+$/g, "");
     return s ? s.slice(0, cap) : null;
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return (typeof v === "number" && isFinite(v)) ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return Math.max(lo, Math.min(hi, v));
   }
+  // inList: reports whether a value is in an allowed list.
   function inList(list, v) { return list.indexOf(v) >= 0; }
+  // formatDuration: formats the duration.
   function formatDuration(ms) {
     var s = Math.max(0, Math.floor((num(ms) || 0) / 1000));
     var h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60);
     var sec = s % 60;
+    // pad: zero-pads a number to two digits.
     function pad(n) { return (n < 10 ? "0" : "") + n; }
     return h > 0 ? h + ":" + pad(m) + ":" + pad(sec) :
       m + ":" + pad(sec);
   }
 
+  // createCameraCapture: creates the camera capture model with validated
+  // state and intents.
   function createCameraCapture(opts) {
     opts = opts || {};
     var devices = {}, deviceOrder = [];
@@ -69,14 +79,17 @@ var CameraCaptureModel = (function () {
     var lastError = null;
     var listeners = [];
 
+    // emit: notifies subscribers of a state change.
     function emit(kind) {
       for (var i = 0; i < listeners.length; i++)
         listeners[i]({ kind: kind, state: state,
           deviceId: deviceId, mode: mode });
     }
+    // device: returns the device.
     function device() {
       return deviceId ? devices[deviceId] || null : null;
     }
+    // validateDevice: validates the device.
     function validateDevice(raw) {
       if (!raw || typeof raw !== "object")
         return { error: "not-an-object" };
@@ -111,6 +124,7 @@ var CameraCaptureModel = (function () {
         maxZoom: clamp(num(raw.maxZoom) || 1, 1, 30),
         hasFlash: !!raw.hasFlash, hasTorch: !!raw.hasTorch } };
     }
+    // deviceView: returns the device view.
     function deviceView(d) {
       return { id: d.id, name: d.name, facing: d.facing,
         modes: d.modes.slice(0),
@@ -120,6 +134,7 @@ var CameraCaptureModel = (function () {
         maxZoom: d.maxZoom, hasFlash: d.hasFlash,
         hasTorch: d.hasTorch, selected: d.id === deviceId };
     }
+    // settingsView: returns the settings view.
     function settingsView() {
       var d = device();
       return { mode: mode, flash: settings.flash,
@@ -136,6 +151,7 @@ var CameraCaptureModel = (function () {
         mirrored: !!(d && d.facing === "front" &&
           settings.mirrorFront) };
     }
+    // clampSettingsToDevice: clamps the settings to device.
     function clampSettingsToDevice() {
       var d = device();
       if (!d) return;
@@ -153,6 +169,7 @@ var CameraCaptureModel = (function () {
         if (!ok) settings.resolution = null;
       }
     }
+    // captureIntent: captures the intent.
     function captureIntent(nowMs) {
       var id = "cap" + (++seq);
       pendingCapture = { id: id, kind: mode,
@@ -164,6 +181,7 @@ var CameraCaptureModel = (function () {
         focus: focus ? { x: focus.x, y: focus.y } : null,
         atMs: Math.round(nowMs) };
     }
+    // recordingMs: returns the recording ms.
     function recordingMs(nowMs) {
       if (recordStartedMs === null) return 0;
       var end = state === "paused" && pauseStartedMs !== null ?
@@ -171,11 +189,13 @@ var CameraCaptureModel = (function () {
       return Math.max(0, Math.round(end - recordStartedMs -
         recordPausedMs));
     }
+    // addRecent: adds the recent.
     function addRecent(item) {
       recent.unshift(item);
       if (recent.length > MAX_RECENT)
         recent.length = MAX_RECENT;
     }
+    // recentView: returns the recent view.
     function recentView(c) {
       var v = { id: c.id, kind: c.kind, uri: c.uri,
         w: c.w, h: c.h, sizeBytes: c.sizeBytes,
@@ -212,10 +232,12 @@ var CameraCaptureModel = (function () {
         return { ok: errors.length === 0, errors: errors,
           devices: model.devices() };
       },
+      // devices: returns the devices.
       devices: function () {
         return deviceOrder.map(function (id) {
           return deviceView(devices[id]); });
       },
+      // selectDevice: selects the device.
       selectDevice: function (id) {
         if (!devices[id])
           return { ok: false, error: "unknown-device" };
@@ -239,12 +261,14 @@ var CameraCaptureModel = (function () {
             return model.selectDevice(deviceOrder[i]);
         return { ok: false, error: "no-" + want + "-device" };
       },
+      // requestPermission: requests the permission.
       requestPermission: function () {
         if (permission === "granted")
           return { ok: true, permission: permission };
         return { ok: true, permission: permission,
           intent: { type: "camera-permission-request" } };
       },
+      // reportPermission: reports the permission.
       reportPermission: function (granted) {
         permission = granted ? "granted" : "denied";
         if (!granted && state === "countdown") {
@@ -253,6 +277,7 @@ var CameraCaptureModel = (function () {
         emit("permission");
         return { ok: true, permission: permission };
       },
+      // permission: returns the permission.
       permission: function () { return permission; },
 
       // ---- settings ----
@@ -267,6 +292,7 @@ var CameraCaptureModel = (function () {
         mode = m; emit("settings");
         return { ok: true, settings: settingsView() };
       },
+      // setFlash: sets the flash.
       setFlash: function (f) {
         if (!inList(FLASH, f))
           return { ok: false, error: "bad-flash" };
@@ -276,6 +302,7 @@ var CameraCaptureModel = (function () {
         settings.flash = f; emit("settings");
         return { ok: true, settings: settingsView() };
       },
+      // setTorch: sets the torch.
       setTorch: function (on) {
         var d = device();
         if (on && d && !d.hasTorch)
@@ -285,6 +312,7 @@ var CameraCaptureModel = (function () {
           intent: { type: "camera-torch",
             on: settings.torch, deviceId: deviceId } };
       },
+      // setZoom: sets the zoom.
       setZoom: function (z) {
         if (num(z) === null)
           return { ok: false, error: "bad-zoom" };
@@ -296,6 +324,7 @@ var CameraCaptureModel = (function () {
           intent: { type: "camera-zoom", zoom: settings.zoom,
             deviceId: deviceId } };
       },
+      // setExposure: sets the exposure.
       setExposure: function (ev) {
         if (num(ev) === null)
           return { ok: false, error: "bad-exposure" };
@@ -304,6 +333,7 @@ var CameraCaptureModel = (function () {
         emit("settings");
         return { ok: true, exposure: settings.exposure };
       },
+      // setResolution: sets the resolution.
       setResolution: function (w, h) {
         if (w === null || w === undefined) {
           settings.resolution = null; emit("settings");
@@ -346,7 +376,9 @@ var CameraCaptureModel = (function () {
         return { ok: errors.length === 0, errors: errors,
           settings: settingsView() };
       },
+      // settings: returns the current settings.
       settings: function () { return settingsView(); },
+      // tapFocus: focuses the tap.
       tapFocus: function (x, y) {
         if (num(x) === null || num(y) === null)
           return { ok: false, error: "bad-point" };
@@ -381,6 +413,7 @@ var CameraCaptureModel = (function () {
         return { ok: true, state: "capturing",
           intent: captureIntent(now) };
       },
+      // cancelCountdown: cancels the countdown.
       cancelCountdown: function () {
         if (state !== "countdown")
           return { ok: false, error: "not-counting" };
@@ -388,6 +421,7 @@ var CameraCaptureModel = (function () {
         emit("countdown");
         return { ok: true, state: state };
       },
+      // reportCapture: reports the capture.
       reportCapture: function (raw, nowMs) {
         raw = raw || {};
         if (!pendingCapture || pendingCapture.kind !== "photo")
@@ -410,6 +444,7 @@ var CameraCaptureModel = (function () {
         addRecent(item); emit("captured");
         return { ok: true, capture: recentView(item) };
       },
+      // reportCaptureError: reports the capture error.
       reportCaptureError: function (message) {
         if (state !== "capturing" && state !== "countdown")
           return { ok: false, error: "nothing-pending" };
@@ -442,6 +477,7 @@ var CameraCaptureModel = (function () {
             deviceId: deviceId, settings: settingsView(),
             maxDurationMs: maxVideoMs, atMs: now } };
       },
+      // pauseRecording: pauses the recording.
       pauseRecording: function (nowMs) {
         if (state !== "recording")
           return { ok: false, error: "not-recording" };
@@ -452,6 +488,7 @@ var CameraCaptureModel = (function () {
           intent: { type: "camera-record-pause",
             id: pendingCapture ? pendingCapture.id : null } };
       },
+      // resumeRecording: resumes the recording.
       resumeRecording: function (nowMs) {
         if (state !== "paused")
           return { ok: false, error: "not-paused" };
@@ -463,6 +500,7 @@ var CameraCaptureModel = (function () {
           intent: { type: "camera-record-resume",
             id: pendingCapture ? pendingCapture.id : null } };
       },
+      // stopRecording: stops the recording.
       stopRecording: function (nowMs) {
         if (state !== "recording" && state !== "paused")
           return { ok: false, error: "not-recording" };
@@ -476,6 +514,7 @@ var CameraCaptureModel = (function () {
           intent: { type: "camera-record-stop", id: id,
             durationMs: dur, atMs: now } };
       },
+      // reportRecording: reports the recording.
       reportRecording: function (raw, nowMs) {
         raw = raw || {};
         if (!pendingCapture || pendingCapture.kind !== "video")
@@ -529,6 +568,8 @@ var CameraCaptureModel = (function () {
             state === "paused") ?
             formatDuration(recordingMs(now)) : null };
       },
+      // view: builds the read-only view of the current state.
+      // UI: camera capture surface descriptor/view.
       view: function (nowMs) {
         var t = model.tick(nowMs);
         return { state: state, mode: mode,
@@ -550,6 +591,7 @@ var CameraCaptureModel = (function () {
           return !kind || c.kind === kind;
         }).map(recentView);
       },
+      // toggleFavourite: toggles the favourite.
       toggleFavourite: function (id) {
         for (var i = 0; i < recent.length; i++)
           if (recent[i].id === id) {
@@ -560,6 +602,7 @@ var CameraCaptureModel = (function () {
           }
         return { ok: false, error: "unknown-id" };
       },
+      // removeRecent: removes the recent.
       removeRecent: function (id) {
         for (var i = 0; i < recent.length; i++)
           if (recent[i].id === id) {
@@ -572,6 +615,8 @@ var CameraCaptureModel = (function () {
         return { ok: false, error: "unknown-id" };
       },
 
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { seq: seq, mode: mode, deviceId: deviceId,
           settings: { flash: settings.flash,
@@ -589,6 +634,7 @@ var CameraCaptureModel = (function () {
               favourite: c.favourite,
               deviceId: c.deviceId }; }) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!snap || typeof snap !== "object")
           return { ok: false, errors: ["not-an-object"] };
@@ -652,6 +698,7 @@ var CameraCaptureModel = (function () {
         emit("restore");
         return { ok: errors.length === 0, errors: errors };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         listeners.push(fn);
         return function () {

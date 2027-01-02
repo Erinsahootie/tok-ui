@@ -38,6 +38,8 @@ static int holding_a;
 static int copy_ok, paste_match, paste_seen, resize_seen;
 static double last_scale;
 
+/* probe_render: renders the probe. */
+/* UI: host seam — window events and frame rendering. */
 static int probe_render(void *user, uint8_t *rgba, int w, int h,
                         int stride) {
   (void)user;
@@ -55,6 +57,7 @@ static int probe_render(void *user, uint8_t *rgba, int w, int h,
   return 0;
 }
 
+/* probe_copy: probe: copies text to the clipboard. */
 static void probe_copy(void) {
   long len = (long)strlen(known);
   if (tokui_host_clipboard_set(known, len) == 0) {
@@ -69,6 +72,7 @@ static void probe_copy(void) {
   fflush(stdout);
 }
 
+/* probe_paste: probe: reads text from the clipboard. */
 static void probe_paste(void) {
   char buf[512];
   long n = tokui_host_clipboard_get(buf, (long)sizeof buf - 1);
@@ -99,6 +103,8 @@ static const char *cursor_names[] = {
   "arrow", "text", "pointer", "resize-ns", "resize-ew", "wait"
 };
 
+/* probe_event: probe event callback: records host events. */
+/* UI: host seam — window events and frame rendering. */
 static int probe_event(void *user, const TokuiHostEvent *ev) {
   (void)user;
   switch (ev->type) {
@@ -159,6 +165,7 @@ static int probe_event(void *user, const TokuiHostEvent *ev) {
   }
 }
 
+/* main: program entry point. */
 int main(void) {
   static TokuiHostApp app;
   app.user = NULL;

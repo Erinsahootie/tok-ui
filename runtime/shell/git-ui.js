@@ -25,17 +25,24 @@ var GitUi = (function () {
     deleted: 1, renamed: 1, untracked: 1,
     conflicted: 1, copied: 1, typechange: 1 };
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
   }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(v, depth) {
     if (!isObj(v) && !Array.isArray(v)) return false;
     if (depth > 8) return true;
@@ -47,12 +54,15 @@ var GitUi = (function () {
     }
     return false;
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(/[\u0000-\u001f\u007f]/g, " ")
       .replace(/\s+/g, " ")
       .replace(/^\s+|\s+$/g, "").slice(0, cap);
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
@@ -106,6 +116,8 @@ var GitUi = (function () {
     return null;
   }
 
+  // createGitUi: creates the git ui model with validated state and
+  // intents.
   function createGitUi(opts) {
     opts = isObj(opts) && !hasSecret(opts, 0)
       ? opts : {};
@@ -115,6 +127,7 @@ var GitUi = (function () {
       stages: 0, commits: 0, syncs: 0, invalid: 0 };
     var listeners = [];
 
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       return { ok: false, error: code,
@@ -124,9 +137,11 @@ var GitUi = (function () {
             ? input.slice(0, 64) : null,
           atMs: num(nowMs) }] };
     }
+    // repoOf: returns the repo of.
     function repoOf(raw) {
       return byId[isObj(raw) ? raw.repoId : null];
     }
+    // cleanChanges: returns the clean changes.
     function cleanChanges(raw) {
       if (!Array.isArray(raw) ||
           raw.length > MAX_CHANGES)
@@ -159,6 +174,7 @@ var GitUi = (function () {
       });
       return out;
     }
+    // cleanBranches: returns the clean branches.
     function cleanBranches(raw) {
       if (!Array.isArray(raw) ||
           raw.length > MAX_BRANCHES)
@@ -187,6 +203,7 @@ var GitUi = (function () {
       });
       return out;
     }
+    // cleanCommits: returns the clean commits.
     function cleanCommits(raw) {
       if (!Array.isArray(raw) ||
           raw.length > MAX_COMMITS)
@@ -216,6 +233,7 @@ var GitUi = (function () {
       });
       return out;
     }
+    // cleanRemotes: returns the clean remotes.
     function cleanRemotes(raw) {
       if (raw === undefined) return [];
       if (!Array.isArray(raw) ||
@@ -238,6 +256,7 @@ var GitUi = (function () {
       return out;
     }
 
+    // defineRepo: returns the define repo.
     function defineRepo(raw) {
       raw = isObj(raw) ? raw : {};
       if (!ID_RE.test(raw.id || "") ||
@@ -329,6 +348,7 @@ var GitUi = (function () {
         branch: repo.branch, counts: counts,
         intents: [] };
     }
+    // applyLog: applies the log.
     function applyLog(raw) {
       raw = isObj(raw) ? raw : {};
       var repo = repoOf(raw);
@@ -360,6 +380,7 @@ var GitUi = (function () {
         stashes: repo.stashes.length,
         intents: [] };
     }
+    // countChanges: counts the changes.
     function countChanges(repo) {
       var counts = { total: repo.changes.length,
         staged: 0, unstaged: 0, untracked: 0,
@@ -376,6 +397,7 @@ var GitUi = (function () {
       });
       return counts;
     }
+    // visibleChanges: reports whether it is visible the changes.
     function visibleChanges(repo) {
       var q = repo.query.toLowerCase();
       return repo.changes.filter(function (c) {
@@ -394,6 +416,7 @@ var GitUi = (function () {
           c.path.toLowerCase().indexOf(q) >= 0;
       });
     }
+    // setView: sets the view.
     function setView(raw) {
       raw = isObj(raw) ? raw : {};
       var repo = repoOf(raw);
@@ -496,6 +519,7 @@ var GitUi = (function () {
           confirm: !!raw.confirm,
           atMs: num(raw.nowMs) }] };
     }
+    // setDraft: sets the draft.
     function setDraft(raw) {
       raw = isObj(raw) ? raw : {};
       var repo = repoOf(raw);
@@ -513,6 +537,7 @@ var GitUi = (function () {
       return { ok: true, repoId: repo.id,
         draft: clone(repo.draft), intents: [] };
     }
+    // commitAction: commits the action.
     function commitAction(raw) {
       raw = isObj(raw) ? raw : {};
       var repo = repoOf(raw);
@@ -549,6 +574,7 @@ var GitUi = (function () {
           staged: counts.staged,
           atMs: num(raw.nowMs) }] };
     }
+    // branchAction: returns the branch action.
     function branchAction(raw) {
       raw = isObj(raw) ? raw : {};
       var repo = repoOf(raw);
@@ -600,6 +626,7 @@ var GitUi = (function () {
           confirm: !!raw.confirm,
           atMs: num(raw.nowMs) }] };
     }
+    // syncAction: returns the sync action.
     function syncAction(raw) {
       raw = isObj(raw) ? raw : {};
       var repo = repoOf(raw);
@@ -645,6 +672,7 @@ var GitUi = (function () {
           ahead: repo.ahead, behind: repo.behind,
           atMs: num(raw.nowMs) }] };
     }
+    // stashAction: returns the stash action.
     function stashAction(raw) {
       raw = isObj(raw) ? raw : {};
       var repo = repoOf(raw);
@@ -728,6 +756,7 @@ var GitUi = (function () {
         additions: adds, deletions: dels,
         intents: [] };
     }
+    // repoView: returns the repo view.
     function repoView(repo) {
       return { id: repo.id, label: repo.label,
         path: repo.path, branch: repo.branch,
@@ -758,10 +787,14 @@ var GitUi = (function () {
       syncAction: syncAction,
       stashAction: stashAction,
       applyDiff: applyDiff,
+      // view: builds the read-only view of the current state.
+      // UI: git ui surface descriptor/view.
       view: function () {
         return { repos: repos.map(repoView),
           stats: clone(stats) };
       },
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: git ui surface descriptor/view.
       descriptor: function () {
         var kids = [];
         repos.forEach(function (repo) {
@@ -785,6 +818,8 @@ var GitUi = (function () {
           children: [{ kind: "col",
             children: kids }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1,
           repos: repos.map(function (repo) {
@@ -795,6 +830,7 @@ var GitUi = (function () {
               draft: clone(repo.draft) };
           }), stats: clone(stats) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) || hasSecret(snap, 0) ||
             !Array.isArray(snap.repos))
@@ -825,6 +861,7 @@ var GitUi = (function () {
           });
         return { ok: true, repos: repos.length };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

@@ -4,7 +4,7 @@
 // is chrome.js (props in, intent callbacks out; host
 // owns tabs/bookmarks/page). This is a tok-ui demo --
 // NOT Pluto: the real Pluto bookmark dock stays
-// mockup-only until Erin says otherwise. Contract:
+// mockup-only until Alpha says otherwise. Contract:
 // docs/chrome-seam.md; host simulation: chrome-demo.js.
 col gap=2 pad=2 {
   tabs {

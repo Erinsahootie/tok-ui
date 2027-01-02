@@ -39,25 +39,33 @@ var FuzzHarness = (function () {
     NaN, Infinity, -Infinity, "", "x", "__proto__",
     [], {}, [null, null], { nested: { deep: [1] } }];
 
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v, fallback) {
     var n = Number(v);
     return isFinite(n) ? n : fallback;
   }
+  // rng: returns the rng.
   function rng(seed) {
+    // state: returns the current state.
     var state = (Math.floor(num(seed, 1)) >>> 0) || 1;
     return function () {
       state = (state * 1664525 + 1013904223) >>> 0;
       return state / 4294967296;
     };
   }
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return v === undefined ? undefined
       : JSON.parse(JSON.stringify(v));
   }
+  // pick: picks.
   function pick(rand, arr) {
     return arr[Math.floor(rand() * arr.length)];
   }
@@ -78,6 +86,7 @@ var FuzzHarness = (function () {
     })(root, 0);
     return out;
   }
+  // junkValue: returns the junk value.
   function junkValue(rand) {
     var v = pick(rand, JUNK);
     if (rand() < 0.08) { // oversize string
@@ -132,12 +141,14 @@ var FuzzHarness = (function () {
     return root;
   }
 
+  // cases: returns the cases.
   function cases(opts) {
     var n = Math.floor(num(opts && opts.cases,
       DEFAULT_CASES));
     if (!(n > 0)) n = DEFAULT_CASES;
     return Math.min(n, MAX_CASES);
   }
+  // fail: builds a failure result with an error code.
   function fail(list, entry) {
     if (list.length < 20) list.push(entry);
   }
@@ -222,6 +233,7 @@ var FuzzHarness = (function () {
     return report;
   }
 
+  // sample: samples.
   function sample(kind, rand) {
     if (kind === "string")
       return pick(rand, ["win-1", "files", "left",
@@ -234,6 +246,7 @@ var FuzzHarness = (function () {
       return { x: 0, y: 0, w: 320, h: 200 };
     return "any";
   }
+  // validIntent: reports whether it is valid the intent.
   function validIntent(entry, rand) {
     var intent = { type: entry.type };
     Object.keys(entry.required || {})
@@ -266,6 +279,7 @@ var FuzzHarness = (function () {
       return { ok: false, seed: seed, total: 0,
         failures: [{ kind: "bad-registry" }] };
     var entries = registry.entries();
+    // checkShape: checks the shape.
     function checkShape(r, i, what) {
       if (!isObj(r) || typeof r.ok !== "boolean" ||
           typeof r.known !== "boolean" ||

@@ -75,11 +75,14 @@ var lastViewKey = null; // app+source last rendered
 var localIcons = null; // edited copy of FALLBACK, if any
 var addSeq = 0;
 
+// isIcon: reports whether a value is a valid icon name.
 function isIcon(name) {
   for (var i = 0; i < ICONS.length; i++)
     if (ICONS[i] === name) return true;
   return false;
 }
+// clean: returns trimmed, control-character-free text capped in
+// length, or null.
 function clean(v, max) {
   var s = String(v == null ? "" : v)
     .replace(/[\u0000-\u001f\u007f]/g, " ")
@@ -108,30 +111,44 @@ function normalize(list) {
   }
   return out;
 }
+// hostIcons: returns the host icons.
+// UI: links to dock-edit, dock-app.
 function hostIcons() {
   return ui.props.icons ? normalize(ui.props.icons) : null;
 }
+// icons: returns the icons.
+// UI: links to dock-edit, dock-app, dock-.
 function icons() {
   var host = hostIcons();
   if (host) return host;
   return normalize(localIcons || FALLBACK);
 }
+// isEditing: reports whether the editing condition holds.
+// UI: links to dock-edit, dock-app, dock-, dock-del-.
 function isEditing() {
   return editing === null ? !!ui.props.editing : editing;
 }
+// tooltip: returns the tooltip.
+// UI: links to dock-edit, dock-app, dock-, dock-del-, dock-empty.
 function tooltip(icon) {
   return icon.desc ? icon.title + " - " + icon.desc
                    : icon.title;
 }
+// initial: returns the initial letter for an avatar.
+// UI: links to dock-edit, dock-app, dock-, dock-del-, dock-empty, dock-add.
 function initial(title) {
   var s = String(title || "?").replace(/^\s+/, "");
   return (s.charAt(0) || "?").toUpperCase();
 }
+// appId: returns the app id.
+// UI: links to dock-edit, dock-app, dock-, dock-del-, dock-empty, dock-add.
 function appId() {
   return typeof ui.props.app === "string" && ui.props.app
     ? ui.props.app : "shell";
 }
 
+// render: renders the interface source for the current state.
+// UI: links to dock-edit, dock-app, dock-, dock-del-, dock-empty, dock-add.
 function render() {
   // App/source swap (focus change, publish, unpublish):
   // status and edit mode belong to the previous view and
@@ -184,6 +201,8 @@ for (var ai = 0; ai < MAX_ICONS; ai++)
   ui.action("dock-" + ai, { label: "Dock icon", kind: "button" });
 ui.template(render);
 
+// clickIcon: handles a click on the icon.
+// UI: dock element events.
 function clickIcon(index) {
   return function () {
     if (isEditing()) return;
@@ -215,6 +234,7 @@ function clickIcon(index) {
     ui.update();
   };
 }
+// removeIcon: removes the icon.
 function removeIcon(index) {
   return function () {
     var list = icons();

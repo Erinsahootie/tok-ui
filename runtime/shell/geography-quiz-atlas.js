@@ -82,40 +82,53 @@ var GeographyQuizAtlas = (function () {
   var MODES = ["capital", "country", "region",
     "nearest"];
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
   }
+  // intIn: returns an integer in an inclusive range, or null.
   function intIn(v, lo, hi, fallback) {
     var n = num(v);
     return n === null ? fallback
       : clamp(Math.floor(n), lo, hi);
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(
       /[\u0000-\u0008\u000b-\u001f\u007f]/g, " ")
       .slice(0, cap);
   }
+  // oneLine: collapses text to a single trimmed line.
   function oneLine(v, cap) {
     return cleanText(v, cap).replace(/\s+/g, " ")
       .replace(/^\s+|\s+$/g, "");
   }
+  // slug: builds a slug id from display text.
   function slug(v) {
     return oneLine(v, 64).toLowerCase()
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-+|-+$/g, "");
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(raw) {
     var keys = ["apiKey", "token", "password",
       "secret", "authorization", "cookie"];
@@ -125,6 +138,7 @@ var GeographyQuizAtlas = (function () {
         return keys[i];
     return null;
   }
+  // round: rounds a number to the model precision.
   function round(v, places) {
     var f = Math.pow(10, places);
     return Math.round(v * f) / f;
@@ -141,6 +155,8 @@ var GeographyQuizAtlas = (function () {
       snapshotData: true };
   });
 
+  // createGeographyQuizAtlas: creates the geography quiz atlas model
+  // with validated state and intents.
   function createGeographyQuizAtlas(opts) {
     opts = isObj(opts) ? opts : {};
     var custom = [], marks = {}, route = [];
@@ -153,6 +169,7 @@ var GeographyQuizAtlas = (function () {
       invalid: 0 };
     var listeners = [];
 
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       return { ok: false, error: code,
@@ -162,13 +179,16 @@ var GeographyQuizAtlas = (function () {
             ? input.slice(0, 64) : null,
           atMs: num(nowMs) }] };
     }
+    // rand: returns the rand.
     function rand() {
       rngState = (rngState * 48271) % 2147483647;
       return rngState / 2147483647;
     }
+    // catalog: returns the catalog.
     function catalog() {
       return PLACES.concat(custom);
     }
+    // findPlace: finds the place.
     function findPlace(key) {
       var text = oneLine(key, 64).toLowerCase();
       var found = null;
@@ -180,6 +200,7 @@ var GeographyQuizAtlas = (function () {
       });
       return found;
     }
+    // placeView: places the view.
     function placeView(p) {
       var view = clone(p);
       var mark = marks[p.id] || {};
@@ -203,10 +224,12 @@ var GeographyQuizAtlas = (function () {
             p.areaThousandKm2, 1) : null;
       return view;
     }
+    // distanceKm: returns the distance km.
     function distanceKm(a, b) {
       var lat1 = a.latitudeDeg * Math.PI / 180;
       var lat2 = b.latitudeDeg * Math.PI / 180;
       var dLat = lat2 - lat1;
+      // dLon: returns the d lon.
       var dLon = (b.longitudeDeg -
         a.longitudeDeg) * Math.PI / 180;
       var h = Math.sin(dLat / 2) *
@@ -216,9 +239,11 @@ var GeographyQuizAtlas = (function () {
       return 2 * EARTH_KM *
         Math.asin(Math.min(1, Math.sqrt(h)));
     }
+    // bearingDeg: returns the bearing deg.
     function bearingDeg(a, b) {
       var lat1 = a.latitudeDeg * Math.PI / 180;
       var lat2 = b.latitudeDeg * Math.PI / 180;
+      // dLon: returns the d lon.
       var dLon = (b.longitudeDeg -
         a.longitudeDeg) * Math.PI / 180;
       var y = Math.sin(dLon) * Math.cos(lat2);
@@ -228,11 +253,13 @@ var GeographyQuizAtlas = (function () {
       return ((Math.atan2(y, x) * 180 / Math.PI) %
         360 + 360) % 360;
     }
+    // compass: returns the compass.
     function compass(deg) {
       var points = ["N", "NE", "E", "SE", "S",
         "SW", "W", "NW"];
       return points[Math.round(deg / 45) % 8];
     }
+    // regions: returns the regions.
     function regions() {
       var seen = {}, list = [];
       catalog().forEach(function (p) {
@@ -244,6 +271,7 @@ var GeographyQuizAtlas = (function () {
       return list.sort();
     }
 
+    // placeOp: places the op.
     function placeOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "list";
@@ -382,6 +410,7 @@ var GeographyQuizAtlas = (function () {
       });
       return result;
     }
+    // routeView: routes the view.
     function routeView() {
       var legs = [], total = 0;
       for (var i = 1; i < route.length; i++) {
@@ -398,6 +427,7 @@ var GeographyQuizAtlas = (function () {
       return { stops: route.slice(0), legs: legs,
         totalKm: round(total, 1) };
     }
+    // atlasOp: returns the atlas op.
     function atlasOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "view";
@@ -474,6 +504,7 @@ var GeographyQuizAtlas = (function () {
           routeStops: route.length,
           atMs: num(raw.nowMs) }] };
     }
+    // shuffled: returns the shuffled.
     function shuffled(list) {
       var copy = list.slice(0);
       for (var i = copy.length - 1; i > 0; i--) {
@@ -483,6 +514,7 @@ var GeographyQuizAtlas = (function () {
       }
       return copy;
     }
+    // makeQuestion: builds the question.
     function makeQuestion(mode, pool) {
       var answer = pool[Math.floor(rand() *
         pool.length)];
@@ -544,6 +576,7 @@ var GeographyQuizAtlas = (function () {
         answerIndex: choices.indexOf(answer.name),
         answer: answer.name };
     }
+    // quizView: returns the quiz view.
     function quizView() {
       if (!quiz) return null;
       var current = quiz.state === "active" &&
@@ -563,6 +596,7 @@ var GeographyQuizAtlas = (function () {
           prompt: current.prompt,
           choices: clone(current.choices) } : null };
     }
+    // quizOp: returns the quiz op.
     function quizOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "view";
@@ -683,6 +717,7 @@ var GeographyQuizAtlas = (function () {
           correct: view ? view.correct : 0,
           atMs: num(raw.nowMs) }] };
     }
+    // progressOp: returns the progress op.
     function progressOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "view";
@@ -739,6 +774,7 @@ var GeographyQuizAtlas = (function () {
           correct: correct, placesSeen: rows.length,
           atMs: num(raw.nowMs) }] };
     }
+    // exportGeo: exports the geo.
     function exportGeo(raw) {
       raw = isObj(raw) ? raw : {};
       var format = raw.format || "summary";
@@ -782,12 +818,16 @@ var GeographyQuizAtlas = (function () {
       placeOp: placeOp, atlasOp: atlasOp,
       quizOp: quizOp, progressOp: progressOp,
       exportGeo: exportGeo,
+      // view: builds the read-only view of the current state.
+      // UI: geography quiz atlas surface descriptor/view.
       view: function () {
         return { places: catalog().length,
           custom: custom.length, regions: regions(),
           route: routeView(), quiz: quizView(),
           counters: clone(stats) };
       },
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: geography quiz atlas surface descriptor/view.
       descriptor: function () {
         return { kind: "panel",
           id: "geography-quiz-atlas",
@@ -796,6 +836,8 @@ var GeographyQuizAtlas = (function () {
               " places, " + regions().length +
               " regions" }] }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         var snapQuiz = quiz ? clone(quiz) : null;
         if (snapQuiz && snapQuiz.state === "active")
@@ -808,6 +850,7 @@ var GeographyQuizAtlas = (function () {
           rngState: rngState, seq: seq,
           counters: clone(stats) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) || !Array.isArray(snap.custom) ||
             snap.custom.length > MAX_CUSTOM ||
@@ -902,6 +945,7 @@ var GeographyQuizAtlas = (function () {
           quizPaused: quizPaused,
           placesSeen: Object.keys(mastery).length };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

@@ -56,22 +56,30 @@ var BiologyCellExplorer = (function () {
           CODONS[CODON_BASES[a] + CODON_BASES[b] +
             CODON_BASES[c]] = CODON_AAS.charAt(i++);
   })();
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
   }
+  // intIn: returns an integer in an inclusive range, or null.
   function intIn(v, lo, hi, fallback) {
     var n = num(v);
     return n === null ? fallback
       : clamp(Math.floor(n), lo, hi);
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(
@@ -79,18 +87,23 @@ var BiologyCellExplorer = (function () {
       .slice(0, cap).replace(/\s+/g, " ")
       .replace(/^\s+|\s+$/g, "");
   }
+  // slug: builds a slug id from display text.
   function slug(v) {
     return cleanText(v, 80).toLowerCase()
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-+|-+$/g, "").slice(0, 64);
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
+  // round: rounds a number to the model precision.
   function round(v, places) {
     var f = Math.pow(10, places);
     return Math.round(v * f) / f;
   }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(raw) {
     if (!isObj(raw)) return null;
     var keys = ["apiKey", "token", "password",
@@ -116,6 +129,8 @@ var BiologyCellExplorer = (function () {
       membranes: parseInt(p[5], 10) };
   });
 
+  // createBiologyCellExplorer: creates the biology cell explorer model
+  // with validated state and intents.
   function createBiologyCellExplorer(opts) {
     opts = isObj(opts) ? opts : {};
     var custom = [], marks = {}, seq = 0;
@@ -124,6 +139,7 @@ var BiologyCellExplorer = (function () {
       geneticsOps: 0, simOps: 0, exports: 0,
       invalid: 0 };
     var listeners = [];
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       return { ok: false, error: code,
@@ -133,7 +149,9 @@ var BiologyCellExplorer = (function () {
             ? input.slice(0, 64) : null,
           atMs: num(nowMs) }] };
     }
+    // catalog: returns the catalog.
     function catalog() { return CELLS.concat(custom); }
+    // findCell: finds the cell.
     function findCell(key) {
       var text = cleanText(key, 80).toLowerCase();
       var found = null;
@@ -143,6 +161,7 @@ var BiologyCellExplorer = (function () {
       });
       return found;
     }
+    // findOrganelle: finds the organelle.
     function findOrganelle(key) {
       var text = cleanText(key, 80).toLowerCase();
       var found = null;
@@ -152,6 +171,7 @@ var BiologyCellExplorer = (function () {
       });
       return found;
     }
+    // organellesOf: returns the organelles of.
     function organellesOf(cell) {
       return ORGANELLES.filter(function (o) {
         return o.inCells.indexOf(cell.id) >= 0 ||
@@ -159,6 +179,7 @@ var BiologyCellExplorer = (function () {
             cell.organelleIds.indexOf(o.id) >= 0);
       });
     }
+    // cellView: returns the cell view.
     function cellView(c) {
       var view = clone(c);
       var orgs = organellesOf(c);
@@ -177,6 +198,7 @@ var BiologyCellExplorer = (function () {
       view.selected = c.id === selectedCell;
       return view;
     }
+    // cellOp: returns the cell op.
     function cellOp(raw) {
       raw = isObj(raw) ? raw : {};
       if (hasSecret(raw))
@@ -335,6 +357,7 @@ var BiologyCellExplorer = (function () {
       });
       return result;
     }
+    // organelleOp: returns the organelle op.
     function organelleOp(raw) {
       raw = isObj(raw) ? raw : {};
       if (hasSecret(raw))
@@ -407,6 +430,7 @@ var BiologyCellExplorer = (function () {
           shown: shown.length,
           atMs: num(raw.nowMs) }] };
     }
+    // cleanDna: returns the clean dna.
     function cleanDna(raw) {
       if (typeof raw !== "string") return null;
       var text = raw.toUpperCase()
@@ -415,6 +439,7 @@ var BiologyCellExplorer = (function () {
           /[^ACGT]/.test(text)) return null;
       return text;
     }
+    // translateRna: translates the rna.
     function translateRna(rna) {
       var protein = "", codons = [];
       for (var i = 0; i + 3 <= rna.length; i += 3) {
@@ -425,6 +450,7 @@ var BiologyCellExplorer = (function () {
       return { codons: codons, protein: protein,
         partialBases: rna.length % 3 };
     }
+    // geneticsOp: returns the genetics op.
     function geneticsOp(raw) {
       raw = isObj(raw) ? raw : {};
       if (hasSecret(raw))
@@ -563,6 +589,7 @@ var BiologyCellExplorer = (function () {
         atMs: num(raw.nowMs) }];
       return result;
     }
+    // simOp: applies one simulation operation.
     function simOp(raw) {
       raw = isObj(raw) ? raw : {};
       if (hasSecret(raw))
@@ -675,6 +702,7 @@ var BiologyCellExplorer = (function () {
         atMs: num(raw.nowMs) }];
       return result;
     }
+    // exportBio: exports the bio.
     function exportBio(raw) {
       raw = isObj(raw) ? raw : {};
       var format = cleanText(raw.format, 16) ||
@@ -710,6 +738,8 @@ var BiologyCellExplorer = (function () {
           length: text.length,
           atMs: num(raw.nowMs) }] };
     }
+    // view: builds the read-only view of the current state.
+    // UI: biology cell explorer surface descriptor/view.
     function view() {
       var cell = findCell(selectedCell);
       return { cells: catalog().length,
@@ -725,13 +755,17 @@ var BiologyCellExplorer = (function () {
       cellOp: cellOp, organelleOp: organelleOp,
       geneticsOp: geneticsOp, simOp: simOp,
       exportBio: exportBio, view: view,
+      // stats: returns counts summarising the model state.
       stats: function () { return clone(stats); },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1, seq: seq,
           selectedCell: selectedCell,
           custom: clone(custom), marks: clone(marks),
           counters: clone(stats) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) ||
             !Array.isArray(snap.custom) ||
@@ -778,6 +812,7 @@ var BiologyCellExplorer = (function () {
           cells: catalog().length,
           selectedCell: selectedCell };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

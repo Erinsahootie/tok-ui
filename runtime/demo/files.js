@@ -11,6 +11,8 @@ var state = {
   status: "loading"
 };
 
+// render: renders the interface source for the current state.
+// UI: links to sys-line, run-btn, status, output.
 function render() {
   var items = "";
   for (var i = 0; i < state.files.length; i++) {

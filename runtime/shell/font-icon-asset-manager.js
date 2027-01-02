@@ -39,31 +39,41 @@ var FontIconAssetManager = (function () {
     "lgpl-3.0-or-later": 1, "cc-by-4.0": 1,
     "cc0-1.0": 1 };
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(/[\u0000-\u001f\u007f]/g, " ")
       .replace(/\s+/g, " ")
       .replace(/^\s+|\s+$/g, "").slice(0, cap);
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
+  // slug: builds a slug id from display text.
   function slug(v) {
     return cleanText(v, 96).toLowerCase()
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-+|-+$/g, "");
   }
+  // checkFont: checks the font.
   function checkFont(raw) {
     if (!isObj(raw)) return null;
     var family = cleanText(raw.family, 96);
@@ -122,6 +132,7 @@ var FontIconAssetManager = (function () {
       enabled: raw.enabled !== false,
       favorite: !!raw.favorite };
   }
+  // checkIcon: checks the icon.
   function checkIcon(raw) {
     if (!isObj(raw)) return null;
     var theme = cleanText(raw.theme, 64);
@@ -162,6 +173,7 @@ var FontIconAssetManager = (function () {
       enabled: raw.enabled !== false,
       favorite: !!raw.favorite };
   }
+  // covers: returns the covers.
   function covers(font, codepoint) {
     return font.coverage.some(function (r) {
       return codepoint >= r[0] &&
@@ -169,6 +181,8 @@ var FontIconAssetManager = (function () {
     });
   }
 
+  // createFontIconAssetManager: creates the font icon asset manager
+  // model with validated state and intents.
   function createFontIconAssetManager(opts) {
     opts = isObj(opts) ? opts : {};
     var fonts = [], icons = [];
@@ -177,6 +191,7 @@ var FontIconAssetManager = (function () {
       invalid: 0 };
     var listeners = [];
 
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       return { ok: false, error: code,
@@ -186,6 +201,7 @@ var FontIconAssetManager = (function () {
             ? input.slice(0, 64) : null,
           atMs: num(nowMs) }] };
     }
+    // themes: returns the themes.
     function themes() {
       var seen = Object.create(null), out = [];
       icons.forEach(function (i) {
@@ -196,6 +212,7 @@ var FontIconAssetManager = (function () {
       });
       return out.sort();
     }
+    // library: returns the library.
     function library(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action;
@@ -272,6 +289,7 @@ var FontIconAssetManager = (function () {
           fonts: fonts.length, icons: icons.length,
           atMs: num(raw.nowMs) }] };
     }
+    // fallbackChain: returns the fallback chain.
     function fallbackChain(font, codepoint) {
       // Enabled fonts covering the codepoint,
       // same style first, then nearest weight,
@@ -288,6 +306,7 @@ var FontIconAssetManager = (function () {
           (a.family < b.family ? -1 : 1);
       }).map(function (f) { return f.family; });
     }
+    // inspect: inspects.
     function inspect(raw) {
       raw = isObj(raw) ? raw : {};
       stats.inspects++;
@@ -381,6 +400,7 @@ var FontIconAssetManager = (function () {
           size: size, missing: missing.length,
           atMs: num(raw.nowMs) }] };
     }
+    // installPlan: plans the install.
     function installPlan(raw) {
       raw = isObj(raw) ? raw : {};
       var scope = raw.scope === "system"
@@ -452,12 +472,14 @@ var FontIconAssetManager = (function () {
           warnings: warnings.length,
           atMs: num(raw.nowMs) }] };
     }
+    // exportAssets: exports the assets.
     function exportAssets(raw) {
       raw = isObj(raw) ? raw : {};
       var format = raw.format || "manifest";
       var ids = Array.isArray(raw.ids)
         ? raw.ids.slice(0, 512) : null;
       var excluded = [];
+      // usable: returns the usable.
       function usable(a) {
         if (ids && ids.indexOf(a.id) < 0)
           return false;
@@ -563,6 +585,7 @@ var FontIconAssetManager = (function () {
           length: text.length,
           atMs: num(raw.nowMs) }] };
     }
+    // audit: audits.
     function audit(raw) {
       raw = isObj(raw) ? raw : {};
       var findings = [];
@@ -638,11 +661,15 @@ var FontIconAssetManager = (function () {
       installPlan: installPlan,
       exportAssets: exportAssets,
       audit: audit,
+      // view: builds the read-only view of the current state.
+      // UI: font icon asset manager surface descriptor/view.
       view: function () {
         return { fonts: clone(fonts),
           icons: clone(icons), themes: themes(),
           counters: clone(stats) };
       },
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: font icon asset manager surface descriptor/view.
       descriptor: function () {
         return { kind: "panel",
           id: "font-icon-asset-manager",
@@ -652,11 +679,14 @@ var FontIconAssetManager = (function () {
               " icons, " + themes().length +
               " themes" }] }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1, fonts: clone(fonts),
           icons: clone(icons),
           counters: clone(stats) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) ||
             !Array.isArray(snap.fonts) ||
@@ -699,6 +729,7 @@ var FontIconAssetManager = (function () {
         return { ok: true, fonts: fonts.length,
           icons: icons.length };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

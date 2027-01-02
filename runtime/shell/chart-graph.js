@@ -25,19 +25,26 @@ var ChartGraph = (function () {
     "token|api[-_]?key|credential|private[-_]?key",
     "i");
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // text: returns display text for a value.
   function text(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(/[\x00-\x1f\x7f]/g, " ")
       .replace(/^\s+|\s+$/g, "").slice(0, cap || 96);
   }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(v, depth) {
     if (!isObj(v) && !Array.isArray(v)) return false;
     if (depth > 6) return true;
@@ -49,6 +56,7 @@ var ChartGraph = (function () {
     }
     return false;
   }
+  // round: rounds a number to the model precision.
   function round(v, dp) {
     var f = Math.pow(10, dp);
     var r = Math.round(v * f) / f;
@@ -65,6 +73,7 @@ var ChartGraph = (function () {
       : norm <= 5 ? 5 : 10;
     return step * mag;
   }
+  // ticksFor: returns the ticks for.
   function ticksFor(min, max, count, log) {
     var out = [];
     if (log) {
@@ -86,6 +95,8 @@ var ChartGraph = (function () {
     return out;
   }
 
+  // createChartGraph: creates the chart graph model with validated state
+  // and intents.
   function createChartGraph(opts) {
     opts = isObj(opts) && !hasSecret(opts, 0)
       ? opts : {};
@@ -107,11 +118,13 @@ var ChartGraph = (function () {
       zooms: 0, droppedPoints: 0 };
     var listeners = [];
 
+    // emit: notifies subscribers of a state change.
     function emit(event) {
       listeners.slice().forEach(function (fn) {
         try { fn(event); } catch (e) { /* host bug */ }
       });
     }
+    // totalPoints: returns the total points.
     function totalPoints() {
       var n = 0;
       order.forEach(function (id) {
@@ -119,11 +132,13 @@ var ChartGraph = (function () {
       });
       return n;
     }
+    // cloneSeriesMeta: returns the clone series meta.
     function cloneSeriesMeta(s) {
       return { id: s.id, label: s.label,
         color: s.color, visible: s.visible,
         pointCount: s.points.length };
     }
+    // normalizePoints: normalizes the points.
     function normalizePoints(raw) {
       // Returns {points, dropped} or null.
       if (!Array.isArray(raw) ||
@@ -175,6 +190,7 @@ var ChartGraph = (function () {
       pts.forEach(function (p) { delete p.seq; });
       return { points: pts, dropped: dropped };
     }
+    // addSeries: adds the series.
     function addSeries(raw) {
       if (!isObj(raw) || hasSecret(raw, 0))
         return { ok: false, error: "bad-series" };
@@ -212,6 +228,7 @@ var ChartGraph = (function () {
       return { ok: true, series: cloneSeriesMeta(s),
         dropped: norm.dropped };
     }
+    // setPoints: sets the points.
     function setPoints(raw) {
       raw = isObj(raw) ? raw : {};
       var s = series[raw.id];
@@ -235,6 +252,7 @@ var ChartGraph = (function () {
         pointCount: s.points.length,
         dropped: norm.dropped, intents: [] };
     }
+    // removeSeries: removes the series.
     function removeSeries(id) {
       if (!series[id])
         return { ok: false, error: "unknown-series" };
@@ -246,6 +264,7 @@ var ChartGraph = (function () {
         selection = null;
       return { ok: true, id: id };
     }
+    // setVisible: sets the visible.
     function setVisible(raw) {
       raw = isObj(raw) ? raw : {};
       var s = series[raw.id];
@@ -276,6 +295,7 @@ var ChartGraph = (function () {
       }
       return sum;
     }
+    // domain: returns the domain.
     function domain() {
       var xMin = null, xMax = null,
         yMin = null, yMax = null;
@@ -300,6 +320,7 @@ var ChartGraph = (function () {
       }
       // 5% headroom, never across a log floor.
       var xPad = (xMax - xMin) * 0.05;
+      // yPad: returns the y pad.
       var yPad = (yMax - yMin) * 0.05;
       if (xAxis !== "log" && xAxis !== "category") {
         xMin -= xPad; xMax += xPad;
@@ -319,6 +340,7 @@ var ChartGraph = (function () {
         xMax: round(xMax, 10), yMin: round(yMin, 10),
         yMax: round(yMax, 10), empty: false };
     }
+    // scaleX: scales the x.
     function scaleX(x, d, plot) {
       var t;
       if (xAxis === "log")
@@ -327,6 +349,7 @@ var ChartGraph = (function () {
       else t = (x - d.xMin) / (d.xMax - d.xMin);
       return round(plot.x + t * plot.w, 2);
     }
+    // scaleY: scales the y.
     function scaleY(y, d, plot) {
       var t;
       if (yAxis === "log")
@@ -361,6 +384,7 @@ var ChartGraph = (function () {
       }
       return out;
     }
+    // layout: lays out.
     function layout(raw) {
       raw = isObj(raw) ? raw : {};
       var w = num(raw.w), h = num(raw.h);
@@ -471,6 +495,7 @@ var ChartGraph = (function () {
           yDomain: [d.yMin, d.yMax],
           atMs: num(raw.nowMs) }] };
     }
+    // nearest: returns the nearest.
     function nearest(raw) {
       raw = isObj(raw) ? raw : {};
       var x = num(raw.x);
@@ -492,6 +517,7 @@ var ChartGraph = (function () {
       delete best.dist;
       return { ok: true, point: best };
     }
+    // crosshair: returns the crosshair.
     function crosshair(raw) {
       raw = isObj(raw) ? raw : {};
       var x = num(raw.x);
@@ -515,6 +541,7 @@ var ChartGraph = (function () {
         intents: [{ type: "chart-crosshair", x: x,
           points: points, atMs: num(raw.nowMs) }] };
     }
+    // select: selects an entry by id.
     function select(raw) {
       raw = isObj(raw) ? raw : {};
       var s = series[raw.seriesId];
@@ -534,6 +561,7 @@ var ChartGraph = (function () {
           series: s.id, index: idx, x: p.x, y: p.y,
           atMs: num(raw.nowMs) }] };
     }
+    // setZoom: sets the zoom.
     function setZoom(raw) {
       raw = isObj(raw) ? raw : {};
       if (raw.clear) {
@@ -577,6 +605,8 @@ var ChartGraph = (function () {
           xMax: xMax, yMin: yMin, yMax: yMax,
           atMs: num(raw.nowMs) }] };
     }
+    // view: builds the read-only view of the current state.
+    // UI: chart graph surface descriptor/view.
     function view() {
       return { kind: kind, title: title,
         xAxis: xAxis, yAxis: yAxis,
@@ -616,6 +646,7 @@ var ChartGraph = (function () {
       crosshair: crosshair,
       select: select,
       setZoom: setZoom,
+      // downsample: returns the downsample.
       downsample: function (points, maxOut) {
         var norm = normalizePoints(points);
         if (!norm) return null;
@@ -628,6 +659,8 @@ var ChartGraph = (function () {
           });
       },
       view: view,
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: chart graph surface descriptor/view.
       descriptor: function () {
         var kids = [{ kind: "label",
           label: title || ("Chart (" + kind + ")") }];
@@ -642,6 +675,8 @@ var ChartGraph = (function () {
           children: [{ kind: "col",
             children: kids }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1, kind: kind, title: title,
           xAxis: xAxis, yAxis: yAxis,
@@ -662,6 +697,7 @@ var ChartGraph = (function () {
             yMax: zoom.yMax } : null,
           stats: view().stats };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) || hasSecret(snap, 0))
           return { ok: false, error: "bad-snapshot" };
@@ -708,6 +744,7 @@ var ChartGraph = (function () {
           series: order.length, needsData: needsData,
           selectionDropped: !!snap.selection };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

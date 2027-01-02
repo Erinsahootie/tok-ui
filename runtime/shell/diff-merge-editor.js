@@ -15,26 +15,35 @@ var DiffMergeEditor = (function () {
   var MAX_CELLS = 4000000, MAX_HUNKS = 512;
   var MAX_CONFLICTS = 256;
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(/[\u0000-\u001f\u007f]/g, " ")
       .replace(/\s+/g, " ")
       .replace(/^\s+|\s+$/g, "").slice(0, cap);
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
+  // splitLines: splits the lines.
   function splitLines(text) {
     if (text === "") return [];
     var lines = text.split("\n");
@@ -42,6 +51,7 @@ var DiffMergeEditor = (function () {
       lines.pop();
     return lines;
   }
+  // keyOf: returns the key of.
   function keyOf(line, opts) {
     var k = line;
     if (opts.ignoreWhitespace)
@@ -117,6 +127,7 @@ var DiffMergeEditor = (function () {
         b: m - suf + i });
     return { ops: ops };
   }
+  // wordDiff: returns the word diff.
   function wordDiff(aText, bText) {
     var a = aText.split(/(\s+)/), b = bText
       .split(/(\s+)/);
@@ -130,6 +141,7 @@ var DiffMergeEditor = (function () {
           : a[op.a] };
     });
   }
+  // buildHunks: builds the hunks.
   function buildHunks(ops, aLines, bLines, context) {
     var hunks = [], idx = 0;
     while (idx < ops.length) {
@@ -202,6 +214,8 @@ var DiffMergeEditor = (function () {
     return hunks;
   }
 
+  // createDiffMergeEditor: creates the diff merge editor model with
+  // validated state and intents.
   function createDiffMergeEditor(opts) {
     opts = isObj(opts) ? opts : {};
     var left = { label: "left", text: "" };
@@ -215,6 +229,7 @@ var DiffMergeEditor = (function () {
       applies: 0, invalid: 0 };
     var listeners = [];
 
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       return { ok: false, error: code,
@@ -224,6 +239,7 @@ var DiffMergeEditor = (function () {
             ? input.slice(0, 64) : null,
           atMs: num(nowMs) }] };
     }
+    // checkSide: checks the side.
     function checkSide(raw, label) {
       if (!isObj(raw) ||
           typeof raw.text !== "string" ||
@@ -234,6 +250,7 @@ var DiffMergeEditor = (function () {
           label,
         text: raw.text };
     }
+    // computeDiff: computes the diff.
     function computeDiff() {
       var a = splitLines(left.text);
       var b = splitLines(right.text);
@@ -251,6 +268,7 @@ var DiffMergeEditor = (function () {
         stats: { adds: adds, dels: dels,
           same: same } };
     }
+    // compare: compares.
     function compare(raw) {
       raw = isObj(raw) ? raw : {};
       if (raw.left !== undefined) {
@@ -292,6 +310,7 @@ var DiffMergeEditor = (function () {
           dels: diff.stats.dels,
           atMs: num(raw.nowMs) }] };
     }
+    // navigate: navigates to a location.
     function navigate(raw) {
       raw = isObj(raw) ? raw : {};
       var diff = computeDiff();
@@ -320,6 +339,7 @@ var DiffMergeEditor = (function () {
           aStart: hunk.aStart, bStart: hunk.bStart,
           atMs: num(raw.nowMs) }] };
     }
+    // exportPatch: exports the patch.
     function exportPatch(raw) {
       raw = isObj(raw) ? raw : {};
       var diff = computeDiff();
@@ -413,6 +433,7 @@ var DiffMergeEditor = (function () {
       var baseLines = splitLines(base.text);
       var ourLines = splitLines(ours.text);
       var theirLines = splitLines(theirs.text);
+      // changedRanges: returns the changed ranges.
       function changedRanges(sideLines) {
         var r = diffLines(baseLines, sideLines, {});
         if (r.error) return r;
@@ -441,6 +462,7 @@ var DiffMergeEditor = (function () {
       if (t.error) return t;
       var chunks = [], conflicts = [];
       var oi = 0, ti = 0, pos = 0;
+      // overlaps: reports whether two ranges or rectangles overlap.
       function overlaps(a, b) {
         return a.baseStart < b.baseEnd &&
           b.baseStart < a.baseEnd ||
@@ -525,6 +547,7 @@ var DiffMergeEditor = (function () {
           lines: baseLines.slice(pos) });
       return { chunks: chunks, conflicts: conflicts };
     }
+    // mergedText: returns the merged text.
     function mergedText(merged, withMarkers) {
       var out = [], unresolved = 0;
       merged.chunks.forEach(function (chunk) {
@@ -561,6 +584,7 @@ var DiffMergeEditor = (function () {
           (out.length ? "\n" : ""),
         unresolved: unresolved };
     }
+    // merge: returns the merge.
     function merge(raw) {
       raw = isObj(raw) ? raw : {};
       var sides = [["base", raw.base],
@@ -607,6 +631,7 @@ var DiffMergeEditor = (function () {
           clean: merged.conflicts.length === 0,
           atMs: num(raw.nowMs) }] };
     }
+    // resolve: resolves.
     function resolve(raw) {
       raw = isObj(raw) ? raw : {};
       if (!base || !ours || !theirs)
@@ -656,6 +681,8 @@ var DiffMergeEditor = (function () {
       applyPatch: applyPatch,
       merge: merge,
       resolve: resolve,
+      // view: builds the read-only view of the current state.
+      // UI: diff merge editor surface descriptor/view.
       view: function () {
         var diff = computeDiff();
         return { left: { label: left.label,
@@ -670,6 +697,8 @@ var DiffMergeEditor = (function () {
           resolutions: clone(resolutions),
           counters: clone(stats) };
       },
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: diff merge editor surface descriptor/view.
       descriptor: function () {
         var diff = computeDiff();
         return { kind: "panel",
@@ -682,6 +711,8 @@ var DiffMergeEditor = (function () {
                   diff.stats.adds + " -" +
                   diff.stats.dels) }] }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1, left: clone(left),
           right: clone(right),
@@ -693,6 +724,7 @@ var DiffMergeEditor = (function () {
           cursorHunk: cursorHunk,
           counters: clone(stats) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap))
           return { ok: false, error: "bad-snapshot" };
@@ -737,6 +769,7 @@ var DiffMergeEditor = (function () {
         return { ok: true, mergeReady:
           !!(base && ours && theirs) };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

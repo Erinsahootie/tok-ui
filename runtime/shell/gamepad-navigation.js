@@ -39,22 +39,30 @@ var GamepadNavigation = (function () {
     "token|api[-_]?key|credential|private[-_]?key",
     "i");
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return Math.max(lo, Math.min(hi, v));
   }
+  // text: returns display text for a value.
   function text(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(/[\x00-\x1f\x7f]/g, " ")
       .replace(/^\s+|\s+$/g, "").slice(0, cap || 96);
   }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(v, depth) {
     if (!isObj(v) && !Array.isArray(v)) return false;
     if (depth > 6) return true;
@@ -66,6 +74,8 @@ var GamepadNavigation = (function () {
     }
     return false;
   }
+  // validateSettings: validates a settings object, returning an error or
+  // null.
   function validateSettings(raw, base) {
     var out = { enabled: true, deadzone: 0.25,
       triggerThreshold: 0.5, repeatDelayMs: 400,
@@ -105,6 +115,8 @@ var GamepadNavigation = (function () {
       errors: errors };
   }
 
+  // createGamepadNav: creates the gamepad nav model with validated state
+  // and intents.
   function createGamepadNav(opts) {
     opts = isObj(opts) ? opts : {};
     var checked = validateSettings(opts.settings,
@@ -123,17 +135,20 @@ var GamepadNavigation = (function () {
       backs: 0, actions: 0, repeats: 0 };
     var listeners = [];
 
+    // emit: notifies subscribers of a state change.
     function emit(event) {
       listeners.slice().forEach(function (fn) {
         try { fn(event); } catch (e) { /* host bug */ }
       });
     }
+    // clonePad: returns the clone pad.
     function clonePad(p) {
       return { id: p.id, name: p.name,
         buttons: p.buttons, axes: p.axes,
         connected: p.connected };
     }
 
+    // registerPad: registers the pad.
     function registerPad(raw) {
       if (!isObj(raw) || hasSecret(raw, 0))
         return { ok: false, error: "bad-pad" };
@@ -161,6 +176,7 @@ var GamepadNavigation = (function () {
       emit({ event: "pad-registered", id: id });
       return { ok: true, pad: clonePad(pads[id]) };
     }
+    // disconnectPad: disconnects the pad.
     function disconnectPad(id) {
       var p = pads[id];
       if (!p)
@@ -173,6 +189,7 @@ var GamepadNavigation = (function () {
       emit({ event: "pad-disconnected", id: id });
       return { ok: true, id: id };
     }
+    // setMapping: sets the mapping.
     function setMapping(raw) {
       if (!isObj(raw) || hasSecret(raw, 0))
         return { ok: false, error: "bad-mapping" };
@@ -193,6 +210,7 @@ var GamepadNavigation = (function () {
       mapping = next;
       return { ok: true, mapping: view().mapping };
     }
+    // setSettings: applies validated settings.
     function setSettings(raw) {
       var v = validateSettings(raw, settings);
       if (!v.settings)
@@ -234,6 +252,7 @@ var GamepadNavigation = (function () {
         focusId: focusIndex >= 0
           ? targets[focusIndex].id : null };
     }
+    // moveFocus: moves the focus.
     function moveFocus(direction) {
       if (!targets.length || focusIndex < 0)
         return null;
@@ -262,6 +281,7 @@ var GamepadNavigation = (function () {
       return null;
     }
 
+    // navigateIntent: navigates to the intent.
     function navigateIntent(padId, direction, source,
         nowMs, repeated) {
       var focusId = moveFocus(direction);
@@ -272,6 +292,7 @@ var GamepadNavigation = (function () {
         source: source, repeated: !!repeated,
         focusId: focusId, atMs: nowMs };
     }
+    // actionIntent: returns the action intent.
     function actionIntent(padId, button, nowMs) {
       var action = mapping[button] || "none";
       if (action === "none") return null;
@@ -295,6 +316,7 @@ var GamepadNavigation = (function () {
         button: button, action: action,
         focusId: focusId, atMs: nowMs };
     }
+    // stickDirection: returns the stick direction.
     function stickDirection(axes) {
       var x = clamp(num(axes[0]) || 0, -1, 1);
       var y = clamp(num(axes[1]) || 0, -1, 1);
@@ -415,6 +437,8 @@ var GamepadNavigation = (function () {
         intensity: clamp(intensity, 0, 1) } };
     }
 
+    // view: builds the read-only view of the current state.
+    // UI: gamepad navigation surface descriptor/view.
     function view() {
       var s = {}, m = {};
       Object.keys(settings).forEach(function (k) {
@@ -446,6 +470,7 @@ var GamepadNavigation = (function () {
       setTargets: setTargets,
       feed: feed,
       rumble: rumble,
+      // focus: focuses.
       focus: function (id) {
         var found = -1;
         targets.forEach(function (t, i) {
@@ -457,6 +482,8 @@ var GamepadNavigation = (function () {
         return { ok: true, focusId: id };
       },
       view: view,
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: gamepad navigation surface descriptor/view.
       descriptor: function () {
         var kids = [{ kind: "label",
           label: order.length
@@ -486,12 +513,15 @@ var GamepadNavigation = (function () {
           children: [{ kind: "col",
             children: kids }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         var v = view();
         return { version: 1, settings: v.settings,
           mapping: v.mapping,
           pads: v.pads, counts: v.counts };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) || hasSecret(snap, 0))
           return { ok: false, error: "bad-snapshot" };
@@ -528,6 +558,7 @@ var GamepadNavigation = (function () {
         return { ok: true, dropped: dropped,
           pads: order.length };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

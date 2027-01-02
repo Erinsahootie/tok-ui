@@ -27,26 +27,35 @@ var DiskImageModel = (function () {
     "apfs", "efi", "unknown"];
   var ALIGN = 1048576; // 1 MiB
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(/[\u0000-\u001f\u007f]/g, " ")
       .replace(/\s+/g, " ")
       .replace(/^\s+|\s+$/g, "").slice(0, cap);
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
+  // checkPartition: checks the partition.
   function checkPartition(raw, sectorSize) {
     if (!isObj(raw)) return null;
     var start = num(raw.startSector);
@@ -75,6 +84,7 @@ var DiskImageModel = (function () {
       usedBytes: used === null ? null
         : clamp(Math.floor(used), 0, MAX_SIZE) };
   }
+  // partitionProblems: returns the partition problems.
   function partitionProblems(image) {
     var problems = [], warnings = [];
     var totalSectors = Math.floor(
@@ -114,6 +124,8 @@ var DiskImageModel = (function () {
       warnings: warnings, sorted: sorted };
   }
 
+  // createDiskImageModel: creates the disk image model model with
+  // validated state and intents.
   function createDiskImageModel(opts) {
     opts = isObj(opts) ? opts : {};
     var images = [], activeId = null;
@@ -124,6 +136,7 @@ var DiskImageModel = (function () {
       burns: 0, verifies: 0, invalid: 0 };
     var listeners = [];
 
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       return { ok: false, error: code,
@@ -133,6 +146,7 @@ var DiskImageModel = (function () {
             ? input.slice(0, 64) : null,
           atMs: num(nowMs) }] };
     }
+    // findImage: finds the image.
     function findImage(id) {
       var wanted = typeof id === "string" && id
         ? id : activeId;
@@ -141,6 +155,7 @@ var DiskImageModel = (function () {
           return images[i];
       return null;
     }
+    // summary: returns a summary of the current state.
     function summary(im) {
       return { id: im.id, name: im.name,
         format: im.format, sizeBytes: im.sizeBytes,
@@ -152,6 +167,7 @@ var DiskImageModel = (function () {
         mounted: !!mounts[im.id],
         readOnly: im.format === "iso" };
     }
+    // openImage: opens the image.
     function openImage(raw) {
       raw = isObj(raw) ? raw : {};
       var id = cleanText(raw.id, 64);
@@ -270,6 +286,7 @@ var DiskImageModel = (function () {
       return { imageId: im.id, extents: extents,
         totalFreeBytes: total };
     }
+    // planPartition: plans the partition.
     function planPartition(raw) {
       raw = isObj(raw) ? raw : {};
       var im = findImage(raw.imageId);
@@ -385,6 +402,7 @@ var DiskImageModel = (function () {
           steps: steps.length,
           atMs: num(raw.nowMs) }] };
     }
+    // mount: mounts.
     function mount(raw) {
       raw = isObj(raw) ? raw : {};
       var im = findImage(raw.imageId);
@@ -438,6 +456,7 @@ var DiskImageModel = (function () {
           readOnly: m ? m.readOnly : null,
           atMs: num(raw.nowMs) }] };
     }
+    // burn: returns the burn.
     function burn(raw) {
       raw = isObj(raw) ? raw : {};
       var im = findImage(raw.imageId);
@@ -542,6 +561,7 @@ var DiskImageModel = (function () {
           state: job.state,
           atMs: num(raw.nowMs) }] };
     }
+    // verify: verifies.
     function verify(raw) {
       raw = isObj(raw) ? raw : {};
       var im = findImage(raw.imageId);
@@ -599,12 +619,16 @@ var DiskImageModel = (function () {
       mount: mount,
       burn: burn,
       verify: verify,
+      // view: builds the read-only view of the current state.
+      // UI: disk image surface descriptor/view.
       view: function () {
         return { activeId: activeId,
           images: images.map(summary),
           mounts: clone(mounts), job: clone(job),
           counters: clone(stats) };
       },
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: disk image surface descriptor/view.
       descriptor: function () {
         var im = findImage(null);
         return { kind: "panel",
@@ -616,6 +640,8 @@ var DiskImageModel = (function () {
                 " partitions"
               : "no image" }] }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1, activeId: activeId,
           images: images.map(function (im) {
@@ -623,6 +649,7 @@ var DiskImageModel = (function () {
           }),
           counters: clone(stats) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) ||
             !Array.isArray(snap.images) ||
@@ -655,6 +682,7 @@ var DiskImageModel = (function () {
           });
         return { ok: true, images: images.length };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

@@ -8,10 +8,14 @@ var pings = 0;
 var showA = true;
 var rootText = "";
 
+// makeNote: builds a note entry.
+// UI: links to ping-, status, toggle-a.
 function makeNote(key, label) {
   return ui.embed("note.tui", {
     key: key,
     label: label,
+    // onGone: returns the on gone.
+    // UI: links to ping-, status, toggle-a.
     onGone: function (k) { gone = k; },
     children: 'button "ping parent" id=ping-' + key
   });

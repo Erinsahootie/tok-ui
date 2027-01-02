@@ -33,19 +33,26 @@ var FormWizard = (function () {
     "token|api[-_]?key|credential|private[-_]?key",
     "i");
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // text: returns display text for a value.
   function text(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(/[\x00-\x1f\x7f]/g, " ")
       .replace(/^\s+|\s+$/g, "").slice(0, cap || 96);
   }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(v, depth) {
     if (!isObj(v) && !Array.isArray(v)) return false;
     if (depth > 6) return true;
@@ -62,6 +69,8 @@ var FormWizard = (function () {
     return false;
   }
 
+  // createFormWizard: creates the form wizard model with validated state
+  // and intents.
   function createFormWizard(opts) {
     opts = isObj(opts) ? opts : {};
     var fields = Object.create(null);
@@ -83,11 +92,13 @@ var FormWizard = (function () {
       checks: 0, stepMoves: 0 };
     var listeners = [];
 
+    // emit: notifies subscribers of a state change.
     function emit(event) {
       listeners.slice().forEach(function (fn) {
         try { fn(event); } catch (e) { /* host bug */ }
       });
     }
+    // cloneField: returns the clone field.
     function cloneField(f) {
       return { id: f.id, label: f.label,
         fieldType: f.fieldType,
@@ -97,6 +108,7 @@ var FormWizard = (function () {
         }),
         asyncCheck: f.asyncCheck };
     }
+    // normalizeValidator: normalizes the validator.
     function normalizeValidator(raw) {
       if (!isObj(raw) ||
           VALIDATORS.indexOf(raw.kind) < 0)
@@ -144,6 +156,7 @@ var FormWizard = (function () {
       }
       return null;
     }
+    // normalizeField: normalizes the field.
     function normalizeField(raw) {
       if (!isObj(raw) || hasSecret(raw, 0))
         return null;
@@ -198,6 +211,7 @@ var FormWizard = (function () {
         validators: validators,
         asyncCheck: asyncCheck };
     }
+    // addField: adds the field.
     function addField(raw) {
       var f = normalizeField(raw);
       if (!f) return { ok: false, error: "bad-field" };
@@ -213,6 +227,7 @@ var FormWizard = (function () {
         setValue({ id: f.id, value: raw.initial });
       return { ok: true, field: cloneField(f) };
     }
+    // cloneStep: steps the clone.
     function cloneStep(s) {
       return { id: s.id, title: s.title,
         fieldIds: s.fieldIds.slice(),
@@ -221,6 +236,7 @@ var FormWizard = (function () {
           ? { field: s.visibleWhen.field,
               equals: s.visibleWhen.equals } : null };
     }
+    // addStep: adds the step.
     function addStep(raw) {
       if (!isObj(raw) || hasSecret(raw, 0))
         return { ok: false, error: "bad-step" };
@@ -256,6 +272,7 @@ var FormWizard = (function () {
       stepOrder.push(id);
       return { ok: true, step: cloneStep(step) };
     }
+    // visibleSteps: reports whether it is visible the steps.
     function visibleSteps() {
       if (!stepOrder.length)
         return [{ id: "form", title: "Form",
@@ -269,6 +286,7 @@ var FormWizard = (function () {
           s.visibleWhen.equals;
       });
     }
+    // clampStep: clamps the step.
     function clampStep() {
       var vis = visibleSteps();
       if (currentStep > vis.length - 1)
@@ -277,6 +295,7 @@ var FormWizard = (function () {
       return vis;
     }
 
+    // isEmpty: reports whether the empty condition holds.
     function isEmpty(f) {
       if (f.fieldType === "password") {
         var meta = secretMeta[f.id];
@@ -286,6 +305,7 @@ var FormWizard = (function () {
       return v === undefined || v === null ||
         v === "";
     }
+    // stringValue: returns the string value.
     function stringValue(f) {
       if (f.fieldType === "password") {
         var meta = secretMeta[f.id];
@@ -298,6 +318,7 @@ var FormWizard = (function () {
       return v === undefined || v === null
         ? "" : String(v);
     }
+    // validateField: validates the field.
     function validateField(id) {
       var f = fields[id];
       if (!f) return ["unknown-field"];
@@ -361,6 +382,7 @@ var FormWizard = (function () {
       errors[id] = codes;
       return codes.slice();
     }
+    // validateFields: validates the fields.
     function validateFields(ids) {
       var bad = [];
       ids.forEach(function (id) {
@@ -370,11 +392,13 @@ var FormWizard = (function () {
       });
       return bad;
     }
+    // pendingIn: returns the pending in.
     function pendingIn(ids) {
       return ids.filter(function (id) {
         return !!pendingChecks[id];
       });
     }
+    // setValue: sets the value.
     function setValue(raw) {
       raw = isObj(raw) ? raw : {};
       var f = fields[raw.id];
@@ -429,6 +453,7 @@ var FormWizard = (function () {
       return { ok: true, id: f.id, codes: codes,
         intents: intents };
     }
+    // reportCheck: reports the check.
     function reportCheck(raw) {
       raw = isObj(raw) ? raw : {};
       var f = fields[raw.id];
@@ -443,6 +468,7 @@ var FormWizard = (function () {
       return { ok: true, id: f.id, codes: codes,
         intents: [] };
     }
+    // stepIntent: steps the intent.
     function stepIntent(fromId, toId, nowMs) {
       stats.stepMoves++;
       return { type: "form-step", from: fromId,
@@ -450,6 +476,7 @@ var FormWizard = (function () {
         stepCount: visibleSteps().length,
         atMs: nowMs };
     }
+    // next: returns the next entry.
     function next(raw) {
       raw = isObj(raw) ? raw : {};
       var nowMs = num(raw.nowMs);
@@ -480,6 +507,7 @@ var FormWizard = (function () {
         skipped: bad.length ? step.id : null,
         intents: [stepIntent(from, to.id, nowMs)] };
     }
+    // back: returns the back.
     function back(raw) {
       raw = isObj(raw) ? raw : {};
       var nowMs = num(raw.nowMs);
@@ -494,6 +522,7 @@ var FormWizard = (function () {
         stepIndex: currentStep,
         intents: [stepIntent(from, to.id, nowMs)] };
     }
+    // goTo: returns the go to.
     function goTo(raw) {
       raw = isObj(raw) ? raw : {};
       var nowMs = num(raw.nowMs);
@@ -526,6 +555,7 @@ var FormWizard = (function () {
         stepIndex: currentStep,
         intents: [stepIntent(from, raw.step, nowMs)] };
     }
+    // publicValues: returns the public values.
     function publicValues() {
       var out = {};
       fieldOrder.forEach(function (id) {
@@ -536,6 +566,7 @@ var FormWizard = (function () {
       });
       return out;
     }
+    // submit: returns the submit.
     function submit(raw) {
       raw = isObj(raw) ? raw : {};
       var nowMs = num(raw.nowMs);
@@ -588,6 +619,7 @@ var FormWizard = (function () {
           }),
           atMs: nowMs }] };
     }
+    // reset: resets.
     function reset(raw) {
       raw = isObj(raw) ? raw : {};
       var nowMs = num(raw.nowMs);
@@ -603,6 +635,8 @@ var FormWizard = (function () {
         { type: "form-reset", atMs: nowMs }] };
     }
 
+    // view: builds the read-only view of the current state.
+    // UI: form wizard surface descriptor/view.
     function view() {
       var vis = clampStep();
       var fieldViews = fieldOrder.map(function (id) {
@@ -659,6 +693,8 @@ var FormWizard = (function () {
       submit: submit,
       reset: reset,
       view: view,
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: form wizard surface descriptor/view.
       descriptor: function () {
         var vis = clampStep();
         var step = vis[currentStep];
@@ -687,6 +723,8 @@ var FormWizard = (function () {
           children: [{ kind: "col",
             children: kids }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1,
           fields: fieldOrder.map(function (id) {
@@ -703,6 +741,7 @@ var FormWizard = (function () {
             ? visibleSteps()[currentStep].id : null,
           stats: view().stats };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) || hasSecret(snap, 0))
           return { ok: false, error: "bad-snapshot" };
@@ -759,6 +798,7 @@ var FormWizard = (function () {
           fields: fieldOrder.length,
           steps: stepOrder.length };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

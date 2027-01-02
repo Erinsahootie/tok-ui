@@ -32,17 +32,24 @@ var BadgeAvatarPresence = (function () {
     "#8F00FF", "#0E7490", "#0F766E", "#1D4ED8",
     "#7C3AED"];
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
   }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(v, depth) {
     if (!isObj(v) && !Array.isArray(v)) return false;
     if (depth > 8) return true;
@@ -54,21 +61,26 @@ var BadgeAvatarPresence = (function () {
     }
     return false;
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(/[\u0000-\u001f\u007f]/g, " ")
       .replace(/\s+/g, " ")
       .replace(/^\s+|\s+$/g, "").slice(0, cap);
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
+  // hashOf: returns the hash of.
   function hashOf(s) {
     var h = 5381;
     for (var i = 0; i < s.length; i++)
       h = ((h << 5) + h + s.charCodeAt(i)) >>> 0;
     return h;
   }
+  // initialsOf: returns the initials of.
   function initialsOf(name) {
     var parts = cleanText(name, 64).split(" ")
       .filter(function (p) {
@@ -104,6 +116,8 @@ var BadgeAvatarPresence = (function () {
       ? v : null;
   }
 
+  // createBadgeAvatarPresence: creates the badge avatar presence model
+  // with validated state and intents.
   function createBadgeAvatarPresence(opts) {
     opts = isObj(opts) && !hasSecret(opts, 0)
       ? opts : {};
@@ -121,6 +135,7 @@ var BadgeAvatarPresence = (function () {
       expiries: 0, invalid: 0 };
     var listeners = [];
 
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       return { ok: false, error: code,
@@ -130,6 +145,7 @@ var BadgeAvatarPresence = (function () {
             ? input.slice(0, 64) : null,
           atMs: num(nowMs) }] };
     }
+    // upsert: inserts or updates an entry after validation.
     function upsert(list, byId, row) {
       if (byId[row.id]) {
         for (var i = 0; i < list.length; i++)
@@ -145,12 +161,14 @@ var BadgeAvatarPresence = (function () {
       return r.count > r.maxDisplay
         ? r.maxDisplay + "+" : String(r.count);
     }
+    // badgeVisible: reports whether it is visible the badge.
     function badgeVisible(r) {
       if (r.kind === "count")
         return r.count > 0 || r.showZero;
       if (r.kind === "text") return !!r.text;
       return true;
     }
+    // defineBadge: returns the define badge.
     function defineBadge(raw) {
       raw = isObj(raw) ? raw : {};
       var kind = raw.kind === "dot" ||
@@ -178,6 +196,7 @@ var BadgeAvatarPresence = (function () {
         display: badgeDisplay(row),
         visible: badgeVisible(row), intents: [] };
     }
+    // badgeIntent: returns the badge intent.
     function badgeIntent(r, action, from, nowMs) {
       stats.badgeChanges++;
       return { type: "badge-change", id: r.id,
@@ -186,6 +205,7 @@ var BadgeAvatarPresence = (function () {
         visible: badgeVisible(r), tone: r.tone,
         atMs: num(nowMs) };
     }
+    // updateBadge: updates the badge.
     function updateBadge(raw) {
       raw = isObj(raw) ? raw : {};
       var row = badgeById[raw.id];
@@ -219,6 +239,7 @@ var BadgeAvatarPresence = (function () {
         intents: [badgeIntent(row,
           raw.action || "set", from, raw.nowMs)] };
     }
+    // clearBadge: clears the badge.
     function clearBadge(raw) {
       raw = isObj(raw) ? raw : {};
       var row = badgeById[raw.id];
@@ -263,6 +284,7 @@ var BadgeAvatarPresence = (function () {
         initials: row.initials, color: row.color,
         intents: [] };
     }
+    // setAvatarImage: sets the avatar image.
     function setAvatarImage(raw) {
       raw = isObj(raw) ? raw : {};
       var row = avatarById[raw.id];
@@ -288,6 +310,7 @@ var BadgeAvatarPresence = (function () {
       return p ? p : { status: "offline",
         message: "", lastSeenMs: null, typing: false };
     }
+    // setPresence: sets the presence.
     function setPresence(raw) {
       raw = isObj(raw) ? raw : {};
       if (!avatarById[raw.id] || !STATUSES[raw.status])
@@ -381,6 +404,7 @@ var BadgeAvatarPresence = (function () {
       return { ok: true, id: raw.id,
         members: members.length, intents: [] };
     }
+    // groupView: groups the view.
     function groupView(r) {
       var ordered = r.memberIds.slice()
         .sort(function (a, b) {
@@ -406,6 +430,8 @@ var BadgeAvatarPresence = (function () {
     (Array.isArray(opts.groups) ? opts.groups : [])
       .forEach(defineGroup);
 
+    // view: builds the read-only view of the current state.
+    // UI: badge avatar presence surface descriptor/view.
     function view() {
       return {
         badges: badges.map(function (r) {
@@ -443,6 +469,8 @@ var BadgeAvatarPresence = (function () {
       setPresence: setPresence,
       defineGroup: defineGroup,
       tick: tick, view: view,
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: badge avatar presence surface descriptor/view.
       descriptor: function () {
         var v = view(), kids = [];
         v.badges.forEach(function (b) {
@@ -471,6 +499,8 @@ var BadgeAvatarPresence = (function () {
           children: [{ kind: "col",
             children: kids }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1,
           badges: badges.map(function (r) {
@@ -495,6 +525,7 @@ var BadgeAvatarPresence = (function () {
           // presence/typing never snapshot.
           stats: view().stats };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) || hasSecret(snap, 0) ||
             !Array.isArray(snap.badges) ||
@@ -527,6 +558,7 @@ var BadgeAvatarPresence = (function () {
           avatars: avatars.length,
           groups: groups.length };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

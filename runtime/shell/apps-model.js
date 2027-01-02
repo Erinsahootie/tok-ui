@@ -46,22 +46,27 @@ var AppsModel = (function () {
     "database", "font", "key", "certificate", "app",
     "library", "config", "log", "mic", "camera", "lock", "unlock", "eye", "battery", "signal", "sync", "upload", "warning", "headphones", "minimize", "maximize", "restore", "close", "launcher", "task-view", "widgets", "split-left", "split-right", "snap-layout", "pin", "ethernet", "airplane", "vpn", "saver", "sleep", "restart", "shutdown", "brightness", "moon", "quick-settings", "desktop", "pictures", "videos", "trash-full", "drive", "ssd", "usb", "optical", "network", "cloud", "new-folder", "cut", "copy", "paste", "rename", "share", "properties", "chevron", "remove", "edit", "save", "undo", "redo", "filter", "sort", "radio", "kebab", "meatball", "hamburger", "expand", "collapse", "shield", "info", "error", "success", "help", "loading", "monitor", "editor", "calculator", "calendar", "alarm", "screenshot", "browser"];;
 
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, max) {
     var s = String(v == null ? "" : v)
       .replace(/[\u0000-\u001f\u007f]/g, " ")
       .replace(/^\s+|\s+$/g, "");
     return s.length > max ? s.slice(0, max) : s;
   }
+  // isIcon: reports whether a value is a valid icon name.
   function isIcon(name) {
     for (var i = 0; i < ICONS.length; i++)
       if (ICONS[i] === name) return true;
     return false;
   }
+  // emitTo: notifies one listener list of a state change.
   function emitTo(listeners, ev) {
     for (var i = 0; i < listeners.length; i++) {
       try { listeners[i](ev); } catch (e) { /* listener's bug */ }
     }
   }
+  // subscribe: subscribes a listener to state changes.
   function subscribe(listeners, fn) {
     listeners.push(fn);
     return function () {
@@ -85,6 +90,7 @@ var AppsModel = (function () {
       keywords: "agents grants audit principals" }
   ];
 
+  // normalizeApp: normalizes the app.
   function normalizeApp(raw) {
     if (!raw || typeof raw.name !== "string" || !raw.name)
       return null;
@@ -95,6 +101,8 @@ var AppsModel = (function () {
       icon: isIcon(raw.icon) ? raw.icon : "star" };
   }
 
+  // createLauncher: creates the launcher model with validated state and
+  // intents.
   function createLauncher(apps) {
     var list = [], seen = {};
     var src = apps || DEFAULT_APPS;
@@ -129,6 +137,7 @@ var AppsModel = (function () {
       }
       return total;
     }
+    // matches: reports whether an entry matches a query.
     function matches() {
       var tokens = query.toLowerCase().split(/\s+/)
         .filter(function (t) { return t.length > 0; });
@@ -148,6 +157,7 @@ var AppsModel = (function () {
           selected: j === selected });
       return out;
     }
+    // clampSelected: clamps the selected.
     function clampSelected() {
       var n = matches().length;
       if (selected >= n) selected = Math.max(0, n - 1);
@@ -155,25 +165,32 @@ var AppsModel = (function () {
     }
 
     var launcher = {
+      // apps: returns the apps.
       apps: function () { return matches(); },
       matches: matches,
+      // query: returns the query.
       query: function () { return query; },
+      // setQuery: sets the search query.
       setQuery: function (q) {
         query = String(q == null ? "" : q).slice(0, 128);
         selected = 0;
         emitTo(listeners, { type: "query", query: query });
         return matches();
       },
+      // type: returns the type.
       type: function (text) {
         return launcher.setQuery(query + String(text || ""));
       },
+      // selectedIndex: indexes the selected.
       selectedIndex: function () { return selected; },
+      // moveSelection: moves the selection.
       moveSelection: function (delta) {
         var n = matches().length;
         if (!n) { selected = 0; return null; }
         selected = ((selected + delta) % n + n) % n;
         return matches()[selected];
       },
+      // select: selects an entry by id.
       select: function (name) {
         var found = matches();
         for (var i = 0; i < found.length; i++) {
@@ -230,6 +247,7 @@ var AppsModel = (function () {
             icon: a.icon };
         }) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!snap || typeof snap !== "object" ||
             Array.isArray(snap) ||
@@ -253,6 +271,7 @@ var AppsModel = (function () {
           dropped: dropped,
           snapshot: launcher.snapshot() };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) { return subscribe(listeners, fn); }
     };
     clampSelected();
@@ -335,6 +354,8 @@ var AppsModel = (function () {
     return { cols: cols, rows: rows };
   }
 
+  // createTerminal: creates the terminal model with validated state and
+  // intents.
   function createTerminal(opts) {
     opts = opts || {};
     var maxLines = opts.maxLines || 500;
@@ -349,10 +370,12 @@ var AppsModel = (function () {
     var input = "";
     var listeners = [];
 
+    // pushLine: appends a line to the transcript.
     function pushLine(line) {
       lines.push(line);
       while (lines.length > maxLines) lines.shift();
     }
+    // writeChar: writes one character to the terminal grid.
     function writeChar(ch) {
       if (cursor < partial.length) {
         partial = partial.slice(0, cursor) + ch +
@@ -416,6 +439,7 @@ var AppsModel = (function () {
           } else if (code === 8) {
             if (cursor > 0) cursor--;
           } else if (ch === "\t") {
+            // next: returns the next entry.
             var next = (Math.floor(cursor / 8) + 1) * 8;
             while (cursor < next) writeChar(" ");
           } else if (code === 7) {
@@ -428,11 +452,15 @@ var AppsModel = (function () {
         emitTo(listeners, { type: "output" });
         return term.visible();
       },
+      // pushLine: appends a line to the transcript.
       pushLine: function (line) {
         pushLine(String(line == null ? "" : line));
       },
+      // lines: returns the lines.
       lines: function () { return lines.slice(0); },
+      // partial: returns the partial.
       partial: function () { return partial; },
+      // cursor: returns the cursor.
       cursor: function () { return cursor; },
       // Lines to paint: scrollback + partial, last `rows`.
       visible: function (rows) {
@@ -442,6 +470,7 @@ var AppsModel = (function () {
           shown = shown.slice(shown.length - rows);
         return shown;
       },
+      // clear: clears.
       clear: function () {
         lines = []; partial = ""; cursor = 0;
         emitTo(listeners, { type: "clear" });
@@ -449,18 +478,22 @@ var AppsModel = (function () {
       // Command history (fallback mode; PTY mode the shell
       // owns it). submit() records + returns argv intent.
       input: function () { return input; },
+      // setInput: sets the input.
       setInput: function (text) {
         input = String(text == null ? "" : text);
         if (histIdx !== -1) histIdx = -1;
         draft = input;
         return input;
       },
+      // type: returns the type.
       type: function (text) {
         return term.setInput(input + String(text || ""));
       },
+      // backspace: returns the backspace.
       backspace: function () {
         return term.setInput(input.slice(0, -1));
       },
+      // submit: returns the submit.
       submit: function () {
         var cmd = input;
         var argv = splitArgv(cmd);
@@ -474,7 +507,9 @@ var AppsModel = (function () {
         emitTo(listeners, intent);
         return intent;
       },
+      // history: returns the change history.
       history: function () { return history.slice(0); },
+      // historyUp: returns the history up.
       historyUp: function () {
         if (!history.length) return input;
         if (histIdx === -1) {
@@ -484,6 +519,7 @@ var AppsModel = (function () {
         input = history[histIdx];
         return input;
       },
+      // historyDown: returns the history down.
       historyDown: function () {
         if (histIdx === -1) return input;
         if (histIdx < history.length - 1) {
@@ -505,6 +541,7 @@ var AppsModel = (function () {
         return { lines: lines.slice(0),
           history: history.slice(0), input: input };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!snap || typeof snap !== "object" ||
             Array.isArray(snap))
@@ -553,6 +590,7 @@ var AppsModel = (function () {
           history: history.length, dropped: dropped,
           snapshot: term.snapshot() };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) { return subscribe(listeners, fn); }
     };
     return term;
@@ -576,12 +614,14 @@ var AppsModel = (function () {
     }
     return (abs ? "/" : "") + out.join("/") || (abs ? "/" : ".");
   }
+  // joinPath: joins the path.
   function joinPath(base, name) {
     if (String(name).charAt(0) === "/")
       return normalizePath(name);
     return normalizePath(
       (base === "/" ? "" : base) + "/" + name);
   }
+  // formatSize: formats the size.
   function formatSize(bytes) {
     var n = Number(bytes);
     if (!isFinite(n) || n < 0) return "";
@@ -593,6 +633,8 @@ var AppsModel = (function () {
     return (Math.round(n / 107374182.4) / 10) + " GiB";
   }
 
+  // createFiles: creates the files model with validated state and
+  // intents.
   function createFiles(opts) {
     opts = opts || {};
     var root = normalizePath(opts.root || "/");
@@ -606,10 +648,12 @@ var AppsModel = (function () {
     var selected = 0;
     var listeners = [];
 
+    // withinRoot: returns the within root.
     function withinRoot(p) {
       if (root === "/") return true;
       return p === root || p.indexOf(root + "/") === 0;
     }
+    // setEntries: sets the entries.
     function setEntries(list) {
       entries = [];
       var src = list || [];
@@ -627,6 +671,7 @@ var AppsModel = (function () {
       selected = 0;
       return entries.length;
     }
+    // visibleEntries: reports whether it is visible the entries.
     function visibleEntries() {
       var out = [];
       var q = filter.toLowerCase();
@@ -654,6 +699,7 @@ var AppsModel = (function () {
       });
       return out;
     }
+    // decorate: returns the decorate.
     function decorate(list) {
       var out = [];
       for (var i = 0; i < list.length; i++) {
@@ -669,8 +715,11 @@ var AppsModel = (function () {
     }
 
     var files = {
+      // root: returns the root.
       root: function () { return root; },
+      // path: returns the path.
       path: function () { return path; },
+      // breadcrumbs: returns the breadcrumbs.
       breadcrumbs: function () {
         var rel = root === "/" ? path.slice(1)
           : path.slice(root.length).replace(/^\//, "");
@@ -692,7 +741,9 @@ var AppsModel = (function () {
           count: n });
         return files.list();
       },
+      // list: builds a descriptor list node.
       list: function () { return decorate(visibleEntries()); },
+      // setSort: sets the sort.
       setSort: function (by, desc, dirs) {
         if (by === "name" || by === "size" ||
             by === "mtime" || by === "kind") sortBy = by;
@@ -701,20 +752,24 @@ var AppsModel = (function () {
         selected = 0;
         return files.list();
       },
+      // sort: sorts.
       sort: function () {
         return { by: sortBy, desc: sortDesc,
           dirsFirst: dirsFirst };
       },
+      // setFilter: sets the active filter.
       setFilter: function (q) {
         filter = String(q == null ? "" : q).slice(0, 128);
         selected = 0;
         return files.list();
       },
+      // setShowHidden: sets the show hidden.
       setShowHidden: function (on) {
         showHidden = !!on;
         selected = 0;
         return files.list();
       },
+      // moveSelection: moves the selection.
       moveSelection: function (delta) {
         var list = visibleEntries();
         if (!list.length) { selected = 0; return null; }
@@ -722,6 +777,7 @@ var AppsModel = (function () {
           selected + delta));
         return decorate(list)[selected];
       },
+      // select: selects an entry by id.
       select: function (name) {
         var list = visibleEntries();
         for (var i = 0; i < list.length; i++) {
@@ -757,6 +813,7 @@ var AppsModel = (function () {
         emitTo(listeners, intent);
         return intent;
       },
+      // up: returns the up.
       up: function () {
         if (path === root) return null;
         path = normalizePath(path + "/..");
@@ -767,6 +824,7 @@ var AppsModel = (function () {
         emitTo(listeners, nav);
         return nav;
       },
+      // goTo: returns the go to.
       goTo: function (target) {
         var p = normalizePath(
           String(target).charAt(0) === "/"
@@ -792,6 +850,7 @@ var AppsModel = (function () {
           dirsFirst: dirsFirst,
           showHidden: showHidden, filter: filter };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!snap || typeof snap !== "object" ||
             Array.isArray(snap))
@@ -821,6 +880,7 @@ var AppsModel = (function () {
           needsList: true,
           snapshot: files.snapshot() };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) { return subscribe(listeners, fn); }
     };
     if (opts.entries) setEntries(opts.entries);
@@ -855,6 +915,8 @@ var AppsModel = (function () {
       step: 100, value: 500 }
   ];
 
+  // createSettings: creates the settings model with validated state and
+  // intents.
   function createSettings(defs) {
     var order = [], byId = {}, values = {}, baseline = {};
     var listeners = [];
@@ -876,6 +938,7 @@ var AppsModel = (function () {
       values[def.id] = v.ok ? v.value : defaultFor(def);
       baseline[def.id] = values[def.id];
     }
+    // defaultFor: returns the default for.
     function defaultFor(def) {
       if (def.kind === "choice")
         return def.options && def.options.length
@@ -883,6 +946,7 @@ var AppsModel = (function () {
       if (def.kind === "range") return def.min || 0;
       return false;
     }
+    // validate: validates.
     function validate(def, value) {
       if (def.kind === "toggle") {
         if (typeof value !== "boolean")
@@ -907,6 +971,7 @@ var AppsModel = (function () {
     }
 
     var settings = {
+      // defs: returns the defs.
       defs: function () {
         var out = [];
         for (var i = 0; i < order.length; i++) {
@@ -920,9 +985,11 @@ var AppsModel = (function () {
         }
         return out;
       },
+      // get: returns.
       get: function (id) {
         return byId[id] ? values[id] : undefined;
       },
+      // set: sets.
       set: function (id, value) {
         var def = byId[id];
         if (!def)
@@ -936,6 +1003,7 @@ var AppsModel = (function () {
             value: v.value });
         return { ok: true, value: v.value, changed: changed };
       },
+      // toggle: toggles.
       toggle: function (id) {
         var def = byId[id];
         if (!def || def.kind !== "toggle")
@@ -952,6 +1020,7 @@ var AppsModel = (function () {
         return settings.set(id,
           def.options[(at + 1) % def.options.length]);
       },
+      // dirty: reports whether it needs repainting.
       dirty: function () {
         var out = [];
         for (var i = 0; i < order.length; i++)
@@ -964,11 +1033,14 @@ var AppsModel = (function () {
         for (var i = 0; i < order.length; i++)
           baseline[order[i]] = values[order[i]];
       },
+      // reset: resets.
       reset: function () {
         for (var i = 0; i < order.length; i++)
           values[order[i]] = baseline[order[i]];
         emitTo(listeners, { type: "reset" });
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         var out = {};
         for (var i = 0; i < order.length; i++)
@@ -1001,6 +1073,7 @@ var AppsModel = (function () {
         r.snapshot = settings.snapshot();
         return r;
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) { return subscribe(listeners, fn); }
     };
     return settings;

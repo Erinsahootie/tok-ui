@@ -14,21 +14,28 @@ var ContactsMessagesModel = (function () {
   var MAX_NAME = 80, MAX_ID = 64, MAX_ATTEMPTS = 3;
   var HANDLE_KINDS = ["email", "phone", "handle"];
 
+  // clean: returns trimmed, control-character-free text capped in
+  // length, or null.
   function clean(s, cap) {
     if (typeof s !== "string") return null;
     s = s.replace(/[\x00-\x1f\x7f]/g, "").replace(/^\s+|\s+$/g, "");
     return s ? s.slice(0, cap) : null;
   }
+  // body: returns the body.
   function body(s) { // keep newlines, strip other controls
     if (typeof s !== "string") return null;
     s = s.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "")
       .replace(/^\s+|\s+$/g, "");
     return s ? s.slice(0, MAX_BODY) : null;
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return (typeof v === "number" && isFinite(v)) ? v : null;
   }
 
+  // createContactsMessages: creates the contacts messages model with
+  // validated state and intents.
   function createContactsMessages() {
     var contacts = {};   // id -> contact
     var contactOrder = [];
@@ -37,10 +44,13 @@ var ContactsMessagesModel = (function () {
     var seq = 0;
     var listeners = [];
 
+    // emit: notifies subscribers of a state change.
     function emit(kind, id) {
       for (var i = 0; i < listeners.length; i++)
         listeners[i]({ kind: kind, id: id || null });
     }
+    // handleOk: handles the ok.
+    // UI: contacts messages element events.
     function handleOk(kind, value) {
       if (kind === "email")
         return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(value);
@@ -51,6 +61,7 @@ var ContactsMessagesModel = (function () {
       }
       return value.length >= 1;
     }
+    // validateHandles: validates the handles.
     function validateHandles(list, selfId) {
       if (!(list instanceof Array)) list = [];
       var out = [], seen = {}, i;
@@ -81,6 +92,7 @@ var ContactsMessagesModel = (function () {
       }
       return { handles: out };
     }
+    // contactView: returns the contact view.
     function contactView(c) {
       return { id: c.id, name: c.name,
         favourite: c.favourite,
@@ -88,6 +100,7 @@ var ContactsMessagesModel = (function () {
           return { kind: h.kind, value: h.value }; }),
         notes: c.notes };
     }
+    // threadView: returns the thread view.
     function threadView(t) {
       var last = t.messages.length ?
         t.messages[t.messages.length - 1] : null;
@@ -103,6 +116,7 @@ var ContactsMessagesModel = (function () {
         lastBody: last ? last.body.slice(0, 80) : "",
         lastFrom: last ? last.from : null };
     }
+    // findMsg: finds the msg.
     function findMsg(t, msgId) {
       for (var i = 0; i < t.messages.length; i++)
         if (t.messages[i].id === msgId) return t.messages[i];
@@ -110,6 +124,7 @@ var ContactsMessagesModel = (function () {
     }
 
     var model = {
+      // addContact: adds the contact.
       addContact: function (raw) {
         if (!raw || typeof raw !== "object")
           return { ok: false, error: "not-an-object" };
@@ -130,6 +145,7 @@ var ContactsMessagesModel = (function () {
         contactOrder.push(id); emit("contact", id);
         return { ok: true, id: id };
       },
+      // updateContact: updates the contact.
       updateContact: function (id, patch) {
         var cur = contacts[id];
         if (!cur) return { ok: false, error: "unknown-id" };
@@ -153,6 +169,7 @@ var ContactsMessagesModel = (function () {
         emit("contact", id);
         return { ok: true, id: id };
       },
+      // removeContact: removes the contact.
       removeContact: function (id) {
         if (!contacts[id])
           return { ok: false, error: "unknown-id" };
@@ -167,6 +184,7 @@ var ContactsMessagesModel = (function () {
         emit("contact", id);
         return { ok: true };
       },
+      // mergeContacts: returns the merge contacts.
       mergeContacts: function (keepId, dropId) {
         var keep = contacts[keepId], drop = contacts[dropId];
         if (!keep || !drop || keepId === dropId)
@@ -199,9 +217,11 @@ var ContactsMessagesModel = (function () {
         emit("contact", keepId);
         return { ok: true, id: keepId };
       },
+      // contact: returns the contact.
       contact: function (id) {
         return contacts[id] ? contactView(contacts[id]) : null;
       },
+      // contacts: returns the contacts.
       contacts: function () {
         return contactOrder.map(function (id) {
           return contactView(contacts[id]); })
@@ -210,6 +230,7 @@ var ContactsMessagesModel = (function () {
               (a.name.toLowerCase() < b.name.toLowerCase() ?
                 -1 : 1); });
       },
+      // searchContacts: searches the contacts.
       searchContacts: function (query) {
         var q = clean(query, MAX_NAME);
         if (!q) return model.contacts();
@@ -231,6 +252,8 @@ var ContactsMessagesModel = (function () {
         return scored.slice(0, 50).map(function (s) {
           return contactView(s.c); });
       },
+      // createThread: creates the thread model with validated state and
+      // intents.
       createThread: function (id, contactIds, title) {
         var tid = clean(id, MAX_ID);
         if (!tid) return { ok: false, error: "bad-id" };
@@ -257,6 +280,7 @@ var ContactsMessagesModel = (function () {
         threadOrder.push(tid); emit("thread", tid);
         return { ok: true, id: tid };
       },
+      // setThreadFlags: sets the thread flags.
       setThreadFlags: function (id, flags) {
         var t = threads[id];
         if (!t) return { ok: false, error: "unknown-id" };
@@ -268,6 +292,7 @@ var ContactsMessagesModel = (function () {
         emit("thread", id);
         return { ok: true, thread: threadView(t) };
       },
+      // setDraft: sets the draft.
       setDraft: function (id, text) {
         var t = threads[id];
         if (!t) return { ok: false, error: "unknown-id" };
@@ -276,6 +301,7 @@ var ContactsMessagesModel = (function () {
         emit("draft", id);
         return { ok: true, draft: t.draft };
       },
+      // send: sends.
       send: function (threadId, text, nowMs) {
         var t = threads[threadId];
         if (!t) return { ok: false, error: "unknown-id" };
@@ -295,6 +321,7 @@ var ContactsMessagesModel = (function () {
             messageId: msg.id,
             to: t.contactIds.slice(0), body: b } };
       },
+      // markSent: returns the mark sent.
       markSent: function (threadId, msgId, state) {
         var t = threads[threadId];
         var msg = t && findMsg(t, msgId);
@@ -305,6 +332,7 @@ var ContactsMessagesModel = (function () {
         msg.state = state; emit("message", threadId);
         return { ok: true, state: state };
       },
+      // retry: returns the retry.
       retry: function (threadId, msgId) {
         var t = threads[threadId];
         var msg = t && findMsg(t, msgId);
@@ -320,6 +348,7 @@ var ContactsMessagesModel = (function () {
             messageId: msg.id, to: t.contactIds.slice(0),
             body: msg.body } };
       },
+      // receive: returns the receive.
       receive: function (threadId, fromId, text, nowMs) {
         var t = threads[threadId];
         if (!t) return { ok: false, error: "unknown-id" };
@@ -339,6 +368,7 @@ var ContactsMessagesModel = (function () {
         return { ok: true, message: msg, unread: t.unread,
           badge: model.badgeCount() };
       },
+      // markRead: reads the mark.
       markRead: function (threadId, upToMs) {
         var t = threads[threadId];
         if (!t) return { ok: false, error: "unknown-id" };
@@ -354,6 +384,7 @@ var ContactsMessagesModel = (function () {
         emit("thread", threadId);
         return { ok: true, marked: n, unread: t.unread };
       },
+      // badgeCount: counts the badge.
       badgeCount: function () { // muted threads excluded
         var n = 0, i;
         for (i = 0; i < threadOrder.length; i++) {
@@ -362,6 +393,7 @@ var ContactsMessagesModel = (function () {
         }
         return n;
       },
+      // threads: returns the threads.
       threads: function () {
         return threadOrder.map(function (id) {
           return threadView(threads[id]); })
@@ -369,6 +401,7 @@ var ContactsMessagesModel = (function () {
             return (b.pinned - a.pinned) ||
               b.lastAtMs - a.lastAtMs; });
       },
+      // messages: returns the messages.
       messages: function (threadId, limit) {
         var t = threads[threadId];
         if (!t) return null;
@@ -379,6 +412,7 @@ var ContactsMessagesModel = (function () {
             atMs: m.atMs, state: m.state,
             attempts: m.attempts, read: m.read }; });
       },
+      // searchMessages: searches the messages.
       searchMessages: function (query) {
         var q = clean(query, MAX_NAME);
         if (!q) return [];
@@ -398,6 +432,8 @@ var ContactsMessagesModel = (function () {
         out.sort(function (a, b) { return b.atMs - a.atMs; });
         return out.slice(0, 50);
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { seq: seq,
           contacts: contactOrder.map(function (id) {
@@ -413,6 +449,7 @@ var ContactsMessagesModel = (function () {
                   attempts: m.attempts, read: m.read }; }) };
           }) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!snap || typeof snap !== "object")
           return { ok: false, errors: ["not-an-object"] };
@@ -428,6 +465,7 @@ var ContactsMessagesModel = (function () {
         var tl = snap.threads || [];
         for (i = 0; i < tl.length; i++) {
           var raw = tl[i] || {};
+          // parts: returns the parts.
           var parts = (raw.contactIds || []).filter(
             function (id) { return !!contacts[id]; });
           if (!parts.length) {
@@ -472,6 +510,7 @@ var ContactsMessagesModel = (function () {
         emit("restore", null);
         return { ok: errors.length === 0, errors: errors };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         listeners.push(fn);
         return function () {

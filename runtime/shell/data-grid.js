@@ -31,22 +31,30 @@ var DataGrid = (function () {
     "token|api[-_]?key|credential|private[-_]?key",
     "i");
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return Math.max(lo, Math.min(hi, v));
   }
+  // text: returns display text for a value.
   function text(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(/[\x00-\x1f\x7f]/g, " ")
       .replace(/^\s+|\s+$/g, "").slice(0, cap || 96);
   }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(v, depth) {
     if (!isObj(v) && !Array.isArray(v)) return false;
     if (depth > 6) return true;
@@ -58,6 +66,8 @@ var DataGrid = (function () {
     }
     return false;
   }
+  // validateSettings: validates a settings object, returning an error or
+  // null.
   function validateSettings(raw, base) {
     var out = { rowHeight: 28, overscan: 4,
       multiSelect: true, frozenColumns: 0 };
@@ -94,6 +104,8 @@ var DataGrid = (function () {
       errors: errors };
   }
 
+  // createDataGrid: creates the data grid model with validated state and
+  // intents.
   function createDataGrid(opts) {
     opts = isObj(opts) ? opts : {};
     var checked = validateSettings(opts.settings,
@@ -121,11 +133,13 @@ var DataGrid = (function () {
       selections: 0 };
     var listeners = [];
 
+    // emit: notifies subscribers of a state change.
     function emit(event) {
       listeners.slice().forEach(function (fn) {
         try { fn(event); } catch (e) { /* host bug */ }
       });
     }
+    // cloneColumn: returns the clone column.
     function cloneColumn(c) {
       return { id: c.id, title: c.title,
         width: c.width, minWidth: c.minWidth,
@@ -133,6 +147,7 @@ var DataGrid = (function () {
         searchable: c.searchable, align: c.align,
         columnType: c.columnType, hidden: c.hidden };
     }
+    // normalizeColumn: normalizes the column.
     function normalizeColumn(raw) {
       if (!isObj(raw) || hasSecret(raw, 0))
         return null;
@@ -165,6 +180,7 @@ var DataGrid = (function () {
         align: align, columnType: columnType,
         hidden: !!raw.hidden };
     }
+    // addColumn: adds the column.
     function addColumn(raw) {
       var c = normalizeColumn(raw);
       if (!c) return { ok: false, error: "bad-column" };
@@ -178,6 +194,7 @@ var DataGrid = (function () {
       columnOrder.push(c.id);
       return { ok: true, column: cloneColumn(c) };
     }
+    // setSettings: applies validated settings.
     function setSettings(raw) {
       var v = validateSettings(raw, settings);
       if (!v.settings)
@@ -187,6 +204,7 @@ var DataGrid = (function () {
         intents: [] };
     }
 
+    // cleanCell: returns the clean cell.
     function cleanCell(v) {
       if (v === null || v === undefined) return null;
       if (typeof v === "number")
@@ -196,6 +214,7 @@ var DataGrid = (function () {
         return v.slice(0, MAX_CELL_TEXT);
       return null; // objects never enter the grid
     }
+    // normalizeRow: normalizes the row.
     function normalizeRow(raw) {
       if (!isObj(raw) || hasSecret(raw, 0))
         return null;
@@ -209,6 +228,7 @@ var DataGrid = (function () {
       });
       return { id: id, cells: cells };
     }
+    // setRows: sets the rows.
     function setRows(rawRows) {
       if (!Array.isArray(rawRows))
         return { ok: false, error: "bad-rows" };
@@ -250,6 +270,7 @@ var DataGrid = (function () {
       loadedRange = null;
       return { ok: true, total: total };
     }
+    // reportLoadedRange: reports the loaded range.
     function reportLoadedRange(raw) {
       raw = isObj(raw) ? raw : {};
       var start = num(raw.start), end = num(raw.end);
@@ -261,11 +282,13 @@ var DataGrid = (function () {
       return { ok: true, loadedRange: loadedRange };
     }
 
+    // cellText: returns the cell text.
     function cellText(row, cid) {
       var v = row.cells[cid];
       return v === null || v === undefined
         ? "" : String(v);
     }
+    // rowMatches: returns the row matches.
     function rowMatches(row) {
       if (query) {
         var hit = false;
@@ -295,6 +318,7 @@ var DataGrid = (function () {
       }
       return true;
     }
+    // compareCells: compares the cells.
     function compareCells(a, b, columnType) {
       // Nulls last in both directions (the caller
       // flips only non-null comparisons).
@@ -336,10 +360,12 @@ var DataGrid = (function () {
       }
       return out.map(function (e) { return e.row; });
     }
+    // displayCount: counts the display.
     function displayCount() {
       return remoteTotal !== null ? remoteTotal
         : displayRows().length;
     }
+    // setSort: sets the sort.
     function setSort(raw) {
       raw = isObj(raw) ? raw : {};
       var nowMs = num(raw.nowMs);
@@ -379,6 +405,7 @@ var DataGrid = (function () {
       return { ok: true, sort: view().sort,
         intents: intents };
     }
+    // setFilter: sets the active filter.
     function setFilter(raw) {
       raw = isObj(raw) ? raw : {};
       var nowMs = num(raw.nowMs);
@@ -413,10 +440,12 @@ var DataGrid = (function () {
         filters: filters.slice(), intents: intents };
     }
 
+    // rowHeightAt: returns the row height at.
     function rowHeightAt(index) {
       var h = measured[index];
       return h === undefined ? settings.rowHeight : h;
     }
+    // totalHeight: returns the total height.
     function totalHeight(count) {
       if (!measuredCount)
         return count * settings.rowHeight;
@@ -427,6 +456,7 @@ var DataGrid = (function () {
       });
       return total;
     }
+    // offsetOf: returns the offset of.
     function offsetOf(index) {
       if (!measuredCount)
         return index * settings.rowHeight;
@@ -451,6 +481,7 @@ var DataGrid = (function () {
           offsetOf(i) + rowHeightAt(i) <= y) i++;
       return i;
     }
+    // computeWindow: computes the window.
     function computeWindow() {
       var count = displayCount();
       var height = totalHeight(count);
@@ -473,6 +504,7 @@ var DataGrid = (function () {
         firstVisible: count ? first : null,
         lastVisible: count ? last : null };
     }
+    // fetchIntent: fetches the intent.
     function fetchIntent(nowMs) {
       var w = computeWindow();
       stats.fetches++;
@@ -483,6 +515,7 @@ var DataGrid = (function () {
         query: query, filters: filters.slice(),
         atMs: nowMs };
     }
+    // windowIntent: returns the window intent.
     function windowIntent(nowMs) {
       var w = computeWindow();
       stats.windows++;
@@ -499,6 +532,7 @@ var DataGrid = (function () {
         spacerBottom: w.spacerBottom,
         rowIds: ids, atMs: nowMs };
     }
+    // setScroll: sets the scroll.
     function setScroll(raw) {
       raw = isObj(raw) ? raw : {};
       var top = num(raw.scrollTop);
@@ -523,6 +557,7 @@ var DataGrid = (function () {
       return { ok: true, window: computeWindow(),
         intents: intents };
     }
+    // scrollToIndex: scrolls the to index.
     function scrollToIndex(raw) {
       raw = isObj(raw) ? raw : {};
       var index = num(raw.index);
@@ -538,6 +573,7 @@ var DataGrid = (function () {
         viewportHeight: viewportHeight,
         nowMs: nowMs });
     }
+    // setMeasuredHeight: sets the measured height.
     function setMeasuredHeight(raw) {
       raw = isObj(raw) ? raw : {};
       var index = num(raw.index);
@@ -559,12 +595,14 @@ var DataGrid = (function () {
         height: measured[key] };
     }
 
+    // selectionIntent: returns the selection intent.
     function selectionIntent(nowMs) {
       stats.selections++;
       return { type: "data-grid-selection",
         selected: selectionOrder.slice(),
         cursor: cursor, atMs: nowMs };
     }
+    // setSelection: sets the selection.
     function setSelection(ids, nowMs) {
       selection = Object.create(null);
       selectionOrder = [];
@@ -580,6 +618,7 @@ var DataGrid = (function () {
         selected: selectionOrder.slice(),
         intents: [selectionIntent(nowMs)] };
     }
+    // select: selects an entry by id.
     function select(raw) {
       raw = isObj(raw) ? raw : {};
       var nowMs = num(raw.nowMs);
@@ -628,6 +667,7 @@ var DataGrid = (function () {
           selectionOrder.concat([id]), nowMs);
       return setSelection([id], nowMs);
     }
+    // moveCursor: moves the cursor by a delta, clamped to the list.
     function moveCursor(raw) {
       raw = isObj(raw) ? raw : {};
       var nowMs = num(raw.nowMs);
@@ -673,6 +713,8 @@ var DataGrid = (function () {
       return { ok: true, cursor: cursor,
         intents: intents };
     }
+    // activate: activates.
+    // UI: data grid element events.
     function activate(raw) {
       raw = isObj(raw) ? raw : {};
       var nowMs = num(raw.nowMs);
@@ -696,6 +738,7 @@ var DataGrid = (function () {
         intents: [{ type: "data-grid-activate",
           id: id, index: i, atMs: nowMs }] };
     }
+    // setColumn: sets the column.
     function setColumn(raw) {
       raw = isObj(raw) ? raw : {};
       var nowMs = num(raw.nowMs);
@@ -731,6 +774,8 @@ var DataGrid = (function () {
           atMs: nowMs }] };
     }
 
+    // view: builds the read-only view of the current state.
+    // UI: data grid surface descriptor/view.
     function view() {
       var s = {};
       Object.keys(settings).forEach(function (k) {
@@ -770,6 +815,7 @@ var DataGrid = (function () {
       moveCursor: moveCursor,
       activate: activate,
       setColumn: setColumn,
+      // displayRows: returns the display rows.
       displayRows: function () {
         return displayRows().map(function (r) {
           var cells = {};
@@ -780,6 +826,8 @@ var DataGrid = (function () {
         });
       },
       view: view,
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: data grid surface descriptor/view.
       descriptor: function () {
         var w = computeWindow();
         var kids = [{ kind: "label",
@@ -798,6 +846,8 @@ var DataGrid = (function () {
           children: [{ kind: "col",
             children: kids }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         var heights = {};
         Object.keys(measured).forEach(function (k) {
@@ -813,6 +863,7 @@ var DataGrid = (function () {
           viewportHeight: viewportHeight,
           measured: heights, stats: view().stats };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) || hasSecret(snap, 0))
           return { ok: false, error: "bad-snapshot" };
@@ -899,6 +950,7 @@ var DataGrid = (function () {
           columns: columnOrder.length,
           needsRows: true };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

@@ -28,26 +28,36 @@ var ArchiveManager = (function () {
   var LEVEL_PERMILLE = [1000, 700, 600, 520, 460,
     420, 390, 360, 340, 320];
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(/[\u0000-\u001f\u007f]/g, " ")
       .replace(/\s+/g, " ")
       .replace(/^\s+|\s+$/g, "").slice(0, cap);
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(raw) {
     return isObj(raw) &&
       (raw.password !== undefined ||
@@ -72,6 +82,7 @@ var ArchiveManager = (function () {
     }
     return null;
   }
+  // checkEntry: checks the entry.
   function checkEntry(raw) {
     if (!isObj(raw)) return null;
     var path = typeof raw.path === "string"
@@ -109,6 +120,8 @@ var ArchiveManager = (function () {
     return entry;
   }
 
+  // createArchiveManager: creates the archive manager model with
+  // validated state and intents.
   function createArchiveManager(opts) {
     opts = isObj(opts) ? opts : {};
     var archives = [], activeId = null;
@@ -119,6 +132,7 @@ var ArchiveManager = (function () {
       creates: 0, verifies: 0, invalid: 0 };
     var listeners = [];
 
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       return { ok: false, error: code,
@@ -128,6 +142,7 @@ var ArchiveManager = (function () {
             ? input.slice(0, 64) : null,
           atMs: num(nowMs) }] };
     }
+    // findArchive: finds the archive.
     function findArchive(id) {
       var wanted = typeof id === "string" && id
         ? id : activeId;
@@ -136,6 +151,7 @@ var ArchiveManager = (function () {
           return archives[i];
       return null;
     }
+    // totals: returns the totals.
     function totals(a) {
       var size = 0, packed = 0, files = 0;
       var unsafe = 0, encrypted = 0;
@@ -153,6 +169,7 @@ var ArchiveManager = (function () {
           ? Math.round(size * 1000 / packed) : 1000,
         unsafe: unsafe, encrypted: encrypted };
     }
+    // summary: returns a summary of the current state.
     function summary(a) {
       var t = totals(a);
       return { id: a.id, name: a.name,
@@ -164,6 +181,7 @@ var ArchiveManager = (function () {
         passwordRef: a.passwordRef,
         selected: a.selected.slice() };
     }
+    // openArchive: opens the archive.
     function openArchive(raw) {
       raw = isObj(raw) ? raw : {};
       if (hasSecret(raw))
@@ -255,6 +273,7 @@ var ArchiveManager = (function () {
         total: rows.length,
         truncated: rows.length > limit };
     }
+    // select: selects an entry by id.
     function select(raw) {
       raw = isObj(raw) ? raw : {};
       var a = findArchive(raw.archiveId);
@@ -277,6 +296,7 @@ var ArchiveManager = (function () {
       return { archiveId: a.id,
         selected: a.selected.slice() };
     }
+    // planExtract: plans the extract.
     function planExtract(raw) {
       raw = isObj(raw) ? raw : {};
       if (hasSecret(raw))
@@ -366,6 +386,7 @@ var ArchiveManager = (function () {
           overwrite: policy,
           atMs: num(raw.nowMs) }] };
     }
+    // extract: returns the extract.
     function extract(raw) {
       raw = isObj(raw) ? raw : {};
       var a = findArchive(raw.archiveId);
@@ -442,6 +463,7 @@ var ArchiveManager = (function () {
           totalBytes: job.totalBytes,
           atMs: num(raw.nowMs) }] };
     }
+    // planCreate: plans the create.
     function planCreate(raw) {
       raw = isObj(raw) ? raw : {};
       if (hasSecret(raw))
@@ -467,6 +489,7 @@ var ArchiveManager = (function () {
             function (x) {
               return cleanText(x, 128);
             }).filter(Boolean) : [];
+      // excluded: returns the excluded.
       function excluded(path) {
         return excludes.some(function (pat) {
           if (pat.slice(-2) === "/*")
@@ -542,6 +565,7 @@ var ArchiveManager = (function () {
           volumes: volumes,
           atMs: num(raw.nowMs) }] };
     }
+    // verify: verifies.
     function verify(raw) {
       raw = isObj(raw) ? raw : {};
       var a = findArchive(raw.archiveId);
@@ -594,12 +618,16 @@ var ArchiveManager = (function () {
       extract: extract,
       planCreate: planCreate,
       verify: verify,
+      // view: builds the read-only view of the current state.
+      // UI: archive manager surface descriptor/view.
       view: function () {
         return { activeId: activeId,
           archives: archives.map(summary),
           job: clone(job),
           counters: clone(stats) };
       },
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: archive manager surface descriptor/view.
       descriptor: function () {
         var a = findArchive(null);
         var t = a ? totals(a) : null;
@@ -611,6 +639,8 @@ var ArchiveManager = (function () {
                 " entries, " + t.unsafe + " unsafe"
               : "no archive" }] }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1, activeId: activeId,
           archives: archives.map(function (a) {
@@ -622,6 +652,7 @@ var ArchiveManager = (function () {
           }),
           counters: clone(stats) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) ||
             !Array.isArray(snap.archives) ||
@@ -677,6 +708,7 @@ var ArchiveManager = (function () {
         return { ok: true,
           archives: archives.length };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

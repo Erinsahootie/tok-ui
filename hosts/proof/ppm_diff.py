@@ -21,6 +21,7 @@ import sys
 
 
 def read_ppm(path):
+    """Reads a PPM image."""
     data = open(path, "rb").read()
     parts = data.split(None, 4)
     if len(parts) < 4 or parts[0] != b"P6":
@@ -53,6 +54,7 @@ def read_ppm(path):
 
 
 def main(argv):
+    """Program entry point."""
     args = [a for a in argv[1:] if not a.startswith("--")]
     tol, budget = 1, 1.0
     for a in argv[1:]:

@@ -30,23 +30,33 @@ var DisplayMonitorsModel = (function () {
     "token", "apikey", "credential", "credentials",
     "pin", "otp", "totp", "seed"];
 
+  // clean: returns trimmed, control-character-free text capped in
+  // length, or null.
   function clean(s, cap) {
     if (typeof s !== "string") return null;
     s = s.replace(/[\x00-\x1f\x7f]/g, "")
       .replace(/^\s+|\s+$/g, "");
     return s ? s.slice(0, cap) : null;
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return (typeof v === "number" && isFinite(v)) ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return Math.max(lo, Math.min(hi, v));
   }
+  // inList: reports whether a value is in an allowed list.
   function inList(list, v) { return list.indexOf(v) >= 0; }
+  // clone: deep-clones a plain data value.
   function clone(v) { return JSON.parse(JSON.stringify(v)); }
+  // fieldKey: returns the normalised key used to spot secret fields.
   function fieldKey(k) {
     return String(k).toLowerCase().replace(/[^a-z0-9]/g, "");
   }
+  // secretFieldIn: reports whether an object carries a secret-named
+  // field.
   function secretFieldIn(raw) {
     if (!raw || typeof raw !== "object") return null;
     var keys = Object.keys(raw);
@@ -63,6 +73,7 @@ var DisplayMonitorsModel = (function () {
     if (n === null) return null;
     return clamp(Math.round(n * 4) / 4, 0.5, 3);
   }
+  // validateMode: validates the mode.
   function validateMode(raw) {
     if (!raw || typeof raw !== "object") return null;
     var w = num(raw.width), h = num(raw.height);
@@ -78,11 +89,14 @@ var DisplayMonitorsModel = (function () {
         Math.round(hz * 100) / 100,
       interlaced: !!raw.interlaced };
   }
+  // modeKey: returns the mode key.
   function modeKey(m) {
     return m.width + "x" + m.height + "@" +
       m.refreshHz + (m.interlaced ? "i" : "");
   }
 
+  // createDisplay: creates the display model with validated state and
+  // intents.
   function createDisplay(opts) {
     opts = opts || {};
     var confirmTimeoutMs = clamp(Math.round(
@@ -96,6 +110,7 @@ var DisplayMonitorsModel = (function () {
       nightLightTempK: 3400, nightLightStrength: 50 };
     var undoStack = [], redoStack = [], listeners = [];
 
+    // emit: notifies subscribers of a state change.
     function emit(kind, id) {
       for (var i = 0; i < listeners.length; i++) {
         try {
@@ -107,6 +122,7 @@ var DisplayMonitorsModel = (function () {
         } catch (e) { /* host listener bug */ }
       }
     }
+    // state: returns the current state.
     function state() {
       return { staged: staged ? clone(staged) : null,
         settings: clone(settings),
@@ -115,6 +131,7 @@ var DisplayMonitorsModel = (function () {
             brightnessPct: o.brightnessPct };
         }) };
     }
+    // applyState: applies a validated state object.
     function applyState(s) {
       staged = s.staged ? clone(s.staged) : null;
       settings = clone(s.settings);
@@ -123,16 +140,19 @@ var DisplayMonitorsModel = (function () {
         if (o) o.brightnessPct = b.brightnessPct;
       });
     }
+    // pushUndo: pushes the current state onto the undo stack.
     function pushUndo() {
       undoStack.push(state());
       if (undoStack.length > MAX_HISTORY) undoStack.shift();
       redoStack = [];
     }
+    // outputById: returns the output by id.
     function outputById(list, id) {
       for (var i = 0; i < list.length; i++)
         if (list[i].id === id) return list[i];
       return null;
     }
+    // validateOutput: validates the output.
     function validateOutput(raw, prior) {
       if (!raw || typeof raw !== "object")
         return { error: "not-an-object" };
@@ -246,12 +266,14 @@ var DisplayMonitorsModel = (function () {
         width: Math.round(w / o.scale),
         height: Math.round(h / o.scale) };
     }
+    // rectsOverlap: returns the rects overlap.
     function rectsOverlap(a, b) {
       return a.x < b.x + b.width &&
         b.x < a.x + a.width &&
         a.y < b.y + b.height &&
         b.y < a.y + a.height;
     }
+    // sameRect: returns the same rect.
     function sameRect(a, b) {
       return a.x === b.x && a.y === b.y &&
         a.width === b.width && a.height === b.height;
@@ -292,6 +314,7 @@ var DisplayMonitorsModel = (function () {
         }
       return problems;
     }
+    // outputView: returns the output view.
     function outputView(o) {
       var v = clone(o);
       v.logical = logicalRect(o);
@@ -306,6 +329,7 @@ var DisplayMonitorsModel = (function () {
       }).map(function (p) { return p.id; });
       return v;
     }
+    // expirePending: returns the expire pending.
     function expirePending(nowMs) {
       if (pendingApply && num(nowMs) !== null &&
           nowMs >= pendingApply.deadlineMs) {
@@ -350,14 +374,17 @@ var DisplayMonitorsModel = (function () {
           outputs: model.outputs(),
           problems: layoutProblems(outputs) };
       },
+      // outputs: returns the outputs.
       outputs: function () {
         return outputs.map(outputView);
       },
+      // output: returns the output.
       output: function (id) {
         var o = outputById(outputs,
           clean(id, MAX_ID) || "");
         return o ? outputView(o) : null;
       },
+      // primary: returns the primary.
       primary: function () {
         var p = outputs.filter(function (o) {
           return o.connected && o.enabled && o.primary;
@@ -366,6 +393,7 @@ var DisplayMonitorsModel = (function () {
       },
       // Bounding box of enabled logical rects.
       desktopSize: function (list) {
+        // active: returns the active entry.
         var active = (list || outputs).filter(
           function (o) {
             return o.connected && o.enabled &&
@@ -384,6 +412,7 @@ var DisplayMonitorsModel = (function () {
         return { x: minX, y: minY,
           width: maxX - minX, height: maxY - minY };
       },
+      // problems: returns the problems.
       problems: function () {
         return layoutProblems(staged || outputs);
       },
@@ -396,9 +425,11 @@ var DisplayMonitorsModel = (function () {
           staged: staged.map(outputView),
           problems: layoutProblems(staged) };
       },
+      // stagedOutputs: returns the staged outputs.
       stagedOutputs: function () {
         return staged ? staged.map(outputView) : null;
       },
+      // stagePatch: stages the patch.
       stagePatch: function (id, patch) {
         if (!staged) model.beginStaging();
         if (!staged)
@@ -515,6 +546,7 @@ var DisplayMonitorsModel = (function () {
           staged: staged.map(outputView),
           problems: layoutProblems(staged) };
       },
+      // discardStaged: returns the discard staged.
       discardStaged: function () {
         var had = !!staged;
         staged = null;
@@ -549,6 +581,7 @@ var DisplayMonitorsModel = (function () {
           intent: { type: "display-apply",
             layout: layout } };
       },
+      // reportApplied: reports the applied.
       reportApplied: function (ok, error, nowMs) {
         if (!pendingApply)
           return { ok: false, error: "no-pending-apply" };
@@ -568,6 +601,7 @@ var DisplayMonitorsModel = (function () {
           deadlineMs: pendingApply.deadlineMs,
           outputs: model.outputs() };
       },
+      // confirmKeep: confirms the keep.
       confirmKeep: function (nowMs) {
         var expired = expirePending(nowMs);
         if (expired)
@@ -579,12 +613,14 @@ var DisplayMonitorsModel = (function () {
         emit("apply-kept", null);
         return { ok: true, outputs: model.outputs() };
       },
+      // tick: advances time-based state to the caller-supplied time.
       tick: function (nowMs) {
         var expired = expirePending(nowMs);
         return { ok: true,
           reverted: !!expired,
           intents: expired ? [expired.intent] : [] };
       },
+      // pendingApply: applies the pending.
       pendingApply: function (nowMs) {
         expirePending(nowMs);
         return pendingApply ? {
@@ -594,6 +630,7 @@ var DisplayMonitorsModel = (function () {
             Math.max(0, pendingApply.deadlineMs -
               Math.round(nowMs)) } : null;
       },
+      // setBrightness: sets the brightness.
       setBrightness: function (id, pct) {
         var o = outputById(outputs,
           clean(id, MAX_ID) || "");
@@ -609,7 +646,9 @@ var DisplayMonitorsModel = (function () {
           intent: { type: "display-brightness",
             id: o.id, brightnessPct: o.brightnessPct } };
       },
+      // settings: returns the current settings.
       settings: function () { return clone(settings); },
+      // setSettings: applies validated settings.
       setSettings: function (patch) {
         if (!patch || typeof patch !== "object")
           return { ok: false, error: "not-an-object" };
@@ -639,6 +678,7 @@ var DisplayMonitorsModel = (function () {
           intent: { type: "display-night-light",
             settings: clone(settings) } };
       },
+      // health: returns a health summary of the model state.
       health: function (nowMs) {
         expirePending(nowMs);
         var problems = layoutProblems(outputs);
@@ -658,10 +698,13 @@ var DisplayMonitorsModel = (function () {
           problems: problems,
           applyPending: !!pendingApply };
       },
+      // stats: returns counts summarising the model state.
       stats: function (nowMs) {
         return { health: model.health(nowMs),
           settings: clone(settings) };
       },
+      // view: builds the read-only view of the current state.
+      // UI: display monitors surface descriptor/view.
       view: function (nowMs) {
         return { outputs: model.outputs(),
           staged: model.stagedOutputs(),
@@ -672,8 +715,11 @@ var DisplayMonitorsModel = (function () {
           canUndo: model.canUndo(),
           canRedo: model.canRedo() };
       },
+      // canUndo: reports whether undo is available.
       canUndo: function () { return undoStack.length > 0; },
+      // canRedo: reports whether redo is available.
       canRedo: function () { return redoStack.length > 0; },
+      // undo: undoes the last change.
       undo: function () {
         if (!undoStack.length)
           return { ok: false, error: "nothing-to-undo" };
@@ -682,6 +728,7 @@ var DisplayMonitorsModel = (function () {
         emit("undo", null);
         return { ok: true, settings: clone(settings) };
       },
+      // redo: redoes the last undone change.
       redo: function () {
         if (!redoStack.length)
           return { ok: false, error: "nothing-to-redo" };
@@ -690,11 +737,14 @@ var DisplayMonitorsModel = (function () {
         emit("redo", null);
         return { ok: true, settings: clone(settings) };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { outputs: clone(outputs),
           settings: clone(settings),
           confirmTimeoutMs: confirmTimeoutMs };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap, nowMs) {
         if (!snap || typeof snap !== "object" ||
             !(snap.outputs instanceof Array))
@@ -753,6 +803,7 @@ var DisplayMonitorsModel = (function () {
         return { ok: true, errors: [],
           problems: layoutProblems(outputs) };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         listeners.push(fn);
         return function () {

@@ -35,6 +35,7 @@ static int g_dirty = 1;
 static TokuiHostCursor g_cursor = TOKUI_CURSOR_ARROW;
 static unsigned g_high_surrogate;
 
+/* mods_now: returns the current modifier-key mask. */
 static int mods_now(void) {
   int m = 0;
   if (GetKeyState(VK_SHIFT) & 0x8000) m |= TOKUI_MOD_SHIFT;
@@ -45,14 +46,18 @@ static int mods_now(void) {
   return m;
 }
 
+/* send_event: sends one host event to the application. */
+/* UI: host seam — window events and frame rendering. */
 static void send_event(TokuiHostEvent *ev) {
   if (g_app && g_app->event(g_app->user, ev)) g_dirty = 1;
 }
 
 /* Contract v2 helpers (defined with the v2 section). */
 static double window_scale(HWND hwnd);
+/* current_output_id: returns the id of the output the window is on. */
 static int current_output_id(void);
 
+/* paint: paints the application frame into the window. */
 static void paint(HWND hwnd) {
   PAINTSTRUCT ps;
   HDC dc = BeginPaint(hwnd, &ps);
@@ -90,6 +95,7 @@ static void paint(HWND hwnd) {
   EndPaint(hwnd, &ps);
 }
 
+/* wnd_proc: window procedure: routes Win32 messages to host events. */
 static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg,
                                  WPARAM wp, LPARAM lp) {
   TokuiHostEvent ev;
@@ -185,6 +191,9 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg,
   return 0;
 }
 
+/* tokui_host_run: runs the host window and event loop for an
+ * application. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 int tokui_host_run(const char *title, int w, int h,
                    TokuiHostApp *app) {
   WNDCLASSA wc;
@@ -214,10 +223,14 @@ int tokui_host_run(const char *title, int w, int h,
   return 0;
 }
 
+/* tokui_host_quit: asks the host event loop to quit. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 void tokui_host_quit(void) {
   if (g_hwnd) PostMessage(g_hwnd, WM_CLOSE, 0, 0);
 }
 
+/* tokui_host_set_cursor: sets the named host cursor. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 void tokui_host_set_cursor(TokuiHostCursor cursor) {
   g_cursor = cursor;
 }
@@ -247,6 +260,8 @@ long tokui_host_clipboard_get(char *buf, long cap) {
   return need;
 }
 
+/* tokui_host_clipboard_set: sets the host clipboard text. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 int tokui_host_clipboard_set(const char *utf8, long len) {
   int chars = MultiByteToWideChar(CP_UTF8, 0, utf8, (int)len,
                                   NULL, 0);
@@ -286,6 +301,7 @@ typedef HRESULT (WINAPI *GetDpiForMonitorFn)(
     HMONITOR, int, UINT *, UINT *);
 typedef UINT (WINAPI *GetDpiForWindowFn)(HWND);
 
+/* monitor_scale: returns the DPI scale for a monitor. */
 static double monitor_scale(HMONITOR mon) {
   static GetDpiForMonitorFn fn;
   static int tried;
@@ -305,6 +321,7 @@ static double monitor_scale(HMONITOR mon) {
   }
   return 1.0;
 }
+/* window_scale: returns the DPI scale for the window. */
 static double window_scale(HWND hwnd) {
   static GetDpiForWindowFn fn;
   static int tried;
@@ -330,6 +347,7 @@ struct MonitorList {
   HMONITOR mons[TOKUI_HOST_MAX_OUTPUTS];
   int n;
 };
+/* collect_monitor: monitor enumeration callback: records one monitor. */
 static BOOL CALLBACK collect_monitor(HMONITOR mon, HDC dc,
                                      LPRECT rect,
                                      LPARAM param) {
@@ -365,12 +383,14 @@ static BOOL CALLBACK collect_monitor(HMONITOR mon, HDC dc,
   list->n++;
   return TRUE;
 }
+/* collect_monitors: collects the monitor list. */
 static int collect_monitors(struct MonitorList *list) {
   memset(list, 0, sizeof *list);
   EnumDisplayMonitors(NULL, NULL, collect_monitor,
                       (LPARAM)list);
   return list->n;
 }
+/* current_output_id: returns the id of the output the window is on. */
 static int current_output_id(void) {
   struct MonitorList list;
   collect_monitors(&list);
@@ -379,6 +399,8 @@ static int current_output_id(void) {
   return list.n > 0 ? list.outs[0].id : -1;
 }
 
+/* tokui_host_capabilities: returns the host capability bits. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 int tokui_host_capabilities(void) {
   return TOKUI_HOST_CAP_FULLSCREEN |
          TOKUI_HOST_CAP_OUTPUTS |
@@ -391,6 +413,8 @@ static LONG_PTR g_saved_style, g_saved_exstyle;
 static RECT g_saved_rect;
 static int g_saved_valid;
 
+/* tokui_host_fullscreen_set: requests host full-screen on an output. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 int tokui_host_fullscreen_set(int on, int output_id) {
   if (!g_hwnd) return TOKUI_HOST_NOT_READY;
   int state = tokui_host_fullscreen_state();
@@ -452,10 +476,14 @@ int tokui_host_fullscreen_set(int on, int output_id) {
   return TOKUI_HOST_OK;
 }
 
+/* tokui_host_output_count: returns how many host outputs there are. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 int tokui_host_output_count(void) {
   struct MonitorList list;
   return collect_monitors(&list);
 }
+/* tokui_host_output_get: reads one host output description. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 int tokui_host_output_get(int index,
                           TokuiHostOutput *out) {
   if (!out || index < 0) return TOKUI_HOST_INVALID;
@@ -465,6 +493,8 @@ int tokui_host_output_get(int index,
   *out = list.outs[index];
   return TOKUI_HOST_OK;
 }
+/* tokui_host_window_placement: reads the host window placement. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 int tokui_host_window_placement(TokuiHostPlacement *out) {
   if (!out) return TOKUI_HOST_INVALID;
   if (!g_hwnd) return TOKUI_HOST_NOT_READY;
@@ -520,6 +550,7 @@ static WCHAR *wide_filters(const char *filters) {
   free(tmp);
   return wide;
 }
+/* add_wide_path: adds a wide-character path to the dialog result. */
 static int add_wide_path(const WCHAR *wide) {
   int bytes = WideCharToMultiByte(CP_UTF8, 0, wide, -1,
                                   NULL, 0, NULL, NULL);
@@ -533,6 +564,8 @@ static int add_wide_path(const WCHAR *wide) {
   return rc;
 }
 
+/* tokui_host_file_dialog: requests a native host file dialog. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 int tokui_host_file_dialog(
     const TokuiHostFileDialogRequest *req,
     int *request_id_out) {
@@ -616,4 +649,10 @@ int tokui_host_file_dialog(
 
 /* Window controls: not wired on this host yet. */
 int tokui_host_minimize(void) { return -1; }
+/* tokui_host_maximize_toggle: toggles the host window between
+ * maximised and restored. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 int tokui_host_maximize_toggle(void) { return -1; }
+/* tokui_host_window_op: performs a host window operation. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
+int tokui_host_window_op(int op) { (void)op; return -1; }

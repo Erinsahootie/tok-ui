@@ -46,22 +46,30 @@ var ArtColorStudio = (function () {
     achromatopsia: [0.299, 0.587, 0.114,
       0.299, 0.587, 0.114, 0.299, 0.587, 0.114]
   };
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
   }
+  // intIn: returns an integer in an inclusive range, or null.
   function intIn(v, lo, hi, fallback) {
     var n = num(v);
     return n === null ? fallback
       : clamp(Math.floor(n), lo, hi);
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(
@@ -69,18 +77,23 @@ var ArtColorStudio = (function () {
       .slice(0, cap).replace(/\s+/g, " ")
       .replace(/^\s+|\s+$/g, "");
   }
+  // slug: builds a slug id from display text.
   function slug(v) {
     return cleanText(v, 64).toLowerCase()
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-+|-+$/g, "");
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
+  // round: rounds a number to the model precision.
   function round(v, places) {
     var f = Math.pow(10, places);
     return Math.round(v * f) / f;
   }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(raw) {
     if (!isObj(raw)) return null;
     var keys = ["apiKey", "token", "password",
@@ -91,16 +104,20 @@ var ArtColorStudio = (function () {
         return keys[i];
     return null;
   }
+  // byte: returns the byte.
   function byte(v) {
     return clamp(Math.round(v), 0, 255);
   }
+  // toHex: returns the to hex.
   function toHex(c) {
+    // part: returns the part.
     function part(v) {
       var s = byte(v).toString(16).toUpperCase();
       return s.length < 2 ? "0" + s : s;
     }
     return "#" + part(c.r) + part(c.g) + part(c.b);
   }
+  // rgbToHsl: returns the rgb to hsl.
   function rgbToHsl(c) {
     var r = c.r / 255, g = c.g / 255, b = c.b / 255;
     var max = Math.max(r, g, b);
@@ -119,6 +136,7 @@ var ArtColorStudio = (function () {
     return { h: round(h, 2),
       s: round(s * 100, 2), l: round(l * 100, 2) };
   }
+  // hslToRgb: returns the hsl to rgb.
   function hslToRgb(h, s, l) {
     h = ((h % 360) + 360) % 360 / 360;
     s = clamp(s, 0, 100) / 100;
@@ -130,6 +148,7 @@ var ArtColorStudio = (function () {
     var q = l < 0.5 ? l * (1 + s)
       : l + s - l * s;
     var p = 2 * l - q;
+    // channel: returns the channel.
     function channel(t) {
       if (t < 0) t += 1;
       if (t > 1) t -= 1;
@@ -143,6 +162,7 @@ var ArtColorStudio = (function () {
       g: byte(channel(h) * 255),
       b: byte(channel(h - 1 / 3) * 255) };
   }
+  // rgbToHsv: returns the rgb to hsv.
   function rgbToHsv(c) {
     var hsl = rgbToHsl(c);
     var max = Math.max(c.r, c.g, c.b) / 255;
@@ -152,16 +172,19 @@ var ArtColorStudio = (function () {
         : (max - min) / max * 100, 2),
       v: round(max * 100, 2) };
   }
+  // linear: returns the linear.
   function linear(v) {
     v /= 255;
     return v <= 0.04045 ? v / 12.92
       : Math.pow((v + 0.055) / 1.055, 2.4);
   }
+  // delinear: returns the delinear.
   function delinear(v) {
     var s = v <= 0.0031308 ? 12.92 * v
       : 1.055 * Math.pow(v, 1 / 2.4) - 0.055;
     return byte(s * 255);
   }
+  // rgbToXyz: returns the rgb to xyz.
   function rgbToXyz(c) {
     var r = linear(c.r), g = linear(c.g),
       b = linear(c.b);
@@ -170,6 +193,7 @@ var ArtColorStudio = (function () {
       y: r * 0.2126 + g * 0.7152 + b * 0.0722,
       z: r * 0.0193 + g * 0.1192 + b * 0.9505 };
   }
+  // xyzToRgb: returns the xyz to rgb.
   function xyzToRgb(xyz) {
     var r = xyz.x * 3.2406 + xyz.y * -1.5372 +
       xyz.z * -0.4986;
@@ -180,11 +204,13 @@ var ArtColorStudio = (function () {
     return { r: delinear(r), g: delinear(g),
       b: delinear(b) };
   }
+  // rgbToLab: returns the rgb to lab.
   function rgbToLab(c) {
     var xyz = rgbToXyz(c);
     // D65 reference white.
     var x = xyz.x / 0.95047, y = xyz.y,
       z = xyz.z / 1.08883;
+    // f: returns the f.
     function f(t) {
       return t > 0.008856 ? Math.pow(t, 1 / 3)
         : 7.787 * t + 16 / 116;
@@ -194,10 +220,12 @@ var ArtColorStudio = (function () {
       a: round(500 * (fx - fy), 2),
       b: round(200 * (fy - fz), 2) };
   }
+  // labToRgb: returns the lab to rgb.
   function labToRgb(lab) {
     var fy = (lab.l + 16) / 116;
     var fx = fy + lab.a / 500;
     var fz = fy - lab.b / 200;
+    // inv: returns the inv.
     function inv(t) {
       return t * t * t > 0.008856 ? t * t * t
         : (t - 16 / 116) / 7.787;
@@ -208,10 +236,12 @@ var ArtColorStudio = (function () {
         : lab.l / 903.3,
       z: inv(fz) * 1.08883 });
   }
+  // luminance: returns the luminance.
   function luminance(c) {
     return 0.2126 * linear(c.r) +
       0.7152 * linear(c.g) + 0.0722 * linear(c.b);
   }
+  // parseColor: parses the color.
   function parseColor(raw) {
     if (isObj(raw)) {
       if (num(raw.r) !== null &&
@@ -255,6 +285,7 @@ var ArtColorStudio = (function () {
     if (m) return hslToRgb(+m[1], +m[2], +m[3]);
     return null;
   }
+  // colorView: returns the color view.
   function colorView(c) {
     var hsl = rgbToHsl(c);
     var max = Math.max(c.r, c.g, c.b) / 255;
@@ -274,6 +305,7 @@ var ArtColorStudio = (function () {
         : hsl.h < 75 || hsl.h >= 330 ? "warm"
         : hsl.h < 165 ? "cool-green" : "cool" };
   }
+  // nearestNamed: returns the nearest named.
   function nearestNamed(c) {
     var lab = rgbToLab(c), best = null;
     NAMED.forEach(function (n) {
@@ -300,6 +332,8 @@ var ArtColorStudio = (function () {
     "monochromatic": [0, 0, 0, 0]
   };
 
+  // createArtColorStudio: creates the art color studio model with
+  // validated state and intents.
   function createArtColorStudio(opts) {
     opts = isObj(opts) ? opts : {};
     var current = parseColor(opts.color) ||
@@ -310,6 +344,7 @@ var ArtColorStudio = (function () {
       invalid: 0 };
     var listeners = [];
 
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       return { ok: false, error: code,
@@ -319,6 +354,7 @@ var ArtColorStudio = (function () {
             ? input.slice(0, 64) : null,
           atMs: num(nowMs) }] };
     }
+    // findPalette: finds the palette.
     function findPalette(id) {
       var key = slug(id), found = null;
       palettes.forEach(function (p) {
@@ -326,12 +362,14 @@ var ArtColorStudio = (function () {
       });
       return found;
     }
+    // paletteView: returns the palette view.
     function paletteView(p) {
       return { id: p.id, name: p.name,
         colors: p.colors.map(function (c) {
           return colorView(c);
         }) };
     }
+    // colorOp: returns the color op.
     function colorOp(raw) {
       raw = isObj(raw) ? raw : {};
       if (hasSecret(raw))
@@ -376,6 +414,7 @@ var ArtColorStudio = (function () {
           return invalid("bad-color",
             raw.background, raw.nowMs);
         var l1 = luminance(fg), l2 = luminance(bg);
+        // ratio: returns the ratio.
         var ratio = (Math.max(l1, l2) + 0.05) /
           (Math.min(l1, l2) + 0.05);
         result.foreground = colorView(fg);
@@ -465,6 +504,7 @@ var ArtColorStudio = (function () {
         atMs: num(raw.nowMs) }];
       return result;
     }
+    // harmonyOp: returns the harmony op.
     function harmonyOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = cleanText(raw.action, 32) ||
@@ -524,6 +564,7 @@ var ArtColorStudio = (function () {
           baseHex: toHex(base),
           atMs: num(raw.nowMs) }] };
     }
+    // paletteOp: returns the palette op.
     function paletteOp(raw) {
       raw = isObj(raw) ? raw : {};
       if (hasSecret(raw))
@@ -610,8 +651,12 @@ var ArtColorStudio = (function () {
       var audit = null;
       if (action === "audit" && palette) {
         audit = palette.colors.map(function (c) {
+          // onWhite: returns the on white.
+          // UI: art color studio element events.
           var onWhite = (1.05) /
             (luminance(c) + 0.05);
+          // onBlack: returns the on black.
+          // UI: art color studio element events.
           var onBlack = (luminance(c) + 0.05) /
             0.05;
           return { hex: toHex(c),
@@ -636,6 +681,7 @@ var ArtColorStudio = (function () {
             ? palette.colors.length : null,
           atMs: num(raw.nowMs) }] };
     }
+    // interpolate: interpolates.
     function interpolate(a, b, t, space) {
       if (space === "lab") {
         var la = rgbToLab(a), lb = rgbToLab(b);
@@ -657,6 +703,7 @@ var ArtColorStudio = (function () {
         g: byte(a.g + (b.g - a.g) * t),
         b: byte(a.b + (b.b - a.b) * t) };
     }
+    // gradientOp: returns the gradient op.
     function gradientOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = cleanText(raw.action, 32) ||
@@ -755,6 +802,7 @@ var ArtColorStudio = (function () {
       return invalid("unknown-action", action,
         raw.nowMs);
     }
+    // exportArt: exports the art.
     function exportArt(raw) {
       raw = isObj(raw) ? raw : {};
       var format = cleanText(raw.format, 16) ||
@@ -803,6 +851,8 @@ var ArtColorStudio = (function () {
           length: text.length,
           atMs: num(raw.nowMs) }] };
     }
+    // view: builds the read-only view of the current state.
+    // UI: art color studio surface descriptor/view.
     function view() {
       return { current: colorView(current),
         nearest: nearestNamed(current),
@@ -820,7 +870,10 @@ var ArtColorStudio = (function () {
       paletteOp: paletteOp,
       gradientOp: gradientOp,
       exportArt: exportArt, view: view,
+      // stats: returns counts summarising the model state.
       stats: function () { return clone(stats); },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1, seq: seq,
           current: clone(current),
@@ -831,6 +884,7 @@ var ArtColorStudio = (function () {
           gradients: clone(gradients),
           counters: clone(stats) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) ||
             !Array.isArray(snap.palettes) ||
@@ -870,6 +924,7 @@ var ArtColorStudio = (function () {
           gradients: gradients.length,
           currentHex: toHex(current) };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

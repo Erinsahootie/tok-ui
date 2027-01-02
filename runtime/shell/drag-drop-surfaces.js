@@ -40,16 +40,22 @@ var DragDropSurfaces = (function () {
     "token|api[-_]?key|credential|private[-_]?key",
     "i");
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // text: returns display text for a value.
   function text(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(/[\x00-\x1f\x7f]/g, " ")
       .replace(/^\s+|\s+$/g, "").slice(0, cap || 96);
   }
+  // dict: returns a new empty dictionary object.
   function dict() { return Object.create(null); }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(v, depth) {
     if (!isObj(v) && !Array.isArray(v)) return false;
     if (depth > 6) return true;
@@ -61,6 +67,7 @@ var DragDropSurfaces = (function () {
     }
     return false;
   }
+  // typeMatches: returns the type matches.
   function typeMatches(accept, type) {
     if (accept === "*/*" || accept === type)
       return true;
@@ -68,12 +75,15 @@ var DragDropSurfaces = (function () {
       return type.indexOf(accept.slice(0, -1)) === 0;
     return false;
   }
+  // validType: reports whether it is valid the type.
   function validType(t) {
     return /^[a-z0-9][a-z0-9.+-]*\/[a-z0-9][a-z0-9.+-]*$/
       .test(t) || t === "*/*" ||
       /^[a-z0-9][a-z0-9.+-]*\/\*$/.test(t);
   }
 
+  // createDragDrop: creates the drag drop model with validated state and
+  // intents.
   function createDragDrop(opts) {
     opts = isObj(opts) ? opts : {};
     var sessionMs = opts.sessionMs > 0
@@ -84,11 +94,13 @@ var DragDropSurfaces = (function () {
     var seq = 0;
     var listeners = [];
 
+    // emit: notifies subscribers of a state change.
     function emit(event) {
       listeners.slice().forEach(function (fn) {
         try { fn(event); } catch (e) { /* host bug */ }
       });
     }
+    // cloneSurface: returns the clone surface.
     function cloneSurface(s) {
       return { id: s.id, label: s.label,
         accepts: s.accepts.slice(),
@@ -96,15 +108,18 @@ var DragDropSurfaces = (function () {
         maxItems: s.maxItems, maxBytes: s.maxBytes,
         allowSelf: s.allowSelf };
     }
+    // normalizeSurface: normalizes the surface.
     function normalizeSurface(raw) {
       if (!isObj(raw)) return null;
       var id = text(raw.id, 64);
       if (!id || hasSecret(raw, 0)) return null;
+      // accepts: returns the accepts.
       var accepts = (Array.isArray(raw.accepts)
         ? raw.accepts : []).map(function (t) {
           return text(t, 64).toLowerCase();
         }).filter(validType).slice(0, 32);
       if (!accepts.length) return null;
+      // effects: returns the effects.
       var effects = (Array.isArray(raw.effects)
         ? raw.effects : EFFECTS).filter(
         function (e) {
@@ -124,6 +139,7 @@ var DragDropSurfaces = (function () {
           ? Math.floor(raw.maxBytes) : null,
         allowSelf: !!raw.allowSelf };
     }
+    // registerSurface: registers the surface.
     function registerSurface(raw) {
       var s = normalizeSurface(raw);
       if (!s)
@@ -136,6 +152,7 @@ var DragDropSurfaces = (function () {
       emit({ event: "surface-registered", id: s.id });
       return { ok: true, surface: cloneSurface(s) };
     }
+    // unregisterSurface: unregisters the surface.
     function unregisterSurface(id) {
       if (!surfaces[id])
         return { ok: false, error: "unknown-surface" };
@@ -148,6 +165,7 @@ var DragDropSurfaces = (function () {
       return { ok: true, id: id };
     }
 
+    // normalizeItems: normalizes the items.
     function normalizeItems(rawItems) {
       var items = [], rejected = [], seen = dict();
       (Array.isArray(rawItems) ? rawItems : [])
@@ -191,6 +209,7 @@ var DragDropSurfaces = (function () {
       return { items: items, rejected: rejected };
     }
 
+    // begin: begins.
     function begin(raw) {
       raw = isObj(raw) ? raw : {};
       if (session)
@@ -204,6 +223,7 @@ var DragDropSurfaces = (function () {
       if (!norm.items.length)
         return { ok: false, error: "no-items",
           rejected: norm.rejected };
+      // allowed: returns the allowed.
       var allowed = (Array.isArray(raw.effectAllowed)
         ? raw.effectAllowed : EFFECTS).filter(
         function (e) {
@@ -279,6 +299,7 @@ var DragDropSurfaces = (function () {
         bytes: bytes };
     }
 
+    // hover: handles hover over.
     function hover(raw) {
       raw = isObj(raw) ? raw : {};
       if (!session)
@@ -309,6 +330,7 @@ var DragDropSurfaces = (function () {
       return r;
     }
 
+    // drop: handles dropping.
     function drop(raw) {
       raw = isObj(raw) ? raw : {};
       if (!session)
@@ -367,6 +389,7 @@ var DragDropSurfaces = (function () {
         items: plan.items.length });
       return plan;
     }
+    // cancel: cancels.
     function cancel(reason) {
       if (!session)
         return { ok: false, error: "no-drag" };
@@ -377,10 +400,12 @@ var DragDropSurfaces = (function () {
       return { ok: true, sessionId: id,
         reason: text(reason, 64) || "cancelled" };
     }
+    // expired: returns the expired.
     function expired(nowMs) {
       return typeof nowMs === "number" &&
         nowMs - session.lastAtMs > sessionMs;
     }
+    // tick: advances time-based state to the caller-supplied time.
     function tick(nowMs) {
       if (session && expired(nowMs))
         return cancel("expired");
@@ -394,6 +419,7 @@ var DragDropSurfaces = (function () {
       raw.keyboard = true;
       return begin(raw);
     }
+    // cycleTarget: returns the cycle target.
     function cycleTarget(delta, nowMs) {
       if (!session)
         return { ok: false, error: "no-drag" };
@@ -415,6 +441,8 @@ var DragDropSurfaces = (function () {
       return hover({ target: next, nowMs: nowMs });
     }
 
+    // descriptor: builds the interface descriptor for the current state.
+    // UI: drag drop surfaces surface descriptor/view.
     function descriptor() {
       var label = !session ? "No drag in progress"
         : "Dragging " + session.items.length +
@@ -440,6 +468,7 @@ var DragDropSurfaces = (function () {
     return {
       registerSurface: registerSurface,
       unregisterSurface: unregisterSurface,
+      // surfaces: returns the surfaces.
       surfaces: function () {
         return surfaceOrder.map(function (id) {
           return cloneSurface(surfaces[id]);
@@ -452,6 +481,7 @@ var DragDropSurfaces = (function () {
       tick: tick,
       pickUp: pickUp,
       cycleTarget: cycleTarget,
+      // active: returns the active entry.
       active: function () {
         if (!session) return null;
         return { sessionId: session.id,
@@ -464,6 +494,7 @@ var DragDropSurfaces = (function () {
               label: i.label, size: i.size };
           }) };
       },
+      // history: returns the change history.
       history: function () {
         return history.map(function (h) {
           return { sessionId: h.sessionId,
@@ -473,6 +504,8 @@ var DragDropSurfaces = (function () {
         });
       },
       descriptor: descriptor,
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1,
           surfaces: surfaceOrder.map(function (id) {
@@ -480,6 +513,7 @@ var DragDropSurfaces = (function () {
           }),
           history: history.slice() };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) || hasSecret(snap, 0))
           return { ok: false, error: "bad-snapshot" };
@@ -517,6 +551,7 @@ var DragDropSurfaces = (function () {
         return { ok: true, dropped: dropped,
           surfaces: surfaceOrder.length };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

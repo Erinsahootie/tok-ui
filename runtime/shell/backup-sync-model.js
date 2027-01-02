@@ -45,23 +45,33 @@ var BackupSyncModel = (function () {
     "token", "apikey", "credential", "credentials",
     "pin", "otp", "totp", "seed", "encryptionkey"];
 
+  // clean: returns trimmed, control-character-free text capped in
+  // length, or null.
   function clean(s, cap) {
     if (typeof s !== "string") return null;
     s = s.replace(/[\x00-\x1f\x7f]/g, "")
       .replace(/^\s+|\s+$/g, "");
     return s ? s.slice(0, cap) : null;
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return (typeof v === "number" && isFinite(v)) ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return Math.max(lo, Math.min(hi, v));
   }
+  // inList: reports whether a value is in an allowed list.
   function inList(list, v) { return list.indexOf(v) >= 0; }
+  // clone: deep-clones a plain data value.
   function clone(v) { return JSON.parse(JSON.stringify(v)); }
+  // fieldKey: returns the normalised key used to spot secret fields.
   function fieldKey(k) {
     return String(k).toLowerCase().replace(/[^a-z0-9]/g, "");
   }
+  // secretFieldIn: reports whether an object carries a secret-named
+  // field.
   function secretFieldIn(raw) {
     if (!raw || typeof raw !== "object") return null;
     var keys = Object.keys(raw);
@@ -72,6 +82,7 @@ var BackupSyncModel = (function () {
         return keys[i];
     return null;
   }
+  // normalizePath: normalises a path, resolving dot segments.
   function normalizePath(p) {
     if (typeof p !== "string" || p.charAt(0) !== "/" ||
         p.length > MAX_PATH ||
@@ -85,6 +96,7 @@ var BackupSyncModel = (function () {
     }
     return "/" + out.join("/");
   }
+  // inside: reports whether it is inside.
   function inside(p, dir) {
     return dir === "/" || p === dir ||
       p.indexOf(dir + "/") === 0;
@@ -102,6 +114,8 @@ var BackupSyncModel = (function () {
     return new RegExp(re + "$").test(value);
   }
 
+  // createBackupSync: creates the backup sync model with validated state
+  // and intents.
   function createBackupSync(opts) {
     opts = opts || {};
     var maxConcurrent = clamp(Math.round(
@@ -112,6 +126,7 @@ var BackupSyncModel = (function () {
     var seq = 0;
     var undoStack = [], redoStack = [], listeners = [];
 
+    // emit: notifies subscribers of a state change.
     function emit(kind, id) {
       for (var i = 0; i < listeners.length; i++) {
         try {
@@ -123,33 +138,40 @@ var BackupSyncModel = (function () {
         } catch (e) { /* host listener bug */ }
       }
     }
+    // state: returns the current state.
     function state() {
       return { jobs: clone(jobs), seq: seq };
     }
+    // applyState: applies a validated state object.
     function applyState(s) {
       jobs = clone(s.jobs);
       seq = Math.max(seq, s.seq || 0);
     }
+    // pushUndo: pushes the current state onto the undo stack.
     function pushUndo() {
       undoStack.push(state());
       if (undoStack.length > MAX_HISTORY) undoStack.shift();
       redoStack = [];
     }
+    // jobById: returns the job by id.
     function jobById(id) {
       for (var i = 0; i < jobs.length; i++)
         if (jobs[i].id === id) return jobs[i];
       return null;
     }
+    // runById: runs the by id.
     function runById(id) {
       for (var i = 0; i < runs.length; i++)
         if (runs[i].id === id) return runs[i];
       return null;
     }
+    // snapshotById: returns the snapshot by id.
     function snapshotById(id) {
       for (var i = 0; i < snapshots.length; i++)
         if (snapshots[i].id === id) return snapshots[i];
       return null;
     }
+    // activeRunFor: returns the active run for.
     function activeRunFor(jobId) {
       for (var i = 0; i < runs.length; i++)
         if (runs[i].jobId === jobId &&
@@ -158,6 +180,7 @@ var BackupSyncModel = (function () {
           return runs[i];
       return null;
     }
+    // validatePatterns: validates the patterns.
     function validatePatterns(raw) {
       if (raw === undefined || raw === null)
         return { patterns: [] };
@@ -172,6 +195,7 @@ var BackupSyncModel = (function () {
       }
       return { patterns: out };
     }
+    // validateSchedule: validates the schedule.
     function validateSchedule(raw) {
       raw = raw || {};
       var kind = raw.kind || "manual";
@@ -205,6 +229,7 @@ var BackupSyncModel = (function () {
           raw.missedPolicy) ? raw.missedPolicy :
           "run-once" } };
     }
+    // validateJob: validates the job.
     function validateJob(raw, nowMs) {
       if (!raw || typeof raw !== "object")
         return { error: "not-an-object" };
@@ -297,6 +322,7 @@ var BackupSyncModel = (function () {
         lastSnapshotId: clean(raw.lastSnapshotId,
           MAX_ID) || null } };
     }
+    // nextDueMs: returns the next due ms.
     function nextDueMs(job, nowMs) {
       var sch = job.schedule;
       if (!job.enabled || sch.kind === "manual")
@@ -321,6 +347,7 @@ var BackupSyncModel = (function () {
           candidate += DAY_MS;
         return candidate;
       }
+      // dayDiff: returns the day diff.
       var dayDiff = (sch.weekday - local.getUTCDay() + 7) % 7;
       candidate += dayDiff * DAY_MS;
       if (candidate <= now && job.lastRunMs !== null &&
@@ -328,6 +355,7 @@ var BackupSyncModel = (function () {
         candidate += 7 * DAY_MS;
       return candidate;
     }
+    // jobView: returns the job view.
     function jobView(job, nowMs) {
       var active = activeRunFor(job.id);
       var due = nextDueMs(job, nowMs);
@@ -359,6 +387,7 @@ var BackupSyncModel = (function () {
           }).length,
         destinationCapacity: dest ? clone(dest) : null };
     }
+    // runView: runs the view.
     function runView(run, nowMs) {
       var elapsed = run.startedMs === null ? null :
         Math.max(0, (run.finishedMs === null ?
@@ -387,12 +416,14 @@ var BackupSyncModel = (function () {
         error: run.error, snapshotId: run.snapshotId,
         verified: run.verified };
     }
+    // snapshotView: returns the snapshot view.
     function snapshotView(s) {
       return { id: s.id, jobId: s.jobId, atMs: s.atMs,
         sizeBytes: s.sizeBytes, files: s.files,
         label: s.label, pinned: s.pinned,
         checksum: s.checksum, verified: s.verified };
     }
+    // validateSnapshot: validates the snapshot.
     function validateSnapshot(raw) {
       if (!raw || typeof raw !== "object")
         return { error: "not-an-object" };
@@ -417,6 +448,7 @@ var BackupSyncModel = (function () {
         checksum: clean(raw.checksum, 128) || "",
         verified: !!raw.verified } };
     }
+    // validateConflict: validates the conflict.
     function validateConflict(raw) {
       if (!raw || typeof raw !== "object")
         return { error: "not-an-object" };
@@ -425,6 +457,7 @@ var BackupSyncModel = (function () {
         return { error: "unknown-job" };
       var path = normalizePath(raw.path);
       if (!path) return { error: "bad-path" };
+      // side: returns the side.
       function side(v) {
         v = v || {};
         return { sizeBytes: Math.round(clamp(
@@ -442,6 +475,7 @@ var BackupSyncModel = (function () {
         resolution: inList(CONFLICT_RESOLUTIONS,
           raw.resolution) ? raw.resolution : null } };
     }
+    // prunePlan: plans the prune.
     function prunePlan(job, nowMs) {
       var mine = snapshots.filter(function (s) {
         return s.jobId === job.id;
@@ -468,6 +502,7 @@ var BackupSyncModel = (function () {
           return a + s.sizeBytes;
         }, 0) };
     }
+    // startIntent: starts the intent.
     function startIntent(run) {
       var job = jobById(run.jobId);
       return { type: "backup-run", runId: run.id,
@@ -480,6 +515,7 @@ var BackupSyncModel = (function () {
         compression: job.compression, verify: job.verify,
         bandwidthKbps: job.bandwidthKbps };
     }
+    // promoteQueued: returns the promote queued.
     function promoteQueued(nowMs) {
       var running = runs.filter(function (r) {
         return r.state === "running";
@@ -496,6 +532,7 @@ var BackupSyncModel = (function () {
       }
       return intents;
     }
+    // queueRun: queues the run.
     function queueRun(job, trigger, nowMs) {
       var run = { id: "run" + (++seq), jobId: job.id,
         state: "queued", trigger: trigger,
@@ -521,15 +558,18 @@ var BackupSyncModel = (function () {
     }
 
     var model = {
+      // jobs: returns the jobs.
       jobs: function (nowMs) {
         return jobs.map(function (j) {
           return jobView(j, nowMs);
         });
       },
+      // job: returns the job.
       job: function (id, nowMs) {
         var j = jobById(id);
         return j ? jobView(j, nowMs) : null;
       },
+      // addJob: adds the job.
       addJob: function (raw, nowMs) {
         if (jobs.length >= MAX_JOBS)
           return { ok: false, error: "jobs-full" };
@@ -541,6 +581,7 @@ var BackupSyncModel = (function () {
         emit("job-added", v.job.id);
         return { ok: true, job: jobView(v.job, nowMs) };
       },
+      // updateJob: updates the job.
       updateJob: function (id, patch, nowMs) {
         var current = jobById(id);
         if (!current) return { ok: false, error: "unknown-job" };
@@ -570,6 +611,7 @@ var BackupSyncModel = (function () {
         emit("job-updated", id);
         return { ok: true, job: jobView(v.job, nowMs) };
       },
+      // removeJob: removes the job.
       removeJob: function (id, opts) {
         opts = opts || {};
         var job = jobById(id);
@@ -590,6 +632,7 @@ var BackupSyncModel = (function () {
           intent: null, snapshotsKept: snapshots.filter(
             function (s) { return s.jobId === id; }).length };
       },
+      // matchesPatterns: returns the matches patterns.
       matchesPatterns: function (jobId, path) {
         var job = jobById(jobId);
         if (!job) return { ok: false, error: "unknown-job" };
@@ -606,6 +649,7 @@ var BackupSyncModel = (function () {
           excluded: excluded,
           backedUp: included && !excluded };
       },
+      // requestRun: requests the run.
       requestRun: function (jobId, nowMs, trigger) {
         var job = jobById(jobId);
         if (!job) return { ok: false, error: "unknown-job" };
@@ -621,6 +665,7 @@ var BackupSyncModel = (function () {
           run: runView(queued.run, nowMs),
           intents: queued.intents };
       },
+      // tick: advances time-based state to the caller-supplied time.
       tick: function (nowMs) {
         var now = Math.round(num(nowMs) || 0);
         var started = [], intents = [];
@@ -642,6 +687,7 @@ var BackupSyncModel = (function () {
         return { ok: true, nowMs: now, started: started,
           intents: intents };
       },
+      // reportProgress: reports the progress.
       reportProgress: function (runId, progress, nowMs) {
         var run = runById(runId);
         if (!run) return { ok: false, error: "unknown-run" };
@@ -678,6 +724,7 @@ var BackupSyncModel = (function () {
         emit("progress", runId);
         return { ok: true, run: runView(run, nowMs) };
       },
+      // requestPauseRun: requests the pause run.
       requestPauseRun: function (runId) {
         var run = runById(runId);
         if (!run) return { ok: false, error: "unknown-run" };
@@ -689,6 +736,7 @@ var BackupSyncModel = (function () {
           type: "backup-pause", runId: runId,
           jobId: run.jobId } };
       },
+      // requestResumeRun: requests the resume run.
       requestResumeRun: function (runId, nowMs) {
         var run = runById(runId);
         if (!run) return { ok: false, error: "unknown-run" };
@@ -712,6 +760,7 @@ var BackupSyncModel = (function () {
           intents: [{ type: "backup-resume",
             runId: runId, jobId: run.jobId }] };
       },
+      // requestCancelRun: requests the cancel run.
       requestCancelRun: function (runId, opts) {
         opts = opts || {};
         var run = runById(runId);
@@ -733,6 +782,7 @@ var BackupSyncModel = (function () {
             runId: runId, jobId: run.jobId }]
             .concat(intents) };
       },
+      // reportRunResult: reports the run result.
       reportRunResult: function (runId, result, nowMs) {
         var run = runById(runId);
         if (!run) return { ok: false, error: "unknown-run" };
@@ -776,6 +826,7 @@ var BackupSyncModel = (function () {
           prunePlan: job && run.state === "done" ?
             prunePlan(job, nowMs) : null };
       },
+      // runs: returns the runs.
       runs: function (query, nowMs) {
         query = query || {};
         var list = runs.filter(function (r) {
@@ -793,10 +844,12 @@ var BackupSyncModel = (function () {
             return runView(r, nowMs);
           }) };
       },
+      // run: runs.
       run: function (id, nowMs) {
         var r = runById(id);
         return r ? runView(r, nowMs) : null;
       },
+      // reportSnapshots: reports the snapshots.
       reportSnapshots: function (jobId, rawList) {
         var job = jobById(jobId);
         if (!job) return { ok: false, error: "unknown-job" };
@@ -822,6 +875,7 @@ var BackupSyncModel = (function () {
         emit("snapshots", jobId);
         return { ok: true, snapshots: next.length };
       },
+      // snapshots: returns the snapshots.
       snapshots: function (jobId) {
         return snapshots.filter(function (s) {
           return !jobId || s.jobId === jobId;
@@ -829,6 +883,7 @@ var BackupSyncModel = (function () {
           return b.atMs - a.atMs;
         }).map(snapshotView);
       },
+      // pinSnapshot: pins the snapshot.
       pinSnapshot: function (id, pinned) {
         var s = snapshotById(id);
         if (!s) return { ok: false, error: "unknown-snapshot" };
@@ -836,6 +891,7 @@ var BackupSyncModel = (function () {
         emit("snapshot-pinned", id);
         return { ok: true, snapshot: snapshotView(s) };
       },
+      // retentionPlan: plans the retention.
       retentionPlan: function (jobId, nowMs) {
         var job = jobById(jobId);
         if (!job) return { ok: false, error: "unknown-job" };
@@ -844,6 +900,7 @@ var BackupSyncModel = (function () {
           prune: plan.prune,
           reclaimBytes: plan.reclaimBytes };
       },
+      // requestPrune: requests the prune.
       requestPrune: function (jobId, nowMs, opts) {
         opts = opts || {};
         var job = jobById(jobId);
@@ -866,6 +923,7 @@ var BackupSyncModel = (function () {
           prune: plan.prune,
           reclaimBytes: plan.reclaimBytes };
       },
+      // reportPruned: reports the pruned.
       reportPruned: function (jobId, snapshotIds) {
         if (!jobById(jobId))
           return { ok: false, error: "unknown-job" };
@@ -880,6 +938,7 @@ var BackupSyncModel = (function () {
         return { ok: true,
           removed: before - snapshots.length };
       },
+      // reportConflicts: reports the conflicts.
       reportConflicts: function (jobId, rawList, nowMs) {
         if (!jobById(jobId))
           return { ok: false, error: "unknown-job" };
@@ -910,12 +969,14 @@ var BackupSyncModel = (function () {
             return !c.resolution;
           }).length };
       },
+      // conflicts: returns the conflicts.
       conflicts: function (jobId, includeResolved) {
         return conflicts.filter(function (c) {
           if (jobId && c.jobId !== jobId) return false;
           return includeResolved || !c.resolution;
         }).map(function (c) { return clone(c); });
       },
+      // resolveConflict: resolves the conflict.
       resolveConflict: function (id, resolution) {
         if (!inList(CONFLICT_RESOLUTIONS, resolution))
           return { ok: false, error: "bad-resolution" };
@@ -936,6 +997,7 @@ var BackupSyncModel = (function () {
           }
         return { ok: false, error: "unknown-conflict" };
       },
+      // requestRestore: requests the restore.
       requestRestore: function (snapshotId, opts) {
         opts = opts || {};
         var s = snapshotById(snapshotId);
@@ -971,6 +1033,7 @@ var BackupSyncModel = (function () {
           targetPath: target, paths: paths,
           policy: policy, verify: opts.verify !== false } };
       },
+      // requestVerify: requests the verify.
       requestVerify: function (snapshotId) {
         var s = snapshotById(snapshotId);
         if (!s)
@@ -980,6 +1043,7 @@ var BackupSyncModel = (function () {
           type: "backup-verify", snapshotId: snapshotId,
           jobId: s.jobId, checksum: s.checksum } };
       },
+      // reportVerified: reports the verified.
       reportVerified: function (snapshotId, ok) {
         var s = snapshotById(snapshotId);
         if (!s)
@@ -988,6 +1052,7 @@ var BackupSyncModel = (function () {
         emit("verified", snapshotId);
         return { ok: true, snapshot: snapshotView(s) };
       },
+      // reportDestination: reports the destination.
       reportDestination: function (jobId, report, nowMs) {
         if (!jobById(jobId))
           return { ok: false, error: "unknown-job" };
@@ -1012,6 +1077,7 @@ var BackupSyncModel = (function () {
         return { ok: true,
           capacity: clone(destinations[jobId]) };
       },
+      // health: returns a health summary of the model state.
       health: function (nowMs) {
         var now = Math.round(num(nowMs) || 0);
         var staleJobs = [], failedJobs = [];
@@ -1062,6 +1128,7 @@ var BackupSyncModel = (function () {
             return a + s.sizeBytes;
           }, 0) };
       },
+      // stats: returns counts summarising the model state.
       stats: function (nowMs) {
         return { jobs: jobs.length, runs: runs.length,
           snapshots: snapshots.length,
@@ -1070,6 +1137,8 @@ var BackupSyncModel = (function () {
             function (c) { return !c.resolution; }).length,
           health: model.health(nowMs) };
       },
+      // view: builds the read-only view of the current state.
+      // UI: backup sync surface descriptor/view.
       view: function (nowMs) {
         return { jobs: model.jobs(nowMs),
           runs: model.runs({ limit: 20 }, nowMs).runs,
@@ -1079,8 +1148,11 @@ var BackupSyncModel = (function () {
           canUndo: model.canUndo(),
           canRedo: model.canRedo() };
       },
+      // canUndo: reports whether undo is available.
       canUndo: function () { return undoStack.length > 0; },
+      // canRedo: reports whether redo is available.
       canRedo: function () { return redoStack.length > 0; },
+      // undo: undoes the last change.
       undo: function () {
         if (!undoStack.length)
           return { ok: false, error: "nothing-to-undo" };
@@ -1089,6 +1161,7 @@ var BackupSyncModel = (function () {
         emit("undo", null);
         return { ok: true, jobs: jobs.length };
       },
+      // redo: redoes the last undone change.
       redo: function () {
         if (!redoStack.length)
           return { ok: false, error: "nothing-to-redo" };
@@ -1097,6 +1170,8 @@ var BackupSyncModel = (function () {
         emit("redo", null);
         return { ok: true, jobs: jobs.length };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { maxConcurrent: maxConcurrent,
           jobs: clone(jobs),
@@ -1111,6 +1186,7 @@ var BackupSyncModel = (function () {
           conflicts: clone(conflicts),
           destinations: clone(destinations), seq: seq };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap, nowMs) {
         if (!snap || typeof snap !== "object" ||
             !(snap.jobs instanceof Array) ||
@@ -1272,6 +1348,7 @@ var BackupSyncModel = (function () {
         emit("restore", null);
         return { ok: true, errors: [] };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         listeners.push(fn);
         return function () {

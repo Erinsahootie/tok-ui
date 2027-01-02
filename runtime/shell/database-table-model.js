@@ -20,30 +20,40 @@ var DatabaseTableModel = (function () {
   var OPS = ["eq", "ne", "lt", "le", "gt", "ge",
     "contains", "starts", "is-null", "not-null"];
 
+  // clean: returns trimmed, control-character-free text capped in
+  // length, or null.
   function clean(s, cap) {
     if (typeof s !== "string") return null;
     s = s.replace(/[\x00-\x1f\x7f]/g, "")
       .replace(/^\s+|\s+$/g, "");
     return s ? s.slice(0, cap) : null;
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return (typeof v === "number" && isFinite(v)) ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return Math.max(lo, Math.min(hi, v));
   }
+  // inList: reports whether a value is in an allowed list.
   function inList(list, v) { return list.indexOf(v) >= 0; }
+  // clone: deep-clones a plain data value.
   function clone(v) { return JSON.parse(JSON.stringify(v)); }
+  // validName: reports whether it is valid the name.
   function validName(s) {
     return typeof s === "string" &&
       /^[A-Za-z_][A-Za-z0-9_]*$/.test(s) &&
       s.length <= MAX_NAME;
   }
+  // validDate: reports whether it is valid the date.
   function validDate(s) {
     if (typeof s !== "string" ||
         !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
     var p = s.split("-"), y = +p[0], m = +p[1], d = +p[2];
     if (m < 1 || m > 12 || d < 1 || d > 31) return false;
+    // leap: returns the leap.
     var leap = (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
     var days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31,
       31, 30, 31, 30, 31];
@@ -83,6 +93,7 @@ var DatabaseTableModel = (function () {
     if (value.length > MAX_TEXT) return { error: "text-too-long" };
     return { value: value.replace(/\x00/g, "") };
   }
+  // compare: compares.
   function compare(a, b) {
     if (a === null && b === null) return 0;
     if (a === null) return -1;
@@ -94,12 +105,14 @@ var DatabaseTableModel = (function () {
     var sa = String(a), sb = String(b);
     return sa < sb ? -1 : (sa > sb ? 1 : 0);
   }
+  // csvCell: returns the csv cell.
   function csvCell(v) {
     if (v === null || v === undefined) return "";
     var s = String(v);
     return /[",\n]/.test(s) ?
       '"' + s.replace(/"/g, '""') + '"' : s;
   }
+  // parseCsv: parses the csv.
   function parseCsv(text) {
     var rows = [], row = [], cell = "", quoted = false;
     var s = String(text).replace(/\r\n?/g, "\n");
@@ -123,6 +136,8 @@ var DatabaseTableModel = (function () {
       return r.length > 1 || r[0] !== ""; });
   }
 
+  // createDatabase: creates the database model with validated state and
+  // intents.
   function createDatabase(opts) {
     opts = opts || {};
     var name = clean(opts.name, MAX_NAME) || "database";
@@ -130,6 +145,7 @@ var DatabaseTableModel = (function () {
     var dirty = false, savedMs = null, transaction = null;
     var undoStack = [], redoStack = [], listeners = [];
 
+    // emit: notifies subscribers of a state change.
     function emit(kind, id) {
       for (var i = 0; i < listeners.length; i++) {
         try {
@@ -139,15 +155,18 @@ var DatabaseTableModel = (function () {
         } catch (e) { /* host listener bug */ }
       }
     }
+    // tableIndex: indexes the table.
     function tableIndex(id) {
       for (var i = 0; i < tables.length; i++)
         if (tables[i].id === id) return i;
       return -1;
     }
+    // tableById: returns the table by id.
     function tableById(id) {
       var i = tableIndex(id);
       return i < 0 ? null : tables[i];
     }
+    // tableByName: returns the table by name.
     function tableByName(n) {
       var found = null;
       tables.forEach(function (t) {
@@ -156,32 +175,39 @@ var DatabaseTableModel = (function () {
       });
       return found;
     }
+    // activeTable: returns the active table.
     function activeTable() { return tableById(activeTableId); }
+    // totalRows: returns the total rows.
     function totalRows() {
       var n = 0;
       tables.forEach(function (t) { n += t.rows.length; });
       return n;
     }
+    // columnOf: returns the column of.
     function columnOf(t, colName) {
       var found = null;
       t.columns.forEach(function (c) {
         if (c.name === colName) found = c; });
       return found;
     }
+    // state: returns the current state.
     function state() {
       return { name: name, tables: clone(tables),
         activeTableId: activeTableId, seq: seq };
     }
+    // applyState: applies a validated state object.
     function applyState(s) {
       name = s.name; tables = clone(s.tables);
       activeTableId = s.activeTableId; seq = s.seq || seq;
     }
+    // pushUndo: pushes the current state onto the undo stack.
     function pushUndo() {
       if (transaction) { dirty = true; return; }
       undoStack.push(state());
       if (undoStack.length > MAX_HISTORY) undoStack.shift();
       redoStack = []; dirty = true;
     }
+    // validateColumn: validates the column.
     function validateColumn(raw) {
       if (!raw || typeof raw !== "object")
         return { error: "not-an-object" };
@@ -208,6 +234,7 @@ var DatabaseTableModel = (function () {
       }
       return { column: col };
     }
+    // validateRow: validates the row.
     function validateRow(t, raw, ignoreRowId) {
       if (!raw || typeof raw !== "object")
         return { error: "not-an-object" };
@@ -249,6 +276,7 @@ var DatabaseTableModel = (function () {
       }
       return { row: row };
     }
+    // validateTable: validates the table.
     function validateTable(raw) {
       if (!raw || typeof raw !== "object")
         return { error: "not-an-object" };
@@ -293,6 +321,7 @@ var DatabaseTableModel = (function () {
         name: raw.name, columns: columns, indexes: indexes,
         rows: [] } };
     }
+    // tableView: returns the table view.
     function tableView(t, index) {
       return { id: t.id, index: index, name: t.name,
         columns: clone(t.columns),
@@ -301,6 +330,7 @@ var DatabaseTableModel = (function () {
           return c.primaryKey; })[0] || {}).name || null,
         active: t.id === activeTableId };
     }
+    // resolveTable: resolves the table.
     function resolveTable(id) {
       var t = id ? (tableById(id) || tableByName(id)) :
         activeTable();
@@ -308,22 +338,28 @@ var DatabaseTableModel = (function () {
     }
 
     var model = {
+      // name: returns the name.
       name: function () { return name; },
+      // tables: returns the tables.
       tables: function () { return tables.map(tableView); },
+      // table: returns the table.
       table: function (id) {
         var t = resolveTable(id);
         return t ? tableView(t, tableIndex(t.id)) : null;
       },
+      // activeTable: returns the active table.
       activeTable: function () {
         var t = activeTable();
         return t ? tableView(t, tableIndex(t.id)) : null;
       },
+      // setActiveTable: sets the active table.
       setActiveTable: function (id) {
         var t = resolveTable(id);
         if (!t) return { ok: false, error: "unknown-table" };
         activeTableId = t.id; emit("table", t.id);
         return { ok: true, table: model.activeTable() };
       },
+      // addTable: adds the table.
       addTable: function (raw) {
         var v = validateTable(raw);
         if (v.error) return { ok: false, error: v.error };
@@ -356,6 +392,7 @@ var DatabaseTableModel = (function () {
         return { ok: true,
           table: tableView(staged, tables.length - 1) };
       },
+      // dropTable: handles dropping the table.
       dropTable: function (id, confirm) {
         var t = resolveTable(id);
         if (!t) return { ok: false, error: "unknown-table" };
@@ -377,6 +414,7 @@ var DatabaseTableModel = (function () {
         emit("table", t.id);
         return { ok: true };
       },
+      // addColumn: adds the column.
       addColumn: function (id, raw) {
         var t = resolveTable(id);
         if (!t) return { ok: false, error: "unknown-table" };
@@ -399,6 +437,7 @@ var DatabaseTableModel = (function () {
         emit("table", t.id);
         return { ok: true, table: model.table(t.id) };
       },
+      // dropColumn: handles dropping the column.
       dropColumn: function (id, colName, confirm) {
         var t = resolveTable(id);
         if (!t) return { ok: false, error: "unknown-table" };
@@ -419,6 +458,7 @@ var DatabaseTableModel = (function () {
         emit("table", t.id);
         return { ok: true, table: model.table(t.id) };
       },
+      // addIndex: adds the index.
       addIndex: function (id, raw) {
         var t = resolveTable(id);
         if (!t) return { ok: false, error: "unknown-table" };
@@ -466,6 +506,7 @@ var DatabaseTableModel = (function () {
         t.rows.push(v.row); emit("row", t.id);
         return { ok: true, row: clone(v.row) };
       },
+      // updateRow: updates the row.
       updateRow: function (id, rowId, patch) {
         var t = resolveTable(id);
         if (!t) return { ok: false, error: "unknown-table" };
@@ -485,6 +526,7 @@ var DatabaseTableModel = (function () {
         emit("row", t.id);
         return { ok: true, row: clone(v.row) };
       },
+      // deleteRow: deletes the row.
       deleteRow: function (id, rowId, confirm) {
         var t = resolveTable(id);
         if (!t) return { ok: false, error: "unknown-table" };
@@ -497,6 +539,7 @@ var DatabaseTableModel = (function () {
         pushUndo(); t.rows.splice(at, 1); emit("row", t.id);
         return { ok: true };
       },
+      // rows: returns the rows.
       rows: function (id) {
         var t = resolveTable(id);
         return t ? clone(t.rows) : [];
@@ -558,6 +601,7 @@ var DatabaseTableModel = (function () {
         return { ok: true, total: total, offset: offset,
           rows: clone(out.slice(offset, offset + limit)) };
       },
+      // aggregate: returns the aggregate.
       aggregate: function (id, opts) {
         var t = resolveTable(id);
         if (!t) return { ok: false, error: "unknown-table" };
@@ -569,6 +613,7 @@ var DatabaseTableModel = (function () {
           return { ok: false, error: "unknown-column" };
         if (opts.groupBy && !columnOf(t, opts.groupBy))
           return { ok: false, error: "unknown-column" };
+        // compute: computes.
         function compute(rows) {
           if (fn === "count") return rows.length;
           var values = rows.map(function (r) {
@@ -613,6 +658,7 @@ var DatabaseTableModel = (function () {
         });
         return { ok: true, csv: lines.join("\n") };
       },
+      // importCsv: imports the csv.
       importCsv: function (id, text, opts) {
         var t = resolveTable(id);
         if (!t) return { ok: false, error: "unknown-table" };
@@ -658,6 +704,7 @@ var DatabaseTableModel = (function () {
         emit("row", t.id);
         return { ok: true, imported: imported };
       },
+      // beginTransaction: begins the transaction.
       beginTransaction: function () {
         if (transaction)
           return { ok: false, error: "already-in-transaction" };
@@ -665,6 +712,7 @@ var DatabaseTableModel = (function () {
         emit("transaction", null);
         return { ok: true };
       },
+      // commitTransaction: commits the transaction.
       commitTransaction: function () {
         if (!transaction)
           return { ok: false, error: "no-transaction" };
@@ -674,6 +722,7 @@ var DatabaseTableModel = (function () {
         emit("transaction", null);
         return { ok: true };
       },
+      // rollbackTransaction: returns the rollback transaction.
       rollbackTransaction: function () {
         if (!transaction)
           return { ok: false, error: "no-transaction" };
@@ -681,6 +730,7 @@ var DatabaseTableModel = (function () {
         emit("transaction", null);
         return { ok: true };
       },
+      // inTransaction: returns the in transaction.
       inTransaction: function () { return !!transaction; },
       // Host executes; model only guards read-only shape:
       // single SELECT/WITH, no statement separator, no
@@ -699,18 +749,21 @@ var DatabaseTableModel = (function () {
         return { ok: true, intent: { type: "db-query",
           database: name, sql: s } };
       },
+      // requestSave: asks the host to persist a snapshot via an intent.
       requestSave: function (nowMs) {
         return { ok: true, intent: { type: "db-save",
           database: name, tables: tables.length,
           rows: totalRows(),
           atMs: Math.round(num(nowMs) || 0) } };
       },
+      // reportSaved: records that the host persisted a snapshot.
       reportSaved: function (nowMs) {
         dirty = false;
         savedMs = Math.round(num(nowMs) || 0);
         emit("saved", null);
         return { ok: true, savedMs: savedMs };
       },
+      // requestExport: asks the host to export data via an intent.
       requestExport: function (format, id) {
         var f = String(format || "csv").toLowerCase();
         if (!inList(["csv", "json", "sql"], f))
@@ -722,6 +775,7 @@ var DatabaseTableModel = (function () {
           format: f, database: name,
           table: t ? t.name : null, rows: totalRows() } };
       },
+      // stats: returns counts summarising the model state.
       stats: function () {
         return { tables: tables.length, rows: totalRows(),
           columns: tables.reduce(function (n, t) {
@@ -729,8 +783,11 @@ var DatabaseTableModel = (function () {
           inTransaction: !!transaction,
           dirty: dirty, savedMs: savedMs };
       },
+      // canUndo: reports whether undo is available.
       canUndo: function () { return undoStack.length > 0; },
+      // canRedo: reports whether redo is available.
       canRedo: function () { return redoStack.length > 0; },
+      // undo: undoes the last change.
       undo: function () {
         if (transaction)
           return { ok: false, error: "in-transaction" };
@@ -742,6 +799,7 @@ var DatabaseTableModel = (function () {
         return { ok: true, tables: tables.length,
           rows: totalRows() };
       },
+      // redo: redoes the last undone change.
       redo: function () {
         if (transaction)
           return { ok: false, error: "in-transaction" };
@@ -753,15 +811,20 @@ var DatabaseTableModel = (function () {
         return { ok: true, tables: tables.length,
           rows: totalRows() };
       },
+      // view: builds the read-only view of the current state.
+      // UI: database table surface descriptor/view.
       view: function () {
         return { name: name, tables: model.tables(),
           activeTable: model.activeTable(),
           stats: model.stats(),
           canUndo: model.canUndo(), canRedo: model.canRedo() };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         var s = state(); s.savedMs = savedMs; return s;
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!snap || typeof snap !== "object" ||
             !(snap.tables instanceof Array))
@@ -793,6 +856,7 @@ var DatabaseTableModel = (function () {
         emit("restore", null);
         return { ok: true, errors: [] };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         listeners.push(fn);
         return function () {

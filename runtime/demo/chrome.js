@@ -2,10 +2,10 @@
 //
 // This is a tok-ui demo/seam, NOT Pluto implementation:
 // the bookmark dock is mockup-only in real Pluto until
-// Erin says otherwise (2026-12-21), and nothing here
+// Alpha says otherwise (2026-12-21), and nothing here
 // touches the Pluto tree, fetches a page, or owns any
 // browser state. It proves the shape a host (Pluto
-// later, if Erin orders it; rustos shell; a test host)
+// later, if Alpha orders it; rustos shell; a test host)
 // would drive:
 //
 //   host owns: tabs, history, bookmarks, page, loading
@@ -25,7 +25,7 @@
 //   See docs/chrome-seam.md for the full contract and
 //   chrome-demo.js for a host simulation.
 //
-// Layout follows Erin's settled mockup spec: tabs
+// Layout follows the maintainer's settled mockup spec: tabs
 // horizontal; bookmarks a vertical floating dock of
 // icon-only buttons (initial-letter badge here -- no
 // favicon fetch in a seam), tooltip = title + desc,
@@ -55,27 +55,34 @@ var editingBookmarks = false;
 var editingAddress = false;
 var draft = null; // null = show props.address
 
+// tabs: returns the open tabs.
 function tabs() { return ui.props.tabs || []; }
+// bookmarks: returns the bookmarks.
 function bookmarks() { return ui.props.bookmarks || []; }
+// active: returns the active entry.
 function active() {
   var a = Number(ui.props.active) || 0;
   if (a < 0) a = 0;
   if (a >= tabs().length) a = tabs().length - 1;
   return a;
 }
+// call: calls a host or service method.
 function call(name, arg) {
   var fn = ui.props[name];
   if (typeof fn === "function") fn(arg);
   ui.update();
 }
+// short: returns the short display name.
 function short(s, n) {
   s = String(s == null ? "" : s);
   return s.length > n ? s.slice(0, n - 1) + "~" : s;
 }
+// initial: returns the initial letter for an avatar.
 function initial(title) {
   var s = String(title || "?").replace(/^\s+/, "");
   return (s.charAt(0) || "?").toUpperCase();
 }
+// navigate: navigates to a location.
 function navigate() {
   var url = draft == null ? String(ui.props.address || "")
                           : draft;

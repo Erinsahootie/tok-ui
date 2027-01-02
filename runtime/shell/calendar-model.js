@@ -14,24 +14,33 @@ var CalendarModel = (function () {
   var DAY = 86400000;
   var RECURS = ["none", "daily", "weekly", "monthly"];
 
+  // clean: returns trimmed, control-character-free text capped in
+  // length, or null.
   function clean(s, cap) {
     if (typeof s !== "string") return null;
     s = s.replace(/[\x00-\x1f\x7f]/g, "").replace(/^\s+|\s+$/g, "");
     return s ? s.slice(0, cap) : null;
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return (typeof v === "number" && isFinite(v)) ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : (v > hi ? hi : v);
   }
+  // pad: zero-pads a number to two digits.
   function pad(n) { return (n < 10 ? "0" : "") + n; }
+  // dateKey: returns the date key.
   function dateKey(ms, offsetMin) {
     var d = new Date(ms + offsetMin * 60000);
     return d.getUTCFullYear() + "-" +
       pad(d.getUTCMonth() + 1) + "-" + pad(d.getUTCDate());
   }
 
+  // createCalendar: creates the calendar model with validated state and
+  // intents.
   function createCalendar(opts) {
     opts = opts || {};
     var offsetMin = clamp(Math.round(
@@ -42,10 +51,12 @@ var CalendarModel = (function () {
     var snoozed = {};  // occKey -> fireAtMs
     var listeners = [];
 
+    // emit: notifies subscribers of a state change.
     function emit(kind, id) {
       for (var i = 0; i < listeners.length; i++)
         listeners[i]({ kind: kind, id: id || null });
     }
+    // validate: validates.
     function validate(raw, selfId) {
       if (!raw || typeof raw !== "object")
         return { error: "not-an-object" };
@@ -89,6 +100,7 @@ var CalendarModel = (function () {
         notes: clean(raw.notes, 500) || "",
         reminders: reminders } };
     }
+    // occStarts: returns the occ starts.
     function occStarts(ev, fromMs, toMs) {
       // Occurrence starts overlapping [fromMs, toMs).
       var dur = ev.endMs - ev.startMs, out = [], s, guard = 0;
@@ -129,6 +141,7 @@ var CalendarModel = (function () {
       }
       return out;
     }
+    // occView: returns the occ view.
     function occView(ev, start) {
       return { id: ev.id, title: ev.title, startMs: start,
         endMs: start + (ev.endMs - ev.startMs),
@@ -136,6 +149,7 @@ var CalendarModel = (function () {
         calendar: ev.calendar, location: ev.location,
         isOccurrence: start !== ev.startMs };
     }
+    // occurrences: returns the occurrences.
     function occurrences(fromMs, toMs) {
       var out = [], i, j;
       for (i = 0; i < order.length; i++) {
@@ -150,11 +164,13 @@ var CalendarModel = (function () {
       });
       return out.slice(0, MAX_OCC * 4);
     }
+    // occKey: returns the occ key.
     function occKey(id, start, before) {
       return id + "@" + start + "-" + before;
     }
 
     var model = {
+      // add: adds.
       add: function (raw) {
         if (order.length >= MAX_EVENTS)
           return { ok: false, error: "calendar-full" };
@@ -164,6 +180,7 @@ var CalendarModel = (function () {
         order.push(v.event.id); emit("add", v.event.id);
         return { ok: true, id: v.event.id };
       },
+      // update: updates.
       update: function (id, patch) {
         var cur = events[id];
         if (!cur) return { ok: false, error: "unknown-id" };
@@ -178,6 +195,7 @@ var CalendarModel = (function () {
         events[id] = v.event; emit("update", id);
         return { ok: true, id: id };
       },
+      // remove: removes.
       remove: function (id) {
         if (!events[id])
           return { ok: false, error: "unknown-id" };
@@ -186,6 +204,7 @@ var CalendarModel = (function () {
         emit("remove", id);
         return { ok: true };
       },
+      // get: returns.
       get: function (id) {
         var ev = events[id];
         if (!ev) return null;
@@ -194,7 +213,9 @@ var CalendarModel = (function () {
           ev[k].slice(0) : ev[k];
         return copy;
       },
+      // count: counts.
       count: function () { return order.length; },
+      // eventsInRange: returns the events in range.
       eventsInRange: function (fromMs, toMs) {
         if (num(fromMs) === null || num(toMs) === null ||
             toMs <= fromMs)
@@ -204,6 +225,7 @@ var CalendarModel = (function () {
         return { ok: true,
           occurrences: occurrences(fromMs, toMs) };
       },
+      // agenda: returns the agenda.
       agenda: function (fromMs, days) {
         if (num(fromMs) === null)
           return { ok: false, error: "bad-time" };
@@ -220,6 +242,7 @@ var CalendarModel = (function () {
         }
         return { ok: true, days: groups };
       },
+      // nextUp: returns the next up.
       nextUp: function (nowMs, limit) {
         if (num(nowMs) === null)
           return { ok: false, error: "bad-time" };
@@ -228,6 +251,7 @@ var CalendarModel = (function () {
           .filter(function (o) { return o.endMs > nowMs; });
         return { ok: true, occurrences: occ.slice(0, limit) };
       },
+      // conflicts: returns the conflicts.
       conflicts: function (fromMs, toMs, excludeId) {
         var r = model.eventsInRange(fromMs, toMs);
         if (!r.ok) return r;
@@ -236,6 +260,7 @@ var CalendarModel = (function () {
             return !o.allDay && o.id !== excludeId &&
               o.startMs < toMs && o.endMs > fromMs; }) };
       },
+      // search: searches entries by query text.
       search: function (query) {
         var q = clean(query, MAX_TITLE);
         if (!q) return [];
@@ -293,6 +318,7 @@ var CalendarModel = (function () {
         if (intents.length) emit("reminder", null);
         return { ok: true, intents: intents };
       },
+      // snooze: snoozes.
       snooze: function (id, occStartMs, remindBeforeMs,
           minutes, nowMs) {
         var ev = events[id];
@@ -309,11 +335,14 @@ var CalendarModel = (function () {
         emit("snooze", id);
         return { ok: true, fireAtMs: fireAt };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { tzOffsetMinutes: offsetMin,
           events: order.map(function (id) {
             return model.get(id); }) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!snap || typeof snap !== "object")
           return { ok: false, errors: ["not-an-object"] };
@@ -329,6 +358,7 @@ var CalendarModel = (function () {
         emit("restore", null);
         return { ok: errors.length === 0, errors: errors };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         listeners.push(fn);
         return function () {

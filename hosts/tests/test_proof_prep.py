@@ -18,6 +18,7 @@ passed = failed = 0
 failures = []
 
 def check(name, cond, detail=""):
+    """Records one test check result."""
     global passed, failed
     if cond:
         passed += 1
@@ -26,6 +27,7 @@ def check(name, cond, detail=""):
         failures.append(f"{name}: {detail}")
 
 def read(*parts):
+    """Reads a file as text."""
     p = os.path.join(ROOT, *parts)
     return open(p).read() if os.path.exists(p) else ""
 

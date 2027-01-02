@@ -16,12 +16,14 @@ import argparse, json, os, socket, sys, time
 
 class Agent:
     def __init__(self, path):
+        """Initialises the object."""
         self.sock = socket.socket(socket.AF_UNIX)
         self.sock.connect(path)
         self.buf = b""
         self.id = 0
         self.events = []
     def _line(self, timeout=10):
+        """Reads one protocol line."""
         self.sock.settimeout(timeout)
         while b"\n" not in self.buf:
             d = self.sock.recv(65536)
@@ -31,6 +33,7 @@ class Agent:
         line, self.buf = self.buf.split(b"\n", 1)
         return json.loads(line)
     def call(self, mtype, **kw):
+        """Calls a service method and returns the reply."""
         self.id += 1
         msg = {"v": 1, "id": self.id, "type": mtype, **kw}
         self.sock.sendall((json.dumps(msg) + "\n").encode())
@@ -42,6 +45,7 @@ class Agent:
                 continue
             return m
     def drain(self, seconds=0.6):
+        """Drains pending protocol messages."""
         end = time.time() + seconds
         while time.time() < end:
             try:
@@ -53,6 +57,7 @@ class Agent:
                 print("event:", json.dumps(m)[:200])
 
 def main():
+    """Program entry point."""
     ap = argparse.ArgumentParser()
     ap.add_argument("--socket", required=True)
     ap.add_argument("--token-env", default="AGENT_TOKEN")

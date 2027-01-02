@@ -36,14 +36,20 @@ var ColorPicker = (function () {
     "token|api[-_]?key|credential|private[-_]?key",
     "i");
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(v, depth) {
     if (!isObj(v) && !Array.isArray(v)) return false;
     if (depth > 6) return true;
@@ -55,21 +61,26 @@ var ColorPicker = (function () {
     }
     return false;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
   }
+  // round2: rounds a number to two decimal places.
   function round2(v) {
     return Math.round(v * 100) / 100;
   }
+  // channel: returns the channel.
   function channel(v) {
     var n = num(v);
     return n === null ? null
       : clamp(Math.round(n), 0, 255);
   }
+  // make: builds.
   function make(r, g, b, a) {
     return { r: r, g: g, b: b,
       a: a === undefined ? 1 : round2(clamp(a, 0, 1)) };
   }
+  // parseColor: parses the color.
   function parseColor(raw) {
     if (isObj(raw)) {
       var r = channel(raw.r), g = channel(raw.g),
@@ -122,6 +133,7 @@ var ColorPicker = (function () {
     }
     return null;
   }
+  // hueRgb: returns the hue rgb.
   function hueRgb(p, q, t) {
     if (t < 0) t += 1;
     if (t > 1) t -= 1;
@@ -130,6 +142,7 @@ var ColorPicker = (function () {
     if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
     return p;
   }
+  // hslToRgb: returns the hsl to rgb.
   function hslToRgb(h, s, l, a) {
     var r, g, b;
     if (s === 0) { r = g = b = l; }
@@ -144,6 +157,7 @@ var ColorPicker = (function () {
     return make(Math.round(r * 255),
       Math.round(g * 255), Math.round(b * 255), a);
   }
+  // hsvToRgb: returns the hsv to rgb.
   function hsvToRgb(h, s, v, a) {
     var c = v * s, x = c * (1 -
       Math.abs((h / 60) % 2 - 1)), m = v - c;
@@ -154,6 +168,7 @@ var ColorPicker = (function () {
       Math.round((rgb[1] + m) * 255),
       Math.round((rgb[2] + m) * 255), a);
   }
+  // toHslHsv: returns the to hsl hsv.
   function toHslHsv(c) {
     var r = c.r / 255, g = c.g / 255, b = c.b / 255;
     var max = Math.max(r, g, b),
@@ -175,16 +190,19 @@ var ColorPicker = (function () {
         : Math.round(d / max * 100),
       v: Math.round(max * 100) };
   }
+  // hex2: returns the hex2.
   function hex2(n) {
     var s = n.toString(16).toUpperCase();
     return s.length < 2 ? "0" + s : s;
   }
+  // toHex: returns the to hex.
   function toHex(c) {
     var base = "#" + hex2(c.r) + hex2(c.g) +
       hex2(c.b);
     return c.a < 1
       ? base + hex2(Math.round(c.a * 255)) : base;
   }
+  // format: formats a value for display.
   function format(c, fmt) {
     if (!c) return null;
     var x = toHslHsv(c);
@@ -202,6 +220,7 @@ var ColorPicker = (function () {
         x.v + "%)";
     return toHex(c);
   }
+  // describe: describes.
   function describe(c, fmt) {
     if (!c) return null;
     var x = toHslHsv(c);
@@ -210,7 +229,9 @@ var ColorPicker = (function () {
       hsl: { h: x.h, s: x.hslS, l: x.l },
       hsv: { h: x.h, s: x.hsvS, v: x.v } };
   }
+  // luminance: returns the luminance.
   function luminance(c) {
+    // f: returns the f.
     function f(v) {
       v = v / 255;
       return v <= 0.03928 ? v / 12.92
@@ -219,12 +240,15 @@ var ColorPicker = (function () {
     return 0.2126 * f(c.r) + 0.7152 * f(c.g) +
       0.0722 * f(c.b);
   }
+  // contrast: returns the contrast.
   function contrast(a, b) {
     var la = luminance(a), lb = luminance(b);
     var hi = Math.max(la, lb), lo = Math.min(la, lb);
     return round2((hi + 0.05) / (lo + 0.05));
   }
 
+  // createColorPicker: creates the color picker model with validated
+  // state and intents.
   function createColorPicker(opts) {
     opts = isObj(opts) && !hasSecret(opts, 0)
       ? opts : {};
@@ -245,6 +269,7 @@ var ColorPicker = (function () {
       invalid: 0, eyedrops: 0 };
     var listeners = [];
 
+    // addTo: adds the to.
     function addTo(list, hex, cap) {
       var at = list.indexOf(hex);
       if (at >= 0) list.splice(at, 1);
@@ -265,6 +290,7 @@ var ColorPicker = (function () {
           recent.push(toHex(c));
       });
 
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       return { ok: false, error: code,
@@ -273,6 +299,7 @@ var ColorPicker = (function () {
             ? input.slice(0, 64) : null,
           atMs: num(nowMs) }] };
     }
+    // changeIntent: builds the change intent for the host.
     function changeIntent(phase, nowMs) {
       stats.changes++;
       var c = preview || committed;
@@ -281,6 +308,7 @@ var ColorPicker = (function () {
         hex: toHex(c), format: formatName,
         atMs: num(nowMs) };
     }
+    // accept: accepts.
     function accept(c, raw) {
       if (!c) return invalid("bad-color",
         raw.color || raw.value || raw.hex, raw.nowMs);
@@ -296,12 +324,14 @@ var ColorPicker = (function () {
       }
       return commit(raw);
     }
+    // setColor: sets the color.
     function setColor(raw) {
       raw = isObj(raw) ? raw : {};
       return accept(parseColor(raw.color !== undefined
         ? raw.color : raw.value !== undefined
         ? raw.value : raw.hex), raw);
     }
+    // commit: commits.
     function commit(raw) {
       raw = isObj(raw) ? raw : {};
       if (preview) committed = preview;
@@ -312,6 +342,7 @@ var ColorPicker = (function () {
         color: describe(committed, formatName),
         intents: [changeIntent("commit", raw.nowMs)] };
     }
+    // cancel: cancels.
     function cancel(raw) {
       raw = isObj(raw) ? raw : {};
       preview = null;
@@ -319,6 +350,7 @@ var ColorPicker = (function () {
         color: describe(committed, formatName),
         intents: [changeIntent("cancel", raw.nowMs)] };
     }
+    // setChannel: sets the channel.
     function setChannel(raw) {
       raw = isObj(raw) ? raw : {};
       var v = num(raw.value);
@@ -358,6 +390,7 @@ var ColorPicker = (function () {
             intents: [changeIntent("preview",
               raw.nowMs)] };
     }
+    // pickSwatch: picks the swatch.
     function pickSwatch(raw) {
       raw = isObj(raw) ? raw : {};
       var hex = typeof raw.hex === "string" ? raw.hex
@@ -369,6 +402,7 @@ var ColorPicker = (function () {
         return invalid("bad-swatch", raw.hex, raw.nowMs);
       return accept(parseColor(hex), raw);
     }
+    // swatchOp: returns the swatch op.
     function swatchOp(raw) {
       raw = isObj(raw) ? raw : {};
       var c = parseColor(raw.hex || raw.color ||
@@ -398,6 +432,7 @@ var ColorPicker = (function () {
           count: swatches.length,
           atMs: num(raw.nowMs) }] };
     }
+    // requestEyedropper: requests the eyedropper.
     function requestEyedropper(raw) {
       raw = isObj(raw) ? raw : {};
       if (eyedropperPending)
@@ -409,6 +444,7 @@ var ColorPicker = (function () {
           phase: "request", hex: null,
           atMs: num(raw.nowMs) }] };
     }
+    // reportEyedropper: reports the eyedropper.
     function reportEyedropper(raw) {
       raw = isObj(raw) ? raw : {};
       if (!eyedropperPending)
@@ -427,6 +463,7 @@ var ColorPicker = (function () {
           atMs: num(raw.nowMs) },
           changeIntent("preview", raw.nowMs)] };
     }
+    // setFormat: sets the format.
     function setFormat(raw) {
       raw = isObj(raw) ? raw : {};
       if (FORMATS.indexOf(raw.format) < 0)
@@ -438,6 +475,7 @@ var ColorPicker = (function () {
           formatName),
         intents: [changeIntent("format", raw.nowMs)] };
     }
+    // setOpen: sets whether the surface is open.
     function setOpen(raw) {
       raw = isObj(raw) ? raw : {};
       open = raw.open === undefined ? !open
@@ -446,8 +484,10 @@ var ColorPicker = (function () {
         intents: [{ type: "color-open", open: open,
           atMs: num(raw.nowMs) }] };
     }
+    // harmonies: returns the harmonies.
     function harmonies() {
       var c = preview || committed, x = toHslHsv(c);
+      // at: returns the at.
       function at(deg) {
         return toHex(hslToRgb((x.h + deg) % 360,
           x.hslS / 100, x.l / 100, c.a));
@@ -458,6 +498,8 @@ var ColorPicker = (function () {
         splitComplementary: [toHex(c), at(150),
           at(210)] };
     }
+    // view: builds the read-only view of the current state.
+    // UI: color picker surface descriptor/view.
     function view() {
       var c = preview || committed;
       var ratio = contrast(c, background);
@@ -482,10 +524,12 @@ var ColorPicker = (function () {
       setColor: setColor, setChannel: setChannel,
       commit: commit, cancel: cancel,
       pickSwatch: pickSwatch, swatchOp: swatchOp,
+      // addSwatch: adds the swatch.
       addSwatch: function (raw) {
         raw = isObj(raw) ? raw : {};
         raw.action = "add"; return swatchOp(raw);
       },
+      // removeSwatch: removes the swatch.
       removeSwatch: function (raw) {
         raw = isObj(raw) ? raw : {};
         raw.action = "remove"; return swatchOp(raw);
@@ -494,6 +538,7 @@ var ColorPicker = (function () {
       reportEyedropper: reportEyedropper,
       setFormat: setFormat, setOpen: setOpen,
       harmonies: harmonies,
+      // contrastWith: returns the contrast with.
       contrastWith: function (raw) {
         var c = parseColor(isObj(raw)
           ? raw.color || raw.hex : raw);
@@ -501,6 +546,8 @@ var ColorPicker = (function () {
           : null;
       },
       view: view,
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: color picker surface descriptor/view.
       descriptor: function () {
         var v = view();
         var kids = [{ kind: "label",
@@ -519,6 +566,8 @@ var ColorPicker = (function () {
           children: [{ kind: "col",
             children: kids }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1, format: formatName,
           allowAlpha: allowAlpha,
@@ -529,6 +578,7 @@ var ColorPicker = (function () {
           // preview/open/eyedropper never snapshot.
           stats: view().stats };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) || hasSecret(snap, 0))
           return { ok: false, error: "bad-snapshot" };
@@ -557,6 +607,7 @@ var ColorPicker = (function () {
         return { ok: true,
           color: describe(committed, formatName) };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};
@@ -571,10 +622,12 @@ var ColorPicker = (function () {
   return { createColorPicker: createColorPicker,
     FORMATS: FORMATS.slice(),
     DEFAULT_SWATCHES: DEFAULT_SWATCHES.slice(),
+    // parseColor: parses the color.
     parseColor: function (raw) {
       var c = parseColor(raw);
       return c ? describe(c, "hex") : null;
     },
+    // contrast: returns the contrast.
     contrast: function (a, b) {
       var ca = parseColor(a), cb = parseColor(b);
       return ca && cb ? contrast(ca, cb) : null;

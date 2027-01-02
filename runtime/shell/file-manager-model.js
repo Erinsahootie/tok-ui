@@ -34,20 +34,28 @@ var FileManagerModel = (function () {
   var PLACE_KINDS = ["disk", "removable", "network",
     "cloud", "trash", "other"];
 
+  // clean: returns trimmed, control-character-free text capped in
+  // length, or null.
   function clean(s, cap) {
     if (typeof s !== "string") return null;
     s = s.replace(/[\x00-\x1f\x7f]/g, "")
       .replace(/^\s+|\s+$/g, "");
     return s ? s.slice(0, cap) : null;
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return (typeof v === "number" && isFinite(v)) ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return Math.max(lo, Math.min(hi, v));
   }
+  // inList: reports whether a value is in an allowed list.
   function inList(list, v) { return list.indexOf(v) >= 0; }
+  // clone: deep-clones a plain data value.
   function clone(v) { return JSON.parse(JSON.stringify(v)); }
+  // normalizePath: normalises a path, resolving dot segments.
   function normalizePath(p) {
     if (typeof p !== "string" || p.charAt(0) !== "/" ||
         p.length > MAX_PATH ||
@@ -61,21 +69,26 @@ var FileManagerModel = (function () {
     }
     return "/" + out.join("/");
   }
+  // basename: returns the basename.
   function basename(p) {
     return p === "/" ? "/" :
       p.slice(p.lastIndexOf("/") + 1);
   }
+  // dirname: returns the dirname.
   function dirname(p) {
     var at = p.lastIndexOf("/");
     return at <= 0 ? "/" : p.slice(0, at);
   }
+  // join: joins.
   function join(dir, name) {
     return dir === "/" ? "/" + name : dir + "/" + name;
   }
+  // inside: reports whether it is inside.
   function inside(p, dir) {
     return dir === "/" || p === dir ||
       p.indexOf(dir + "/") === 0;
   }
+  // validName: reports whether it is valid the name.
   function validName(name) {
     return typeof name === "string" && name.length > 0 &&
       name.length <= MAX_NAME && name !== "." &&
@@ -83,6 +96,7 @@ var FileManagerModel = (function () {
       !/[\x00-\x1f\x7f]/.test(name) &&
       name.replace(/^\s+|\s+$/g, "") === name;
   }
+  // extension: returns the extension.
   function extension(name) {
     var dot = name.lastIndexOf(".");
     return dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
@@ -125,6 +139,7 @@ var FileManagerModel = (function () {
     xz: "archive", yaml: "config", yml: "config", zip: "archive",
     zsh: "script", zst: "archive"
   };
+  // iconForName: returns the icon for name.
   function iconForName(name, kind) {
     if (kind === "dir") return "folder";
     if (typeof name !== "string" || !name) return "unknown";
@@ -135,6 +150,8 @@ var FileManagerModel = (function () {
     return EXT_ICONS[ext] || "unknown";
   }
 
+  // createFileManager: creates the file manager model with validated
+  // state and intents.
   function createFileManager(opts) {
     opts = opts || {};
     var root = opts.root ? normalizePath(opts.root) : "/";
@@ -158,10 +175,12 @@ var FileManagerModel = (function () {
     var lastOperation = null;
     var undoStack = [], redoStack = [], listeners = [];
 
+    // pathOk: returns the path ok.
     function pathOk(p) {
       var n = normalizePath(p);
       return n && inside(n, root) ? n : null;
     }
+    // makeTab: builds the tab.
     function makeTab(path) {
       return { id: "tab" + (++seq), path: path,
         history: [path], historyIndex: 0,
@@ -173,6 +192,7 @@ var FileManagerModel = (function () {
         loading: false, stale: true, error: null,
         loadedMs: null, requestId: null };
     }
+    // initPane: initialises the pane.
     function initPane(path) {
       var tab = makeTab(pathOk(path) || root);
       return { tabs: [tab], activeTabId: tab.id };
@@ -180,6 +200,7 @@ var FileManagerModel = (function () {
     panes.left = initPane(opts.leftPath || root);
     panes.right = initPane(opts.rightPath || root);
 
+    // emit: notifies subscribers of a state change.
     function emit(kind, pane) {
       for (var i = 0; i < listeners.length; i++) {
         try {
@@ -188,9 +209,11 @@ var FileManagerModel = (function () {
         } catch (e) { /* host listener bug */ }
       }
     }
+    // paneObj: returns the pane obj.
     function paneObj(pane) {
       return inList(PANES, pane) ? panes[pane] : null;
     }
+    // tabOf: returns the tab of.
     function tabOf(pane, tabId) {
       var p = paneObj(pane);
       if (!p) return null;
@@ -199,15 +222,18 @@ var FileManagerModel = (function () {
         if (p.tabs[i].id === id) return p.tabs[i];
       return null;
     }
+    // other: returns the other.
     function other(pane) {
       return pane === "left" ? "right" : "left";
     }
+    // state: returns the current state.
     function state() {
       return { root: root, settings: clone(settings),
         activePane: activePane, panes: clone(panes),
         bookmarks: clone(bookmarks),
         places: clone(places), seq: seq };
     }
+    // applyState: applies a validated state object.
     function applyState(s) {
       settings = clone(s.settings);
       activePane = s.activePane;
@@ -216,11 +242,13 @@ var FileManagerModel = (function () {
       places = clone(s.places);
       seq = Math.max(seq, s.seq || 0);
     }
+    // pushUndo: pushes the current state onto the undo stack.
     function pushUndo() {
       undoStack.push(state());
       if (undoStack.length > MAX_UNDO) undoStack.shift();
       redoStack = [];
     }
+    // validateEntry: validates the entry.
     function validateEntry(raw) {
       if (!raw || typeof raw !== "object")
         return { error: "not-an-object" };
@@ -257,6 +285,7 @@ var FileManagerModel = (function () {
         targetKind: inList(KINDS, raw.targetKind) ?
           raw.targetKind : null } };
     }
+    // validateListing: validates the listing.
     function validateListing(rawList) {
       if (!(rawList instanceof Array))
         return { error: "not-a-list" };
@@ -273,6 +302,7 @@ var FileManagerModel = (function () {
       }
       return { entries: entries };
     }
+    // entryView: returns the entry view.
     function entryView(tab, e) {
       return { name: e.name, kind: e.kind,
         path: join(tab.path, e.name),
@@ -285,6 +315,7 @@ var FileManagerModel = (function () {
         extension: extension(e.name),
         selected: tab.selection.indexOf(e.name) >= 0 };
     }
+    // compareEntries: compares the entries.
     function compareEntries(tab, a, b) {
       if (settings.dirsFirst) {
         var ad = a.kind === "dir" ? 0 : 1;
@@ -310,6 +341,7 @@ var FileManagerModel = (function () {
       }
       return tab.sortDir === "desc" ? -r : r;
     }
+    // visible: reports whether it is visible.
     function visible(tab) {
       var q = tab.search.toLowerCase();
       var list = tab.entries.filter(function (e) {
@@ -324,6 +356,7 @@ var FileManagerModel = (function () {
       });
       return list;
     }
+    // fixCursor: returns the fix cursor.
     function fixCursor(tab) {
       var list = visible(tab);
       if (!list.length) { tab.cursor = 0; return list; }
@@ -331,6 +364,7 @@ var FileManagerModel = (function () {
         0, list.length - 1);
       return list;
     }
+    // breadcrumbs: returns the breadcrumbs.
     function breadcrumbs(path) {
       var out = [{ name: basename(root) || "/", path: root }];
       if (path === root) return out;
@@ -343,6 +377,7 @@ var FileManagerModel = (function () {
       }
       return out;
     }
+    // tabView: returns the tab view.
     function tabView(pane, tab, page) {
       var list = fixCursor(tab);
       page = page || {};
@@ -378,6 +413,7 @@ var FileManagerModel = (function () {
         selectedCount: selectedCount,
         selectedBytes: selectedBytes };
     }
+    // paneView: returns the pane view.
     function paneView(pane, page) {
       var p = paneObj(pane);
       if (!p) return null;
@@ -393,6 +429,7 @@ var FileManagerModel = (function () {
         }),
         current: tabView(pane, tabOf(pane), page) };
     }
+    // listIntent: returns the list intent.
     function listIntent(pane, tab) {
       tab.requestId = "list" + (++requestSeq);
       tab.loading = true; tab.error = null;
@@ -400,6 +437,7 @@ var FileManagerModel = (function () {
         tabId: tab.id, path: tab.path,
         requestId: tab.requestId };
     }
+    // goTo: returns the go to.
     function goTo(pane, tab, path, pushHistory) {
       tab.path = path;
       tab.entries = []; tab.selection = [];
@@ -419,11 +457,13 @@ var FileManagerModel = (function () {
       return { ok: true, pane: pane, tabId: tab.id,
         path: path, intent: intent };
     }
+    // selectedEntries: returns the selected entries.
     function selectedEntries(tab) {
       return tab.entries.filter(function (e) {
         return tab.selection.indexOf(e.name) >= 0;
       });
     }
+    // validateBookmark: validates the bookmark.
     function validateBookmark(raw) {
       if (!raw || typeof raw !== "object")
         return { error: "not-an-object" };
@@ -434,6 +474,7 @@ var FileManagerModel = (function () {
         id: clean(raw.id, MAX_ID) || "bookmark" + (++seq),
         name: name, path: path } };
     }
+    // validatePlace: validates the place.
     function validatePlace(raw) {
       if (!raw || typeof raw !== "object")
         return { error: "not-an-object" };
@@ -460,6 +501,7 @@ var FileManagerModel = (function () {
         removable: !!raw.removable,
         readOnly: !!raw.readOnly } };
     }
+    // placeView: places the view.
     function placeView(p) {
       var used = p.totalBytes !== null &&
         p.freeBytes !== null ?
@@ -475,7 +517,9 @@ var FileManagerModel = (function () {
     }
 
     var model = {
+      // settings: returns the current settings.
       settings: function () { return clone(settings); },
+      // setSettings: applies validated settings.
       setSettings: function (patch) {
         patch = patch || {};
         var next = clone(settings);
@@ -509,16 +553,21 @@ var FileManagerModel = (function () {
         emit("settings", null);
         return { ok: true, settings: clone(settings) };
       },
+      // activePane: returns the active pane.
       activePane: function () { return activePane; },
+      // setActivePane: sets the active pane.
       setActivePane: function (pane) {
         if (!paneObj(pane))
           return { ok: false, error: "bad-pane" };
         activePane = pane; emit("active-pane", pane);
         return { ok: true, activePane: activePane };
       },
+      // pane: returns the pane.
       pane: function (pane, page) {
         return paneView(pane || activePane, page);
       },
+      // view: builds the read-only view of the current state.
+      // UI: file manager surface descriptor/view.
       view: function (page) {
         return { root: root, settings: clone(settings),
           activePane: activePane,
@@ -530,6 +579,7 @@ var FileManagerModel = (function () {
           canUndo: model.canUndo(),
           canRedo: model.canRedo() };
       },
+      // addTab: adds the tab.
       addTab: function (pane, path) {
         pane = pane || activePane;
         var p = paneObj(pane);
@@ -548,6 +598,7 @@ var FileManagerModel = (function () {
         return { ok: true, pane: pane, tabId: tab.id,
           path: target, intent: intent };
       },
+      // selectTab: selects the tab.
       selectTab: function (pane, tabId) {
         var p = paneObj(pane);
         if (!p || !tabOf(pane, tabId))
@@ -557,6 +608,7 @@ var FileManagerModel = (function () {
         return { ok: true, pane: pane, tabId: tabId,
           current: tabView(pane, tabOf(pane)) };
       },
+      // closeTab: closes the tab.
       closeTab: function (pane, tabId) {
         var p = paneObj(pane);
         if (!p) return { ok: false, error: "bad-pane" };
@@ -577,6 +629,7 @@ var FileManagerModel = (function () {
           closedTabId: closed.id,
           activeTabId: p.activeTabId };
       },
+      // navigate: navigates to a location.
       navigate: function (pane, path) {
         pane = pane || activePane;
         var tab = tabOf(pane);
@@ -589,6 +642,7 @@ var FileManagerModel = (function () {
             path: target, intent: null };
         return goTo(pane, tab, target, true);
       },
+      // refresh: refreshes.
       refresh: function (pane) {
         pane = pane || activePane;
         var tab = tabOf(pane);
@@ -599,6 +653,7 @@ var FileManagerModel = (function () {
         return { ok: true, pane: pane, tabId: tab.id,
           path: tab.path, intent: intent };
       },
+      // goParent: returns the go parent.
       goParent: function (pane) {
         pane = pane || activePane;
         var tab = tabOf(pane);
@@ -607,6 +662,7 @@ var FileManagerModel = (function () {
           return { ok: false, error: "at-root" };
         return model.navigate(pane, dirname(tab.path));
       },
+      // goBack: returns the go back.
       goBack: function (pane) {
         pane = pane || activePane;
         var tab = tabOf(pane);
@@ -618,6 +674,7 @@ var FileManagerModel = (function () {
         return goTo(pane, tab,
           tab.history[tab.historyIndex], false);
       },
+      // goForward: returns the go forward.
       goForward: function (pane) {
         pane = pane || activePane;
         var tab = tabOf(pane);
@@ -629,6 +686,7 @@ var FileManagerModel = (function () {
         return goTo(pane, tab,
           tab.history[tab.historyIndex], false);
       },
+      // reportListing: reports the listing.
       reportListing: function (pane, entries, nowMs,
           requestId) {
         var tab = tabOf(pane);
@@ -653,6 +711,7 @@ var FileManagerModel = (function () {
           path: tab.path, entries: tab.entries.length,
           visible: visible(tab).length };
       },
+      // reportListingError: reports the listing error.
       reportListingError: function (pane, error, nowMs) {
         var tab = tabOf(pane);
         if (!tab) return { ok: false, error: "bad-pane" };
@@ -664,6 +723,7 @@ var FileManagerModel = (function () {
           error: tab.error,
           atMs: Math.round(num(nowMs) || 0) };
       },
+      // setSearch: sets the search.
       setSearch: function (pane, search) {
         var tab = tabOf(pane || activePane);
         if (!tab) return { ok: false, error: "bad-pane" };
@@ -673,6 +733,7 @@ var FileManagerModel = (function () {
         return { ok: true, search: tab.search,
           visible: visible(tab).length };
       },
+      // setSort: sets the sort.
       setSort: function (pane, column, dir) {
         var tab = tabOf(pane || activePane);
         if (!tab) return { ok: false, error: "bad-pane" };
@@ -691,6 +752,7 @@ var FileManagerModel = (function () {
         return { ok: true, sortColumn: column,
           sortDir: tab.sortDir };
       },
+      // setViewMode: sets the view mode.
       setViewMode: function (pane, mode) {
         var tab = tabOf(pane || activePane);
         if (!tab) return { ok: false, error: "bad-pane" };
@@ -700,6 +762,7 @@ var FileManagerModel = (function () {
         emit("view-mode", pane || activePane);
         return { ok: true, viewMode: mode };
       },
+      // select: selects an entry by id.
       select: function (pane, name, mode) {
         pane = pane || activePane;
         var tab = tabOf(pane);
@@ -734,6 +797,7 @@ var FileManagerModel = (function () {
           selection: tab.selection.slice(0),
           cursor: tab.cursor, cursorName: name };
       },
+      // selectAll: selects the all.
       selectAll: function (pane) {
         pane = pane || activePane;
         var tab = tabOf(pane);
@@ -745,6 +809,7 @@ var FileManagerModel = (function () {
         return { ok: true, selection:
           tab.selection.slice(0) };
       },
+      // invertSelection: returns the invert selection.
       invertSelection: function (pane) {
         pane = pane || activePane;
         var tab = tabOf(pane);
@@ -756,6 +821,7 @@ var FileManagerModel = (function () {
         return { ok: true, selection:
           tab.selection.slice(0) };
       },
+      // clearSelection: clears the selection.
       clearSelection: function (pane) {
         pane = pane || activePane;
         var tab = tabOf(pane);
@@ -764,6 +830,7 @@ var FileManagerModel = (function () {
         emit("selection", pane);
         return { ok: true, selection: [] };
       },
+      // moveCursor: moves the cursor by a delta, clamped to the list.
       moveCursor: function (pane, delta, extend) {
         pane = pane || activePane;
         var tab = tabOf(pane);
@@ -794,6 +861,7 @@ var FileManagerModel = (function () {
           cursorName: name,
           selection: tab.selection.slice(0) };
       },
+      // selection: returns the selection.
       selection: function (pane) {
         pane = pane || activePane;
         var tab = tabOf(pane);
@@ -806,7 +874,9 @@ var FileManagerModel = (function () {
           return found ? entryView(tab, found) : null;
         }).filter(function (e) { return !!e; });
       },
+      // bookmarks: returns the bookmarks.
       bookmarks: function () { return clone(bookmarks); },
+      // addBookmark: adds the bookmark.
       addBookmark: function (raw) {
         if (bookmarks.length >= MAX_BOOKMARKS)
           return { ok: false, error: "bookmarks-full" };
@@ -823,6 +893,7 @@ var FileManagerModel = (function () {
         emit("bookmark-added", null);
         return { ok: true, bookmark: clone(v.bookmark) };
       },
+      // renameBookmark: renames the bookmark.
       renameBookmark: function (id, name) {
         var cleanName = clean(name, 80);
         if (!cleanName)
@@ -836,6 +907,7 @@ var FileManagerModel = (function () {
           }
         return { ok: false, error: "unknown-bookmark" };
       },
+      // removeBookmark: removes the bookmark.
       removeBookmark: function (id) {
         for (var i = 0; i < bookmarks.length; i++)
           if (bookmarks[i].id === id) {
@@ -846,6 +918,7 @@ var FileManagerModel = (function () {
           }
         return { ok: false, error: "unknown-bookmark" };
       },
+      // navigateBookmark: navigates to the bookmark.
       navigateBookmark: function (pane, id) {
         for (var i = 0; i < bookmarks.length; i++)
           if (bookmarks[i].id === id)
@@ -853,6 +926,7 @@ var FileManagerModel = (function () {
               bookmarks[i].path);
         return { ok: false, error: "unknown-bookmark" };
       },
+      // reportPlaces: reports the places.
       reportPlaces: function (rawList) {
         if (!(rawList instanceof Array))
           return { ok: false, error: "not-a-list" };
@@ -872,7 +946,9 @@ var FileManagerModel = (function () {
         emit("places", null);
         return { ok: true, places: places.map(placeView) };
       },
+      // places: returns the places.
       places: function () { return places.map(placeView); },
+      // swapPanes: returns the swap panes.
       swapPanes: function () {
         pushUndo();
         var tmp = panes.left;
@@ -883,11 +959,13 @@ var FileManagerModel = (function () {
           leftPath: tabOf("left").path,
           rightPath: tabOf("right").path };
       },
+      // syncPanes: returns the sync panes.
       syncPanes: function () {
         var target = other(activePane);
         return model.navigate(target,
           tabOf(activePane).path);
       },
+      // openEntry: opens the entry.
       openEntry: function (pane, name) {
         pane = pane || activePane;
         var tab = tabOf(pane);
@@ -910,6 +988,7 @@ var FileManagerModel = (function () {
             name: entry.name, kind: entry.kind,
             mime: entry.mime } };
       },
+      // requestPreview: requests the preview.
       requestPreview: function (pane, name) {
         pane = pane || activePane;
         var tab = tabOf(pane);
@@ -928,6 +1007,7 @@ var FileManagerModel = (function () {
           name: entry.name, kind: entry.kind,
           mime: entry.mime, sizeBytes: entry.sizeBytes } };
       },
+      // requestProperties: requests the properties.
       requestProperties: function (pane, name) {
         pane = pane || activePane;
         var tab = tabOf(pane);
@@ -943,6 +1023,7 @@ var FileManagerModel = (function () {
           intent: { type: "file-properties", pane: pane,
             path: join(tab.path, entry.name) } };
       },
+      // requestTransfer: requests the transfer.
       requestTransfer: function (kind, opts) {
         opts = opts || {};
         if (!inList(["copy", "move"], kind))
@@ -984,6 +1065,7 @@ var FileManagerModel = (function () {
           conflicts.length > 0 && policy === "fail",
           conflicts: conflicts, intent: intent };
       },
+      // requestTrash: requests the trash.
       requestTrash: function (opts) {
         opts = opts || {};
         var tab = tabOf(activePane);
@@ -1001,6 +1083,7 @@ var FileManagerModel = (function () {
         return { ok: true, intent: { type: "file-trash",
           pane: activePane, dir: tab.path, items: items } };
       },
+      // requestRename: requests the rename.
       requestRename: function (name, newName) {
         var tab = tabOf(activePane);
         if (!validName(newName))
@@ -1023,6 +1106,7 @@ var FileManagerModel = (function () {
           dst: join(tab.path, newName),
           name: name, newName: newName } };
       },
+      // requestNewFolder: requests the new folder.
       requestNewFolder: function (name) {
         var tab = tabOf(activePane);
         if (!validName(name))
@@ -1038,6 +1122,7 @@ var FileManagerModel = (function () {
           dir: tab.path, path: join(tab.path, name),
           name: name } };
       },
+      // reportOperation: reports the operation.
       reportOperation: function (report, nowMs) {
         report = report || {};
         var type = clean(report.type, 64);
@@ -1055,6 +1140,7 @@ var FileManagerModel = (function () {
           operation: clone(lastOperation),
           intents: intents };
       },
+      // stats: returns counts summarising the model state.
       stats: function () {
         var out = { activePane: activePane,
           bookmarks: bookmarks.length,
@@ -1069,8 +1155,11 @@ var FileManagerModel = (function () {
         });
         return out;
       },
+      // canUndo: reports whether undo is available.
       canUndo: function () { return undoStack.length > 0; },
+      // canRedo: reports whether redo is available.
       canRedo: function () { return redoStack.length > 0; },
+      // undo: undoes the last change.
       undo: function () {
         if (!undoStack.length)
           return { ok: false, error: "nothing-to-undo" };
@@ -1079,6 +1168,7 @@ var FileManagerModel = (function () {
         emit("undo", null);
         return { ok: true, activePane: activePane };
       },
+      // redo: redoes the last undone change.
       redo: function () {
         if (!redoStack.length)
           return { ok: false, error: "nothing-to-redo" };
@@ -1087,7 +1177,10 @@ var FileManagerModel = (function () {
         emit("redo", null);
         return { ok: true, activePane: activePane };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () { return state(); },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!snap || typeof snap !== "object" ||
             !snap.panes || typeof snap.panes !== "object")
@@ -1270,6 +1363,7 @@ var FileManagerModel = (function () {
         emit("restore", null);
         return { ok: true, errors: [] };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         listeners.push(fn);
         return function () {

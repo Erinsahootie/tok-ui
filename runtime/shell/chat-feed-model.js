@@ -30,25 +30,35 @@ var ChatFeedModel = (function () {
   var REACTION_ALLOW = ["like", "love", "laugh", "wow",
     "sad", "angry", "thanks", "celebrate"];
 
+  // clean: returns trimmed, control-character-free text capped in
+  // length, or null.
   function clean(s, cap) {
     if (typeof s !== "string") return null;
     s = s.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "")
       .replace(/^\s+|\s+$/g, "");
     return s ? s.slice(0, cap) : null;
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return (typeof v === "number" && isFinite(v)) ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return Math.max(lo, Math.min(hi, v));
   }
+  // inList: reports whether a value is in an allowed list.
   function inList(list, v) { return list.indexOf(v) >= 0; }
+  // clone: deep-clones a plain data value.
   function clone(v) { return JSON.parse(JSON.stringify(v)); }
+  // handle: handles.
+  // UI: chat feed element events.
   function handle(v) {
     if (typeof v !== "string") return null;
     v = v.replace(/^\s+@?|\s+$/g, "").toLowerCase();
     return /^[a-z0-9_][a-z0-9_.-]{0,31}$/.test(v) ? v : null;
   }
+  // extract: returns the extract.
   function extract(text, mark) {
     var out = [], re = mark === "#" ?
       /#([a-z0-9_]{1,40})/gi : /@([a-z0-9_.-]{1,32})/gi;
@@ -61,6 +71,8 @@ var ChatFeedModel = (function () {
     return out;
   }
 
+  // createChatFeed: creates the chat feed model with validated state and
+  // intents.
   function createChatFeed(opts) {
     opts = opts || {};
     var selfHandle = handle(opts.self) || "me";
@@ -75,6 +87,7 @@ var ChatFeedModel = (function () {
     var seq = 0, dirty = false, savedMs = null;
     var undoStack = [], redoStack = [], listeners = [];
 
+    // emit: notifies subscribers of a state change.
     function emit(kind, id) {
       for (var i = 0; i < listeners.length; i++) {
         try {
@@ -84,22 +97,26 @@ var ChatFeedModel = (function () {
         } catch (e) { /* host listener bug */ }
       }
     }
+    // channelById: returns the channel by id.
     function channelById(id) {
       for (var i = 0; i < channels.length; i++)
         if (channels[i].id === id) return channels[i];
       return null;
     }
+    // postById: returns the post by id.
     function postById(id) {
       for (var i = 0; i < posts.length; i++)
         if (posts[i].id === id) return posts[i];
       return null;
     }
+    // memberOf: returns the member of.
     function memberOf(channel, who) {
       for (var i = 0; i < channel.members.length; i++)
         if (channel.members[i].handle === who)
           return channel.members[i];
       return null;
     }
+    // state: returns the current state.
     function state() {
       return { selfHandle: selfHandle, selfName: selfName,
         channels: clone(channels), posts: clone(posts),
@@ -108,6 +125,7 @@ var ChatFeedModel = (function () {
         blockedAuthors: blockedAuthors.slice(0),
         mutedChannels: mutedChannels.slice(0), seq: seq };
     }
+    // applyState: applies a validated state object.
     function applyState(s) {
       selfHandle = s.selfHandle; selfName = s.selfName;
       channels = clone(s.channels); posts = clone(s.posts);
@@ -117,11 +135,13 @@ var ChatFeedModel = (function () {
       mutedChannels = s.mutedChannels.slice(0);
       seq = s.seq || seq;
     }
+    // pushUndo: pushes the current state onto the undo stack.
     function pushUndo() {
       undoStack.push(state());
       if (undoStack.length > MAX_HISTORY) undoStack.shift();
       redoStack = []; dirty = true;
     }
+    // validateAttachments: validates the attachments.
     function validateAttachments(raw) {
       if (raw === undefined || raw === null)
         return { attachments: [] };
@@ -143,6 +163,7 @@ var ChatFeedModel = (function () {
       }
       return { attachments: out };
     }
+    // validatePoll: validates the poll.
     function validatePoll(raw) {
       if (raw === undefined || raw === null)
         return { poll: null };
@@ -163,6 +184,7 @@ var ChatFeedModel = (function () {
           Math.round(raw.closesMs),
         multiple: !!raw.multiple } };
     }
+    // validatePost: validates the post.
     function validatePost(raw, authorFallback) {
       if (!raw || typeof raw !== "object")
         return { error: "not-an-object" };
@@ -205,6 +227,7 @@ var ChatFeedModel = (function () {
         hashtags: extract(text, "#"),
         mentions: extract(text, "@") } };
     }
+    // visiblePost: reports whether it is visible the post.
     function visiblePost(p) {
       if (blockedAuthors.indexOf(p.author) >= 0)
         return false;
@@ -213,6 +236,7 @@ var ChatFeedModel = (function () {
         return false;
       return true;
     }
+    // postView: returns the post view.
     function postView(p) {
       var view = clone(p);
       view.likeCount = p.likes.length;
@@ -229,6 +253,7 @@ var ChatFeedModel = (function () {
       }
       return view;
     }
+    // channelView: returns the channel view.
     function channelView(c) {
       return { id: c.id, name: c.name, topic: c.topic,
         kind: c.kind, members: c.members.length,
@@ -241,6 +266,7 @@ var ChatFeedModel = (function () {
           return p.channelId === c.id && !p.deleted;
         }).length };
     }
+    // pruneEphemeral: returns the prune ephemeral.
     function pruneEphemeral(nowMs) {
       lastNowMs = Math.max(lastNowMs,
         Math.round(num(nowMs) || 0));
@@ -258,9 +284,11 @@ var ChatFeedModel = (function () {
     }
 
     var model = {
+      // self: returns the self.
       self: function () {
         return { handle: selfHandle, name: selfName };
       },
+      // setSelf: sets the self.
       setSelf: function (patch) {
         patch = patch || {};
         if (patch.handle !== undefined &&
@@ -278,6 +306,7 @@ var ChatFeedModel = (function () {
 
       // ---- channels / members ----
       channels: function () { return channels.map(channelView); },
+      // channel: returns the channel.
       channel: function (id) {
         var c = channelById(id);
         if (!c) return null;
@@ -285,6 +314,8 @@ var ChatFeedModel = (function () {
         view.memberList = clone(c.members);
         return view;
       },
+      // createChannel: creates the channel model with validated state and
+      // intents.
       createChannel: function (raw) {
         raw = raw || {};
         var name = clean(raw.name, MAX_NAME);
@@ -309,6 +340,7 @@ var ChatFeedModel = (function () {
             channelId: channel.id, name: name,
             kind: channel.kind } };
       },
+      // updateChannel: updates the channel.
       updateChannel: function (id, patch) {
         var c = channelById(id);
         if (!c) return { ok: false, error: "unknown-channel" };
@@ -327,6 +359,7 @@ var ChatFeedModel = (function () {
         emit("channel", id);
         return { ok: true, channel: channelView(c) };
       },
+      // addMember: adds the member.
       addMember: function (channelId, raw) {
         var c = channelById(channelId);
         if (!c) return { ok: false, error: "unknown-channel" };
@@ -347,6 +380,7 @@ var ChatFeedModel = (function () {
         emit("channel", channelId);
         return { ok: true, channel: channelView(c) };
       },
+      // setRole: sets the role.
       setRole: function (channelId, who, role) {
         var c = channelById(channelId);
         if (!c) return { ok: false, error: "unknown-channel" };
@@ -363,6 +397,7 @@ var ChatFeedModel = (function () {
         emit("channel", channelId);
         return { ok: true, channel: channelView(c) };
       },
+      // removeMember: removes the member.
       removeMember: function (channelId, who, confirm) {
         var c = channelById(channelId);
         if (!c) return { ok: false, error: "unknown-channel" };
@@ -388,6 +423,7 @@ var ChatFeedModel = (function () {
             "chat-remove-member", channelId: channelId,
             handle: target } };
       },
+      // joinChannel: joins the channel.
       joinChannel: function (raw) {
         // Host discovered a channel; record + intent.
         raw = raw || {};
@@ -414,6 +450,7 @@ var ChatFeedModel = (function () {
         created.channel = channelView(c);
         return created;
       },
+      // setChannelMuted: sets the channel muted.
       setChannelMuted: function (id, muted) {
         if (!channelById(id))
           return { ok: false, error: "unknown-channel" };
@@ -476,6 +513,7 @@ var ChatFeedModel = (function () {
         return { ok: true, post: postView(v.post),
           mention: v.post.mentions.indexOf(selfHandle) >= 0 };
       },
+      // reportSendResult: reports the send result.
       reportSendResult: function (postId, ok) {
         var p = postById(postId);
         if (!p) return { ok: false, error: "unknown-post" };
@@ -486,6 +524,7 @@ var ChatFeedModel = (function () {
         dirty = true; emit("post", postId);
         return { ok: true, post: postView(p) };
       },
+      // retrySend: sends the retry.
       retrySend: function (postId) {
         var p = postById(postId);
         if (!p) return { ok: false, error: "unknown-post" };
@@ -500,6 +539,7 @@ var ChatFeedModel = (function () {
           text: p.text, attachments: clone(p.attachments),
           replyTo: p.replyTo, retry: p.sendRetries } };
       },
+      // editPost: returns the edit post.
       editPost: function (postId, text, nowMs) {
         var p = postById(postId);
         if (!p) return { ok: false, error: "unknown-post" };
@@ -526,6 +566,7 @@ var ChatFeedModel = (function () {
           intent: { type: "chat-edit", postId: postId,
             text: next } };
       },
+      // deletePost: deletes the post.
       deletePost: function (postId, confirm) {
         var p = postById(postId);
         if (!p) return { ok: false, error: "unknown-post" };
@@ -546,6 +587,7 @@ var ChatFeedModel = (function () {
         return { ok: true, post: postView(p),
           intent: { type: "chat-delete", postId: postId } };
       },
+      // postById: returns the post by id.
       postById: function (id) {
         var p = postById(id);
         return p ? postView(p) : null;
@@ -586,6 +628,7 @@ var ChatFeedModel = (function () {
               (a.id < b.id ? -1 : 1); });
         } else if (sort === "ranked") {
           var now = lastNowMs;
+          // score: returns the score.
           var score = function (p) {
             var ageHours = Math.max(0,
               (now - p.atMs) / 3600000);
@@ -614,6 +657,7 @@ var ChatFeedModel = (function () {
           total: total, offset: offset,
           hasMore: offset + limit < total };
       },
+      // thread: returns the thread.
       thread: function (postId) {
         var root = postById(postId);
         if (!root) return null;
@@ -629,18 +673,21 @@ var ChatFeedModel = (function () {
           return a.atMs - b.atMs;
         }).map(postView);
       },
+      // unread: returns the unread.
       unread: function (channelId) {
         return posts.filter(function (p) {
           return p.channelId === channelId && !p.read &&
             !p.deleted && visiblePost(p);
         }).length;
       },
+      // unreadTotal: returns the unread total.
       unreadTotal: function () {
         return posts.filter(function (p) {
           return !p.read && !p.deleted && visiblePost(p) &&
             mutedChannels.indexOf(p.channelId) < 0;
         }).length;
       },
+      // markRead: reads the mark.
       markRead: function (channelId) {
         var n = 0;
         posts.forEach(function (p) {
@@ -653,6 +700,7 @@ var ChatFeedModel = (function () {
         return { ok: true, marked: n,
           unread: model.unreadTotal() };
       },
+      // mentions: returns the mentions.
       mentions: function () {
         return posts.filter(function (p) {
           return !p.deleted && visiblePost(p) &&
@@ -680,6 +728,7 @@ var ChatFeedModel = (function () {
           intent: { type: "chat-like", postId: postId,
             liked: at < 0 } };
       },
+      // react: returns the react.
       react: function (postId, kind) {
         var p = postById(postId);
         if (!p) return { ok: false, error: "unknown-post" };
@@ -703,6 +752,7 @@ var ChatFeedModel = (function () {
           intent: { type: "chat-react", postId: postId,
             kind: kind, reacted: at < 0 } };
       },
+      // toggleBookmark: toggles the bookmark.
       toggleBookmark: function (postId) {
         var p = postById(postId);
         if (!p) return { ok: false, error: "unknown-post" };
@@ -710,6 +760,7 @@ var ChatFeedModel = (function () {
         emit("post", postId);
         return { ok: true, bookmarked: p.bookmarked };
       },
+      // togglePin: toggles the pin.
       togglePin: function (postId) {
         var p = postById(postId);
         if (!p) return { ok: false, error: "unknown-post" };
@@ -725,6 +776,7 @@ var ChatFeedModel = (function () {
         emit("post", postId);
         return { ok: true, pinned: p.pinned };
       },
+      // vote: returns the vote.
       vote: function (postId, optionIndex, nowMs) {
         var p = postById(postId);
         if (!p) return { ok: false, error: "unknown-post" };
@@ -755,6 +807,7 @@ var ChatFeedModel = (function () {
           intent: { type: "chat-vote", postId: postId,
             option: at } };
       },
+      // pollResults: polls the results.
       pollResults: function (postId) {
         var p = postById(postId);
         if (!p || !p.poll) return null;
@@ -784,6 +837,7 @@ var ChatFeedModel = (function () {
         emit("moderation", null);
         return { ok: true, muted: !!muted, handle: target };
       },
+      // setBlockedAuthor: sets the blocked author.
       setBlockedAuthor: function (who, blocked) {
         var target = handle(who);
         if (!target) return { ok: false, error: "bad-handle" };
@@ -799,10 +853,13 @@ var ChatFeedModel = (function () {
           intent: { type: blocked ? "chat-block" :
             "chat-unblock", handle: target } };
       },
+      // mutedAuthors: returns the muted authors.
       mutedAuthors: function () {
         return mutedAuthors.slice(0); },
+      // blockedAuthors: returns the blocked authors.
       blockedAuthors: function () {
         return blockedAuthors.slice(0); },
+      // reportPost: reports the post.
       reportPost: function (postId, reason, nowMs) {
         var p = postById(postId);
         if (!p) return { ok: false, error: "unknown-post" };
@@ -821,7 +878,9 @@ var ChatFeedModel = (function () {
           intent: { type: "chat-report", postId: postId,
             reason: why } };
       },
+      // reports: returns the reports.
       reports: function () { return clone(reports); },
+      // resolveReport: resolves the report.
       resolveReport: function (reportId, action) {
         var report = null;
         reports.forEach(function (r) {
@@ -839,6 +898,7 @@ var ChatFeedModel = (function () {
         emit("moderation", report.postId);
         return { ok: true, report: clone(report) };
       },
+      // setHidden: sets the hidden.
       setHidden: function (postId, hidden) {
         var p = postById(postId);
         if (!p) return { ok: false, error: "unknown-post" };
@@ -861,9 +921,11 @@ var ChatFeedModel = (function () {
           intent: value ? { type: "chat-typing",
             channelId: channelId } : null };
       },
+      // draft: returns the draft.
       draft: function (channelId) {
         return drafts[channelId || "feed"] || "";
       },
+      // reportTyping: reports the typing.
       reportTyping: function (channelId, who, nowMs, ttlMs) {
         if (!channelById(channelId))
           return { ok: false, error: "unknown-channel" };
@@ -881,11 +943,13 @@ var ChatFeedModel = (function () {
         return { ok: true,
           typing: model.typing(channelId, nowMs) };
       },
+      // typing: returns the typing.
       typing: function (channelId, nowMs) {
         pruneEphemeral(nowMs);
         return (typing[channelId] || []).map(function (t) {
           return t.handle; });
       },
+      // setPresence: sets the presence.
       setPresence: function (who, status, nowMs, ttlMs) {
         var target = handle(who);
         if (!target) return { ok: false, error: "bad-handle" };
@@ -901,11 +965,13 @@ var ChatFeedModel = (function () {
           intent: target === selfHandle ?
             { type: "chat-presence", status: status } : null };
       },
+      // presenceOf: returns the presence of.
       presenceOf: function (who, nowMs) {
         pruneEphemeral(nowMs);
         var entry = presence[handle(who) || ""];
         return entry ? entry.status : "offline";
       },
+      // tick: advances time-based state to the caller-supplied time.
       tick: function (nowMs) {
         pruneEphemeral(nowMs);
         return { ok: true, nowMs: lastNowMs,
@@ -929,19 +995,24 @@ var ChatFeedModel = (function () {
           drafts: Object.keys(drafts).length,
           dirty: dirty, savedMs: savedMs };
       },
+      // requestSave: asks the host to persist a snapshot via an intent.
       requestSave: function (nowMs) {
         return { ok: true, intent: { type: "chat-save",
           channels: channels.length, posts: posts.length,
           atMs: Math.round(num(nowMs) || 0) } };
       },
+      // reportSaved: records that the host persisted a snapshot.
       reportSaved: function (nowMs) {
         dirty = false;
         savedMs = Math.round(num(nowMs) || 0);
         emit("saved", null);
         return { ok: true, savedMs: savedMs };
       },
+      // canUndo: reports whether undo is available.
       canUndo: function () { return undoStack.length > 0; },
+      // canRedo: reports whether redo is available.
       canRedo: function () { return redoStack.length > 0; },
+      // undo: undoes the last change.
       undo: function () {
         if (!undoStack.length)
           return { ok: false, error: "nothing-to-undo" };
@@ -950,6 +1021,7 @@ var ChatFeedModel = (function () {
         dirty = true; emit("undo", null);
         return { ok: true, posts: posts.length };
       },
+      // redo: redoes the last undone change.
       redo: function () {
         if (!redoStack.length)
           return { ok: false, error: "nothing-to-redo" };
@@ -958,6 +1030,8 @@ var ChatFeedModel = (function () {
         dirty = true; emit("redo", null);
         return { ok: true, posts: posts.length };
       },
+      // view: builds the read-only view of the current state.
+      // UI: chat feed surface descriptor/view.
       view: function () {
         return { self: model.self(),
           channels: model.channels(),
@@ -966,9 +1040,12 @@ var ChatFeedModel = (function () {
           stats: model.stats(),
           canUndo: model.canUndo(), canRedo: model.canRedo() };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         var s = state(); s.savedMs = savedMs; return s;
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!snap || typeof snap !== "object" ||
             !(snap.channels instanceof Array) ||
@@ -1047,6 +1124,7 @@ var ChatFeedModel = (function () {
               Object.keys(raw.reactions).forEach(
                 function (kind) {
                   if (!inList(REACTION_ALLOW, kind)) return;
+                  // list: builds a descriptor list node.
                   var list = (raw.reactions[kind]
                     instanceof Array ? raw.reactions[kind] :
                     []).map(handle).filter(function (h) {
@@ -1117,6 +1195,7 @@ var ChatFeedModel = (function () {
         emit("restore", null);
         return { ok: true, errors: [] };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         listeners.push(fn);
         return function () {

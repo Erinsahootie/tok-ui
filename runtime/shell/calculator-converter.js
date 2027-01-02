@@ -65,26 +65,35 @@ var CalculatorConverter = (function () {
     kelvin: ["temperature", 1]
   };
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(/[\u0000-\u001f\u007f]/g, " ")
       .replace(/\s+/g, " ")
       .replace(/^\s+|\s+$/g, "").slice(0, cap);
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
+  // formatValue: formats the value.
   function formatValue(v, precision) {
     if (v === 0) return "0";
     var p = clamp(Math.floor(precision || 12), 4, 17);
@@ -96,17 +105,21 @@ var CalculatorConverter = (function () {
     }
     return s.replace(/\.?0+$/, "");
   }
+  // toCelsius: returns the to celsius.
   function toCelsius(v, unit) {
     if (unit === "fahrenheit") return (v - 32) * 5 / 9;
     if (unit === "kelvin") return v - 273.15;
     return v;
   }
+  // fromCelsius: returns the from celsius.
   function fromCelsius(v, unit) {
     if (unit === "fahrenheit") return v * 9 / 5 + 32;
     if (unit === "kelvin") return v + 273.15;
     return v;
   }
 
+  // createCalculatorConverter: creates the calculator converter model
+  // with validated state and intents.
   function createCalculatorConverter(opts) {
     opts = isObj(opts) ? opts : {};
     var settings = {
@@ -123,6 +136,7 @@ var CalculatorConverter = (function () {
       invalid: 0 };
     var listeners = [];
 
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       return { ok: false, error: code,
@@ -132,14 +146,17 @@ var CalculatorConverter = (function () {
             ? input.slice(0, 64) : null,
           atMs: num(nowMs) }] };
     }
+    // angleIn: returns the angle in.
     function angleIn(v) {
       return settings.angleMode === "deg"
         ? v * Math.PI / 180 : v;
     }
+    // angleOut: returns the angle out.
     function angleOut(v) {
       return settings.angleMode === "deg"
         ? v * 180 / Math.PI : v;
     }
+    // applyFunction: applies the function.
     function applyFunction(name, args) {
       var a = args[0];
       switch (name) {
@@ -218,6 +235,7 @@ var CalculatorConverter = (function () {
       atan: 1, ln: 1, log: 1, log2: 1, exp: 1,
       min: 0, max: 0, hypot: 0, gcd: 0, lcm: 0 };
 
+    // tokenize: returns the tokenize.
     function tokenize(expr) {
       var tokens = [], i = 0;
       while (i < expr.length) {
@@ -247,14 +265,19 @@ var CalculatorConverter = (function () {
       }
       return { tokens: tokens };
     }
+    // parse: parses.
     function parse(tokens) {
       var pos = 0;
+      // peek: returns the peek.
       function peek() { return tokens[pos] || null; }
+      // fail: builds a failure result with an error code.
       function fail(code) { throw { code: code }; }
+      // checked: returns the checked.
       function checked(v) {
         if (!isFinite(v)) fail("overflow");
         return v;
       }
+      // expr: returns the expr.
       function expr(depth) {
         var v = term(depth);
         while (peek() &&
@@ -266,6 +289,7 @@ var CalculatorConverter = (function () {
         }
         return v;
       }
+      // term: returns the term.
       function term(depth) {
         var v = factor(depth);
         for (;;) {
@@ -286,6 +310,7 @@ var CalculatorConverter = (function () {
           } else return v;
         }
       }
+      // factor: returns the factor.
       function factor(depth) {
         if (depth > MAX_DEPTH) fail("too-deep");
         var t = peek();
@@ -306,6 +331,7 @@ var CalculatorConverter = (function () {
         }
         return base;
       }
+      // postfix: returns the postfix.
       function postfix(depth) {
         var v = primary(depth);
         while (peek() && peek().kind === "!") {
@@ -319,6 +345,7 @@ var CalculatorConverter = (function () {
         }
         return v;
       }
+      // primary: returns the primary.
       function primary(depth) {
         var t = peek();
         if (!t) fail("unexpected-end");
@@ -376,6 +403,7 @@ var CalculatorConverter = (function () {
       return value;
     }
 
+    // evaluate: evaluates the current state or expression.
     function evaluate(raw) {
       raw = isObj(raw) ? raw : {};
       var exprText = typeof raw.expression === "string"
@@ -420,6 +448,7 @@ var CalculatorConverter = (function () {
           angleMode: settings.angleMode,
           atMs: num(raw.nowMs) }] };
     }
+    // unitOf: returns the unit of.
     function unitOf(name) {
       if (UNITS[name])
         return { category: UNITS[name][0],
@@ -429,6 +458,7 @@ var CalculatorConverter = (function () {
           factor: customUnits[name].factor };
       return null;
     }
+    // convert: converts.
     function convert(raw) {
       raw = isObj(raw) ? raw : {};
       var value = num(raw.value);
@@ -485,6 +515,7 @@ var CalculatorConverter = (function () {
              raw.nowMs - rateAtMs > maxAge))
           return invalid("stale-rates", codeFrom,
             raw.nowMs);
+        // rateOf: rates the of.
         function rateOf(code) {
           if (code === rateBase) return 1;
           return num(rates[code]);
@@ -546,6 +577,7 @@ var CalculatorConverter = (function () {
           display: entry.display,
           atMs: num(raw.nowMs) }] };
     }
+    // historyOp: returns the history op.
     function historyOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "list";
@@ -590,6 +622,7 @@ var CalculatorConverter = (function () {
           entries: history.length,
           atMs: num(raw.nowMs) }] };
     }
+    // memoryOp: returns the memory op.
     function memoryOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action;
@@ -698,6 +731,7 @@ var CalculatorConverter = (function () {
           registers: Object.keys(registers).length,
           atMs: num(raw.nowMs) }] };
     }
+    // exportTape: exports the tape.
     function exportTape(raw) {
       raw = isObj(raw) ? raw : {};
       var format = raw.format || "text";
@@ -740,6 +774,7 @@ var CalculatorConverter = (function () {
       historyOp: historyOp,
       memoryOp: memoryOp,
       exportTape: exportTape,
+      // units: returns the units.
       units: function () {
         var out = {};
         Object.keys(UNITS).forEach(function (u) {
@@ -750,6 +785,8 @@ var CalculatorConverter = (function () {
         });
         return out;
       },
+      // view: builds the read-only view of the current state.
+      // UI: calculator converter surface descriptor/view.
       view: function () {
         return { ans: ans,
           display: ans === null ? ""
@@ -760,6 +797,8 @@ var CalculatorConverter = (function () {
           rateBase: rateBase, rateAtMs: rateAtMs,
           counters: clone(stats) };
       },
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: calculator converter surface descriptor/view.
       descriptor: function () {
         return { kind: "panel",
           id: "calculator-converter",
@@ -771,6 +810,8 @@ var CalculatorConverter = (function () {
               " tape entries, " +
               settings.angleMode }] }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1, history: clone(history),
           registers: clone(registers),
@@ -780,6 +821,7 @@ var CalculatorConverter = (function () {
           rateAtMs: rateAtMs, seq: seq,
           counters: clone(stats) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) ||
             !Array.isArray(snap.history) ||
@@ -849,6 +891,7 @@ var CalculatorConverter = (function () {
           });
         return { ok: true, entries: history.length };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

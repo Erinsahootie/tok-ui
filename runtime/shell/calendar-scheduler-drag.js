@@ -19,17 +19,24 @@ var CalendarSchedulerDrag = (function () {
   var SLOTS = { 5: 1, 15: 1, 30: 1, 60: 1 };
   var FREQS = { daily: 1, weekly: 1 };
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
   }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(v, depth) {
     if (!isObj(v) && !Array.isArray(v)) return false;
     if (depth > 8) return true;
@@ -41,19 +48,25 @@ var CalendarSchedulerDrag = (function () {
     }
     return false;
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(/[\u0000-\u001f\u007f]/g, " ")
       .replace(/\s+/g, " ")
       .replace(/^\s+|\s+$/g, "").slice(0, cap);
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
+  // dayStart: starts the day.
   function dayStart(ms) {
     return Math.floor(ms / DAY_MS) * DAY_MS;
   }
 
+  // createCalendarSchedulerDrag: creates the calendar scheduler drag
+  // model with validated state and intents.
   function createCalendarSchedulerDrag(opts) {
     opts = isObj(opts) && !hasSecret(opts, 0)
       ? opts : {};
@@ -63,6 +76,7 @@ var CalendarSchedulerDrag = (function () {
       conflicts: 0, removed: 0, invalid: 0 };
     var listeners = [];
 
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       return { ok: false, error: code,
@@ -72,6 +86,7 @@ var CalendarSchedulerDrag = (function () {
             ? input.slice(0, 64) : null,
           atMs: num(nowMs) }] };
     }
+    // resourceOf: returns the resource of.
     function resourceOf(sched, resourceId) {
       var found = null;
       sched.resources.forEach(function (r) {
@@ -79,6 +94,7 @@ var CalendarSchedulerDrag = (function () {
       });
       return found;
     }
+    // eventOf: returns the event of.
     function eventOf(sched, eventId) {
       var found = null;
       sched.events.forEach(function (e) {
@@ -86,17 +102,21 @@ var CalendarSchedulerDrag = (function () {
       });
       return found;
     }
+    // slotMs: returns the slot ms.
     function slotMs(sched) {
       return sched.slotMinutes * 60000;
     }
+    // snapDown: snaps the down.
     function snapDown(sched, ms) {
       return Math.floor(ms / slotMs(sched)) *
         slotMs(sched);
     }
+    // snapUp: snaps the up.
     function snapUp(sched, ms) {
       return Math.ceil(ms / slotMs(sched)) *
         slotMs(sched);
     }
+    // cleanResources: returns the clean resources.
     function cleanResources(raw) {
       if (raw === undefined)
         return [{ id: "main", label: "Main" }];
@@ -115,6 +135,7 @@ var CalendarSchedulerDrag = (function () {
       }
       return out;
     }
+    // cleanRepeat: repeats the clean.
     function cleanRepeat(raw) {
       if (raw === undefined || raw === null)
         return null;
@@ -125,6 +146,7 @@ var CalendarSchedulerDrag = (function () {
         return undefined;
       return { freq: raw.freq, count: raw.count };
     }
+    // cleanEvent: returns the clean event.
     function cleanEvent(sched, raw, existing) {
       raw = isObj(raw) ? raw : {};
       var base = existing || {};
@@ -165,6 +187,7 @@ var CalendarSchedulerDrag = (function () {
         endMs: endMs, allDay: allDay,
         repeat: repeat };
     }
+    // occurrences: returns the occurrences.
     function occurrences(event, fromMs, toMs) {
       var out = [];
       var step = event.repeat
@@ -186,6 +209,7 @@ var CalendarSchedulerDrag = (function () {
       }
       return out;
     }
+    // conflicts: returns the conflicts.
     function conflicts(sched, candidate, ignoreId) {
       var found = [];
       var span = candidate.repeat
@@ -213,6 +237,7 @@ var CalendarSchedulerDrag = (function () {
       });
       return found;
     }
+    // conflictResult: returns the conflict result.
     function conflictResult(sched, event, action,
         hits, nowMs) {
       stats.conflicts++;
@@ -226,12 +251,14 @@ var CalendarSchedulerDrag = (function () {
           conflicts: hits.slice(),
           atMs: num(nowMs) }] };
     }
+    // rangeOf: returns the range of.
     function rangeOf(sched) {
       var days = sched.viewMode === "week" ? 7 : 1;
       return { startMs: sched.rangeStartMs,
         endMs: sched.rangeStartMs + days * DAY_MS,
         days: days };
     }
+    // defineScheduler: returns the define scheduler.
     function defineScheduler(raw) {
       raw = isObj(raw) ? raw : {};
       var resources = cleanResources(raw.resources);
@@ -279,6 +306,7 @@ var CalendarSchedulerDrag = (function () {
       return { ok: true, id: sched.id,
         events: sched.events.length, intents: [] };
     }
+    // addEvent: adds the event.
     function addEvent(raw) {
       raw = isObj(raw) ? raw : {};
       var sched = byId[raw.schedulerId];
@@ -317,6 +345,7 @@ var CalendarSchedulerDrag = (function () {
           allDay: event.allDay, conflicts: hits,
           atMs: num(raw.nowMs) }] };
     }
+    // moveEvent: moves the event.
     function moveEvent(raw) {
       raw = isObj(raw) ? raw : {};
       var sched = byId[raw.schedulerId];
@@ -364,6 +393,7 @@ var CalendarSchedulerDrag = (function () {
           via: raw.via || "program",
           atMs: num(raw.nowMs) }] };
     }
+    // resizeEvent: resizes the event.
     function resizeEvent(raw) {
       raw = isObj(raw) ? raw : {};
       var sched = byId[raw.schedulerId];
@@ -416,6 +446,7 @@ var CalendarSchedulerDrag = (function () {
           via: raw.via || "program",
           atMs: num(raw.nowMs) }] };
     }
+    // beginDrag: begins the drag.
     function beginDrag(raw) {
       raw = isObj(raw) ? raw : {};
       var sched = byId[raw.schedulerId];
@@ -433,6 +464,7 @@ var CalendarSchedulerDrag = (function () {
       return { ok: true, schedulerId: sched.id,
         drag: clone(sched.drag), intents: [] };
     }
+    // updateDrag: updates the drag.
     function updateDrag(raw) {
       raw = isObj(raw) ? raw : {};
       var sched = byId[raw.schedulerId];
@@ -481,6 +513,7 @@ var CalendarSchedulerDrag = (function () {
           !sched.allowOverlap,
         intents: [] };
     }
+    // dropEvent: handles dropping the event.
     function dropEvent(raw) {
       raw = isObj(raw) ? raw : {};
       var sched = byId[raw.schedulerId];
@@ -503,6 +536,7 @@ var CalendarSchedulerDrag = (function () {
           ? drag.startMs : drag.endMs,
         via: "drag", nowMs: raw.nowMs });
     }
+    // cancelDrag: cancels the drag.
     function cancelDrag(raw) {
       raw = isObj(raw) ? raw : {};
       var sched = byId[raw.schedulerId];
@@ -514,6 +548,7 @@ var CalendarSchedulerDrag = (function () {
       return { ok: true, schedulerId: sched.id,
         cancelled: had, intents: [] };
     }
+    // removeEvent: removes the event.
     function removeEvent(raw) {
       raw = isObj(raw) ? raw : {};
       var sched = byId[raw.schedulerId];
@@ -536,6 +571,7 @@ var CalendarSchedulerDrag = (function () {
           startMs: event.startMs, endMs: event.endMs,
           atMs: num(raw.nowMs) }] };
     }
+    // setRange: sets the range.
     function setRange(raw) {
       raw = isObj(raw) ? raw : {};
       var sched = byId[raw.schedulerId];
@@ -557,6 +593,7 @@ var CalendarSchedulerDrag = (function () {
         rangeStartMs: range.startMs,
         rangeEndMs: range.endMs, intents: [] };
     }
+    // listEvents: returns the list events.
     function listEvents(raw) {
       raw = isObj(raw) ? raw : {};
       var sched = byId[raw.schedulerId];
@@ -587,6 +624,8 @@ var CalendarSchedulerDrag = (function () {
     (Array.isArray(opts.schedulers)
       ? opts.schedulers : []).forEach(defineScheduler);
 
+    // view: builds the read-only view of the current state.
+    // UI: calendar scheduler drag surface descriptor/view.
     function view() {
       return { schedulers: schedulers.map(
           function (sched) {
@@ -614,6 +653,8 @@ var CalendarSchedulerDrag = (function () {
       dropEvent: dropEvent, cancelDrag: cancelDrag,
       removeEvent: removeEvent, setRange: setRange,
       listEvents: listEvents, view: view,
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: calendar scheduler drag surface descriptor/view.
       descriptor: function () {
         var kids = [];
         view().schedulers.forEach(function (s) {
@@ -636,6 +677,8 @@ var CalendarSchedulerDrag = (function () {
           children: [{ kind: "col",
             children: kids }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1,
           schedulers: schedulers.map(function (s) {
@@ -648,6 +691,7 @@ var CalendarSchedulerDrag = (function () {
               events: clone(s.events) };
           }), stats: clone(stats) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) || hasSecret(snap, 0) ||
             !Array.isArray(snap.schedulers))
@@ -672,6 +716,7 @@ var CalendarSchedulerDrag = (function () {
         return { ok: true,
           schedulers: schedulers.length };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

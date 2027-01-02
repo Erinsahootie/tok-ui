@@ -32,25 +32,35 @@ var AudioEditorModel = (function () {
   var EXPORT_FORMATS = ["wav", "flac", "mp3", "ogg",
     "opus", "aiff"];
 
+  // clean: returns trimmed, control-character-free text capped in
+  // length, or null.
   function clean(s, cap) {
     if (typeof s !== "string") return null;
     s = s.replace(/[\x00-\x1f\x7f]/g, "")
       .replace(/^\s+|\s+$/g, "");
     return s ? s.slice(0, cap) : null;
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return (typeof v === "number" && isFinite(v)) ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return Math.max(lo, Math.min(hi, v));
   }
+  // inList: reports whether a value is in an allowed list.
   function inList(list, v) { return list.indexOf(v) >= 0; }
+  // clone: deep-clones a plain data value.
   function clone(v) { return JSON.parse(JSON.stringify(v)); }
+  // ms: returns the ms.
   function ms(v, fallback) {
     return clamp(Math.round(num(v) === null ?
       (fallback || 0) : v), 0, MAX_DURATION_MS);
   }
 
+  // createAudioEditor: creates the audio editor model with validated
+  // state and intents.
   function createAudioEditor(opts) {
     opts = opts || {};
     var title = clean(opts.title, 200) || "Untitled audio";
@@ -68,6 +78,7 @@ var AudioEditorModel = (function () {
     var seq = 0, dirty = false, savedMs = null;
     var undoStack = [], redoStack = [], listeners = [];
 
+    // emit: notifies subscribers of a state change.
     function emit(kind, id) {
       for (var i = 0; i < listeners.length; i++) {
         try {
@@ -77,20 +88,24 @@ var AudioEditorModel = (function () {
         } catch (e) { /* host listener bug */ }
       }
     }
+    // trackIndex: tracks the index.
     function trackIndex(id) {
       for (var i = 0; i < tracks.length; i++)
         if (tracks[i].id === id) return i;
       return -1;
     }
+    // trackById: tracks the by id.
     function trackById(id) {
       var i = trackIndex(id);
       return i < 0 ? null : tracks[i];
     }
+    // totalClips: returns the total clips.
     function totalClips() {
       var n = 0;
       tracks.forEach(function (t) { n += t.clips.length; });
       return n;
     }
+    // totalPeaks: returns the total peaks.
     function totalPeaks() {
       var n = 0;
       tracks.forEach(function (t) {
@@ -99,6 +114,7 @@ var AudioEditorModel = (function () {
       });
       return n;
     }
+    // durationMs: returns the duration ms.
     function durationMs() {
       var end = 0;
       tracks.forEach(function (t) {
@@ -108,6 +124,7 @@ var AudioEditorModel = (function () {
       });
       return end;
     }
+    // state: returns the current state.
     function state() {
       return { title: title, sampleRate: sampleRate,
         channels: channels, bitDepth: bitDepth,
@@ -116,6 +133,7 @@ var AudioEditorModel = (function () {
         selInMs: selInMs, selOutMs: selOutMs,
         loopSelection: loopSelection, seq: seq };
     }
+    // applyState: applies a validated state object.
     function applyState(s) {
       title = s.title; sampleRate = s.sampleRate;
       channels = s.channels; bitDepth = s.bitDepth;
@@ -125,11 +143,13 @@ var AudioEditorModel = (function () {
       loopSelection = s.loopSelection;
       seq = s.seq || seq; playing = false;
     }
+    // pushUndo: pushes the current state onto the undo stack.
     function pushUndo() {
       undoStack.push(state());
       if (undoStack.length > MAX_HISTORY) undoStack.shift();
       redoStack = []; dirty = true;
     }
+    // validatePeaks: validates the peaks.
     function validatePeaks(raw) {
       if (raw === undefined || raw === null)
         return { peaks: [] };
@@ -145,6 +165,7 @@ var AudioEditorModel = (function () {
       }
       return { peaks: peaks };
     }
+    // validateClip: validates the clip.
     function validateClip(raw) {
       if (!raw || typeof raw !== "object")
         return { error: "not-an-object" };
@@ -184,6 +205,7 @@ var AudioEditorModel = (function () {
         muted: !!raw.muted, reversed: !!raw.reversed,
         effects: effects } };
     }
+    // overlaps: reports whether two ranges or rectangles overlap.
     function overlaps(track, clip, ignoreId) {
       return track.clips.some(function (c) {
         return c.id !== ignoreId &&
@@ -191,12 +213,14 @@ var AudioEditorModel = (function () {
           c.startMs < clip.startMs + clip.durationMs;
       });
     }
+    // sortClips: sorts the clips.
     function sortClips(track) {
       track.clips.sort(function (a, b) {
         return a.startMs - b.startMs ||
           (a.id < b.id ? -1 : 1);
       });
     }
+    // findClip: finds the clip.
     function findClip(clipId) {
       for (var i = 0; i < tracks.length; i++)
         for (var j = 0; j < tracks[i].clips.length; j++)
@@ -205,6 +229,7 @@ var AudioEditorModel = (function () {
               clip: tracks[i].clips[j], index: j };
       return null;
     }
+    // clipPeak: returns the clip peak.
     function clipPeak(clip) {
       var peak = 0;
       clip.peaks.forEach(function (p) {
@@ -216,6 +241,7 @@ var AudioEditorModel = (function () {
     function effectivePeak(clip) {
       return Math.round(clipPeak(clip) * clip.gainPct / 100);
     }
+    // trackView: tracks the view.
     function trackView(t, index) {
       return { id: t.id, index: index, name: t.name,
         muted: t.muted, solo: t.solo, locked: t.locked,
@@ -225,21 +251,26 @@ var AudioEditorModel = (function () {
           return Math.max(end, c.startMs + c.durationMs);
         }, 0) };
     }
+    // editableTrack: tracks the editable.
     function editableTrack(id) {
       var t = trackById(id);
       if (!t) return { error: "unknown-track" };
       if (t.locked) return { error: "track-locked" };
       return { track: t };
     }
+    // anySolo: returns the any solo.
     function anySolo() {
       return tracks.some(function (t) { return t.solo; });
     }
+    // audible: returns the audible.
     function audible(t) {
       return !t.muted && (!anySolo() || t.solo);
     }
 
     var model = {
+      // title: returns the title.
       title: function () { return title; },
+      // project: projects.
       project: function () {
         return { title: title, sampleRate: sampleRate,
           channels: channels, bitDepth: bitDepth,
@@ -247,6 +278,7 @@ var AudioEditorModel = (function () {
           samples: Math.round(durationMs() / 1000 *
             sampleRate) };
       },
+      // setProject: sets the project.
       setProject: function (patch) {
         patch = patch || {};
         if (patch.sampleRate !== undefined &&
@@ -276,6 +308,7 @@ var AudioEditorModel = (function () {
 
       // ---- tracks ----
       tracks: function () { return tracks.map(trackView); },
+      // track: tracks.
       track: function (id) {
         var i = trackIndex(id);
         if (i < 0) return null;
@@ -284,6 +317,7 @@ var AudioEditorModel = (function () {
         view.clipList = clone(tracks[i].clips);
         return view;
       },
+      // addTrack: adds the track.
       addTrack: function (raw) {
         raw = raw || {};
         if (tracks.length >= MAX_TRACKS)
@@ -307,6 +341,7 @@ var AudioEditorModel = (function () {
         return { ok: true,
           track: trackView(track, tracks.length - 1) };
       },
+      // updateTrack: updates the track.
       updateTrack: function (id, patch) {
         var t = trackById(id);
         if (!t) return { ok: false, error: "unknown-track" };
@@ -329,6 +364,7 @@ var AudioEditorModel = (function () {
         emit("track", id);
         return { ok: true, track: model.track(id) };
       },
+      // deleteTrack: deletes the track.
       deleteTrack: function (id, confirm) {
         var i = trackIndex(id);
         if (i < 0) return { ok: false, error: "unknown-track" };
@@ -338,6 +374,7 @@ var AudioEditorModel = (function () {
         emit("track", id);
         return { ok: true };
       },
+      // moveTrack: moves the track.
       moveTrack: function (id, toIndex) {
         var i = trackIndex(id);
         if (i < 0) return { ok: false, error: "unknown-track" };
@@ -374,6 +411,7 @@ var AudioEditorModel = (function () {
           trackId: trackId, durationMs: durationMs(),
           peakPermille: clipPeak(v.clip) };
       },
+      // clip: returns the clip.
       clip: function (clipId) {
         var found = findClip(clipId);
         return found ? clone(found.clip) : null;
@@ -395,6 +433,7 @@ var AudioEditorModel = (function () {
           var peak = 0;
           for (j = lo; j < hi && j < clip.peaks.length; j++)
             if (clip.peaks[j] > peak) peak = clip.peaks[j];
+          // centreMs: returns the centre ms.
           var centreMs = (i + 0.5) / n * clip.durationMs;
           var env = 1;
           if (clip.fadeInMs && centreMs < clip.fadeInMs)
@@ -408,6 +447,7 @@ var AudioEditorModel = (function () {
         }
         return out;
       },
+      // peakLevel: returns the peak level.
       peakLevel: function (clipId) {
         var found = findClip(clipId);
         if (!found) return null;
@@ -434,6 +474,7 @@ var AudioEditorModel = (function () {
         return { ok: true, gainPct: found.clip.gainPct,
           effectivePermille: effectivePeak(found.clip) };
       },
+      // moveClip: moves the clip.
       moveClip: function (clipId, startMs, toTrackId) {
         var found = findClip(clipId);
         if (!found) return { ok: false, error: "unknown-clip" };
@@ -457,6 +498,7 @@ var AudioEditorModel = (function () {
         return { ok: true, clip: clone(moved),
           trackId: target.track.id };
       },
+      // trimClip: trims the clip.
       trimClip: function (clipId, edge, deltaMs) {
         var found = findClip(clipId);
         if (!found) return { ok: false, error: "unknown-clip" };
@@ -488,6 +530,7 @@ var AudioEditorModel = (function () {
         emit("clip", clipId);
         return { ok: true, clip: clone(clip) };
       },
+      // splitClip: splits the clip.
       splitClip: function (clipId, atMs) {
         var found = findClip(clipId);
         if (!found) return { ok: false, error: "unknown-clip" };
@@ -520,6 +563,7 @@ var AudioEditorModel = (function () {
         return { ok: true, left: clone(clip),
           right: clone(right) };
       },
+      // duplicateClip: returns the duplicate clip.
       duplicateClip: function (clipId, startMs) {
         var found = findClip(clipId);
         if (!found) return { ok: false, error: "unknown-clip" };
@@ -530,6 +574,7 @@ var AudioEditorModel = (function () {
           ms(startMs, 0);
         return model.addClip(found.track.id, copy);
       },
+      // deleteClip: deletes the clip.
       deleteClip: function (clipId, opts) {
         var found = findClip(clipId);
         if (!found) return { ok: false, error: "unknown-clip" };
@@ -550,6 +595,7 @@ var AudioEditorModel = (function () {
         emit("clip", clipId);
         return { ok: true, durationMs: durationMs() };
       },
+      // updateClip: updates the clip.
       updateClip: function (clipId, patch) {
         var found = findClip(clipId);
         if (!found) return { ok: false, error: "unknown-clip" };
@@ -592,6 +638,7 @@ var AudioEditorModel = (function () {
         return { ok: true, peaks: p.peaks.length,
           peakPermille: clipPeak(found.clip) };
       },
+      // clipsAt: returns the clips at.
       clipsAt: function (atMs) {
         var at = atMs === undefined ? playheadMs : ms(atMs, 0);
         var out = [];
@@ -625,6 +672,7 @@ var AudioEditorModel = (function () {
 
       // ---- selection / playhead / playback seam ----
       playhead: function () { return playheadMs; },
+      // seek: seeks in.
       seek: function (atMs) {
         if (num(atMs) === null)
           return { ok: false, error: "bad-time" };
@@ -634,6 +682,7 @@ var AudioEditorModel = (function () {
         return { ok: true, playheadMs: playheadMs,
           clips: model.clipsAt(playheadMs) };
       },
+      // setSelection: sets the selection.
       setSelection: function (nextIn, nextOut) {
         if (nextIn !== null && num(nextIn) === null)
           return { ok: false, error: "bad-selection" };
@@ -647,14 +696,17 @@ var AudioEditorModel = (function () {
         return { ok: true, inMs: selInMs, outMs: selOutMs,
           selectionMs: a !== null && b !== null ? b - a : null };
       },
+      // selection: returns the selection.
       selection: function () {
         return { inMs: selInMs, outMs: selOutMs,
           loop: loopSelection };
       },
+      // setLoopSelection: sets the loop selection.
       setLoopSelection: function (on) {
         loopSelection = !!on;
         return { ok: true, loop: loopSelection };
       },
+      // play: plays.
       play: function () {
         if (!durationMs())
           return { ok: false, error: "empty-timeline" };
@@ -664,12 +716,15 @@ var AudioEditorModel = (function () {
           playheadMs: playheadMs, inMs: selInMs,
           outMs: selOutMs, loop: loopSelection } };
       },
+      // pause: pauses.
       pause: function () {
         playing = false; emit("playback", null);
         return { ok: true, intent: { type: "audio-pause",
           playheadMs: playheadMs } };
       },
+      // isPlaying: reports whether the playing condition holds.
       isPlaying: function () { return playing; },
+      // tick: advances time-based state to the caller-supplied time.
       tick: function (elapsedMs) {
         if (!playing) return { ok: true, playing: false,
           playheadMs: playheadMs };
@@ -711,6 +766,7 @@ var AudioEditorModel = (function () {
         emit("marker", marker.id);
         return { ok: true, marker: clone(marker) };
       },
+      // deleteMarker: deletes the marker.
       deleteMarker: function (id) {
         var at = -1;
         markers.forEach(function (m, i) {
@@ -721,7 +777,9 @@ var AudioEditorModel = (function () {
         emit("marker", id);
         return { ok: true };
       },
+      // markers: returns the markers.
       markers: function () { return clone(markers); },
+      // addLabel: adds the label.
       addLabel: function (raw) {
         raw = raw || {};
         var text = clean(raw.text, MAX_NAME);
@@ -748,6 +806,7 @@ var AudioEditorModel = (function () {
         emit("label", label.id);
         return { ok: true, label: clone(label) };
       },
+      // deleteLabel: deletes the label.
       deleteLabel: function (id) {
         var at = -1;
         labels.forEach(function (l, i) {
@@ -758,7 +817,9 @@ var AudioEditorModel = (function () {
         emit("label", id);
         return { ok: true };
       },
+      // labels: returns the labels.
       labels: function () { return clone(labels); },
+      // labelsAt: returns the labels at.
       labelsAt: function (atMs) {
         var at = atMs === undefined ? playheadMs : ms(atMs, 0);
         return clone(labels.filter(function (l) {
@@ -795,6 +856,7 @@ var AudioEditorModel = (function () {
         emit("record", trackId);
         return added;
       },
+      // cancelRecord: cancels the record.
       cancelRecord: function () {
         if (!recording)
           return { ok: false, error: "not-recording" };
@@ -802,7 +864,9 @@ var AudioEditorModel = (function () {
         return { ok: true, intent: {
           type: "audio-record-cancel" } };
       },
+      // isRecording: reports whether the recording condition holds.
       isRecording: function () { return !!recording; },
+      // reportLevel: reports the level.
       reportLevel: function (peakPermille) {
         if (num(peakPermille) === null)
           return { ok: false, error: "bad-level" };
@@ -811,7 +875,9 @@ var AudioEditorModel = (function () {
         emit("level", null);
         return { ok: true, level: clone(level) };
       },
+      // level: returns the level.
       level: function () { return clone(level); },
+      // requestExport: asks the host to export data via an intent.
       requestExport: function (format, opts) {
         var f = String(format || "wav").toLowerCase();
         if (!inList(EXPORT_FORMATS, f))
@@ -836,6 +902,7 @@ var AudioEditorModel = (function () {
           mixPeakPermille: model.mixPeak()
             .effectivePermille } };
       },
+      // reportExportProgress: reports the export progress.
       reportExportProgress: function (pct, stateName) {
         if (!inList(["exporting", "done", "failed",
             "cancelled"], stateName || "exporting"))
@@ -846,19 +913,23 @@ var AudioEditorModel = (function () {
         emit("export", null);
         return { ok: true, export: clone(exporting) };
       },
+      // exportState: exports the state.
       exportState: function () { return clone(exporting); },
+      // requestSave: asks the host to persist a snapshot via an intent.
       requestSave: function (nowMs) {
         return { ok: true, intent: { type: "audio-save",
           title: title, tracks: tracks.length,
           clips: totalClips(), durationMs: durationMs(),
           atMs: Math.round(num(nowMs) || 0) } };
       },
+      // reportSaved: records that the host persisted a snapshot.
       reportSaved: function (nowMs) {
         dirty = false;
         savedMs = Math.round(num(nowMs) || 0);
         emit("saved", null);
         return { ok: true, savedMs: savedMs };
       },
+      // stats: returns counts summarising the model state.
       stats: function () {
         return { tracks: tracks.length,
           clips: totalClips(), peaks: totalPeaks(),
@@ -867,8 +938,11 @@ var AudioEditorModel = (function () {
           playing: playing, recording: !!recording,
           dirty: dirty, savedMs: savedMs };
       },
+      // canUndo: reports whether undo is available.
       canUndo: function () { return undoStack.length > 0; },
+      // canRedo: reports whether redo is available.
       canRedo: function () { return redoStack.length > 0; },
+      // undo: undoes the last change.
       undo: function () {
         if (!undoStack.length)
           return { ok: false, error: "nothing-to-undo" };
@@ -878,6 +952,7 @@ var AudioEditorModel = (function () {
         return { ok: true, clips: totalClips(),
           durationMs: durationMs() };
       },
+      // redo: redoes the last undone change.
       redo: function () {
         if (!redoStack.length)
           return { ok: false, error: "nothing-to-redo" };
@@ -887,6 +962,8 @@ var AudioEditorModel = (function () {
         return { ok: true, clips: totalClips(),
           durationMs: durationMs() };
       },
+      // view: builds the read-only view of the current state.
+      // UI: audio editor surface descriptor/view.
       view: function () {
         return { project: model.project(),
           tracks: model.tracks(),
@@ -896,9 +973,12 @@ var AudioEditorModel = (function () {
           mixPeak: model.mixPeak(), stats: model.stats(),
           canUndo: model.canUndo(), canRedo: model.canRedo() };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         var s = state(); s.savedMs = savedMs; return s;
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!snap || typeof snap !== "object" ||
             !(snap.tracks instanceof Array))
@@ -1011,6 +1091,7 @@ var AudioEditorModel = (function () {
         emit("restore", null);
         return { ok: true, errors: [] };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         listeners.push(fn);
         return function () {

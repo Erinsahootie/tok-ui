@@ -102,12 +102,14 @@
   var firing = false;
   var TIMER_FIRE_LIMIT = 10000; // per tick/advance; rest wait for next
 
+  // effectiveNow: returns the effective now.
   function effectiveNow() { return lastTick + advanceOffset; }
   // tok-js Error objects stringify as [object Error]; prefer message.
   function errText(e) {
     return (e && e.message) ? e.message : String(e);
   }
 
+  // schedule: schedules a callback on the host clock.
   function schedule(fn, delay, isInterval, args) {
     if (typeof fn !== "function") {
       console.error("timer: callback is not a function");
@@ -162,16 +164,19 @@
     return fired;
   }
 
+  // setTimeout: sets the timeout.
   globalThis.setTimeout = function (fn, delay) {
     return schedule(fn, delay, false,
                     Array.prototype.slice.call(arguments, 2));
   };
+  // setInterval: sets the interval.
   globalThis.setInterval = function (fn, delay) {
     return schedule(fn, delay, true,
                     Array.prototype.slice.call(arguments, 2));
   };
   // clearTimeout/clearInterval are interchangeable (one registry).
   globalThis.clearTimeout = function (id) { delete timers[id]; };
+  // clearInterval: clears the interval.
   globalThis.clearInterval = function (id) { delete timers[id]; };
 
   // ---- shared helpers ----
@@ -237,6 +242,7 @@
                     .replace(/\r\n|\r|\n/g, "\\n");
   }
 
+  // pad2: zero-pads a number to two digits.
   function pad2(n) { return (n < 10 ? "0" : "") + n; }
   // ms since midnight: host-supplied clock base (e.g. local time
   // at host start) plus virtual elapsed, wrapped to 24h.
@@ -246,15 +252,18 @@
     if (ms < 0) ms += 86400000;
     return Math.floor(ms);
   }
+  // shellTime: returns the shell clock time.
   function shellTime() {
     var s = Math.floor(shellNow() / 1000);
     return pad2(Math.floor(s / 3600)) + ":" + pad2(Math.floor(s / 60) % 60);
   }
+  // shellClock: returns the shell clock reading.
   function shellClock() {
     var s = Math.floor(shellNow() / 1000);
     return pad2(Math.floor(s / 3600)) + ":" +
            pad2(Math.floor(s / 60) % 60) + ":" + pad2(s % 60);
   }
+  // shellStateOrDefault: returns shell state or a default when absent.
   function shellStateOrDefault() {
     return shellState || { open: [], focused: "", components: [] };
   }
@@ -264,10 +273,14 @@
     var out = String(s).replace(/[^A-Za-z0-9_-]/g, "-");
     return out === "" ? "x" : out;
   }
+  // dirnameOf: returns the directory part of a path.
+  // UI: links to foo.
   function dirnameOf(path) {
     var i = path.lastIndexOf("/");
     return i < 0 ? "" : path.slice(0, i);
   }
+  // basenameOf: returns the final component of a path.
+  // UI: links to foo.
   function basenameOf(path) {
     var i = path.lastIndexOf("/");
     return i < 0 ? path : path.slice(i + 1);
@@ -289,11 +302,15 @@
     }
     return (abs ? "/" : "") + out.join("/");
   }
+  // resolvePath: resolves a path against a base directory.
+  // UI: links to foo.
   function resolvePath(baseDir, path) {
     path = String(path);
     if (path.charAt(0) === "/") return canonicalPath(path);
     return canonicalPath((baseDir ? baseDir + "/" : "") + path);
   }
+  // stripComponentExt: strips the component file extension from a name.
+  // UI: links to foo.
   function stripComponentExt(path) {
     if (path.slice(-4) === ".tui" || path.slice(-3) === ".js")
       return path.slice(0, path.lastIndexOf("."));
@@ -309,6 +326,8 @@
     fileCache[path] = text;
     return text;
   }
+  // isIdentChar: reports whether the ident char condition holds.
+  // UI: links to foo.
   function isIdentChar(ch) {
     return (ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z") ||
            (ch >= "0" && ch <= "9") || ch === "_" || ch === "-";
@@ -422,6 +441,7 @@
     }
     return out;
   }
+  // errorPanel: reports the panel.
   function errorPanel(msg) {
     // Pre-wrap into short lines: a long label ellipsizes
     // instead of wrapping in a nested panel, and an error
@@ -440,6 +460,7 @@
       out += ' label "' + esc(lines[j]) + '"';
     return out + ' } }';
   }
+  // replaceProps: replaces the props.
   function replaceProps(inst, props) {
     for (var k in inst.props)
       if (!Object.prototype.hasOwnProperty.call(props, k))
@@ -470,6 +491,7 @@
     return "\u0001slot:" + ctx.name + ":" + (name || "") +
            ":" + idx + "\u0001";
   }
+  // slotParentContent: returns the slot parent content.
   function slotParentContent(ctx, name) {
     var slots = ctx.props.slots;
     if (slots && typeof slots === "object" &&
@@ -478,12 +500,14 @@
       return ctx.props.children;
     return "";
   }
+  // slotContent: returns the slot content.
   function slotContent(ctx, name) {
     var raw = slotParentContent(ctx, name);
     if (raw) return raw;
     var fb = ctx.slotFallbacks && ctx.slotFallbacks[name];
     return typeof fb === "string" ? fb : "";
   }
+  // expandSlots: expands the slots.
   function expandSlots(src) {
     for (var depth = 0; depth < 8; depth++) {
       var at = src.indexOf("\u0001slot:");
@@ -548,6 +572,7 @@
       runHandlers(root.focusedCtx, root.focusedCtx.focusHandlers,
                   undefined, "focus");
   }
+  // clearFocus: clears the focus.
   function clearFocus(root) {
     var old = root.focusedCtx;
     root.focusedCtx = null;
@@ -566,6 +591,7 @@
     }
     return out;
   }
+  // cycleFocus: focuses the cycle.
   function cycleFocus(root, backwards) {
     var list = focusableCtxs(root);
     if (!list.length) return false;
@@ -968,6 +994,7 @@
       instance: function (key) {
         return ctx.instances[String(key)] || null;
       },
+      // unmount: unmounts.
       unmount: function (key) {
         var inst = ctx.instances[String(key)];
         return inst ? unmountInstance(inst) : false;
@@ -1000,6 +1027,7 @@
           ctx.slotFallbacks[name] = fallback;
         return slotToken(ctx, name, scope, fallback);
       },
+      // hasSlot: reports whether it has slot.
       hasSlot: function (name) {
         name = typeof name === "string" ? name : "";
         var slots = ctx.props.slots;
@@ -1011,19 +1039,27 @@
       // ui.blur(), ui.focused(). Typed input/keys route
       // to the focused instance; Tab cycles.
       onFocus: function (fn) { ctx.focusHandlers.push(fn); },
+      // onBlur: blurs the on.
+      // UI: prelude element events.
       onBlur: function (fn) { ctx.blurHandlers.push(fn); },
+      // onUnmount: unmounts the on.
+      // UI: prelude element events.
       onUnmount: function (fn) { ctx.unmountHandlers.push(fn); },
+      // focus: focuses.
       focus: function () {
         if (ctx.parent) setFocus(ctx);
         else clearFocus(ctx.root);
       },
+      // blur: blurs.
       blur: function () {
         if (ctx.root.focusedCtx === ctx) clearFocus(ctx.root);
       },
+      // focused: returns the focused.
       focused: function () {
         return ctx.parent ? ctx.root.focusedCtx === ctx
                           : !ctx.root.focusedCtx;
       },
+      // mounted: returns the mounted.
       mounted: function () { return ctx.mounted; },
       // ui.on("run-btn", "click", function (event) {...})
       // event is the dispatch payload object ({} if none).
@@ -1038,6 +1074,7 @@
       // Register the render function and render now. State change ->
       // mutate state -> ui.update() (or ui.setText) -> new draw list.
       template: function (fn) { ctx.template = fn; rerender(); },
+      // update: updates.
       update: function () { rerender(); },
       // Render a .tui source string directly (no template).
       // In an embedded instance this replaces its fragment
@@ -1056,6 +1093,7 @@
       // ui.setText("status", "done") + read it back in the template
       // with ui.text("status", "loading"). Triggers a re-render.
       setText: function (id, text) { ctx.texts[id] = String(text); rerender(); },
+      // text: returns display text for a value.
       text: function (id, fallback) {
         return Object.prototype.hasOwnProperty.call(ctx.texts, id)
           ? ctx.texts[id] : (fallback || "");
@@ -1068,6 +1106,8 @@
       // derived actions; declared beats derived.
       action: function (id, opts) {
         opts = opts || {};
+        // clean: returns trimmed, control-character-free text capped in
+        // length, or null.
         var clean = function (v) {
           return String(v == null ? "" : v)
             .replace(/[\t\n\r]/g, " ");
@@ -1083,6 +1123,7 @@
       // Host-supplied config (never the token). ui.root() is the
       // granted files root the host was started with, if any.
       config: function () { return config; },
+      // root: returns the root.
       root: function () { return config.root || "/"; },
       // All granted roots (repeated --root); root() is first.
       roots: function () {
@@ -1091,6 +1132,7 @@
       }
     };
 
+    // shellAction: returns the shell action.
     function shellAction(action, target) {
       return host(2002, 0, ctx.root.name + "\t" + action,
                   target == null ? "" : String(target));
@@ -1100,7 +1142,9 @@
       // Ask the shell to open/focus/close a component by name.
       // Queued to the host; returns host result (<0 = queue full).
       open: function (target) { return shellAction("open", target); },
+      // focus: focuses.
       focus: function (target) { return shellAction("focus", target); },
+      // close: closes.
       close: function (target) { return shellAction("close", target); },
       // Window management (host-owned geometry): minimize hides
       // the window (taskbar indicator stays), restore un-minimizes
@@ -1109,9 +1153,11 @@
       minimize: function (target) {
         return shellAction("minimize", target);
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (target) {
         return shellAction("restore", target);
       },
+      // maximize: returns the maximize.
       maximize: function (target) {
         return shellAction("maximize", target);
       },
@@ -1213,6 +1259,7 @@
     return ctx;
   }
 
+  // getCtx: returns the ctx.
   function getCtx(name) {
     name = (name == null || name === "") ? "main" : String(name);
     if (!ctxs[name]) {
@@ -1300,6 +1347,7 @@
           "not survive re-renders (pass {key: ...})");
       key = basenameOf(base) + "-" + (++parentCtx.instanceSeq);
     }
+    // prefix: returns the prefix.
     var prefix = (parentCtx.parent ? parentCtx.prefix
                     : sanitizeKey(parentCtx.root.name) + "--") +
                  sanitizeKey(key) + "--";
@@ -1319,6 +1367,8 @@
       idPrefix: prefix,
       error: null,
       _ctx: ctx,
+      // render: renders the interface source for the current state.
+      // UI: prelude surface descriptor/view.
       render: function () { return renderInstance(ctx); },
       // Merge new props and re-render the root; child state
       // (closures in its .js) is untouched. No-op unmounted.
@@ -1333,11 +1383,15 @@
       // timers, routing, broadcasts all dropped; the
       // parent must stop rendering it too).
       focus: function () { if (ctx.mounted) setFocus(ctx); },
+      // blur: blurs.
       blur: function () {
         if (ctx.root.focusedCtx === ctx) clearFocus(ctx.root);
       },
+      // focused: returns the focused.
       focused: function () { return ctx.root.focusedCtx === ctx; },
+      // mounted: returns the mounted.
       mounted: function () { return ctx.mounted; },
+      // unmount: unmounts.
       unmount: function () { return unmountInstance(inst); }
     };
     ctx.instance = inst;
@@ -1348,6 +1402,7 @@
     ctxs[ctx.name] = ctx;
     ctxOrder.push(ctx.name);
 
+    // fail: builds a failure result with an error code.
     function fail(msg) {
       ctx.error = msg;
       inst.error = msg;
@@ -1410,6 +1465,8 @@
     config = obj || {};
   };
 
+  // __rtReply: returns the rt reply.
+  // UI: host seam entry point.
   globalThis.__rtReply = function (line) {
     var m;
     try { m = JSON.parse(line); } catch (e) { return; }
@@ -1503,6 +1560,7 @@
     return 1;
   };
 
+  // parsePayload: parses the payload.
   function parsePayload(p) {
     if (p == null || p === "") return {};
     if (typeof p !== "string") return p;
@@ -1515,6 +1573,8 @@
     }
   }
 
+  // dispatchTo: dispatches the to.
+  // UI: prelude element events.
   function dispatchTo(ctx, id, event, payload) {
     // Embedded instances: a namespaced id ("main--a--inc",
     // nested prefixes included) routes to the owning instance
@@ -1586,6 +1646,7 @@
         }
       }
       if (event === "input") {
+        // text: returns display text for a value.
         var text = (payload && payload.text != null) ? payload.text : "";
         for (var j = 0; j < ctx.inputHandlers.length; j++) {
           count++;

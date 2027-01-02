@@ -49,9 +49,11 @@ var A11yModel = (function () {
       reducedMotion: false,
       focusRing: { width: 3, style: "solid" } }
   };
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
+  // snapScale: snaps the scale.
   function snapScale(v) {
     var n = Number(v);
     if (!isFinite(n)) return null;
@@ -90,9 +92,12 @@ var A11yModel = (function () {
     return { error: key + ":unknown" };
   }
 
+  // createA11ySettings: creates the a11y settings model with validated
+  // state and intents.
   function createA11ySettings(opts) {
     var values = clone(DEFAULTS);
     var listeners = [];
+    // emit: notifies subscribers of a state change.
     function emit(changed) {
       var ev = { type: "a11y-change", changed: changed,
         values: clone(values) };
@@ -100,19 +105,23 @@ var A11yModel = (function () {
         try { listeners[i](ev); } catch (e) { /* host bug */ }
       }
     }
+    // same: returns the same.
     function same(a, b) {
       return JSON.stringify(a) === JSON.stringify(b);
     }
     var model = {
+      // get: returns.
       get: function (key) {
         return key in values ? clone(values[key])
           : undefined;
       },
+      // set: sets.
       set: function (key, value) {
         var one = {};
         one[key] = value;
         return model.setMany(one);
       },
+      // setMany: sets the many.
       setMany: function (obj) {
         if (!obj || typeof obj !== "object")
           return { ok: false, errors: ["not-object"],
@@ -130,6 +139,7 @@ var A11yModel = (function () {
         return { ok: errors.length === 0,
           errors: errors, changed: changed };
       },
+      // applyPreset: applies the preset.
       applyPreset: function (name) {
         if (!PRESETS[name])
           return { ok: false, errors: ["preset:unknown"],
@@ -145,10 +155,14 @@ var A11yModel = (function () {
           if (same(values, PRESETS[name])) return name;
         return "custom";
       },
+      // reset: resets.
       reset: function () {
         return model.applyPreset("default");
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () { return clone(values); },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!snap || typeof snap !== "object")
           return { ok: false, errors: ["not-object"],
@@ -160,9 +174,11 @@ var A11yModel = (function () {
         values = clone(DEFAULTS);
         return model.setMany(merged);
       },
+      // serialize: returns the serialize.
       serialize: function () {
         return JSON.stringify(values);
       },
+      // restoreJson: restores the json.
       restoreJson: function (text) {
         var parsed = null;
         try { parsed = JSON.parse(String(text)); }
@@ -191,6 +207,7 @@ var A11yModel = (function () {
           preset: model.preset()
         };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         listeners.push(fn);
         return function () {

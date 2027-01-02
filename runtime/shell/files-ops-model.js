@@ -44,10 +44,13 @@ var FilesOpsModel = (function () {
   var POLICIES = ["fail", "skip", "replace", "rename"];
   var MAX_QUEUE = 64, MAX_SOURCES = 256, MAX_HISTORY = 32;
 
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v, fb) {
     var n = Number(v);
     return isFinite(n) ? n : fb;
   }
+  // normalize: normalises a value into the model form.
   function normalize(p) {
     if (typeof p !== "string" || p.charAt(0) !== "/")
       return null;
@@ -61,16 +64,20 @@ var FilesOpsModel = (function () {
     }
     return "/" + out.join("/");
   }
+  // basename: returns the basename.
   function basename(p) {
     return p.slice(p.lastIndexOf("/") + 1);
   }
+  // dirname: returns the dirname.
   function dirname(p) {
     var at = p.lastIndexOf("/");
     return at <= 0 ? "/" : p.slice(0, at);
   }
+  // join: joins.
   function join(dir, name) {
     return dir === "/" ? "/" + name : dir + "/" + name;
   }
+  // inside: reports whether it is inside.
   function inside(p, dir) {
     return dir === "/" || p === dir ||
       p.indexOf(dir + "/") === 0;
@@ -85,6 +92,8 @@ var FilesOpsModel = (function () {
     return name + suffix;
   }
 
+  // createFileOps: creates the file ops model with validated state and
+  // intents.
   function createFileOps(opts) {
     opts = opts || {};
     var root = opts.root ? normalize(opts.root) : null;
@@ -97,21 +106,25 @@ var FilesOpsModel = (function () {
     var seq = 0;
     var listeners = [];
 
+    // emit: notifies subscribers of a state change.
     function emit(ev) {
       for (var i = 0; i < listeners.length; i++) {
         try { listeners[i](ev); } catch (e) { /* host */ }
       }
     }
+    // find: finds an entry by id.
     function find(id) {
       for (var i = 0; i < queue.length; i++)
         if (queue[i].id === id) return queue[i];
       return null;
     }
+    // running: returns the running.
     function running() {
       for (var i = 0; i < queue.length; i++)
         if (queue[i].status === "running") return queue[i];
       return null;
     }
+    // takenDests: returns the taken dests.
     function takenDests(exceptId) {
       var taken = {};
       for (var i = 0; i < queue.length; i++) {
@@ -121,6 +134,7 @@ var FilesOpsModel = (function () {
       }
       return taken;
     }
+    // freeName: frees the name.
     function freeName(dst, taken) {
       if (!taken[dst]) return dst;
       var dir = dirname(dst), name = basename(dst);
@@ -130,6 +144,7 @@ var FilesOpsModel = (function () {
       }
       return dst;
     }
+    // viewOp: returns the view op.
     function viewOp(op) {
       return { id: op.id, op: op.op, status: op.status,
         policy: op.policy, undoOf: op.undoOf || null,
@@ -147,6 +162,7 @@ var FilesOpsModel = (function () {
         doneBytes: op.doneBytes, totalBytes: op.totalBytes,
         reason: op.reason || null, createdAtMs: op.atMs };
     }
+    // finish: finishes.
     function finish(op, status, reason) {
       op.status = status;
       op.reason = reason || null;
@@ -335,6 +351,7 @@ var FilesOpsModel = (function () {
         }
         return { ok: false, reason: "empty" };
       },
+      // progress: returns the progress.
       progress: function (id, doneBytes, totalBytes) {
         var op = find(id);
         if (!op || op.status !== "running")
@@ -380,6 +397,7 @@ var FilesOpsModel = (function () {
           canUndo: undoStack.length > 0,
           canRedo: redoStack.length > 0 };
       },
+      // fail: builds a failure result with an error code.
       fail: function (id, reason) {
         var op = find(id);
         if (!op || op.status !== "running")
@@ -405,11 +423,14 @@ var FilesOpsModel = (function () {
         }
         return { ok: true, op: finish(op, "cancelled") };
       },
+      // pause: pauses.
       pause: function () { paused = true; return model.view(); },
+      // resume: resumes.
       resume: function () {
         paused = false;
         return model.view();
       },
+      // undo: undoes the last change.
       undo: function (nowMs) {
         var top = undoStack[undoStack.length - 1];
         if (!top) return { ok: false, reason: "nothing-to-undo" };
@@ -417,6 +438,7 @@ var FilesOpsModel = (function () {
         if (r.ok) undoStack.pop();
         return r;
       },
+      // redo: redoes the last undone change.
       redo: function (nowMs) {
         var top = redoStack[redoStack.length - 1];
         if (!top) return { ok: false, reason: "nothing-to-redo" };
@@ -424,6 +446,8 @@ var FilesOpsModel = (function () {
         if (r.ok) redoStack.pop();
         return r;
       },
+      // view: builds the read-only view of the current state.
+      // UI: files ops surface descriptor/view.
       view: function () {
         return { paused: paused, trashDir: trashDir,
           queue: queue.map(viewOp),
@@ -433,7 +457,10 @@ var FilesOpsModel = (function () {
           undoDepth: undoStack.length,
           redoDepth: redoStack.length };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
+        // pack: returns the pack.
         function pack(stack) {
           return stack.map(function (e) {
             return { of: e.of, inv: e.inv };
@@ -448,6 +475,7 @@ var FilesOpsModel = (function () {
           }),
           undo: pack(undoStack), redo: pack(redoStack) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!snap || typeof snap !== "object")
           return { ok: false, errors: ["not-an-object"] };
@@ -483,6 +511,7 @@ var FilesOpsModel = (function () {
             atMs: num(q.atMs, 0), undoOf: q.undoOf || null,
             redoOf: q.redoOf || null, reason: null });
         }
+        // unpack: returns the unpack.
         function unpack(list, stack) {
           var src2 = list || [];
           for (var k = 0; k < src2.length; k++) {
@@ -497,6 +526,7 @@ var FilesOpsModel = (function () {
         unpack(snap.redo, redoStack);
         return { ok: errors.length === 0, errors: errors };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         listeners.push(fn);
         return function () {

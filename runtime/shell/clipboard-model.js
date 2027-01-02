@@ -22,14 +22,19 @@
 //   - search(query) is case-insensitive substring over
 //     the stored text, same pinned-first order.
 var ClipboardModel = (function () {
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v, fallback) {
     var n = Number(v);
     return isFinite(n) ? n : fallback;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : (v > hi ? hi : v);
   }
 
+  // createClipboardHistory: creates the clipboard history model with
+  // validated state and intents.
   function createClipboardHistory(opts) {
     opts = opts || {};
     var maxItems = clamp(Math.floor(num(opts.maxItems,
@@ -40,17 +45,20 @@ var ClipboardModel = (function () {
     var seq = 0;
     var listeners = [];
 
+    // emit: notifies subscribers of a state change.
     function emit(type, id) {
       var ev = { type: type, id: id || null };
       for (var i = 0; i < listeners.length; i++) {
         try { listeners[i](ev); } catch (e) { /* host bug */ }
       }
     }
+    // find: finds an entry by id.
     function find(id) {
       for (var i = 0; i < items.length; i++)
         if (items[i].id === id) return i;
       return -1;
     }
+    // pub: publishes a state-change notification.
     function pub(it) {
       return { id: it.id, text: it.text, app: it.app,
         pinned: it.pinned, count: it.count,
@@ -59,6 +67,7 @@ var ClipboardModel = (function () {
         preview: it.text.replace(/\s+/g, " ")
           .slice(0, 80) };
     }
+    // ordered: returns the ordered.
     function ordered() {
       var pinned = [], rest = [];
       for (var i = 0; i < items.length; i++)
@@ -67,6 +76,7 @@ var ClipboardModel = (function () {
     }
 
     var model = {
+      // add: adds.
       add: function (text, addOpts) {
         addOpts = addOpts || {};
         if (addOpts.sensitive)
@@ -113,9 +123,11 @@ var ClipboardModel = (function () {
         return { ok: true, id: item.id, deduped: false,
           count: 1, truncated: truncated };
       },
+      // list: builds a descriptor list node.
       list: function () {
         return ordered().map(pub);
       },
+      // search: searches entries by query text.
       search: function (query) {
         var q = typeof query === "string"
           ? query.toLowerCase() : "";
@@ -128,6 +140,7 @@ var ClipboardModel = (function () {
         }
         return out;
       },
+      // pin: pins.
       pin: function (id, pinned) {
         var at = find(id);
         if (at < 0) return false;
@@ -135,6 +148,7 @@ var ClipboardModel = (function () {
           ? true : !!pinned;
         return true;
       },
+      // remove: removes.
       remove: function (id) {
         var at = find(id);
         if (at < 0) return false;
@@ -165,6 +179,8 @@ var ClipboardModel = (function () {
         return { type: "clipboard-paste", id: id,
           text: item.text };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1, seq: seq,
           items: items.map(pub) };
@@ -201,6 +217,7 @@ var ClipboardModel = (function () {
         if (num(snap.seq, 0) > seq) seq = num(snap.seq, 0);
         return { ok: true, loaded: loaded.length };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         listeners.push(fn);
         return function () {

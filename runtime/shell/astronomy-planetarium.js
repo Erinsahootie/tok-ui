@@ -44,35 +44,47 @@ var AstronomyPlanetarium = (function () {
     "Sagittarius", "Capricorn", "Aquarius",
     "Pisces"];
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
   }
+  // intIn: returns an integer in an inclusive range, or null.
   function intIn(v, lo, hi, fallback) {
     var n = num(v);
     return n === null ? fallback
       : clamp(Math.floor(n), lo, hi);
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(
       /[\u0000-\u0008\u000b-\u001f\u007f]/g, " ")
       .slice(0, cap);
   }
+  // oneLine: collapses text to a single trimmed line.
   function oneLine(v, cap) {
     return cleanText(v, cap).replace(/\s+/g, " ")
       .replace(/^\s+|\s+$/g, "");
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(raw) {
     var keys = ["apiKey", "token", "password",
       "secret", "authorization", "cookie"];
@@ -82,14 +94,18 @@ var AstronomyPlanetarium = (function () {
         return keys[i];
     return null;
   }
+  // round: rounds a number to the model precision.
   function round(v, places) {
     var f = Math.pow(10, places);
     return Math.round(v * f) / f;
   }
+  // norm360: returns the norm360.
   function norm360(v) {
     return ((v % 360) + 360) % 360;
   }
 
+  // createAstronomyPlanetarium: creates the astronomy planetarium model
+  // with validated state and intents.
   function createAstronomyPlanetarium(opts) {
     opts = isObj(opts) ? opts : {};
     var observer = {
@@ -107,6 +123,7 @@ var AstronomyPlanetarium = (function () {
       invalid: 0 };
     var listeners = [];
 
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       return { ok: false, error: code,
@@ -116,6 +133,7 @@ var AstronomyPlanetarium = (function () {
             ? input.slice(0, 64) : null,
           atMs: num(nowMs) }] };
     }
+    // catalog: returns the catalog.
     function catalog() {
       var list = PLANETS.map(function (p) {
         return { id: p[0].toLowerCase(), name: p[0],
@@ -139,6 +157,7 @@ var AstronomyPlanetarium = (function () {
         baseMagnitude: -12.7, builtin: true });
       return list.concat(clone(custom));
     }
+    // findBody: finds the body.
     function findBody(idOrName) {
       var key = oneLine(idOrName, 64).toLowerCase();
       var found = null;
@@ -148,6 +167,7 @@ var AstronomyPlanetarium = (function () {
       });
       return found;
     }
+    // julianDate: returns the julian date.
     function julianDate(epochMs) {
       return epochMs / 86400000 + 2440587.5;
     }
@@ -163,6 +183,7 @@ var AstronomyPlanetarium = (function () {
       var e = body.eccentricity;
       var eccAnom = meanAnom;
       for (var i = 0; i < 12; i++) {
+        // delta: returns the delta.
         var delta = (meanAnom -
           (eccAnom - e * Math.sin(eccAnom))) /
           (1 - e * Math.cos(eccAnom));
@@ -179,12 +200,14 @@ var AstronomyPlanetarium = (function () {
         y: r * Math.sin(lon), r: r,
         longitudeDeg: norm360(lon / DEG) };
     }
+    // gmstDeg: returns the gmst deg.
     function gmstDeg(jd) {
       var t = (jd - 2451545.0) / 36525;
       return norm360(280.46061837 +
         360.98564736629 * (jd - 2451545.0) +
         0.000387933 * t * t);
     }
+    // positionOf: positions the of.
     function positionOf(body, jd, earth) {
       var geo;
       if (body.id === "sun") {
@@ -239,6 +262,7 @@ var AstronomyPlanetarium = (function () {
           Math.LN10;
       } else if (body.baseMagnitude !== null &&
           body.id !== "sun" && geo.helioR) {
+        // cosPhase: returns the cos phase.
         var cosPhase = (geo.helioR * geo.helioR +
           distanceAU * distanceAU - 1) /
           (2 * geo.helioR * distanceAU);
@@ -269,6 +293,7 @@ var AstronomyPlanetarium = (function () {
           ? null : round(magnitude, 2),
         watched: watchlist.indexOf(body.id) >= 0 };
     }
+    // computeSky: computes the sky.
     function computeSky(epochMs) {
       var jd = julianDate(epochMs);
       var earthBody = findBody("earth");
@@ -333,6 +358,7 @@ var AstronomyPlanetarium = (function () {
         scanStepMs: 300000 };
     }
 
+    // bodyOp: returns the body op.
     function bodyOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "list";
@@ -429,6 +455,7 @@ var AstronomyPlanetarium = (function () {
           watched: watchlist.length,
           atMs: num(raw.nowMs) }] };
     }
+    // observerOp: returns the observer op.
     function observerOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "view";
@@ -469,6 +496,7 @@ var AstronomyPlanetarium = (function () {
           longitudeDeg: observer.longitudeDeg,
           atMs: num(raw.nowMs) }] };
     }
+    // skyOp: returns the sky op.
     function skyOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "compute";
@@ -509,6 +537,7 @@ var AstronomyPlanetarium = (function () {
             ? result.aboveHorizon : null,
           atMs: num(raw.nowMs) }] };
     }
+    // findTour: finds the tour.
     function findTour(id) {
       var found = null;
       tours.forEach(function (t) {
@@ -516,6 +545,7 @@ var AstronomyPlanetarium = (function () {
       });
       return found;
     }
+    // tourView: returns the tour view.
     function tourView(t) {
       var view = clone(t);
       view.currentStop = t.state === "active" &&
@@ -526,6 +556,7 @@ var AstronomyPlanetarium = (function () {
             t.stops.length) : 0;
       return view;
     }
+    // tourOp: returns the tour op.
     function tourOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "list";
@@ -617,6 +648,7 @@ var AstronomyPlanetarium = (function () {
           tours: tours.length,
           atMs: num(raw.nowMs) }] };
     }
+    // exportSky: exports the sky.
     function exportSky(raw) {
       raw = isObj(raw) ? raw : {};
       var format = raw.format || "summary";
@@ -665,6 +697,8 @@ var AstronomyPlanetarium = (function () {
       bodyOp: bodyOp, observerOp: observerOp,
       skyOp: skyOp, tourOp: tourOp,
       exportSky: exportSky,
+      // view: builds the read-only view of the current state.
+      // UI: astronomy planetarium surface descriptor/view.
       view: function () {
         return { observer: clone(observer),
           bodies: catalog().length,
@@ -674,6 +708,8 @@ var AstronomyPlanetarium = (function () {
           skyState: lastSky ? lastSky.skyState : null,
           counters: clone(stats) };
       },
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: astronomy planetarium surface descriptor/view.
       descriptor: function () {
         return { kind: "panel",
           id: "astronomy-planetarium",
@@ -681,6 +717,8 @@ var AstronomyPlanetarium = (function () {
             { kind: "label", label: catalog().length +
               " bodies over " + observer.name }] }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         var snapTours = clone(tours);
         snapTours.forEach(function (t) {
@@ -694,6 +732,7 @@ var AstronomyPlanetarium = (function () {
             : null,
           seq: seq, counters: clone(stats) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) || !isObj(snap.observer) ||
             !Array.isArray(snap.custom) ||
@@ -789,6 +828,7 @@ var AstronomyPlanetarium = (function () {
           tours: tours.length, toursPaused: paused,
           watchlist: watchlist.length };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};
