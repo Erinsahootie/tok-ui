@@ -297,6 +297,115 @@ static int fm_exists(const char *path) {
   return lstat(path, &st) == 0;
 }
 
+/* fm_fixture_write: writes one selftest fixture file
+ * (text, or that many zero bytes when text is null). */
+static int fm_fixture_write(const char *root,
+                            const char *rel,
+                            const char *text, long zeros) {
+  char path[4096];
+  int n = snprintf(path, sizeof path, "%s/%s", root, rel);
+  if (n < 0 || n >= (int)sizeof path) return -1;
+  FILE *f = fopen(path, "wx");
+  if (!f) return -1;
+  int ok = 1;
+  if (text) {
+    ok = fputs(text, f) >= 0;
+  } else {
+    static const char pad[4096] = {0};
+    while (ok && zeros > 0) {
+      long chunk = zeros > (long)sizeof pad
+                       ? (long)sizeof pad : zeros;
+      ok = fwrite(pad, 1, (size_t)chunk, f) ==
+           (size_t)chunk;
+      zeros -= chunk;
+    }
+  }
+  if (fclose(f) != 0) ok = 0;
+  return ok ? 0 : -1;
+}
+
+/* fm_fs_selftest_fixture: builds the selftest fixture
+ * in a fresh temporary folder and returns the fixture
+ * folder path. Trash, bookmarks, thumbnails and the
+ * opener are redirected inside the same temporary
+ * folder, so a bare --selftest never reads or mutates
+ * the real home folder. The folder is left in place
+ * for inspection; it lives under the system temp dir. */
+/* UI: host seam — --selftest fixture folder. */
+long fm_fs_selftest_fixture(char *buf, long cap) {
+  const char *tmp = getenv("TMPDIR");
+  if (!tmp || !*tmp) tmp = "/tmp";
+  char root[4096];
+  int n = snprintf(root, sizeof root,
+                   "%s/tokui-fm-selftest-XXXXXX", tmp);
+  if (n < 0 || n >= (int)sizeof root) return -1;
+  if (!mkdtemp(root)) return fm_msg(buf, cap, root);
+  char start[4096];
+  n = snprintf(start, sizeof start, "%s/fixture", root);
+  if (n < 0 || n >= (int)sizeof start || n >= cap)
+    return -1;
+  static const char *dirs[] = {
+      "fixture", "fixture/Documents",
+      "fixture/Documents/sub", "fixture/Pictures",
+      "trash", "config", "thumbs"};
+  for (size_t i = 0; i < sizeof dirs / sizeof dirs[0];
+       i++) {
+    char path[4096];
+    int m = snprintf(path, sizeof path, "%s/%s", root,
+                     dirs[i]);
+    if (m < 0 || m >= (int)sizeof path ||
+        fm_mkdir_p(path) != 0)
+      return fm_msg(buf, cap, path);
+  }
+  static const struct {
+    const char *rel;
+    const char *text;
+    long zeros;
+  } files[] = {
+      {"Documents/inner.txt", "inner\n", 0},
+      {"Documents/sub/deep.txt", "deep\n", 0},
+      {"notes.txt", "hello\n", 0},
+      {"report.pdf", 0, 2048},
+      {"photo.png", 0, 1024},
+      {"song.mp3", 0, 4096},
+      {"archive.zip", 0, 65536},
+      {"main.tok", "fn main() {}\n", 0},
+      {"data.json", "{}\n", 0},
+      {"weird.zzz", "x", 0},
+      {".hidden-file", "h", 0},
+      {"spaced name.txt", "s", 0},
+  };
+  for (size_t i = 0; i < sizeof files / sizeof files[0];
+       i++) {
+    if (fm_fixture_write(start, files[i].rel,
+                         files[i].text,
+                         files[i].zeros) != 0)
+      return fm_msg(buf, cap, files[i].rel);
+  }
+  static const struct {
+    const char *name;
+    const char *rel;
+  } envs[] = {
+      {"FM_TRASH_DIR", "trash"},
+      {"FM_CONFIG_DIR", "config"},
+      {"FM_THUMB_DIR", "thumbs"},
+  };
+  for (size_t i = 0; i < sizeof envs / sizeof envs[0];
+       i++) {
+    char path[4096];
+    int m = snprintf(path, sizeof path, "%s/%s", root,
+                     envs[i].rel);
+    if (m < 0 || m >= (int)sizeof path ||
+        setenv(envs[i].name, path, 1) != 0)
+      return fm_msg(buf, cap, envs[i].name);
+  }
+  if (setenv("FM_XDG_OPEN", "/bin/true", 1) != 0 ||
+      setenv("FM_SELFTEST", "1", 1) != 0)
+    return fm_msg(buf, cap, "setenv");
+  memcpy(buf, start, (size_t)n);
+  return n;
+}
+
 /* True when dst equals src or sits inside src/. */
 static int fm_inside(const char *src, const char *dst) {
   size_t n = strlen(src);
@@ -1215,6 +1324,9 @@ long fm_fs_bookmarks_save(const char *data, long data_len,
  * clipboard is authoritative for paste; this is a courtesy
  * for other applications and may fail headlessly. */
 long fm_clipboard_set(const char *text, long len) {
+  /* The selftest fixture must not touch the real
+   * clipboard; the status line is the proof there. */
+  if (getenv("FM_SELFTEST")) return 0;
   return tokui_host_clipboard_set(text, len);
 }
 

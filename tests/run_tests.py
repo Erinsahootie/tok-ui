@@ -576,6 +576,44 @@ def main():
         fm_out = ("; ".join(fm_fails) + " | " +
                   fm_run.stdout[-400:])
     check("file-manager/native-selftest", fm_ok, fm_out)
+    # Bare --selftest (no fixture path) must build its
+    # own isolated fixture: it previously ran the
+    # fixture stages against the real home folder,
+    # failing in cascade, mutating real files and
+    # trapping on an empty details-pane path. A sentinel
+    # home with no FM_* overrides proves isolation.
+    fm_bare_ok = False
+    fm_bare_out = "not run"
+    if fm_ok:
+        fm_home = os.path.join(TMP, "fm-home")
+        os.makedirs(os.path.join(fm_home, "Documents"))
+        with open(os.path.join(fm_home, "sentinel.txt"),
+                  "w") as f:
+            f.write("keep\n")
+        fm_bare_env = {k: v for k, v in os.environ.items()
+                       if not k.startswith("FM_")}
+        fm_bare_env["HOME"] = fm_home
+        fm_bare_env["TMPDIR"] = TMP
+        fm_bare = subprocess.run(
+            [os.path.join(TMP, "fm-native-bin"),
+             "--selftest"],
+            cwd=ROOT, capture_output=True, text=True,
+            timeout=600, env=fm_bare_env)
+        fm_bm = re.search(r"selftest: (\d+) passed, "
+                          r"(\d+) failed", fm_bare.stdout)
+        fm_bare_ok = (
+            fm_bare.returncode == 0 and fm_bm
+            and int(fm_bm.group(1)) >= 150
+            and fm_bm.group(2) == "0"
+            and "selftest fixture: " in fm_bare.stdout
+            and sorted(os.listdir(fm_home)) ==
+            ["Documents", "sentinel.txt"]
+            and os.listdir(os.path.join(
+                fm_home, "Documents")) == [])
+        fm_bare_out = (fm_bare.stdout[-400:] +
+                       fm_bare.stderr[-200:])
+    check("file-manager/bare-selftest-isolated",
+          fm_bare_ok, fm_bare_out)
     # The selftest cleans up after itself: created items
     # are gone or in the isolated trash (with .trashinfo),
     # moved items are back, bookmarks were removed.

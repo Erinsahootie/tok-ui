@@ -90,11 +90,12 @@ Version 0.99.99. Install first (`bash build.sh install`, default
   Build and run on Linux/Wayland:
   `sh examples/build-file-manager.sh`, then
   `./file-manager`. Headless proofs:
-  `./file-manager --selftest` (event-path checks over
-  the home folder; pass a fixture folder for the full
-  suite including real file operations inside it —
-  set `FM_TRASH_DIR` and `FM_CONFIG_DIR` to isolate
-  trash and bookmarks), `./file-manager --list` (real
+  `./file-manager --selftest` (full event-path suite
+  including real file operations, over an isolated
+  fixture it builds in a temp folder — trash, bookmarks
+  and thumbnails redirected with it, never the real
+  home folder; pass a fixture folder to run against
+  that instead), `./file-manager --list` (real
   listing, no window), and
   `./file-manager --ppm /tmp/files.ppm` (headless
   render; `--size`, `--view`, `--split`, `--info` and

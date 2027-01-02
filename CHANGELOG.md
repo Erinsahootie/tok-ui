@@ -35,6 +35,18 @@ the packed version encoding cannot represent
 0.99.1-0.99.99 are patch releases addressing the
 remaining 1.0 readiness items.
 
+## Unreleased — file-manager selftest fixture (2027-01-02)
+
+- `./file-manager --selftest` with no path argument now
+  builds its own isolated fixture in a temp folder
+  (trash, bookmarks, thumbnails and the opener
+  redirected with it) instead of running the fixture
+  stages against the real home folder, where missing
+  fixture entries failed in cascade, file operations
+  mutated real files, and an empty details-pane path
+  trapped in `fm_basename`. Passing a fixture folder
+  still runs against that folder.
+
 ## Unreleased — glyph coverage anti-aliasing (2027-01-02)
 
 - Text no longer paints from 1-bit centre-sampled bitmaps.

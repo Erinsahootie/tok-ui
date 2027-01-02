@@ -23,10 +23,13 @@ use "../tokui.tok"
 // Build + run (Linux/Wayland):
 //   sh examples/build-file-manager.sh, then ./file-manager
 // Headless wiring proof: ./file-manager --selftest
+// (builds its own isolated fixture in a temp folder;
+// it never runs against the real home folder)
 // Real listing without a window: ./file-manager --list
 // Headless render: ./file-manager --ppm /tmp/files.ppm
 // An optional path argument starts in that folder; with
-// --selftest it names a fixture folder (see fm_selftest).
+// --selftest it names an existing fixture folder instead
+// (see fm_selftest).
 // Layout: folder tabs, breadcrumb bar with search,
 // sectioned sidebar, one toolbar, and a single pane by
 // default (details list, Name / Tag / Date modified).
@@ -69,6 +72,7 @@ extern fn fm_fs_bookmarks_save(data:[]u8,
 extern fn fm_clipboard_set(text:[]u8) -> i64 !io
 extern fn fm_fs_thumbnail(path:[]u8, buf:[]u8) -> i64 !io
 extern fn fm_fs_has_tool(name:[]u8) -> i64 !io
+extern fn fm_fs_selftest_fixture(buf:[]u8) -> i64 !io
 
 // ---- limits (stated in the status line) ----
 fm_max_entries := 512
@@ -86,6 +90,7 @@ fm_path_buf := alloc(u8, 2048)
 fm_path_len := 0
 fm_home_buf := alloc(u8, 2048)
 fm_home_len := 0
+fm_fixture_buf := alloc(u8, 2048)
 fm_hist := alloc(u8, 64 * 2048)
 fm_hist_len := alloc(i64, 64)
 fm_hist_n := 0
@@ -553,6 +558,7 @@ fn fm_parent(path:[]u8) -> []u8 {
 }
 // fm_basename: file manager — returns the final component of a path.
 fn fm_basename(path:[]u8) -> []u8 {
+  if len(path) == 0 { ret "" }
   if eq(path, "/") { ret "/" }
   i := len(path) - 1
   for i > 0 && path[i] != '/' { i -= 1 }
@@ -5756,6 +5762,28 @@ fn main() -> i64 !io {
     else if len(start) == 0 { start = a }
     i += 1
   }
+  if selftest {
+    // The fixture stages create, rename, trash and
+    // delete entries, so they must never run against
+    // the real home folder: with no path argument the
+    // host builds an isolated fixture (trash, bookmarks
+    // and thumbnails redirected with it) before any of
+    // those are read below. An explicit path names an
+    // existing fixture, as the test suite provides.
+    fm_fixture = true
+    if len(start) == 0 {
+      fixn := fm_fs_selftest_fixture(fm_fixture_buf)
+      if fixn <= 0 {
+        eprint("file-manager: cannot build the ")
+        eprint("selftest fixture\n")
+        ret 1
+      }
+      start = sub(fm_fixture_buf, 0, fixn)
+      print("selftest fixture: ")
+      print(start)
+      print("\n")
+    }
+  }
   hn := fm_fs_home(fm_home_buf)
   if hn > 0 {
     fm_home_len = hn
@@ -5766,7 +5794,6 @@ fn main() -> i64 !io {
   tn := fm_fs_trash_dir(fm_trash_buf)
   if tn > 0 { fm_trash_len = tn }
   if len(start) == 0 { start = fm_home() }
-  else if selftest { fm_fixture = true }
   if list { ret fm_list_mode(start) }
   if selftest { ret fm_selftest(start) }
   if len(ppm_out) > 0 {
