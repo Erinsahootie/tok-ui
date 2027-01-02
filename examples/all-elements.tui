@@ -1,0 +1,167 @@
+// All-elements test application: every one of the 47 tok-ui
+// primitives used at least once, interactive where applicable.
+// Compile and render:
+//   ./tokui examples/all-elements.tui --html /tmp/all-elements.html \
+//     --ppm /tmp/all-elements.ppm --w 1280 --h 900
+window "All Elements" {
+  tabs {
+    tab "Controls" sel icon=gear
+    tab "Data" icon=database
+    tab "Overlays" icon=app
+  }
+  scroll grow=1 {
+    col pad=4 gap=4 {
+      heading "All 47 primitives"
+      richtext "Rich text with **bold**, *italic*, `code`, and a [link](https://example.com)." id=rich sel-start=15 sel-end=19
+      row gap=3 flex-wrap {
+        avatar "AE"
+        badge "47 primitives"
+        spinner
+        icon wifi level=60
+        icon wifi state=error
+        icon battery level=15 state=charging
+        icon bell state=unread
+        icon mic state=muted
+        icon user state=online
+        icon bluetooth state=off
+        button "Wi-Fi" icon=wifi state=warning id=wifi-btn
+      }
+      divider
+      grid cols=3 gap=3 {
+        card gap=2 {
+          label "Buttons and fields" bold
+          row gap=2 flex-wrap {
+            button "Primary" primary id=primary-btn transition=200 ease=ease-out
+            button "Ghost" ghost
+            button "Danger" danger
+            button "Disabled" disabled
+          }
+          input "Search" id=search value="tok-ui"
+          textarea "Notes" id=notes rows=3 value="Every element, one app."
+          select "Theme" id=theme-sel {
+            item "Dark" sel value=dark
+            item "Light" value=light
+            item "Auto" value=auto disabled
+          }
+        }
+        panel gap=2 {
+          label "Choices" bold
+          checkbox "Enabled" on id=enabled-check
+          checkbox "Locked" disabled
+          radio "Option A" sel name=choice value=a id=radio-a
+          radio "Option B" name=choice value=b id=radio-b
+          toggle "Notifications" on id=notify-toggle
+          slider 65 id=volume
+          progress 72
+          progress
+          stepper "Quantity" id=qty min=0 max=10 step=1 value=3
+          stepper "Level" id=level min=0 max=100 step=5 value=50 unit="%"
+        }
+        card gap=2 gradient=#1E3A8A-#0F766E shadow=12 {
+          label "Effects" bold
+          label "Gradient card, shadow, opacity, transition." wrap
+          button "Fade" id=fade-btn opacity=70 transition=300 ease=ease-in-out
+          panel gradient-h=#7C3AED-#2563EB shadow=8 {
+            label "Horizontal gradient panel"
+          }
+          image "round21-art.png" h=64 fit=cover
+        }
+      }
+      split ratio=38 id=main-split {
+        panel gap=2 {
+          label "Tree and list" bold
+          tree id=file-tree {
+            tnode "src" open icon=folder {
+              tnode "main.tok" sel id=main-node
+              tnode "ui" open icon=folder {
+                tnode "table.tok"
+                tnode "tree.tok"
+              }
+              tnode "archive" icon=folder {
+                tnode "hidden.tok"
+              }
+            }
+            tnode "README.md" icon=markdown
+          }
+          list id=nav-list {
+            item "Documents" icon=documents sel
+            item "Downloads" icon=downloads
+            item "Pictures" icon=pictures
+          }
+        }
+        col gap=3 {
+          label "Sortable table" bold
+          table id=people-table {
+            row head { cell "Name" w=180 cell "Role" cell "Score" w=80 }
+            row { cell "Alpha" cell "Builder" cell "42" }
+            row { cell "Beta" cell "Tester" cell "7" }
+            row { cell "Gamma" cell "Reviewer" cell "100" }
+          }
+          row gap=3 {
+            menu w=220 {
+              item "Open" icon=folder id=menu-open
+              item "Save" icon=save
+              sep
+              item "Quit" icon=power
+            }
+            contextmenu w=220 id=ctx-menu for=primary-btn {
+              item "Copy" icon=copy id=ctx-copy
+              item "Paste" icon=paste
+              sep
+              item "Delete" danger icon=trash
+            }
+          }
+        }
+      }
+      accordion id=faq {
+        section "Layout" id=layout-section open {
+          col gap=2 {
+            label "Minimum, maximum, absolute, and wrapping layout." wrap
+            row gap=2 flex-wrap {
+              button "Min width" min-w=180
+              button "Max width" max-w=120
+              label "Wrapped row item" min-h=36 max-h=72
+            }
+            stack h=72 {
+              panel x=0 y=0 w=220 h=56 { label "Absolute panel" }
+              badge "stacked" x=180 y=36
+            }
+          }
+        }
+        section "Overlays" id=overlay-section {
+          label "Popover, dialog, tooltip, context menu, and toast below."
+        }
+        section "Disabled section" id=disabled-section disabled {
+          label "Not reachable"
+        }
+      }
+      row gap=3 flex-wrap {
+        tooltip "Save the current document" delay=400 {
+          button "Save" primary icon=save id=save-btn
+        }
+        button "Details" id=details-btn
+        popover "Details" id=details-pop for=details-btn side=bottom open {
+          label "Anchored popover panel"
+          button "Apply" primary id=pop-apply
+        }
+        button "Confirm" id=confirm-btn
+      }
+      dialog "Confirm action" id=confirm-dialog modal {
+        label "Apply changes to every element?"
+        row gap=2 {
+          button "Cancel" id=dialog-cancel
+          button "Apply" primary id=dialog-apply
+        }
+      }
+      toast {
+        label "All elements loaded" icon=success
+      }
+    }
+  }
+  dock {
+    button "Files" icon=folder primary
+    button "Terminal" icon=term ghost
+    spacer
+    label "47 / 47" icon=check dim
+  }
+}

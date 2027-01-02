@@ -196,6 +196,36 @@ def main():
     check("all34/scene", scene is not None and len(scene["ops"]) > 40,
           str(len(scene["ops"]) if scene else None))
 
+    # ---- all-elements example: all 47 primitives, clean compile ----
+    ae_path = os.path.join(ROOT, "examples", "all-elements.tui")
+    ae_src = open(ae_path).read()
+    ae_prims = ["window", "tabs", "tab", "scroll", "col", "row", "grid",
+                "stack", "split", "panel", "card", "dock", "menu", "dialog",
+                "button", "label", "input", "toggle", "slider", "progress",
+                "badge", "icon", "image", "checkbox", "radio", "select",
+                "textarea", "list", "item", "heading", "avatar", "spinner",
+                "toast", "table", "cell", "tree", "tnode", "tooltip",
+                "contextmenu", "sep", "popover", "accordion", "section",
+                "stepper", "richtext", "divider", "spacer"]
+    ae_missing = [p for p in ae_prims
+                  if not re.search(r"\b" + p + r"[\s\"{]", ae_src)]
+    ae_html = os.path.join(TMP, "all-elements.html")
+    ae_ppm = os.path.join(TMP, "all-elements.ppm")
+    ae_r = subprocess.run([BIN, ae_path, "--html", ae_html, "--ppm", ae_ppm,
+                           "--w", "1280", "--h", "900"],
+                          capture_output=True, text=True)
+    ae_kinds = set()
+    if ae_r.returncode == 0:
+        ae_kinds = set(re.findall(r'data-kind="([^"]+)"',
+                                  open(ae_html).read()))
+    check("all-elements/47-primitives",
+          len(ae_prims) == 47 and not ae_missing
+          and ae_kinds == set(ae_prims),
+          f"missing={ae_missing} kinds={len(ae_kinds)}")
+    check("all-elements/compiles-clean",
+          ae_r.returncode == 0 and os.path.getsize(ae_ppm) > 0,
+          f"rc={ae_r.returncode} err={ae_r.stderr.strip()}")
+
     # ---- rasterizer pixels ----
     r, scene, html, ppm = run('window "T" { button "Go" primary }', w=320, h=200)
     check("raster/ppm-header", ppm[:2] == b"P6", str(ppm[:20]))

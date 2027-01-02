@@ -42,6 +42,12 @@ dialogs across the platform hosts, with a matching
 core/runtime seam. Version remains 0.99.99; 47
 primitives, unchanged.
 
+- All-elements test application
+  (`examples/all-elements.tui`, preview
+  `examples/all-elements.png`): every one of the 47
+  primitives used at least once, with a test asserting
+  all 47 kinds are present and compilation is clean.
+
 - Contract (`hosts/tokui_host.h`, additive over v1):
   plain status codes (0 ok, -1 unsupported, -2
   invalid, -3 busy, -4 not ready, -5 failed,

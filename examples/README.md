@@ -4,6 +4,22 @@ Version 0.99.99. Install first (`bash build.sh install`, default
 `~/.local`), or work from the source tree. Full contract:
 `../SPEC.md`; packaging: `../PACKAGING.md`.
 
+## All-elements test application
+
+- `all-elements.tui` — one application using every one of
+  the 47 primitives at least once: window, tabs, scroll,
+  layout (row/col/grid/stack/split, min/max sizing,
+  absolute positioning, flex wrapping), surfaces
+  (panel/card/dock/menu/dialog), controls, collections
+  (list, sortable table, tree), overlays (popover,
+  tooltip, context menu, toast), accordion/section,
+  stepper, rich text, icon states and levels, and
+  transition/opacity/shadow/gradient effects. A test
+  asserts all 47 primitive kinds are present and the
+  file compiles cleanly. Render it with:
+  `./tokui examples/all-elements.tui --html /tmp/all-elements.html --ppm /tmp/all-elements.ppm --w 1280 --h 900`
+  Preview: `all-elements.png`.
+
 ## Shell models (rustos UI R1-R56)
 
 - `shell-models-demo.mjs` — deterministic walkthrough of
