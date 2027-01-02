@@ -588,7 +588,7 @@ work in a browser with no JS. `select` is `<select>` +
 positional label; `textarea`/`input` carry `name`, `rows`,
 `placeholder`, `aria-label` (from the placeholder) and value
 content, escaped so a value cannot break out of the element.
-Slider/progress carry `role=slider`/`progressbar` +
+`tab for=<page-id>` links a tab to its page element: HTML emits `data-for`/`aria-controls`, non-selected pages start `hidden`, and click/arrow-key switching shows the selected page (`tokui-tab` event). Dock buttons select on click and announce through a toast when present (`tokui-dock` event). Slider/progress carry `role=slider`/`progressbar` +
 `aria-valuenow`; disabled items/tabs carry `aria-disabled` /
 `disabled`. State paint transitions for 120 ms by default;
 `transition=`/`ease=` emit a `--t-trans` custom property that

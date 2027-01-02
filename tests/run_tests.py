@@ -222,6 +222,17 @@ def main():
           len(ae_prims) == 47 and not ae_missing
           and ae_kinds == set(ae_prims),
           f"missing={ae_missing} kinds={len(ae_kinds)}")
+    ae_html_src = open(ae_html).read() if ae_r.returncode == 0 else ""
+    check("all-elements/tab-switching",
+          all(f'data-for="page-{n}"' in ae_html_src
+              for n in ("controls", "data", "overlays"))
+          and 'id="page-data" hidden' in ae_html_src
+          and 'id="page-overlays" hidden' in ae_html_src
+          and 'id="page-controls" hidden' not in ae_html_src
+          and "tokui-tab" in ae_html_src
+          and "tokui-dock" in ae_html_src
+          and 'id="dock-terminal"' in ae_html_src,
+          "tab pages/dock wiring missing")
     check("all-elements/compiles-clean",
           ae_r.returncode == 0 and os.path.getsize(ae_ppm) > 0,
           f"rc={ae_r.returncode} err={ae_r.stderr.strip()}")
@@ -3235,7 +3246,7 @@ console.log(JSON.stringify(calls));
         w=400, h=160)
     check("form/select-first-default",
           ops(scene, "text", text="First")
-          and "selected" not in html.split("<select")[1],
+          and "selected" not in html.split("<select")[1].split("</select>")[0],
           str(texts(scene)))
     # intrinsic width follows the widest option
     r, scene, html, _ = run(
@@ -4038,9 +4049,11 @@ console.log(JSON.stringify(calls));
           and 'aria-disabled="true"' in html, html[-600:])
     r, scene, html, _ = run(
         'col { tabs { tab "A" tab "B" } }')
+    tab_tags = re.findall(r'<[^>]*data-kind="tab"[^>]*>', html)
     check("laneB/html-tab-first-stop",
-          html.count('tabindex="0"') == 1
-          and html.count('tabindex="-1"') == 1, html[-400:])
+          sum('tabindex="0"' in t for t in tab_tags) == 1
+          and sum('tabindex="-1"' in t for t in tab_tags) == 1,
+          str(tab_tags))
     r, scene, html, _ = run(
         'col { dialog "Sure?" { label "Really?" } '
         'menu aria="File" { item "Open" sel item "Quit" disabled } '

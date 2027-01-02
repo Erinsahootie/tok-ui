@@ -5,12 +5,12 @@
 //     --ppm /tmp/all-elements.ppm --w 1280 --h 900
 window "All Elements" {
   tabs {
-    tab "Controls" sel icon=gear
-    tab "Data" icon=database
-    tab "Overlays" icon=app
+    tab "Controls" sel icon=gear for=page-controls
+    tab "Data" icon=database for=page-data
+    tab "Overlays" icon=app for=page-overlays
   }
   scroll grow=1 {
-    col pad=4 gap=4 {
+    col pad=4 gap=4 id=page-controls {
       heading "All 47 primitives"
       richtext "Rich text with **bold**, *italic*, `code`, and a [link](https://example.com)." id=rich sel-start=15 sel-end=19
       row gap=3 flex-wrap {
@@ -69,6 +69,9 @@ window "All Elements" {
           image h=64
         }
       }
+    }
+    col pad=4 gap=4 id=page-data {
+      heading "Data"
       split ratio=38 id=main-split {
         panel gap=2 {
           label "Tree and list" bold
@@ -115,6 +118,9 @@ window "All Elements" {
           }
         }
       }
+    }
+    col pad=4 gap=4 id=page-overlays {
+      heading "Overlays"
       accordion id=faq {
         section "Layout" id=layout-section open {
           col gap=2 {
@@ -161,8 +167,8 @@ window "All Elements" {
     }
   }
   dock {
-    button "Files" icon=folder primary
-    button "Terminal" icon=term ghost
+    button "Files" icon=folder primary id=dock-files
+    button "Terminal" icon=term ghost id=dock-terminal
     spacer
     label "47 / 47" icon=check dim
   }

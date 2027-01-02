@@ -5305,8 +5305,8 @@ fn validate_tree(node:i64) {
     ret
   }
   if n_flen[node] > 0 && k != K_CONTEXTMENU &&
-     k != K_POPOVER {
-    fail_at("for= is for contextmenu/popover", n_line[node]); ret
+     k != K_POPOVER && k != K_TAB {
+    fail_at("for= is for contextmenu/popover/tab", n_line[node]); ret
   }
   if k == K_SPLIT {
     cnt := 0
@@ -5318,7 +5318,7 @@ fn validate_tree(node:i64) {
     }
   }
   if menu_triggered(node) ||
-     (k == K_POPOVER && n_flen[node] > 0) {
+     ((k == K_POPOVER || k == K_TAB) && n_flen[node] > 0) {
     found := false
     for i in 0..g_nnodes {
       if n_dlen[i] > 0 &&
@@ -5328,6 +5328,9 @@ fn validate_tree(node:i64) {
     if !found {
       if k == K_POPOVER {
         fail_at("popover for= matches no id in this file",
+          n_line[node])
+      } else if k == K_TAB {
+        fail_at("tab for= matches no id in this file",
           n_line[node])
       } else {
         fail_at("contextmenu for= matches no id in this file",
@@ -18421,6 +18424,23 @@ fn html_attrs(node:i64, is_root:bool) {
     out_c('"')
     if !pop_open(node) { out_s(" hidden") }
   }
+  if n_kind[node] == K_TAB && n_flen[node] > 0 {
+    out_s(" data-for=\"")
+    out_esc_html(n_foff[node], n_flen[node])
+    out_s("\" aria-controls=\"")
+    out_esc_html(n_foff[node], n_flen[node])
+    out_c('"')
+  }
+  // tab page: hidden until its tab is selected
+  if n_dlen[node] > 0 {
+    for i in 0..g_nnodes {
+      if n_kind[i] == K_TAB && n_flen[i] > 0 &&
+         pool_eq2(n_doff[node], n_dlen[node],
+           n_foff[i], n_flen[i]) && !checked(i) {
+        out_s(" hidden data-tab-page=\"1\"")
+      }
+    }
+  }
   if n_kind[node] == K_DIALOG &&
      has_flag(node, F_MODAL) {
     out_s(" aria-modal=\"true\"")
@@ -19381,6 +19401,7 @@ fn html_page() {
        n_kind[i] == K_POPOVER || n_kind[i] == K_SELECT ||
        n_kind[i] == K_CONTEXTMENU || n_kind[i] == K_TOOLTIP ||
        n_kind[i] == K_ACCORDION || n_kind[i] == K_SECTION ||
+       n_kind[i] == K_TABS || n_kind[i] == K_DOCK ||
        n_kind[i] == K_STEPPER || n_kind[i] == K_RICHTEXT ||
        n_caret[i] >= 0 || n_sel0[i] >= 0 ||
        has_flag(i, F_DRAGGABLE) ||
@@ -19434,6 +19455,10 @@ fn html_page() {
     out_s("document.querySelectorAll('.t-stepper').forEach(function(st){var inp=st.querySelector('.t-step-val'),dec=st.querySelector('.t-step-dec'),inc=st.querySelector('.t-step-inc'),mn=+st.dataset.min,mx=+st.dataset.max,step=+st.dataset.step,cyc=st.dataset.cyclic==='true';function snap(v){v=Math.max(mn,Math.min(mx,v));return mn+Math.round((v-mn)/step)*step}function show(v){inp.value=v;st.dataset.value=v;st.setAttribute('aria-valuenow',v);dec.disabled=!cyc&&v<=mn;inc.disabled=!cyc&&v>=mx}function apply(v,wrap){if(wrap&&cyc){var span=(mx-mn)/step+1,k=Math.round((v-mn)/step);k=((k%span)+span)%span;show(mn+k*step)}else show(snap(v));inp.dispatchEvent(new Event('change',{bubbles:true}))}dec.addEventListener('click',function(){apply(+inp.value-step,true)});inc.addEventListener('click',function(){apply(+inp.value+step,true)});inp.addEventListener('change',function(){var v=parseInt(inp.value,10);if(isNaN(v)){show(+st.dataset.value);return}apply(v,false)});inp.addEventListener('keydown',function(ev){var d=0;if(ev.key==='ArrowUp'||ev.key==='ArrowRight')d=step;else if(ev.key==='ArrowDown'||ev.key==='ArrowLeft')d=-step;else if(ev.key==='PageUp')d=step*10;else if(ev.key==='PageDown')d=-step*10;else if(ev.key==='Home'){apply(mn,false);ev.preventDefault();return}else if(ev.key==='End'){apply(mx,false);ev.preventDefault();return}if(d){apply(+inp.value+d,true);ev.preventDefault()}});show(+inp.value)});")
     // richtext: apply compiled plain-text selection
     out_s("document.querySelectorAll('.t-richtext[data-sel-start]').forEach(function(e){var a=+e.dataset.selStart,b=+e.dataset.selEnd;function pos(off){var w=document.createTreeWalker(e,NodeFilter.SHOW_TEXT),n;while(n=w.nextNode()){if(off<=n.textContent.length)return[n,off];off-=n.textContent.length}return[e,e.childNodes.length]}try{var r=document.createRange(),pa=pos(a),pb=pos(b);r.setStart(pa[0],pa[1]);r.setEnd(pb[0],pb[1]);var sel=window.getSelection();sel.removeAllRanges();sel.addRange(r)}catch(_){}});")
+    // tabs: click/arrow switches selected tab + page
+    out_s("document.querySelectorAll('.t-tabs').forEach(function(tb){var tabs=Array.prototype.slice.call(tb.querySelectorAll(':scope>.t-tab'));function sel(t,focus){tabs.forEach(function(o){var on=o===t;o.classList.toggle('sel',on);o.setAttribute('aria-selected',on?'true':'false');o.tabIndex=on?0:-1;if(o.dataset.for){var pg=document.getElementById(o.dataset.for);if(pg)pg.hidden=!on}});if(focus)t.focus();t.dispatchEvent(new CustomEvent('tokui-tab',{bubbles:true,detail:{id:t.id,page:t.dataset.for||''}}))}tabs.forEach(function(t,i){t.addEventListener('click',function(){if(!t.classList.contains('disabled'))sel(t,false)});t.addEventListener('keydown',function(ev){var n=null;if(ev.key==='ArrowRight')n=tabs[(i+1)%tabs.length];else if(ev.key==='ArrowLeft')n=tabs[(i-1+tabs.length)%tabs.length];else if(ev.key==='Home')n=tabs[0];else if(ev.key==='End')n=tabs[tabs.length-1];if(n){sel(n,true);ev.preventDefault()}})})});")
+    // dock buttons: select one, announce via toast
+    out_s("document.querySelectorAll('.t-dock').forEach(function(dk){var btns=Array.prototype.slice.call(dk.querySelectorAll(':scope>.t-button'));btns.forEach(function(b){b.addEventListener('click',function(){if(b.classList.contains('disabled'))return;btns.forEach(function(o){o.classList.toggle('primary',o===b);o.classList.toggle('ghost',o!==b);o.setAttribute('aria-pressed',o===b?'true':'false')});var name=(b.textContent||'').trim();var toast=document.querySelector('.t-toast');if(toast){toast.hidden=false;var lb=toast.querySelector('.t-label');if(lb)lb.textContent=name+' selected'}b.dispatchEvent(new CustomEvent('tokui-dock',{bubbles:true,detail:{id:b.id,name:name}}))})})});")
     out_s("</script>")
   }
   out_s("</body></html>\n")
