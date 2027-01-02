@@ -18,6 +18,14 @@ export fn tokui_theme_id() -> i64 { ret tu_theme_id() }
 export fn tokui_token(name:[]u8, rgb:i64) -> i64 {
   ret tu_token(name, rgb)
 }
+// Reduced-motion token: 1 rests transitions and animation
+// at the initial frame; 0 resumes at the current clock.
+export fn tokui_reduced_motion(on:i64) -> i64 {
+  ret tu_reduced_motion(on)
+}
+export fn tokui_reduced_motion_id() -> i64 {
+  ret tu_reduced_motion_id()
+}
 export fn tokui_mode(id:i64) -> i64 { ret tu_mode(id) }
 export fn tokui_mode_id() -> i64 { ret tu_mode_id() }
 export fn tokui_metric(name:[]u8, px:i64) -> i64 {
@@ -222,6 +230,17 @@ export fn tokui_sel_end(id:[]u8) -> i64 { ret tu_sel_end(id) }
 export fn tokui_caret_at(id:[]u8, x:i64, y:i64) -> i64 {
   ret tu_caret_at(id, x, y)
 }
+// Grapheme caret movement: whole clusters, logical and
+// visual (RTL-swapped) forms; return new caret byte
+// index or -1. Indices are UTF-8 bytes snapped to
+// cluster boundaries (see tu_caret_set in tokui.tok).
+export fn tokui_caret_move(id:[]u8, delta:i64) -> i64 {
+  ret tu_caret_move(id, delta)
+}
+export fn tokui_caret_move_visual(id:[]u8,
+                                  delta:i64) -> i64 {
+  ret tu_caret_move_visual(id, delta)
+}
 export fn tokui_contextmenu_show(id:[]u8, x:i64,
                                   y:i64) -> i64 {
   if tu_contextmenu_show(id, x, y) { ret 1 }
@@ -330,6 +349,9 @@ export fn tokui_edit_insert(id:[]u8, text:[]u8) -> i64 {
 }
 export fn tokui_edit_backspace(id:[]u8) -> i64 {
   ret tu_edit_backspace(id)
+}
+export fn tokui_edit_delete(id:[]u8) -> i64 {
+  ret tu_edit_delete(id)
 }
 export fn tokui_ime_begin(id:[]u8) -> i64 {
   if tu_ime_begin(id) { ret 1 }
@@ -448,6 +470,72 @@ export fn tokui_text_visual_addr(s:[]u8) -> i64 {
 export fn tokui_text_visual_len(s:[]u8) -> i64 {
   ret len(tu_text_visual(s))
 }
+// Grapheme queries: cluster count and byte-boundary
+// steps over a host string (see tu_text_graphemes).
+export fn tokui_text_graphemes(s:[]u8) -> i64 {
+  ret tu_text_graphemes(s)
+}
+export fn tokui_text_grapheme_next(s:[]u8,
+                                   i:i64) -> i64 {
+  ret tu_text_grapheme_next(s, i)
+}
+export fn tokui_text_grapheme_prev(s:[]u8,
+                                   i:i64) -> i64 {
+  ret tu_text_grapheme_prev(s, i)
+}
+export fn tokui_text_grapheme_snap(s:[]u8,
+                                   i:i64) -> i64 {
+  ret tu_text_grapheme_snap(s, i)
+}
+// Host glyph provider: register host-rasterised bitmaps
+// by codepoint+scale (metrics packed by
+// tokui_glyph_metrics), cache survives compiles,
+// placeholder fallback when absent. See the provider
+// contract in tokui.tok / tokui.h.
+export fn tokui_glyph_metrics(w:i64, h:i64, dx:i64,
+                              dy:i64) -> i64 {
+  ret tu_glyph_metrics(w, h, dx, dy)
+}
+export fn tokui_glyph_provider_set(cp:i64, scale:i64,
+                                   metrics:i64,
+                                   alpha:[]u8) -> i64 {
+  ret tu_glyph_provider_set(cp, scale, metrics, alpha)
+}
+export fn tokui_glyph_provider_remove(cp:i64,
+                                      scale:i64) -> i64 {
+  ret tu_glyph_provider_remove(cp, scale)
+}
+export fn tokui_glyph_provider_clear() -> i64 {
+  tu_glyph_provider_clear()
+  ret 0
+}
+export fn tokui_glyph_provider_count() -> i64 {
+  ret tu_glyph_provider_count()
+}
+export fn tokui_glyph_provider_has(cp:i64,
+                                   scale:i64) -> i64 {
+  ret tu_glyph_provider_has(cp, scale)
+}
+export fn tokui_glyph_provider_hits() -> i64 {
+  ret tu_glyph_provider_hits()
+}
+export fn tokui_glyph_provider_misses() -> i64 {
+  ret tu_glyph_provider_misses()
+}
+export fn tokui_glyph_provider_refresh() -> i64 {
+  ret tu_glyph_provider_refresh()
+}
+// Demand list: (codepoint, scale) pairs in the current
+// scene still painting as placeholders.
+export fn tokui_missing_glyph_count() -> i64 {
+  ret tu_missing_glyph_count()
+}
+export fn tokui_missing_glyph_cp(i:i64) -> i64 {
+  ret tu_missing_glyph_cp(i)
+}
+export fn tokui_missing_glyph_scale(i:i64) -> i64 {
+  ret tu_missing_glyph_scale(i)
+}
 // Round 33 glyphs + shaping seam (see tu_text_shape);
 // shape JSON rides the out buffer like a11y JSON
 export fn tokui_glyph_supported(cp:i64) -> i64 {
@@ -530,6 +618,210 @@ export fn tokui_focus_set(i:i64) -> i64 {
 }
 export fn tokui_focus_current() -> i64 {
   ret tu_focus_current()
+}
+// Live interaction wiring (see tu_pointer_move in
+// tokui.tok): pointer hover/pressed/focus paint, overlay
+// stack + Escape, accelerator registry, unified tu_key.
+// Pointer calls return 1 when the scene changed.
+export fn tokui_pointer_move(x:i64, y:i64) -> i64 {
+  if tu_pointer_move(x, y) { ret 1 }
+  ret 0
+}
+export fn tokui_pointer_down(x:i64, y:i64) -> i64 {
+  if tu_pointer_down(x, y) { ret 1 }
+  ret 0
+}
+export fn tokui_pointer_up(x:i64, y:i64) -> i64 {
+  if tu_pointer_up(x, y) { ret 1 }
+  ret 0
+}
+export fn tokui_pointer_leave() -> i64 {
+  if tu_pointer_leave() { ret 1 }
+  ret 0
+}
+export fn tokui_hover_id_addr() -> i64 {
+  ret addr(tu_hover_id())
+}
+export fn tokui_hover_id_len() -> i64 {
+  ret len(tu_hover_id())
+}
+export fn tokui_pressed_id_addr() -> i64 {
+  ret addr(tu_pressed_id())
+}
+export fn tokui_pressed_id_len() -> i64 {
+  ret len(tu_pressed_id())
+}
+export fn tokui_focused_id_addr() -> i64 {
+  ret addr(tu_focused_id())
+}
+export fn tokui_focused_id_len() -> i64 {
+  ret len(tu_focused_id())
+}
+export fn tokui_focus_set_id(id:[]u8) -> i64 {
+  if tu_focus_set_id(id) { ret 1 }
+  ret 0
+}
+export fn tokui_focus_advance(dir:i64) -> i64 {
+  ret tu_focus_advance(dir)
+}
+export fn tokui_overlay_open(id:[]u8) -> i64 {
+  if tu_overlay_open(id) { ret 1 }
+  ret 0
+}
+export fn tokui_overlay_close(id:[]u8) -> i64 {
+  if tu_overlay_close(id) { ret 1 }
+  ret 0
+}
+export fn tokui_overlay_is_open(id:[]u8) -> i64 {
+  ret tu_overlay_is_open(id)
+}
+export fn tokui_overlay_count() -> i64 {
+  ret tu_overlay_count()
+}
+export fn tokui_overlay_top_addr() -> i64 {
+  ret addr(tu_overlay_top_id())
+}
+export fn tokui_overlay_top_len() -> i64 {
+  ret len(tu_overlay_top_id())
+}
+// 1 = an overlay closed (id at tokui_last_escape_*),
+// 0 = nothing was open.
+export fn tokui_escape() -> i64 {
+  if len(tu_escape()) > 0 { ret 1 }
+  ret 0
+}
+export fn tokui_last_escape_addr() -> i64 {
+  ret addr(tu_last_escape_id())
+}
+export fn tokui_last_escape_len() -> i64 {
+  ret len(tu_last_escape_id())
+}
+// Overlay portal: popover state/side/toggle, native
+// select popup pick/value, top modal id. State reads
+// are -1 unknown/wrong kind, 0 closed, 1 open; side is
+// 0 top, 1 bottom, 2 left, 3 right (effective placed
+// side while open).
+export fn tokui_popover_open(id:[]u8) -> i64 {
+  ret tu_popover_open(id)
+}
+export fn tokui_popover_side(id:[]u8) -> i64 {
+  ret tu_popover_side(id)
+}
+export fn tokui_popover_toggle(id:[]u8) -> i64 {
+  if tu_popover_toggle(id) { ret 1 }
+  ret 0
+}
+// Widget promotions: accordion section state/toggle,
+// integer stepper value/can/set/step/input, richtext
+// plain text/copy. Accordion ids name a section.
+export fn tokui_accordion_open(id:[]u8) -> i64 {
+  ret tu_accordion_open(id)
+}
+export fn tokui_accordion_toggle(id:[]u8) -> i64 {
+  if tu_accordion_toggle(id) { ret 1 }
+  ret 0
+}
+export fn tokui_accordion_set(id:[]u8, open:i64) -> i64 {
+  if tu_accordion_set(id, open != 0) { ret 1 }
+  ret 0
+}
+export fn tokui_stepper_value(id:[]u8) -> i64 {
+  ret tu_stepper_value(id)
+}
+export fn tokui_stepper_can(id:[]u8, dir:i64) -> i64 {
+  ret tu_stepper_can(id, dir)
+}
+export fn tokui_stepper_set(id:[]u8, value:i64) -> i64 {
+  if tu_stepper_set(id, value) { ret 1 }
+  ret 0
+}
+export fn tokui_stepper_step(id:[]u8, dir:i64) -> i64 {
+  if tu_stepper_step(id, dir) { ret 1 }
+  ret 0
+}
+export fn tokui_stepper_input(id:[]u8, text:[]u8) -> i64 {
+  if tu_stepper_input(id, text) { ret 1 }
+  ret 0
+}
+export fn tokui_richtext_text_addr(id:[]u8) -> i64 {
+  ret addr(tu_richtext_text(id))
+}
+export fn tokui_richtext_text_len(id:[]u8) -> i64 {
+  ret len(tu_richtext_text(id))
+}
+export fn tokui_richtext_copy(id:[]u8) -> i64 {
+  if tu_richtext_copy(id) { ret 1 }
+  ret 0
+}
+export fn tokui_select_open(id:[]u8) -> i64 {
+  ret tu_select_open(id)
+}
+export fn tokui_select_index(id:[]u8) -> i64 {
+  ret tu_select_index(id)
+}
+export fn tokui_select_value_addr(id:[]u8) -> i64 {
+  ret addr(tu_select_value(id))
+}
+export fn tokui_select_value_len(id:[]u8) -> i64 {
+  ret len(tu_select_value(id))
+}
+export fn tokui_select_pick(id:[]u8, idx:i64) -> i64 {
+  if tu_select_pick(id, idx) { ret 1 }
+  ret 0
+}
+export fn tokui_select_pick_value(id:[]u8,
+                                 value:[]u8) -> i64 {
+  if tu_select_pick_value(id, value) { ret 1 }
+  ret 0
+}
+export fn tokui_modal_id_addr() -> i64 {
+  ret addr(tu_modal_id())
+}
+export fn tokui_modal_id_len() -> i64 {
+  ret len(tu_modal_id())
+}
+// Accelerator registry: register 1 bound / 0 same action
+// already / -1 conflict / -2 invalid / -3 full (64).
+export fn tokui_accel_register(chord:[]u8,
+                               action:[]u8) -> i64 {
+  ret tu_accel_register(chord, action)
+}
+export fn tokui_accel_unregister(chord:[]u8) -> i64 {
+  if tu_accel_unregister(chord) { ret 1 }
+  ret 0
+}
+export fn tokui_accel_dispatch(chord:[]u8) -> i64 {
+  if tu_accel_dispatch(chord) { ret 1 }
+  ret 0
+}
+export fn tokui_accel_action_addr() -> i64 {
+  ret addr(tu_accel_action())
+}
+export fn tokui_accel_action_len() -> i64 {
+  ret len(tu_accel_action())
+}
+export fn tokui_accel_count() -> i64 { ret tu_accel_count() }
+export fn tokui_accel_clear() -> i64 {
+  tu_accel_clear()
+  ret 0
+}
+export fn tokui_accel_chord_addr(i:i64) -> i64 {
+  ret addr(tu_accel_chord(i))
+}
+export fn tokui_accel_chord_len(i:i64) -> i64 {
+  ret len(tu_accel_chord(i))
+}
+export fn tokui_accel_action_at_addr(i:i64) -> i64 {
+  ret addr(tu_accel_action_at(i))
+}
+export fn tokui_accel_action_at_len(i:i64) -> i64 {
+  ret len(tu_accel_action_at(i))
+}
+// Unified key route: 2 overlay closed, 1 accelerator,
+// 3 focus moved, 4 select popup key, 0 unhandled,
+// -1 invalid chord.
+export fn tokui_key(chord:[]u8) -> i64 {
+  ret tu_key(chord)
 }
 export fn tokui_out_addr() -> i64 { ret addr(g_out) }
 export fn tokui_error_addr() -> i64 { ret addr(g_tu_err) }
@@ -642,5 +934,161 @@ export fn tokui_stored_tdl_len(slot:i64) -> i64 {
 export fn tokui_comp_layer_stored(slot:i64,
                                   label:[]u8) -> i64 {
   if tu_comp_layer_stored(slot, label) { ret 1 }
+  ret 0
+}
+
+// Host contract v2 seam (see tu_host_* in tokui.tok and
+// hosts/tokui_host.h): capabilities, fullscreen
+// request/report, outputs registry, window placement,
+// native file dialog request/result. Status codes match
+// the host header: 0 ok, -1 unsupported, -2 invalid,
+// -3 busy, -4 not ready, -5 failed, -6 cancelled.
+export fn tokui_host_caps_set(bits:i64) -> i64 {
+  ret tu_host_caps_set(bits)
+}
+export fn tokui_host_caps() -> i64 { ret tu_host_caps() }
+export fn tokui_fullscreen_request(on:i64,
+                                   output:i64) -> i64 {
+  ret tu_host_fullscreen_request(on, output)
+}
+export fn tokui_fullscreen_state() -> i64 {
+  ret tu_host_fullscreen_state()
+}
+export fn tokui_fullscreen_output() -> i64 {
+  ret tu_host_fullscreen_output()
+}
+export fn tokui_fullscreen_pending() -> i64 {
+  ret tu_host_fullscreen_pending()
+}
+export fn tokui_fullscreen_pending_output() -> i64 {
+  ret tu_host_fullscreen_pending_output()
+}
+export fn tokui_fullscreen_report(state:i64,
+                                  output:i64) -> i64 {
+  ret tu_host_fullscreen_report(state, output)
+}
+export fn tokui_outputs_reset() -> i64 {
+  tu_host_outputs_reset()
+  ret 0
+}
+export fn tokui_output_add(id:i64, x:i64, y:i64, w:i64,
+                           h:i64,
+                           scale_milli:i64) -> i64 {
+  ret tu_host_output_add(id, x, y, w, h, scale_milli)
+}
+export fn tokui_output_flags(id:i64, primary:i64,
+                             current:i64) -> i64 {
+  ret tu_host_output_flags(id, primary, current)
+}
+export fn tokui_output_work(id:i64, x:i64, y:i64,
+                            w:i64, h:i64) -> i64 {
+  ret tu_host_output_work(id, x, y, w, h)
+}
+export fn tokui_output_name_set(id:i64,
+                                name:[]u8) -> i64 {
+  ret tu_host_output_name_set(id, name)
+}
+export fn tokui_output_count() -> i64 {
+  ret tu_host_output_count()
+}
+export fn tokui_output_field(i:i64, field:i64) -> i64 {
+  ret tu_host_output_field(i, field)
+}
+export fn tokui_output_name_addr(i:i64) -> i64 {
+  ret addr(tu_host_output_name(i))
+}
+export fn tokui_output_name_len(i:i64) -> i64 {
+  ret len(tu_host_output_name(i))
+}
+export fn tokui_output_at(x:i64, y:i64) -> i64 {
+  ret tu_host_output_at(x, y)
+}
+export fn tokui_output_pick(x:i64, y:i64, w:i64,
+                            h:i64) -> i64 {
+  ret tu_host_output_pick(x, y, w, h)
+}
+export fn tokui_placement_report(x:i64, y:i64, w:i64,
+                                 h:i64, output:i64,
+                                 scale_milli:i64) -> i64 {
+  ret tu_host_placement_report(x, y, w, h, output,
+                               scale_milli)
+}
+export fn tokui_placement_flags(has_position:i64,
+                                fullscreen:i64) -> i64 {
+  ret tu_host_placement_flags(has_position, fullscreen)
+}
+export fn tokui_placement_field(field:i64) -> i64 {
+  ret tu_host_placement_field(field)
+}
+export fn tokui_window_output() -> i64 {
+  ret tu_host_window_output()
+}
+export fn tokui_file_dialog_stage(field:i64,
+                                  value:[]u8) -> i64 {
+  ret tu_host_file_dialog_stage(field, value)
+}
+export fn tokui_file_dialog_request(kind:i64,
+                                    multiple:i64) -> i64 {
+  ret tu_host_file_dialog_request(kind, multiple)
+}
+export fn tokui_file_dialog_pending() -> i64 {
+  ret tu_host_file_dialog_pending()
+}
+export fn tokui_file_dialog_kind() -> i64 {
+  ret tu_host_file_dialog_kind()
+}
+export fn tokui_file_dialog_multiple() -> i64 {
+  ret tu_host_file_dialog_multiple()
+}
+export fn tokui_file_dialog_title_addr() -> i64 {
+  ret addr(tu_host_file_dialog_title())
+}
+export fn tokui_file_dialog_title_len() -> i64 {
+  ret len(tu_host_file_dialog_title())
+}
+export fn tokui_file_dialog_dir_addr() -> i64 {
+  ret addr(tu_host_file_dialog_dir())
+}
+export fn tokui_file_dialog_dir_len() -> i64 {
+  ret len(tu_host_file_dialog_dir())
+}
+export fn tokui_file_dialog_name_addr() -> i64 {
+  ret addr(tu_host_file_dialog_name())
+}
+export fn tokui_file_dialog_name_len() -> i64 {
+  ret len(tu_host_file_dialog_name())
+}
+export fn tokui_file_dialog_filters_addr() -> i64 {
+  ret addr(tu_host_file_dialog_filters())
+}
+export fn tokui_file_dialog_filters_len() -> i64 {
+  ret len(tu_host_file_dialog_filters())
+}
+export fn tokui_file_dialog_path_add(path:[]u8) -> i64 {
+  ret tu_host_file_dialog_path_add(path)
+}
+export fn tokui_file_dialog_result(id:i64,
+                                   code:i64) -> i64 {
+  ret tu_host_file_dialog_result(id, code)
+}
+export fn tokui_file_dialog_result_code() -> i64 {
+  ret tu_host_file_dialog_result_code()
+}
+export fn tokui_file_dialog_result_count() -> i64 {
+  ret tu_host_file_dialog_result_count()
+}
+export fn tokui_file_dialog_result_path_addr(
+    i:i64) -> i64 {
+  ret addr(tu_host_file_dialog_result_path(i))
+}
+export fn tokui_file_dialog_result_path_len(
+    i:i64) -> i64 {
+  ret len(tu_host_file_dialog_result_path(i))
+}
+export fn tokui_file_dialog_clear() -> i64 {
+  ret tu_host_file_dialog_clear()
+}
+export fn tokui_host_seam_reset() -> i64 {
+  tu_host_seam_reset()
   ret 0
 }

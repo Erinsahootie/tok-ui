@@ -22,7 +22,7 @@ already implements a rule, the model mirrors it and tests
 verify it.
 
 Tests: `node runtime/shell/shell-models.test.mjs`
-(516 checks, node `assert`, no dependencies; shell suite);
+(518 checks, node `assert`, no dependencies; shell suite);
 core suite `python3 tests/run_tests.py` 843/843
 (core, counted separately). Example:
 `node examples/shell-models-demo.mjs`. Every R6–R60 model

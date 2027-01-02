@@ -90,6 +90,17 @@ distance in px at the pixel centre:
   CPU arithmetic; geometry/colours/glyphs are the same ops.
   Pixel identity is guaranteed only for the CPU rasterizer.
 
+Effects lowering: opacity is already represented in
+per-operation alpha, including `image_blit` alpha. A scene
+shadow lowers before the draw list to expanding alpha
+`fill_rect` operations. A scene gradient lowers before the
+draw list to colour-lerped alpha `fill_rect` strips, with a
+transparent-fill border ring where required. The wgpu
+painter therefore needs no new op kind, shader branch or
+instance field for opacity, shadow or gradient. This is a
+lowering contract only; target-device rendering validation
+remains pending as described below.
+
 ## Known limitations
 
 - Uniform scale only (0.05..16); no rotation/non-uniform.
@@ -114,21 +125,35 @@ distance in px at the pixel centre:
 ## Target-device validation
 
 Validation preparation: `hosts/proof/proof-linux-hd4600.sh`
-runs steps 1-2 below and fails explicitly if the adapter
-is software-based or unavailable (the adapter must
-identify the HD 4600);
-checklist in `hosts/proof/CHECKLISTS.md`.
+runs steps 1-4 below in order and fails explicitly if the
+adapter is software-based or unavailable (the adapter
+must identify the HD 4600); checklist in
+`hosts/proof/CHECKLISTS.md`. In an environment without a
+GPU the harness is expected to fail with the explicit
+fallback diagnostic; that result validates nothing about
+the target device.
 
-1. `cargo test --offline` in `crates/tokui-wgpu` — the
-   adapter test renders a known frame and checks pixels
-   when an adapter exists (in the isolated test environment
-   it asserts the explicit no-adapter error instead).
-2. `cargo run --offline --example paint_tdl -- demo.tdl
-   out.ppm`, compare the result visually with the CPU
-   `demo.png`, and verify that the stderr adapter line
-   identifies the HD 4600 and backend.
-   Scaled/offset form: `... -- demo.tdl out2.ppm 2 10 10`.
-3. Pluto/rustos host integration is a separate task;
+1. `cargo run --offline --example gpu_validate` in
+   `crates/tokui-wgpu` — synthetic-scene checks (hardware
+   adapter, identity, scale/composite, clip, glyph,
+   image, timed offscreen renders), one plain
+   `GPU-VALIDATE PASS/FAIL` line each. A software adapter
+   fails unless `TOKUI_GPU_ALLOW_SOFTWARE=1` is set for a
+   development machine, which is labelled in the output
+   and is not target-device validation.
+2. The script paints `demo.tdl` on the GPU
+   (`paint_tdl`) and diffs it against the CPU reference
+   painter's image for the same scene with
+   `hosts/proof/ppm_diff.py` (AA tolerance 1 per channel,
+   1% of pixels beyond it), replacing an eyeball-only
+   comparison with recorded numbers.
+3. Scaled/offset paint (`paint_tdl -- demo.tdl out2.ppm
+   2 10 10`, target 1930x1290 for the demo viewport) and
+   `cargo test --offline` — the adapter tests render known
+   frames and check pixels when an adapter exists (in the
+   isolated test environment they assert the explicit
+   no-adapter error instead).
+4. Pluto/rustos host integration is a separate task;
    this crate does not modify Pluto.
 
 ## Subsequent work

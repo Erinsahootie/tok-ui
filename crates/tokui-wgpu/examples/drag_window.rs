@@ -9,13 +9,13 @@
 //! hand-written wgpu pipeline rendered into the window's
 //! viewport rect (scissor + viewport) over the chrome.
 //!
-//! Run on Joel's box:
+//! Run on the reference system:
 //!   cd crates/tokui-wgpu
 //!   cargo run --release --example drag_window
 //! Headless logic proof (no window, no GPU):
 //!   cargo run --example drag_window -- --selftest
 //!
-//! GPU honesty (Erin's rule): the adapter is named on
+//! GPU honesty (hardware-GPU policy): the adapter is named on
 //! stderr, in the OS titlebar and on-screen. No adapter
 //! = loud message + exit 2, never silent software. A
 //! CPU adapter (llvmpipe/SwiftShader/...) still runs but
@@ -409,7 +409,7 @@ fn ring(ops: &mut Vec<Op>, cx: f32, cy: f32, r: u16, col: [u8; 3], width: i16) {
     ops.push(o);
 }
 
-/// Settled window controls (Erin, 2026-12-22 evening):
+/// Settled window controls:
 /// minimize = horizontal solid blue rocket #3366FF,
 /// maximize = Violet square, restore (maximized) =
 /// double ring (blue front / Violet back) orbiting like

@@ -27,21 +27,131 @@ clipboards) is pure
 functions in the header, unit-tested in
 `tests/host_contract_test.c`.
 
+## Host contract v2: fullscreen, outputs, file dialog
+
+Additive over v1 (a v1 application links unchanged).
+Every v2 call returns a plain status code (`0` ok,
+`-1` unsupported, `-2` invalid, `-3` busy, `-4` not
+ready, `-5` failed, `-6` cancelled); a host that
+cannot do something returns unsupported, never a
+silent no-op or a fake success.
+`tokui_host_capabilities()` reports the implemented
+set as a bitmask (fullscreen / outputs / dialog open /
+dialog save / placement).
+
+- **Fullscreen** is a request with confirmed state:
+  `tokui_host_fullscreen_set(on, output_id)` (`-1` =
+  current/primary output) returns ok when accepted;
+  `tokui_host_fullscreen_state()` reads windowed /
+  fullscreen / pending-enter / pending-exit, and
+  `TOKUI_EV_FULLSCREEN` delivers each change. The
+  confirmed state is the platform's truth: a
+  compositor refusal or a user exit through the OS
+  lands as windowed.
+- **Multi-monitor geometry**: `tokui_host_output_count`
+  / `tokui_host_output_get` list outputs (cap 16) with
+  logical bounds and work area in the platform global
+  space, scale (device px per point), primary/current
+  flags and a name where the platform provides one.
+  `TOKUI_EV_OUTPUTS` signals list changes.
+  `tokui_host_window_placement` reports the window's
+  logical rect, its output and scale; where a platform
+  does not expose a fact it says so in the data
+  (Wayland: `has_position = 0`, no primary output)
+  instead of inventing one.
+- **Native file dialog** is asynchronous and
+  single-flight: `tokui_host_file_dialog` takes kind
+  (open/save), multiple (open only), title, initial
+  directory/name and filters in one portable spelling
+  (`"Images|*.png;*.jpg|Text|*.txt"`, empty = all
+  files); a second request while one is in flight is
+  busy. Completion arrives as `TOKUI_EV_FILE_DIALOG`
+  with ok (paths readable via
+  `tokui_host_file_dialog_result_path` until the next
+  accepted request), cancelled (user dismissed, zero
+  paths), unsupported or failed. Paths are UTF-8; on
+  sandboxed platforms a path may be security-scoped
+  and must be opened promptly through the platform
+  API.
+
+The same codes, states and filter spelling are used
+by the core/runtime seam (`tu_host_*` in `tokui.tok`,
+`tokui_*` in `tokui.h`, `Tokui::host_*` /
+`fullscreen_*` / `outputs` / `file_dialog_*` in the
+Rust crate), where application logic requests and the
+host polls the pending request and reports confirmed
+truth back. With no capability reported, seam
+requests return unsupported. The demonstration
+application exercises v2: F11 toggles fullscreen,
+Ctrl+O opens the dialog, and fullscreen/output/dialog
+events log to stderr.
+
+| Host | Fullscreen | Outputs / placement | File dialog |
+|---|---|---|---|
+| Linux/Wayland | `xdg_toplevel` set/unset, configure-confirmed | `wl_output` geometry/mode/scale/name; no position or primary (not exposed) | unsupported: no Wayland dialog protocol; xdg-desktop-portal not implemented |
+| Windows | borderless on the chosen monitor, style/rect restored | `EnumDisplayMonitors`, per-monitor DPI, work area | common dialog open/save, multiple, filters |
+| macOS | `toggleFullScreen`, delegate-confirmed; moves to the requested screen first | `NSScreen` list, visible-frame work area, backing scale | `NSOpenPanel`/`NSSavePanel`, multiple, extension filters |
+| Android | immersive window flag (`AWINDOW_FLAG_FULLSCREEN`) | single activity display at density scale | unsupported: Storage Access Framework needs a Java activity-result shim |
+| iPhone/iPadOS | status bar / home indicator hidden | `UIScreen.screens`, native scale | document picker open (multiple, content types); save unsupported (export needs a source file) |
+
+None of the v2 behaviour is target-validated yet;
+`proof/CHECKLISTS.md` carries the per-host items
+(F11 / Ctrl+O in the demonstration application), and
+the validation status below states what the test
+environment does and does not prove.
+
+## Text and glyphs (host contract)
+
+Caret, selection and edit indices crossing the library
+API are UTF-8 byte offsets into the field value,
+snapped to grapheme-cluster boundaries; hosts map
+Left/Right keys to `tokui_caret_move_visual` (whole
+clusters, RTL-aware) and Backspace/Delete to
+`tokui_edit_backspace` / `tokui_edit_delete`. Committed
+text from the platform IME is inserted as UTF-8; the
+composition preview seam is `tokui_ime_*`.
+
+Scripts the bundled fonts do not cover (CJK, Arabic,
+Indic, emoji) paint one placeholder per cluster unless
+the host rents its platform font to the library through
+the glyph provider: implement `tokui_glyph_provider_fn`
+over the platform font stack (rasterise one codepoint
+at scale 2 or 3 into a coverage bitmap with its ink-box
+metrics), then after each compile call
+`tokui_glyph_provider_fill_missing` to register exactly
+the glyphs the scene lacks and repaint. Registered
+glyphs are cached in the library (512 pairs, 64 KiB of
+alpha) and survive compiles, so a host typically fills
+once per new text and clears only on a font change.
+No shaping is performed by the library: Arabic letters
+paint in the form the host bitmap shows, and a
+codepoint the callback declines keeps the placeholder.
+See `tokui.h` for the full provider contract.
+
 ## Hosts
 
 | Host | File | Blit | Clipboard | Cursor |
 |---|---|---|---|---|
-| Linux/Wayland | `linux_wayland.c` | wl_shm ARGB8888 | planned (wl_data_device) | planned (theme surface) |
+| Linux/Wayland | `linux_wayland.c` | wl_shm ARGB8888 | wl_data_device selection (UTF-8 text) | wayland-cursor theme surface |
 | Windows | `windows_win32.c` | StretchDIBits BGRA DIB | CF_UNICODETEXT | native |
 | macOS | `macos_cocoa.m` | CGImage in NSView | NSPasteboard | native |
 | Android | `android_ndk.c` | ANativeWindow RGBA_8888 lock/blit (565 converts) | ClipboardManager via JNI | no-op (touch-oriented) |
 | iPhone/iPadOS | `ios_uikit.m` | CGImage in UIView | UIPasteboard | no-op (touch-oriented; iPad pointer planned) |
 
-The Linux host is adapted from the gist-browser
-`wayland_shm_shim.c` implementation. It retains the
-application-painted titlebar drag band (top 40px);
-applications that paint their own window controls in that
-band require a configurable band (planned).
+The Linux host retains the application-painted titlebar
+drag band (top 40 logical px); applications that paint
+their own window controls in that band require a
+configurable band (planned). It implements clipboard
+selection, named cursors, integer output scaling
+(`wl_output` scale; frame buffer and pointer events in
+device px, scroll in logical points), and key repeat
+from `wl_keyboard` repeat_info. Fractional scaling
+(`wp_fractional_scale_v1` + viewporter) and drag-and-drop
+are not implemented. Target-device validation is
+`proof/proof-linux-wayland.sh` with the interactive
+`proof/wayland_probe.c` (no libtokui object needed);
+until that run is recorded, these behaviours are
+implemented but not target-validated.
 
 ## Demo
 
@@ -66,10 +176,11 @@ wayland-scanner private-code \
   xdg-shell-protocol.c
 cc -O2 host_demo.c linux_wayland.c xdg-shell-protocol.c \
   ../tokui_lib.s -o tokui-demo \
-  $(pkg-config --cflags --libs wayland-client xkbcommon) -lm
+  $(pkg-config --cflags --libs wayland-client \
+    wayland-cursor xkbcommon) -lm
 
 # Windows (MSVC; or clang --target=x86_64-windows-gnu + mingw)
-cl /O2 host_demo.c windows_win32.c ..\tokui_lib.obj user32.lib gdi32.lib
+cl /O2 host_demo.c windows_win32.c ..\tokui_lib.obj user32.lib gdi32.lib comdlg32.lib
 
 # macOS (on a Mac)
 clang -O2 host_demo.c macos_cocoa.m ../tokui_lib.s \
@@ -176,14 +287,29 @@ explicit final status line and documented blockers. Start at
 target system. Static preparation tests:
 `python3 hosts/tests/test_proof_prep.py`.
 
-- Contract tests and Linux host compilation/linking have
-  been validated in the test environment. Linux runtime
-  validation requires a Wayland session on the reference
-  system or another KDE/GNOME Wayland desktop.
+- Contract tests (166 checks, including the pure
+  Wayland helpers and the contract v2 helpers:
+  fullscreen pending states, output geometry/pick,
+  logical size, filter spelling/extensions, dialog
+  validation) and Linux host compilation have been
+  validated in the test environment. The Wayland host
+  was syntax-checked against the installed
+  wayland-client headers with a generated-header stub
+  for xdg-shell (the protocol XML is not installed in
+  the test environment); that proves the code is
+  well-formed, not compositor behaviour. Linux runtime
+  validation (clipboard, cursor, scale, key repeat)
+  requires a Wayland session on the reference system or
+  another KDE/GNOME Wayland desktop and remains pending:
+  `proof/proof-linux-wayland.sh`.
 - Windows/macOS hosts are implemented against the Win32 and
-  AppKit APIs and have **not yet been compiled**; the test
-  environment does not include a Windows or Mac system or the
-  corresponding SDK headers. `ci/hosts.yml.draft` is the
+  AppKit APIs and have **not yet been compiled** with
+  the production SDKs; the test environment does not
+  include a Windows or Mac system or the corresponding
+  SDK headers. Both files were syntax-checked in the
+  test environment against minimal stub headers
+  declaring the API surface they use; that catches
+  malformed code, not SDK signature drift. `ci/hosts.yml.draft` is the
   GitHub Actions workflow (windows-latest, macos-latest, and
   ubuntu) intended to validate them. It remains a draft
   pending maintainer addition through the web UI or a direct
@@ -193,7 +319,10 @@ target system. Static preparation tests:
   (`tests/run_android_fake.sh`: lifecycle,
   resize+scale, padded-stride blit, 565 convert, multi-touch,
   key+text, scroll, BACK-quit, destroy-quit,
-  lifecycle-after-quit; 84 checks). The stubs in
+  lifecycle-after-quit, and contract v2 capabilities /
+  single output / placement / immersive flag / dialog
+  unsupported; 50 + 49 + 48 checks across the three
+  modes). The stubs in
   `tests/android_fake/` are **not** the NDK. This file has
   not yet been compiled with the production NDK or executed
   on a device.
@@ -220,16 +349,21 @@ target system. Static preparation tests:
 
 - **Android phase 2**: IME committed text via a Java
   InputConnection shim (activity subclass, `hasCode=true`),
-  PointerIcon cursor, compilation with the production NDK,
+  PointerIcon cursor, Storage Access Framework file
+  dialog through the same Java shim (activity-result
+  round trip), compilation with the production NDK,
   device validation, and a demo `.so` when Tok provides an
   aarch64-linux(-android) target. This work integrates with
   the Pluto Android shell.
 - **iOS phase 2**: `UIScene` delegate + multi-window,
-  `UIPointerInteraction` cursor, CAMetalLayer blit if
+  `UIPointerInteraction` cursor, save/export dialog
+  (needs a source-file form of the request), CAMetalLayer blit if
   profiling indicates a benefit, compilation with the
   production SDK, signed-device validation, and a demo
   `.app` when Tok provides an arm64-ios target.
-- Desktop phase 2: Wayland clipboard, cursor, scaling, and
-  key repeat; configurable titlebar band; HiDPI on Windows
-  (GetDpiForWindow); macOS Metal blit if profiling indicates
-  a benefit.
+- Desktop phase 2 remainder: Wayland fractional scaling,
+  drag-and-drop, xdg-desktop-portal file dialog (D-Bus),
+  and configurable titlebar band; macOS Metal blit if
+  profiling indicates a benefit. (Wayland clipboard, cursor, integer
+  scaling, and key repeat are implemented; target-device
+  validation is pending, above.)

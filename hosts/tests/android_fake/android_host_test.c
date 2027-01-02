@@ -204,6 +204,52 @@ int main(int argc, char **argv) {
   tokui_host_android_show_keyboard(0);
   CHECK(fake_keyboard_shown == 0);
 
+  /* Contract v2: capabilities, single output,
+   * placement, immersive fullscreen flag, dialog
+   * honestly unsupported. */
+  CHECK(tokui_host_capabilities() ==
+        (TOKUI_HOST_CAP_FULLSCREEN |
+         TOKUI_HOST_CAP_OUTPUTS |
+         TOKUI_HOST_CAP_PLACEMENT));
+  CHECK(tokui_host_output_count() == 1);
+  {
+    TokuiHostOutput out;
+    CHECK(tokui_host_output_get(0, &out) == TOKUI_HOST_OK);
+    CHECK(out.id == 0 && out.primary && out.current);
+    CHECK(out.scale == 2.0);
+    CHECK(out.w == w / 2 && out.h == h / 2);
+    CHECK(tokui_host_output_get(1, &out) ==
+          TOKUI_HOST_INVALID);
+    TokuiHostPlacement place;
+    CHECK(tokui_host_window_placement(&place) ==
+          TOKUI_HOST_OK);
+    CHECK(place.output_id == 0 && place.has_position);
+    CHECK(place.w == w / 2 && !place.fullscreen);
+  }
+  CHECK(tokui_host_fullscreen_set(1, -1) == TOKUI_HOST_OK);
+  CHECK(tokui_host_fullscreen_state() ==
+        TOKUI_FS_FULLSCREEN);
+  CHECK(tokui_host_fullscreen_output() == 0);
+  CHECK((fake_window_flags & AWINDOW_FLAG_FULLSCREEN) != 0);
+  CHECK(tokui_host_fullscreen_set(1, 3) ==
+        TOKUI_HOST_INVALID);
+  CHECK(tokui_host_fullscreen_set(0, -1) == TOKUI_HOST_OK);
+  CHECK(tokui_host_fullscreen_state() == TOKUI_FS_WINDOWED);
+  CHECK((fake_window_flags & AWINDOW_FLAG_FULLSCREEN) == 0);
+  {
+    TokuiHostFileDialogRequest req;
+    memset(&req, 0, sizeof req);
+    req.kind = TOKUI_DIALOG_OPEN;
+    int req_id = -1;
+    CHECK(tokui_host_file_dialog(&req, &req_id) ==
+          TOKUI_HOST_UNSUPPORTED);
+    req.filters = "Bad|png";
+    CHECK(tokui_host_file_dialog(&req, &req_id) ==
+          TOKUI_HOST_INVALID);
+    CHECK(tokui_host_file_dialog_result_code() ==
+          TOKUI_HOST_NOT_READY);
+  }
+
   if (destroy) {
     activity.callbacks->onDestroy(&activity);
     CHECK(wait_until(is_done, "entry exit after destroy"));

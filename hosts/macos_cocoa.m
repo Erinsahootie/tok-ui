@@ -22,9 +22,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include "tokui_host.h"
+#include "host_v2_common.h"
 
 static TokuiHostApp *g_app;
 static int g_dirty = 1;
+static NSWindow *g_win; /* set in tokui_host_run */
 
 @interface TokuiView : NSView
 @end
@@ -177,6 +179,43 @@ static int g_dirty = 1;
   ev.type = TOKUI_EV_QUIT;
   if (g_app) g_app->event(g_app->user, &ev);
 }
+- (void)sendFullscreen:(int)state {
+  TokuiHostEvent ev; memset(&ev, 0, sizeof ev);
+  ev.type = TOKUI_EV_FULLSCREEN;
+  ev.fullscreen_state = state;
+  ev.output_id = tokui_host_fullscreen_output();
+  if (g_app) g_app->event(g_app->user, &ev);
+}
+- (void)windowDidEnterFullScreen:(NSNotification *)note {
+  (void)note;
+  NSScreen *screen = [[note object] screen];
+  int idx = screen
+      ? (int)[[NSScreen screens] indexOfObject:screen]
+      : -1;
+  if (tokui_v2_fs_set(TOKUI_FS_FULLSCREEN, idx))
+    [self sendFullscreen:TOKUI_FS_FULLSCREEN];
+}
+- (void)windowDidExitFullScreen:(NSNotification *)note {
+  (void)note;
+  if (tokui_v2_fs_set(TOKUI_FS_WINDOWED, -1))
+    [self sendFullscreen:TOKUI_FS_WINDOWED];
+}
+- (void)windowDidFailToEnterFullScreen:
+    (NSNotification *)note {
+  (void)note;
+  if (tokui_v2_fs_set(TOKUI_FS_WINDOWED, -1))
+    [self sendFullscreen:TOKUI_FS_WINDOWED];
+}
+- (void)screenParametersChanged:(NSNotification *)note {
+  (void)note;
+  TokuiHostEvent ev; memset(&ev, 0, sizeof ev);
+  ev.type = TOKUI_EV_OUTPUTS;
+  ev.output_id = -1;
+  if (g_win && [g_win screen])
+    ev.output_id = (int)[[NSScreen screens]
+        indexOfObject:[g_win screen]];
+  if (g_app) g_app->event(g_app->user, &ev);
+}
 - (void)windowDidResize:(NSNotification *)note {
   NSWindow *win = [note object];
   NSSize size = [[win contentView] bounds].size;
@@ -214,6 +253,13 @@ int tokui_host_run(const char *title, int w, int h,
     delegate.view = view;
     [win setDelegate:delegate];
     [nsapp setDelegate:delegate];
+    g_win = win;
+    [[NSNotificationCenter defaultCenter]
+        addObserver:delegate
+           selector:@selector(screenParametersChanged:)
+               name:
+      NSApplicationDidChangeScreenParametersNotification
+             object:nil];
     [win center];
     [win makeKeyAndOrderFront:nil];
     [win makeFirstResponder:view];
@@ -257,4 +303,220 @@ int tokui_host_clipboard_set(const char *utf8, long len) {
   if (!s) return -1;
   [pb clearContents];
   return [pb setString:s forType:NSPasteboardTypeString] ? 0 : -1;
+}
+
+/* ---- host contract v2 ----
+ * Fullscreen via NSWindow toggleFullScreen, confirmed
+ * by the windowDidEnter/ExitFullScreen delegate
+ * callbacks (pending until then). Outputs from
+ * NSScreen; Cocoa global coordinates are bottom-left
+ * origin, flipped here to the contract's top-left
+ * space using the primary screen height. The file
+ * dialog is NSOpenPanel/NSSavePanel runModal (modal
+ * loop; call from the host loop thread, not render),
+ * completion delivered as TOKUI_EV_FILE_DIALOG. */
+static int cocoa_flip_y(NSRect rect) {
+  NSArray<NSScreen *> *screens = [NSScreen screens];
+  CGFloat primary_h =
+      screens.count ? [screens[0] frame].size.height : 0;
+  return (int)(primary_h -
+               (rect.origin.y + rect.size.height));
+}
+static int cocoa_current_output(void) {
+  if (!g_win || ![g_win screen]) return -1;
+  NSUInteger idx =
+      [[NSScreen screens] indexOfObject:[g_win screen]];
+  return idx == NSNotFound ? -1 : (int)idx;
+}
+
+int tokui_host_capabilities(void) {
+  return TOKUI_HOST_CAP_FULLSCREEN |
+         TOKUI_HOST_CAP_OUTPUTS |
+         TOKUI_HOST_CAP_FILE_DIALOG_OPEN |
+         TOKUI_HOST_CAP_FILE_DIALOG_SAVE |
+         TOKUI_HOST_CAP_PLACEMENT;
+}
+
+int tokui_host_fullscreen_set(int on, int output_id) {
+  if (!g_win) return TOKUI_HOST_NOT_READY;
+  NSArray<NSScreen *> *screens = [NSScreen screens];
+  if (output_id >= (int)screens.count)
+    return TOKUI_HOST_INVALID;
+  int is_fs = ([g_win styleMask] &
+               NSWindowStyleMaskFullScreen) != 0;
+  int state = tokui_host_fullscreen_state();
+  if (on && is_fs &&
+      (output_id < 0 ||
+       output_id == cocoa_current_output()))
+    return TOKUI_HOST_OK;
+  if (!on && !is_fs &&
+      state != TOKUI_FS_PENDING_ENTER)
+    return TOKUI_HOST_OK;
+  if (on && output_id >= 0 &&
+      output_id != cocoa_current_output() && !is_fs) {
+    /* Fullscreen takes the window's screen: move the
+     * window onto the requested screen first. */
+    NSRect vf = [screens[output_id] visibleFrame];
+    NSRect frame = [g_win frame];
+    frame.origin.x = vf.origin.x;
+    frame.origin.y = vf.origin.y + vf.size.height -
+                     frame.size.height;
+    [g_win setFrame:frame display:YES];
+  }
+  [g_win toggleFullScreen:nil];
+  int pending =
+      tokui_host_fullscreen_pending_state(state, on);
+  if (tokui_v2_fs_set(pending,
+                      on ? (output_id >= 0
+                                ? output_id
+                                : cocoa_current_output())
+                         : -1)) {
+    TokuiHostEvent ev; memset(&ev, 0, sizeof ev);
+    ev.type = TOKUI_EV_FULLSCREEN;
+    ev.fullscreen_state = pending;
+    ev.output_id = tokui_host_fullscreen_output();
+    if (g_app) g_app->event(g_app->user, &ev);
+  }
+  return TOKUI_HOST_OK;
+}
+
+int tokui_host_output_count(void) {
+  return (int)[NSScreen screens].count;
+}
+int tokui_host_output_get(int index,
+                          TokuiHostOutput *out) {
+  if (!out || index < 0) return TOKUI_HOST_INVALID;
+  NSArray<NSScreen *> *screens = [NSScreen screens];
+  if (index >= (int)screens.count)
+    return TOKUI_HOST_INVALID;
+  NSScreen *screen = screens[index];
+  NSRect frame = [screen frame];
+  NSRect work = [screen visibleFrame];
+  memset(out, 0, sizeof *out);
+  out->id = index;
+  out->x = (int)frame.origin.x;
+  out->y = cocoa_flip_y(frame);
+  out->w = (int)frame.size.width;
+  out->h = (int)frame.size.height;
+  out->work_x = (int)work.origin.x;
+  out->work_y = cocoa_flip_y(work);
+  out->work_w = (int)work.size.width;
+  out->work_h = (int)work.size.height;
+  out->scale = [screen backingScaleFactor];
+  if (out->scale <= 0) out->scale = 1;
+  out->primary = index == 0 ? 1 : 0;
+  out->current = index == cocoa_current_output() ? 1 : 0;
+  if ([screen respondsToSelector:
+          @selector(localizedName)]) {
+    const char *name = [[screen localizedName] UTF8String];
+    if (name) {
+      size_t n = strlen(name);
+      if (n >= sizeof out->name) n = sizeof out->name - 1;
+      memcpy(out->name, name, n);
+    }
+  }
+  return TOKUI_HOST_OK;
+}
+int tokui_host_window_placement(TokuiHostPlacement *out) {
+  if (!out) return TOKUI_HOST_INVALID;
+  if (!g_win) return TOKUI_HOST_NOT_READY;
+  NSRect frame = [g_win frame];
+  memset(out, 0, sizeof *out);
+  out->x = (int)frame.origin.x;
+  out->y = cocoa_flip_y(frame);
+  out->w = (int)frame.size.width;
+  out->h = (int)frame.size.height;
+  out->has_position = 1;
+  out->output_id = cocoa_current_output();
+  out->scale = [g_win backingScaleFactor];
+  if (out->scale <= 0) out->scale = 1;
+  out->fullscreen =
+      ([g_win styleMask] & NSWindowStyleMaskFullScreen)
+          ? 1 : 0;
+  return TOKUI_HOST_OK;
+}
+
+int tokui_host_file_dialog(
+    const TokuiHostFileDialogRequest *req,
+    int *request_id_out) {
+  int rc = tokui_v2_dialog_begin(req, request_id_out);
+  if (rc != TOKUI_HOST_OK) return rc;
+  int id = tokui_v2_dialog_id();
+  int result = TOKUI_HOST_FAILED;
+  @autoreleasepool {
+    /* Extensions from the portable filters; "*" means
+     * no restriction. allowedFileTypes is deprecated
+     * in favour of UTType content types but remains
+     * functional; it is the spelling that needs no
+     * extra framework import. */
+    NSMutableArray<NSString *> *exts =
+        [NSMutableArray array];
+    int unrestricted = 0;
+    char ext[64];
+    for (int i = 0;; i++) {
+      long n = tokui_host_filter_ext_at(
+          req->filters, i, ext, sizeof ext - 1);
+      if (n < 0) break;
+      if (n >= (long)sizeof ext) continue;
+      ext[n] = '\0';
+      if (strcmp(ext, "*") == 0) unrestricted = 1;
+      else
+        [exts addObject:
+            [NSString stringWithUTF8String:ext]];
+    }
+    NSSavePanel *panel;
+    if (req->kind == TOKUI_DIALOG_OPEN) {
+      NSOpenPanel *open = [NSOpenPanel openPanel];
+      open.canChooseFiles = YES;
+      open.canChooseDirectories = NO;
+      open.allowsMultipleSelection =
+          req->multiple ? YES : NO;
+      panel = open;
+    } else {
+      panel = [NSSavePanel savePanel];
+      if (req->initial_name)
+        panel.nameFieldStringValue =
+            [NSString stringWithUTF8String:
+                          req->initial_name];
+    }
+    if (!unrestricted && exts.count > 0)
+      panel.allowedFileTypes = exts;
+    if (req->title)
+      panel.title =
+          [NSString stringWithUTF8String:req->title];
+    if (req->initial_dir)
+      panel.directoryURL = [NSURL
+          fileURLWithPath:
+              [NSString stringWithUTF8String:
+                            req->initial_dir]];
+    NSModalResponse response = [panel runModal];
+    if (response == NSModalResponseOK) {
+      result = TOKUI_HOST_OK;
+      if (req->kind == TOKUI_DIALOG_OPEN) {
+        for (NSURL *url in [(NSOpenPanel *)panel URLs]) {
+          const char *path = [[url path] UTF8String];
+          if (!path ||
+              tokui_v2_dialog_add_path(path) !=
+                  TOKUI_HOST_OK)
+            result = TOKUI_HOST_FAILED;
+        }
+      } else {
+        const char *path =
+            [[[panel URL] path] UTF8String];
+        if (!path ||
+            tokui_v2_dialog_add_path(path) !=
+                TOKUI_HOST_OK)
+          result = TOKUI_HOST_FAILED;
+      }
+    } else if (response == NSModalResponseCancel) {
+      result = TOKUI_HOST_CANCELLED;
+    }
+  }
+  result = tokui_v2_dialog_finish(result);
+  TokuiHostEvent ev; memset(&ev, 0, sizeof ev);
+  ev.type = TOKUI_EV_FILE_DIALOG;
+  ev.dialog_request_id = id;
+  ev.dialog_result = result;
+  if (g_app) g_app->event(g_app->user, &ev);
+  return TOKUI_HOST_OK;
 }

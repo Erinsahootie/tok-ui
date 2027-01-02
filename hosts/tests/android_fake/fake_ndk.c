@@ -19,6 +19,7 @@
 int fake_finish_count;
 int fake_keyboard_shown = -1;
 int fake_window_format;
+uint32_t fake_window_flags;
 static int g_density = 320; /* xhdpi -> scale 2.0 */
 void fake_set_density(int dpi) { g_density = dpi; }
 
@@ -39,6 +40,12 @@ void ANativeActivity_finish(ANativeActivity *a) {
 }
 void ANativeActivity_setWindowFormat(ANativeActivity *a, int32_t f) {
   (void)a; fake_window_format = f;
+}
+void ANativeActivity_setWindowFlags(ANativeActivity *a,
+                                    uint32_t add,
+                                    uint32_t remove) {
+  (void)a;
+  fake_window_flags = (fake_window_flags | add) & ~remove;
 }
 void ANativeActivity_showSoftInput(ANativeActivity *a, uint32_t f) {
   (void)a; (void)f; fake_keyboard_shown = 1;

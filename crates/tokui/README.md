@@ -20,3 +20,15 @@ the tok-ui repository. No prebuilt object is included in the tarball.
 Single-instance by design (the library is single-threaded
 with one current component); a second live `Tokui` returns
 `Error::Busy`. See `../../examples/README.md`.
+
+Host contract v2 seam: `host_caps_set` / `host_caps`,
+`fullscreen_request` / `fullscreen_state` /
+`fullscreen_pending` / `fullscreen_report`, `outputs`
+(with `output_add` / `output_flags` / `output_work` /
+`output_name_set` for the host side), `window_placement`
+/ `placement_report`, and `file_dialog_request` /
+`file_dialog_pending` / `file_dialog_result_paths` /
+`file_dialog_clear`. Status codes and states match the
+C host contract (`hosts/tokui_host.h`): unsupported is
+a plain code, never a fake success. See `../../SPEC.md`
+(Host contract v2 additions).

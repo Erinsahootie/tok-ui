@@ -25,4 +25,5 @@ void fake_set_density(int dpi);
 extern int fake_finish_count;
 extern int fake_keyboard_shown; /* -1 unknown, 0 hidden, 1 shown */
 extern int fake_window_format;
+extern uint32_t fake_window_flags;
 #endif

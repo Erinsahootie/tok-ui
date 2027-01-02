@@ -1449,7 +1449,7 @@ impl Gpu {
     /// Request an adapter + device, blocking. Logs the
     /// adapter by name/backend on success; on failure logs
     /// loudly and returns `NoAdapter` for CPU fallback
-    /// (Erin's hardware-GPU rule: software only as an
+    /// (hardware-GPU policy: software only as an
     /// honest, loudly logged fallback, never silent).
     pub fn new_blocking(format: wgpu::TextureFormat) -> Result<Gpu, PaintError> {
         pollster::block_on(Self::new(format))

@@ -63,6 +63,14 @@ tokui_i64 tokui_theme(tokui_i64 id);
 tokui_i64 tokui_theme_id(void);
 tokui_i64 tokui_token(const unsigned char *name, tokui_i64 len,
                       tokui_i64 rgb);
+/* Reduced-motion token: 1 rests state transitions,
+ * spinner/indeterminate-progress animation, caret blink
+ * and retained animated images at their initial frame;
+ * 0 resumes normal animation at the current clock. The
+ * setting survives compiles. tokui_token also accepts
+ * "reduced-motion" with a nonzero/zero boolean value. */
+tokui_i64 tokui_reduced_motion(tokui_i64 on);
+tokui_i64 tokui_reduced_motion_id(void);
 /* Mode 0 dark default / 1 light; metric px tokens
    (radius-*, titlebar-height, spacing); controls
    side 0 right/1 left, style 0 house/1 plain. */
@@ -271,6 +279,16 @@ tokui_i64 tokui_scroll_thumb_h(const char *id,
 tokui_i64 tokui_scroll_to_thumb(const char *id,
                                 tokui_i64 id_len,
                                 tokui_i64 py);
+/* Caret/selection indices are UTF-8 byte offsets into
+ * value=, snapped to grapheme-cluster boundaries
+ * (caret/sel-start down, sel-end up): a combining
+ * sequence or ZWJ emoji sequence is one caret step and
+ * is never split. caret_move steps whole clusters in
+ * logical order (selection collapses to its start/end
+ * first); caret_move_visual swaps the sign under an
+ * RTL base direction for Left/Right keys. Both return
+ * the new caret or -1. caret_at maps a click point
+ * (painted cells) to the nearest boundary. */
 tokui_i64 tokui_caret_set(const char *id, tokui_i64 id_len,
                           tokui_i64 caret, tokui_i64 sel0,
                           tokui_i64 sel1);
@@ -279,6 +297,11 @@ tokui_i64 tokui_sel_start(const char *id, tokui_i64 id_len);
 tokui_i64 tokui_sel_end(const char *id, tokui_i64 id_len);
 tokui_i64 tokui_caret_at(const char *id, tokui_i64 id_len,
                          tokui_i64 x, tokui_i64 y);
+tokui_i64 tokui_caret_move(const char *id, tokui_i64 id_len,
+                           tokui_i64 delta);
+tokui_i64 tokui_caret_move_visual(const char *id,
+                                  tokui_i64 id_len,
+                                  tokui_i64 delta);
 tokui_i64 tokui_contextmenu_show(const char *id,
                                  tokui_i64 id_len,
                                  tokui_i64 x, tokui_i64 y);
@@ -336,7 +359,10 @@ tokui_i64 tokui_edit_copy(const char *id, tokui_i64 id_len);
 tokui_i64 tokui_edit_cut(const char *id, tokui_i64 id_len);
 tokui_i64 tokui_edit_paste(const char *id, tokui_i64 id_len);
 tokui_i64 tokui_edit_insert(const char *id, tokui_i64 id_len, const char *text, tokui_i64 len);
+/* Backspace/forward-delete remove the selection or
+ * one whole grapheme cluster; return the new caret. */
 tokui_i64 tokui_edit_backspace(const char *id, tokui_i64 id_len);
+tokui_i64 tokui_edit_delete(const char *id, tokui_i64 id_len);
 tokui_i64 tokui_ime_begin(const char *id, tokui_i64 id_len);
 tokui_i64 tokui_ime_update(const char *id, tokui_i64 id_len, const char *text, tokui_i64 len);
 tokui_i64 tokui_ime_commit(const char *id, tokui_i64 id_len, const char *text, tokui_i64 len);
@@ -414,23 +440,134 @@ tokui_i64 tokui_image_intent(tokui_i64 i);
 tokui_i64 tokui_image_format(tokui_i64 i);
 tokui_i64 tokui_image_format_name_addr(tokui_i64 i);
 tokui_i64 tokui_image_format_name_len(tokui_i64 i);
-/* Round 29 text shaping/bidi seam: cells for a UTF-8
- * string (combining/ZWJ 0, wide/emoji 2, else 1),
+/* Text shaping/bidi seam: painted cells for a UTF-8
+ * string summed per grapheme cluster (combining
+ * sequence 1, wide/ZWJ-emoji/flag cluster 2, else 1),
  * dir 1 RTL / 0 LTR by first strong char, visual-order
  * string (addr/len, valid until next visual call; call
- * addr first, then len with the same string). */
+ * addr first, then len with the same string).
+ * Grapheme queries count clusters and step byte
+ * indices between cluster boundaries (next/prev clamp
+ * at the ends, snap rounds down to a boundary). */
 tokui_i64 tokui_text_cells(const char *s, tokui_i64 len);
 tokui_i64 tokui_text_dir(const char *s, tokui_i64 len);
 tokui_i64 tokui_text_visual_addr(const char *s,
                                  tokui_i64 len);
 tokui_i64 tokui_text_visual_len(const char *s,
                                 tokui_i64 len);
-/* Round 33 glyphs + shaping seam: glyph_supported(cp)
- * 1 = Tok Mono paints it natively (Latin-1/Ext-A,
- * symbols/arrows), 0 = placeholder; text_missing
- * counts clusters needing a host font; text_shape
- * writes the cluster JSON (cells/dir/glyph/joining/
- * ligature) to the out buffer, returns its length. */
+tokui_i64 tokui_text_graphemes(const char *s, tokui_i64 len);
+tokui_i64 tokui_text_grapheme_next(const char *s,
+                                   tokui_i64 len,
+                                   tokui_i64 i);
+tokui_i64 tokui_text_grapheme_prev(const char *s,
+                                   tokui_i64 len,
+                                   tokui_i64 i);
+tokui_i64 tokui_text_grapheme_snap(const char *s,
+                                   tokui_i64 len,
+                                   tokui_i64 i);
+/* Host glyph provider (rented host font): the host
+ * rasterises glyphs from its own font by codepoint and
+ * registers the bitmaps; tok-ui caches them (512
+ * codepoint+scale pairs, 64 KiB of alpha, survives
+ * compiles) and paints
+ * them through the glyph atlas instead of placeholder
+ * boxes. No shaper is built: lookup is per cluster
+ * base codepoint at scale 2 (12px cell) or 3 (18px
+ * cell), advance stays the monospace cell measure, and
+ * the metrics are the ink box (w/h px, dx/dy offset
+ * from the cell origin) packed by tokui_glyph_metrics.
+ * alpha is w*h coverage bytes, row-major, copied on
+ * registration. set returns 1 stored / 0 invalid / -1
+ * cache full; re-registering replaces. Registration
+ * does not repaint: call tokui_glyph_provider_refresh
+ * after a batch (1 rebuilt, 0 no live scene) or
+ * recompile. Absent an entry the placeholder paints.
+ * hits/misses count clusters painted from the provider
+ * / as placeholder since the last clear.
+ * tokui_missing_glyph_* lists the (codepoint, scale)
+ * pairs the current scene still paints as placeholders
+ * (call count first; cp/scale read that list, -1 out
+ * of range) for demand-driven registration.
+ *
+ * The provider callback runs host-side (the core never
+ * calls back into host code): implement
+ * tokui_glyph_provider_fn over the host font, then use
+ * the register_all / fill_missing helpers below. The
+ * callback returns 1 and fills *out (alpha must stay
+ * valid until the helper returns; it is copied), or 0
+ * for no glyph (placeholder fallback). */
+tokui_i64 tokui_glyph_metrics(tokui_i64 w, tokui_i64 h,
+                              tokui_i64 dx, tokui_i64 dy);
+tokui_i64 tokui_glyph_provider_set(tokui_i64 cp,
+                                   tokui_i64 scale,
+                                   tokui_i64 metrics,
+                                   const unsigned char *alpha,
+                                   tokui_i64 alpha_len);
+tokui_i64 tokui_glyph_provider_remove(tokui_i64 cp,
+                                      tokui_i64 scale);
+tokui_i64 tokui_glyph_provider_clear(void);
+tokui_i64 tokui_glyph_provider_count(void);
+tokui_i64 tokui_glyph_provider_has(tokui_i64 cp,
+                                   tokui_i64 scale);
+tokui_i64 tokui_glyph_provider_hits(void);
+tokui_i64 tokui_glyph_provider_misses(void);
+tokui_i64 tokui_glyph_provider_refresh(void);
+tokui_i64 tokui_missing_glyph_count(void);
+tokui_i64 tokui_missing_glyph_cp(tokui_i64 i);
+tokui_i64 tokui_missing_glyph_scale(tokui_i64 i);
+typedef struct {
+    tokui_i64 w, h, dx, dy;
+    const unsigned char *alpha;
+} tokui_glyph_bitmap;
+typedef tokui_i64 (*tokui_glyph_provider_fn)(
+    void *ctx, tokui_i64 cp, tokui_i64 scale,
+    tokui_glyph_bitmap *out);
+/* Run the callback for each codepoint at one scale and
+ * register what it supplies; returns how many stored.
+ * Does not repaint (see refresh above). */
+static inline tokui_i64 tokui_glyph_provider_register_all(
+    tokui_glyph_provider_fn fn, void *ctx,
+    const tokui_i64 *cps, tokui_i64 n, tokui_i64 scale) {
+    tokui_i64 stored = 0;
+    for (tokui_i64 i = 0; i < n; i++) {
+        tokui_glyph_bitmap b;
+        if (fn(ctx, cps[i], scale, &b) == 1 &&
+            tokui_glyph_provider_set(
+                cps[i], scale,
+                tokui_glyph_metrics(b.w, b.h, b.dx, b.dy),
+                b.alpha, b.w * b.h) == 1)
+            stored++;
+    }
+    return stored;
+}
+/* Demand-driven flow: ask the current scene what is
+ * missing, run the callback for exactly those pairs,
+ * register, refresh. Returns how many stored. */
+static inline tokui_i64 tokui_glyph_provider_fill_missing(
+    tokui_glyph_provider_fn fn, void *ctx) {
+    tokui_i64 n = tokui_missing_glyph_count();
+    tokui_i64 stored = 0;
+    for (tokui_i64 i = 0; i < n; i++) {
+        tokui_i64 cp = tokui_missing_glyph_cp(i);
+        tokui_i64 scale = tokui_missing_glyph_scale(i);
+        tokui_glyph_bitmap b;
+        if (cp > 0 && fn(ctx, cp, scale, &b) == 1 &&
+            tokui_glyph_provider_set(
+                cp, scale,
+                tokui_glyph_metrics(b.w, b.h, b.dx, b.dy),
+                b.alpha, b.w * b.h) == 1)
+            stored++;
+    }
+    if (stored > 0) tokui_glyph_provider_refresh();
+    return stored;
+}
+/* Glyphs + shaping seam: glyph_supported(cp) 1 = the
+ * bundled fonts paint it natively, 0 = placeholder
+ * unless a provider glyph is registered; text_missing
+ * counts clusters with neither; text_shape writes the
+ * cluster JSON (cells/dir/glyph native|host|
+ * placeholder/joining/ligature) to the out buffer,
+ * returns its length. */
 tokui_i64 tokui_glyph_supported(tokui_i64 cp);
 tokui_i64 tokui_text_missing(const char *s, tokui_i64 len);
 tokui_i64 tokui_text_shape(const char *s, tokui_i64 len);
@@ -478,10 +615,243 @@ tokui_i64 tokui_live_text_len(void);
 tokui_i64 tokui_live_assertive(void);
 tokui_i64 tokui_focus_set(tokui_i64 i);
 tokui_i64 tokui_focus_current(void);
+/* Live interaction wiring: feed pointer events and the
+ * hover/pressed/focused paint state follows automatically
+ * (per-field focus ring in the scene, no recompile).
+ * Pointer calls return 1 when the scene changed (repaint).
+ * tokui_focus_set paints the ring too; set_id/advance are
+ * the by-id and Tab-direction forms. Overlay stack:
+ * dialog/menu/contextmenu/tooltip/select/popover (top-
+ * layer portal paint/hit, escaping scroll clipping);
+ * tokui_escape
+ * closes the top one only (1 closed, id at
+ * tokui_last_escape_*; 0 nothing open). Accelerators:
+ * chord -> action, normalised ("Shift+Ctrl+S" ==
+ * "ctrl+shift+s"); register 1 bound, 0 same action
+ * already, -1 conflict (unchanged), -2 invalid, -3 full
+ * (64). tokui_key routes one chord: 2 overlay closed,
+ * 1 accelerator (tokui_accel_action_*), 3 focus moved
+ * (Tab/Shift+Tab, trapped inside a modal dialog),
+ * 4 select popup key, 0 unhandled, -1 invalid.
+ * Popover/select/modal queries below: state -1 unknown,
+ * 0 closed, 1 open; popover side 0 top, 1 bottom,
+ * 2 left, 3 right. */
+tokui_i64 tokui_pointer_move(tokui_i64 x, tokui_i64 y);
+tokui_i64 tokui_pointer_down(tokui_i64 x, tokui_i64 y);
+tokui_i64 tokui_pointer_up(tokui_i64 x, tokui_i64 y);
+tokui_i64 tokui_pointer_leave(void);
+tokui_i64 tokui_hover_id_addr(void);
+tokui_i64 tokui_hover_id_len(void);
+tokui_i64 tokui_pressed_id_addr(void);
+tokui_i64 tokui_pressed_id_len(void);
+tokui_i64 tokui_focused_id_addr(void);
+tokui_i64 tokui_focused_id_len(void);
+tokui_i64 tokui_focus_set_id(const char *id, tokui_i64 len);
+tokui_i64 tokui_focus_advance(tokui_i64 dir);
+tokui_i64 tokui_overlay_open(const char *id, tokui_i64 len);
+tokui_i64 tokui_overlay_close(const char *id, tokui_i64 len);
+tokui_i64 tokui_overlay_is_open(const char *id, tokui_i64 len);
+tokui_i64 tokui_overlay_count(void);
+tokui_i64 tokui_overlay_top_addr(void);
+tokui_i64 tokui_overlay_top_len(void);
+tokui_i64 tokui_escape(void);
+tokui_i64 tokui_last_escape_addr(void);
+tokui_i64 tokui_last_escape_len(void);
+tokui_i64 tokui_popover_open(const char *id, tokui_i64 len);
+tokui_i64 tokui_popover_side(const char *id, tokui_i64 len);
+tokui_i64 tokui_popover_toggle(const char *id, tokui_i64 len);
+/* Widget promotions: accordion ids name a section
+ * (open -1 unknown, 0 closed, 1 open); stepper value
+ * (0 unknown -- tokui_stepper_can distinguishes),
+ * can -1 unknown, 0 cannot, 1 can; richtext plain
+ * text and selection copy. */
+tokui_i64 tokui_accordion_open(const char *id, tokui_i64 len);
+tokui_i64 tokui_accordion_toggle(const char *id, tokui_i64 len);
+tokui_i64 tokui_accordion_set(const char *id, tokui_i64 len,
+                              tokui_i64 open);
+tokui_i64 tokui_stepper_value(const char *id, tokui_i64 len);
+tokui_i64 tokui_stepper_can(const char *id, tokui_i64 len,
+                            tokui_i64 dir);
+tokui_i64 tokui_stepper_set(const char *id, tokui_i64 len,
+                            tokui_i64 value);
+tokui_i64 tokui_stepper_step(const char *id, tokui_i64 len,
+                             tokui_i64 dir);
+tokui_i64 tokui_stepper_input(const char *id, tokui_i64 len,
+                              const char *text,
+                              tokui_i64 text_len);
+tokui_i64 tokui_richtext_text_addr(const char *id,
+                                   tokui_i64 len);
+tokui_i64 tokui_richtext_text_len(const char *id,
+                                  tokui_i64 len);
+tokui_i64 tokui_richtext_copy(const char *id, tokui_i64 len);
+tokui_i64 tokui_select_open(const char *id, tokui_i64 len);
+tokui_i64 tokui_select_index(const char *id, tokui_i64 len);
+tokui_i64 tokui_select_value_addr(const char *id,
+                                  tokui_i64 len);
+tokui_i64 tokui_select_value_len(const char *id,
+                                 tokui_i64 len);
+tokui_i64 tokui_select_pick(const char *id, tokui_i64 len,
+                            tokui_i64 idx);
+tokui_i64 tokui_select_pick_value(const char *id,
+                                  tokui_i64 len,
+                                  const char *value,
+                                  tokui_i64 value_len);
+tokui_i64 tokui_modal_id_addr(void);
+tokui_i64 tokui_modal_id_len(void);
+tokui_i64 tokui_accel_register(const char *chord,
+                               tokui_i64 chord_len,
+                               const char *action,
+                               tokui_i64 action_len);
+tokui_i64 tokui_accel_unregister(const char *chord,
+                                 tokui_i64 len);
+tokui_i64 tokui_accel_dispatch(const char *chord,
+                               tokui_i64 len);
+tokui_i64 tokui_accel_action_addr(void);
+tokui_i64 tokui_accel_action_len(void);
+tokui_i64 tokui_accel_count(void);
+tokui_i64 tokui_accel_clear(void);
+tokui_i64 tokui_accel_chord_addr(tokui_i64 i);
+tokui_i64 tokui_accel_chord_len(tokui_i64 i);
+tokui_i64 tokui_accel_action_at_addr(tokui_i64 i);
+tokui_i64 tokui_accel_action_at_len(tokui_i64 i);
+tokui_i64 tokui_key(const char *chord, tokui_i64 len);
 tokui_i64 tokui_viewport_w(void);
 tokui_i64 tokui_viewport_h(void);
 tokui_i64 tokui_tdl_version(void);
 tokui_i64 tokui_arena_used(void);
+
+/* Host contract v2 seam (core/runtime side; the
+ * platform side is hosts/tokui_host.h, same codes):
+ * the app requests fullscreen / a native file dialog
+ * and queries outputs and window placement; the host
+ * reports capabilities, confirmed fullscreen state,
+ * the output list, placement and dialog results.
+ * Status codes: 0 ok, -1 unsupported (no capability
+ * reported -- the default), -2 invalid, -3 busy,
+ * -4 not ready, -5 failed, -6 cancelled (dialog).
+ * Capability bits: 1 fullscreen, 2 outputs, 4 dialog
+ * open, 8 dialog save, 16 placement. Scale is in
+ * thousandths (1250 = 1.25). Geometry is logical
+ * points. Fullscreen state: 0 windowed, 1 fullscreen,
+ * 2 pending enter, 3 pending exit; a request returns
+ * a request id > 0, 0 already satisfied/heading there,
+ * or a negative status. Output field codes:
+ * 0 id 1 x 2 y 3 w 4 h 5 scale_milli 6 primary
+ * 7 current 8 work_x 9 work_y 10 work_w 11 work_h
+ * (-1000000000 for a bad index/field). Placement field
+ * codes: 0 x 1 y 2 w 3 h 4 has_position 5 output
+ * 6 scale_milli 7 fullscreen (same sentinel before any
+ * report; x/y meaningful only with has_position).
+ * Dialog kind 0 open / 1 save, multiple is open-only,
+ * filters "Label|*.png;*.jpg|Text|*.txt" (empty = all
+ * files). One dialog at a time; a completed result
+ * stays readable until tokui_file_dialog_clear, and
+ * requesting before that is busy. The host adds result
+ * paths then seals with tokui_file_dialog_result;
+ * sealing OK with no paths seals failed instead. */
+tokui_i64 tokui_host_caps_set(tokui_i64 bits);
+tokui_i64 tokui_host_caps(void);
+tokui_i64 tokui_fullscreen_request(tokui_i64 on,
+                                   tokui_i64 output);
+tokui_i64 tokui_fullscreen_state(void);
+tokui_i64 tokui_fullscreen_output(void);
+tokui_i64 tokui_fullscreen_pending(void);
+tokui_i64 tokui_fullscreen_pending_output(void);
+tokui_i64 tokui_fullscreen_report(tokui_i64 state,
+                                  tokui_i64 output);
+tokui_i64 tokui_outputs_reset(void);
+tokui_i64 tokui_output_add(tokui_i64 id, tokui_i64 x,
+                           tokui_i64 y, tokui_i64 w,
+                           tokui_i64 h,
+                           tokui_i64 scale_milli);
+tokui_i64 tokui_output_flags(tokui_i64 id,
+                             tokui_i64 primary,
+                             tokui_i64 current);
+tokui_i64 tokui_output_work(tokui_i64 id, tokui_i64 x,
+                            tokui_i64 y, tokui_i64 w,
+                            tokui_i64 h);
+tokui_i64 tokui_output_name_set(tokui_i64 id,
+                                const char *name,
+                                tokui_i64 len);
+tokui_i64 tokui_output_count(void);
+tokui_i64 tokui_output_field(tokui_i64 i,
+                             tokui_i64 field);
+tokui_i64 tokui_output_name_addr(tokui_i64 i);
+tokui_i64 tokui_output_name_len(tokui_i64 i);
+tokui_i64 tokui_output_at(tokui_i64 x, tokui_i64 y);
+tokui_i64 tokui_output_pick(tokui_i64 x, tokui_i64 y,
+                            tokui_i64 w, tokui_i64 h);
+tokui_i64 tokui_placement_report(tokui_i64 x, tokui_i64 y,
+                                 tokui_i64 w, tokui_i64 h,
+                                 tokui_i64 output,
+                                 tokui_i64 scale_milli);
+tokui_i64 tokui_placement_flags(tokui_i64 has_position,
+                                tokui_i64 fullscreen);
+tokui_i64 tokui_placement_field(tokui_i64 field);
+tokui_i64 tokui_window_output(void);
+/* Dialog request strings stage first (field 0 title,
+ * 1 initial dir, 2 initial name, 3 filters) because a
+ * slice costs two argument registers in the Tok core;
+ * tokui_file_dialog_request_full below is the one-call
+ * form. Pending-request getters are for the host. */
+tokui_i64 tokui_file_dialog_stage(tokui_i64 field,
+                                  const char *value,
+                                  tokui_i64 len);
+tokui_i64 tokui_file_dialog_request(tokui_i64 kind,
+                                    tokui_i64 multiple);
+tokui_i64 tokui_file_dialog_pending(void);
+tokui_i64 tokui_file_dialog_kind(void);
+tokui_i64 tokui_file_dialog_multiple(void);
+tokui_i64 tokui_file_dialog_title_addr(void);
+tokui_i64 tokui_file_dialog_title_len(void);
+tokui_i64 tokui_file_dialog_dir_addr(void);
+tokui_i64 tokui_file_dialog_dir_len(void);
+tokui_i64 tokui_file_dialog_name_addr(void);
+tokui_i64 tokui_file_dialog_name_len(void);
+tokui_i64 tokui_file_dialog_filters_addr(void);
+tokui_i64 tokui_file_dialog_filters_len(void);
+tokui_i64 tokui_file_dialog_path_add(const char *path,
+                                     tokui_i64 len);
+tokui_i64 tokui_file_dialog_result(tokui_i64 id,
+                                   tokui_i64 code);
+tokui_i64 tokui_file_dialog_result_code(void);
+tokui_i64 tokui_file_dialog_result_count(void);
+tokui_i64 tokui_file_dialog_result_path_addr(tokui_i64 i);
+tokui_i64 tokui_file_dialog_result_path_len(tokui_i64 i);
+tokui_i64 tokui_file_dialog_clear(void);
+tokui_i64 tokui_host_seam_reset(void);
+/* One-call dialog request: stages the strings and
+ * requests. An unconsumed previous result is busy, not
+ * silently overwritten -- clear it explicitly first.
+ * NULL string = empty.
+ * Returns the request id or a negative status; a
+ * staging failure leaves nothing pending. */
+static inline tokui_i64 tokui_file_dialog_request_full(
+    tokui_i64 kind, tokui_i64 multiple,
+    const char *title, tokui_i64 title_len,
+    const char *dir, tokui_i64 dir_len,
+    const char *name, tokui_i64 name_len,
+    const char *filters, tokui_i64 filters_len) {
+    tokui_i64 rc;
+    if (!title) { title = ""; title_len = 0; }
+    if (!dir) { dir = ""; dir_len = 0; }
+    if (!name) { name = ""; name_len = 0; }
+    if (!filters) { filters = ""; filters_len = 0; }
+    rc = tokui_file_dialog_stage(0, title, title_len);
+    if (rc == 0)
+        rc = tokui_file_dialog_stage(1, dir, dir_len);
+    if (rc == 0)
+        rc = tokui_file_dialog_stage(2, name, name_len);
+    if (rc == 0)
+        rc = tokui_file_dialog_stage(3, filters,
+                                     filters_len);
+    if (rc != 0) {
+        if (tokui_file_dialog_result_code() == -4)
+            tokui_file_dialog_clear();
+        return rc;
+    }
+    return tokui_file_dialog_request(kind, multiple);
+}
 
 /* In-memory composite: begin(w,h), then items in paint
  * order. tokui_comp_region sets the pending x,y,w,h used by

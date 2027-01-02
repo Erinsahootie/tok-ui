@@ -60,6 +60,8 @@ mod ffi {
         pub fn tokui_parse_tdl(data: *const u8, len: I64) -> I64;
         pub fn tokui_set_time(ms: I64) -> I64;
         pub fn tokui_time() -> I64;
+        pub fn tokui_reduced_motion(on: I64) -> I64;
+        pub fn tokui_reduced_motion_id() -> I64;
         pub fn tokui_paint() -> I64;
         pub fn tokui_dirty_reset() -> I64;
         pub fn tokui_dirty_add(x: I64, y: I64, w: I64, h: I64) -> I64;
@@ -100,6 +102,8 @@ mod ffi {
         pub fn tokui_sel_start(id: *const u8, id_len: I64) -> I64;
         pub fn tokui_sel_end(id: *const u8, id_len: I64) -> I64;
         pub fn tokui_caret_at(id: *const u8, id_len: I64, x: I64, y: I64) -> I64;
+        pub fn tokui_caret_move(id: *const u8, id_len: I64, delta: I64) -> I64;
+        pub fn tokui_caret_move_visual(id: *const u8, id_len: I64, delta: I64) -> I64;
         pub fn tokui_contextmenu_show(id: *const u8, id_len: I64, x: I64, y: I64) -> I64;
         pub fn tokui_contextmenu_hide(id: *const u8, id_len: I64) -> I64;
         pub fn tokui_contextmenu_open(id: *const u8, id_len: I64) -> I64;
@@ -132,6 +136,7 @@ mod ffi {
         pub fn tokui_edit_paste(id: *const u8, id_len: I64) -> I64;
         pub fn tokui_edit_insert(id: *const u8, id_len: I64, text: *const u8, len: I64) -> I64;
         pub fn tokui_edit_backspace(id: *const u8, id_len: I64) -> I64;
+        pub fn tokui_edit_delete(id: *const u8, id_len: I64) -> I64;
         pub fn tokui_ime_begin(id: *const u8, id_len: I64) -> I64;
         pub fn tokui_ime_update(id: *const u8, id_len: I64, text: *const u8, len: I64) -> I64;
         pub fn tokui_ime_commit(id: *const u8, id_len: I64, text: *const u8, len: I64) -> I64;
@@ -195,6 +200,66 @@ mod ffi {
         pub fn tokui_text_dir(s: *const u8, len: I64) -> I64;
         pub fn tokui_text_visual_addr(s: *const u8, len: I64) -> I64;
         pub fn tokui_text_visual_len(s: *const u8, len: I64) -> I64;
+        pub fn tokui_text_graphemes(s: *const u8, len: I64) -> I64;
+        pub fn tokui_text_grapheme_next(s: *const u8, len: I64, i: I64) -> I64;
+        pub fn tokui_text_grapheme_prev(s: *const u8, len: I64, i: I64) -> I64;
+        pub fn tokui_text_grapheme_snap(s: *const u8, len: I64, i: I64) -> I64;
+        pub fn tokui_glyph_metrics(w: I64, h: I64, dx: I64, dy: I64) -> I64;
+        pub fn tokui_glyph_provider_set(cp: I64, scale: I64, metrics: I64, alpha: *const u8, alpha_len: I64) -> I64;
+        pub fn tokui_glyph_provider_remove(cp: I64, scale: I64) -> I64;
+        pub fn tokui_glyph_provider_clear() -> I64;
+        pub fn tokui_glyph_provider_count() -> I64;
+        pub fn tokui_glyph_provider_has(cp: I64, scale: I64) -> I64;
+        pub fn tokui_glyph_provider_hits() -> I64;
+        pub fn tokui_glyph_provider_misses() -> I64;
+        pub fn tokui_glyph_provider_refresh() -> I64;
+        pub fn tokui_missing_glyph_count() -> I64;
+        pub fn tokui_missing_glyph_cp(i: I64) -> I64;
+        pub fn tokui_missing_glyph_scale(i: I64) -> I64;
+        pub fn tokui_host_caps_set(bits: I64) -> I64;
+        pub fn tokui_host_caps() -> I64;
+        pub fn tokui_fullscreen_request(on: I64, output: I64) -> I64;
+        pub fn tokui_fullscreen_state() -> I64;
+        pub fn tokui_fullscreen_output() -> I64;
+        pub fn tokui_fullscreen_pending() -> I64;
+        pub fn tokui_fullscreen_pending_output() -> I64;
+        pub fn tokui_fullscreen_report(state: I64, output: I64) -> I64;
+        pub fn tokui_outputs_reset() -> I64;
+        pub fn tokui_output_add(id: I64, x: I64, y: I64, w: I64, h: I64, scale_milli: I64) -> I64;
+        pub fn tokui_output_flags(id: I64, primary: I64, current: I64) -> I64;
+        pub fn tokui_output_work(id: I64, x: I64, y: I64, w: I64, h: I64) -> I64;
+        pub fn tokui_output_name_set(id: I64, name: *const u8, len: I64) -> I64;
+        pub fn tokui_output_count() -> I64;
+        pub fn tokui_output_field(i: I64, field: I64) -> I64;
+        pub fn tokui_output_name_addr(i: I64) -> I64;
+        pub fn tokui_output_name_len(i: I64) -> I64;
+        pub fn tokui_output_at(x: I64, y: I64) -> I64;
+        pub fn tokui_output_pick(x: I64, y: I64, w: I64, h: I64) -> I64;
+        pub fn tokui_placement_report(x: I64, y: I64, w: I64, h: I64, output: I64, scale_milli: I64) -> I64;
+        pub fn tokui_placement_flags(has_position: I64, fullscreen: I64) -> I64;
+        pub fn tokui_placement_field(field: I64) -> I64;
+        pub fn tokui_window_output() -> I64;
+        pub fn tokui_file_dialog_stage(field: I64, value: *const u8, len: I64) -> I64;
+        pub fn tokui_file_dialog_request(kind: I64, multiple: I64) -> I64;
+        pub fn tokui_file_dialog_pending() -> I64;
+        pub fn tokui_file_dialog_kind() -> I64;
+        pub fn tokui_file_dialog_multiple() -> I64;
+        pub fn tokui_file_dialog_title_addr() -> I64;
+        pub fn tokui_file_dialog_title_len() -> I64;
+        pub fn tokui_file_dialog_dir_addr() -> I64;
+        pub fn tokui_file_dialog_dir_len() -> I64;
+        pub fn tokui_file_dialog_name_addr() -> I64;
+        pub fn tokui_file_dialog_name_len() -> I64;
+        pub fn tokui_file_dialog_filters_addr() -> I64;
+        pub fn tokui_file_dialog_filters_len() -> I64;
+        pub fn tokui_file_dialog_path_add(path: *const u8, len: I64) -> I64;
+        pub fn tokui_file_dialog_result(id: I64, code: I64) -> I64;
+        pub fn tokui_file_dialog_result_code() -> I64;
+        pub fn tokui_file_dialog_result_count() -> I64;
+        pub fn tokui_file_dialog_result_path_addr(i: I64) -> I64;
+        pub fn tokui_file_dialog_result_path_len(i: I64) -> I64;
+        pub fn tokui_file_dialog_clear() -> I64;
+        pub fn tokui_host_seam_reset() -> I64;
         pub fn tokui_glyph_supported(cp: I64) -> I64;
         pub fn tokui_text_missing(s: *const u8, len: I64) -> I64;
         pub fn tokui_text_shape(s: *const u8, len: I64) -> I64;
@@ -226,6 +291,91 @@ mod ffi {
         pub fn tokui_live_assertive() -> I64;
         pub fn tokui_focus_set(i: I64) -> I64;
         pub fn tokui_focus_current() -> I64;
+        pub fn tokui_pointer_move(x: I64, y: I64) -> I64;
+        pub fn tokui_pointer_down(x: I64, y: I64) -> I64;
+        pub fn tokui_pointer_up(x: I64, y: I64) -> I64;
+        pub fn tokui_pointer_leave() -> I64;
+        pub fn tokui_hover_id_addr() -> I64;
+        pub fn tokui_hover_id_len() -> I64;
+        pub fn tokui_pressed_id_addr() -> I64;
+        pub fn tokui_pressed_id_len() -> I64;
+        pub fn tokui_focused_id_addr() -> I64;
+        pub fn tokui_focused_id_len() -> I64;
+        pub fn tokui_focus_set_id(id: *const u8, len: I64) -> I64;
+        pub fn tokui_focus_advance(dir: I64) -> I64;
+        pub fn tokui_overlay_open(id: *const u8, len: I64) -> I64;
+        pub fn tokui_overlay_close(id: *const u8, len: I64) -> I64;
+        pub fn tokui_overlay_is_open(id: *const u8, len: I64) -> I64;
+        pub fn tokui_overlay_count() -> I64;
+        pub fn tokui_overlay_top_addr() -> I64;
+        pub fn tokui_overlay_top_len() -> I64;
+        pub fn tokui_escape() -> I64;
+        pub fn tokui_popover_open(id: *const u8, len: I64) -> I64;
+        pub fn tokui_popover_side(id: *const u8, len: I64) -> I64;
+        pub fn tokui_popover_toggle(id: *const u8, len: I64)
+            -> I64;
+        pub fn tokui_accordion_open(id: *const u8, len: I64)
+            -> I64;
+        pub fn tokui_accordion_toggle(id: *const u8, len: I64)
+            -> I64;
+        pub fn tokui_accordion_set(
+            id: *const u8, len: I64, open: I64,
+        ) -> I64;
+        pub fn tokui_stepper_value(id: *const u8, len: I64)
+            -> I64;
+        pub fn tokui_stepper_can(
+            id: *const u8, len: I64, dir: I64,
+        ) -> I64;
+        pub fn tokui_stepper_set(
+            id: *const u8, len: I64, value: I64,
+        ) -> I64;
+        pub fn tokui_stepper_step(
+            id: *const u8, len: I64, dir: I64,
+        ) -> I64;
+        pub fn tokui_stepper_input(
+            id: *const u8, len: I64,
+            text: *const u8, text_len: I64,
+        ) -> I64;
+        pub fn tokui_richtext_text_addr(id: *const u8, len: I64)
+            -> I64;
+        pub fn tokui_richtext_text_len(id: *const u8, len: I64)
+            -> I64;
+        pub fn tokui_richtext_copy(id: *const u8, len: I64)
+            -> I64;
+        pub fn tokui_select_open(id: *const u8, len: I64) -> I64;
+        pub fn tokui_select_index(id: *const u8, len: I64) -> I64;
+        pub fn tokui_select_value_addr(id: *const u8, len: I64)
+            -> I64;
+        pub fn tokui_select_value_len(id: *const u8, len: I64)
+            -> I64;
+        pub fn tokui_select_pick(id: *const u8, len: I64,
+                                 idx: I64) -> I64;
+        pub fn tokui_select_pick_value(id: *const u8, len: I64,
+                                       value: *const u8,
+                                       value_len: I64) -> I64;
+        pub fn tokui_modal_id_addr() -> I64;
+        pub fn tokui_modal_id_len() -> I64;
+        pub fn tokui_last_escape_addr() -> I64;
+        pub fn tokui_last_escape_len() -> I64;
+        pub fn tokui_accel_register(
+            chord: *const u8, chord_len: I64,
+            action: *const u8, action_len: I64,
+        ) -> I64;
+        pub fn tokui_accel_unregister(
+            chord: *const u8, len: I64,
+        ) -> I64;
+        pub fn tokui_accel_dispatch(
+            chord: *const u8, len: I64,
+        ) -> I64;
+        pub fn tokui_accel_action_addr() -> I64;
+        pub fn tokui_accel_action_len() -> I64;
+        pub fn tokui_accel_count() -> I64;
+        pub fn tokui_accel_clear() -> I64;
+        pub fn tokui_accel_chord_addr(i: I64) -> I64;
+        pub fn tokui_accel_chord_len(i: I64) -> I64;
+        pub fn tokui_accel_action_at_addr(i: I64) -> I64;
+        pub fn tokui_accel_action_at_len(i: I64) -> I64;
+        pub fn tokui_key(chord: *const u8, len: I64) -> I64;
         pub fn tokui_viewport_w() -> I64;
         pub fn tokui_viewport_h() -> I64;
         pub fn tokui_tdl_version() -> I64;
@@ -385,6 +535,110 @@ pub struct LiveEvent {
     pub assertive: bool,
 }
 
+/// A host-rasterised glyph for the glyph provider:
+/// ink box `w`x`h` px at offset (`dx`, `dy`) from the
+/// cell origin, `alpha` row-major coverage bytes
+/// (`w * h` of them). See
+/// [`Tokui::glyph_provider_set`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GlyphBitmap {
+    pub w: i64,
+    pub h: i64,
+    pub dx: i64,
+    pub dy: i64,
+    pub alpha: Vec<u8>,
+}
+
+/// Host contract v2 status codes, shared with the C
+/// host header and the core seam: 0 ok, -1 unsupported,
+/// -2 invalid, -3 busy, -4 not ready, -5 failed,
+/// -6 cancelled (file dialog dismissed by the user).
+pub mod host_status {
+    pub const OK: i64 = 0;
+    pub const UNSUPPORTED: i64 = -1;
+    pub const INVALID: i64 = -2;
+    pub const BUSY: i64 = -3;
+    pub const NOT_READY: i64 = -4;
+    pub const FAILED: i64 = -5;
+    pub const CANCELLED: i64 = -6;
+}
+
+/// Host contract v2 capability bits for
+/// [`Tokui::host_caps_set`].
+pub mod host_cap {
+    pub const FULLSCREEN: i64 = 1;
+    pub const OUTPUTS: i64 = 2;
+    pub const FILE_DIALOG_OPEN: i64 = 4;
+    pub const FILE_DIALOG_SAVE: i64 = 8;
+    pub const PLACEMENT: i64 = 16;
+}
+
+/// Confirmed/pending fullscreen state. A request is not
+/// a fact: `PendingEnter`/`PendingExit` until the host
+/// reports the platform-confirmed state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FullscreenState {
+    Windowed,
+    Fullscreen,
+    PendingEnter,
+    PendingExit,
+}
+
+/// One display output: logical bounds and work area in
+/// the platform global space, scale in thousandths
+/// (1250 = 1.25 device px per point).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostOutput {
+    pub id: i64,
+    pub x: i64,
+    pub y: i64,
+    pub w: i64,
+    pub h: i64,
+    pub scale_milli: i64,
+    pub primary: bool,
+    pub current: bool,
+    pub work_x: i64,
+    pub work_y: i64,
+    pub work_w: i64,
+    pub work_h: i64,
+    pub name: String,
+}
+
+impl HostOutput {
+    pub fn scale(&self) -> f64 {
+        self.scale_milli as f64 / 1000.0
+    }
+}
+
+/// Window placement as last reported by the host. `x`/`y`
+/// are meaningful only when `has_position` is true
+/// (Wayland clients are not told a position).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WindowPlacement {
+    pub x: i64,
+    pub y: i64,
+    pub w: i64,
+    pub h: i64,
+    pub has_position: bool,
+    pub output_id: i64,
+    pub scale_milli: i64,
+    pub fullscreen: bool,
+}
+
+/// A pending native file dialog request, for the host
+/// side of the seam. `filters` uses the portable
+/// spelling `"Label|*.png;*.jpg|Text|*.txt"`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileDialogRequest {
+    pub id: i64,
+    pub save: bool,
+    pub multiple: bool,
+    pub title: String,
+    pub initial_dir: String,
+    pub initial_name: String,
+    pub filters: String,
+}
+
 fn err_string(addr: i64, len: i64) -> String {
     if len <= 0 {
         return String::new();
@@ -531,6 +785,23 @@ impl Tokui {
     /// Current animation clock in milliseconds.
     pub fn time(&self) -> i64 {
         unsafe { ffi::tokui_time() }
+    }
+
+    /// Set the reduced-motion token. When enabled, state
+    /// transitions are instant and spinner,
+    /// indeterminate-progress, caret and retained animated
+    /// image animation rest at their initial frame. When
+    /// disabled, normal animation resumes at the current
+    /// clock. The setting survives compiles.
+    pub fn set_reduced_motion(&mut self, on: bool) {
+        unsafe {
+            ffi::tokui_reduced_motion(if on { 1 } else { 0 })
+        };
+    }
+
+    /// Whether the reduced-motion token is enabled.
+    pub fn reduced_motion(&self) -> bool {
+        unsafe { ffi::tokui_reduced_motion_id() == 1 }
     }
 
     /// Rasterise the current draw list into the framebuffer.
@@ -688,6 +959,372 @@ impl Tokui {
         }
     }
 
+    /// Live interaction wiring: feed pointer events and
+    /// hover/pressed/focused paint follows automatically
+    /// (per-field focus ring in the scene, no recompile).
+    /// Each returns `true` when the scene changed (repaint).
+    /// Pointer down focuses a focusable field and blurs
+    /// elsewhere; pressed paint shows only while the
+    /// pointer is over the pressed node.
+    pub fn pointer_move(&mut self, x: i64, y: i64) -> bool {
+        unsafe { ffi::tokui_pointer_move(x, y) == 1 }
+    }
+    /// See [`Tokui::pointer_move`].
+    pub fn pointer_down(&mut self, x: i64, y: i64) -> bool {
+        unsafe { ffi::tokui_pointer_down(x, y) == 1 }
+    }
+    /// See [`Tokui::pointer_move`].
+    pub fn pointer_up(&mut self, x: i64, y: i64) -> bool {
+        unsafe { ffi::tokui_pointer_up(x, y) == 1 }
+    }
+    /// Pointer left the surface: hover/pressed clear.
+    pub fn pointer_leave(&mut self) -> bool {
+        unsafe { ffi::tokui_pointer_leave() == 1 }
+    }
+    /// Id of the live hovered / pressed / focused node
+    /// (empty when none).
+    pub fn hover_id(&mut self) -> String {
+        err_string(
+            unsafe { ffi::tokui_hover_id_addr() },
+            unsafe { ffi::tokui_hover_id_len() },
+        )
+    }
+    /// See [`Tokui::hover_id`].
+    pub fn pressed_id(&mut self) -> String {
+        err_string(
+            unsafe { ffi::tokui_pressed_id_addr() },
+            unsafe { ffi::tokui_pressed_id_len() },
+        )
+    }
+    /// See [`Tokui::hover_id`].
+    pub fn focused_id(&mut self) -> String {
+        err_string(
+            unsafe { ffi::tokui_focused_id_addr() },
+            unsafe { ffi::tokui_focused_id_len() },
+        )
+    }
+    /// Focus the field with this `id=` (ring paints in the
+    /// scene); `false` if it is not focusable.
+    pub fn focus_set_id(&mut self, id: &str) -> bool {
+        unsafe {
+            ffi::tokui_focus_set_id(id.as_ptr(), id.len() as i64)
+                == 1
+        }
+    }
+    /// Tab direction focus move (`dir >= 0` next, else
+    /// previous, wrapping); returns the new focus index.
+    pub fn focus_advance(&mut self, dir: i64) -> i64 {
+        unsafe { ffi::tokui_focus_advance(dir) }
+    }
+    /// Overlay stack (dialog/menu/contextmenu/tooltip/
+    /// select/popover, painted and hit in a top-layer
+    /// portal above parents and outside scroll clipping):
+    /// open/close by id, read state (-1 not an overlay
+    /// kind, 0 closed, 1 open), count, top id.
+    pub fn overlay_open(&mut self, id: &str) -> bool {
+        unsafe {
+            ffi::tokui_overlay_open(id.as_ptr(), id.len() as i64)
+                == 1
+        }
+    }
+    /// See [`Tokui::overlay_open`].
+    pub fn overlay_close(&mut self, id: &str) -> bool {
+        unsafe {
+            ffi::tokui_overlay_close(id.as_ptr(), id.len() as i64)
+                == 1
+        }
+    }
+    /// See [`Tokui::overlay_open`].
+    pub fn overlay_is_open(&mut self, id: &str) -> i64 {
+        unsafe {
+            ffi::tokui_overlay_is_open(
+                id.as_ptr(), id.len() as i64,
+            )
+        }
+    }
+    /// See [`Tokui::overlay_open`].
+    pub fn overlay_count(&mut self) -> i64 {
+        unsafe { ffi::tokui_overlay_count() }
+    }
+    /// See [`Tokui::overlay_open`].
+    pub fn overlay_top_id(&mut self) -> String {
+        err_string(
+            unsafe { ffi::tokui_overlay_top_addr() },
+            unsafe { ffi::tokui_overlay_top_len() },
+        )
+    }
+    /// Escape: close the top overlay only; returns its id,
+    /// or empty when nothing was open.
+    pub fn escape(&mut self) -> String {
+        if unsafe { ffi::tokui_escape() } != 1 {
+            return String::new();
+        }
+        err_string(
+            unsafe { ffi::tokui_last_escape_addr() },
+            unsafe { ffi::tokui_last_escape_len() },
+        )
+    }
+    /// Popover state (-1 unknown/wrong kind, 0 closed,
+    /// 1 open), effective placed side (0 top, 1 bottom,
+    /// 2 left, 3 right), and toggle through the stack.
+    pub fn popover_open(&mut self, id: &str) -> i64 {
+        unsafe {
+            ffi::tokui_popover_open(id.as_ptr(), id.len() as i64)
+        }
+    }
+    /// See [`Tokui::popover_open`].
+    pub fn popover_side(&mut self, id: &str) -> i64 {
+        unsafe {
+            ffi::tokui_popover_side(id.as_ptr(), id.len() as i64)
+        }
+    }
+    /// See [`Tokui::popover_open`].
+    pub fn popover_toggle(&mut self, id: &str) -> bool {
+        unsafe {
+            ffi::tokui_popover_toggle(
+                id.as_ptr(), id.len() as i64,
+            ) == 1
+        }
+    }
+    /// Accordion section state (-1 unknown/wrong kind,
+    /// 0 closed, 1 open); the id names a section.
+    pub fn accordion_open(&mut self, id: &str) -> i64 {
+        unsafe {
+            ffi::tokui_accordion_open(
+                id.as_ptr(), id.len() as i64,
+            )
+        }
+    }
+    /// See [`Tokui::accordion_open`]. Refused (false)
+    /// for a disabled section or closing the sole open
+    /// section of an always-open accordion.
+    pub fn accordion_toggle(&mut self, id: &str) -> bool {
+        unsafe {
+            ffi::tokui_accordion_toggle(
+                id.as_ptr(), id.len() as i64,
+            ) == 1
+        }
+    }
+    /// See [`Tokui::accordion_toggle`].
+    pub fn accordion_set(&mut self, id: &str, open: bool)
+        -> bool
+    {
+        unsafe {
+            ffi::tokui_accordion_set(
+                id.as_ptr(), id.len() as i64,
+                i64::from(open),
+            ) == 1
+        }
+    }
+    /// Integer stepper value (0 for unknown/wrong kind;
+    /// use [`Tokui::stepper_can`] to distinguish).
+    pub fn stepper_value(&mut self, id: &str) -> i64 {
+        unsafe {
+            ffi::tokui_stepper_value(
+                id.as_ptr(), id.len() as i64,
+            )
+        }
+    }
+    /// -1 unknown/wrong kind, 0 cannot step that way
+    /// (bound or disabled), 1 can.
+    pub fn stepper_can(&mut self, id: &str, dir: i64) -> i64 {
+        unsafe {
+            ffi::tokui_stepper_can(
+                id.as_ptr(), id.len() as i64, dir,
+            )
+        }
+    }
+    /// Set a stepper value (snapped to the step grid,
+    /// clamped to min/max).
+    pub fn stepper_set(&mut self, id: &str, value: i64)
+        -> bool
+    {
+        unsafe {
+            ffi::tokui_stepper_set(
+                id.as_ptr(), id.len() as i64, value,
+            ) == 1
+        }
+    }
+    /// Step a stepper one step in `dir`'s sign (wraps
+    /// when cyclic; false at a non-cyclic bound).
+    pub fn stepper_step(&mut self, id: &str, dir: i64) -> bool {
+        unsafe {
+            ffi::tokui_stepper_step(
+                id.as_ptr(), id.len() as i64, dir,
+            ) == 1
+        }
+    }
+    /// Strict typed stepper input: one signed integer
+    /// with an optional exact unit suffix.
+    pub fn stepper_input(&mut self, id: &str, text: &str)
+        -> bool
+    {
+        unsafe {
+            ffi::tokui_stepper_input(
+                id.as_ptr(), id.len() as i64,
+                text.as_ptr(), text.len() as i64,
+            ) == 1
+        }
+    }
+    /// Richtext plain text (markup stripped); empty for
+    /// an unknown/wrong-kind id.
+    pub fn richtext_text(&mut self, id: &str) -> String {
+        err_string(
+            unsafe {
+                ffi::tokui_richtext_text_addr(
+                    id.as_ptr(), id.len() as i64,
+                )
+            },
+            unsafe {
+                ffi::tokui_richtext_text_len(
+                    id.as_ptr(), id.len() as i64,
+                )
+            },
+        )
+    }
+    /// Copy the selected richtext plain text to the
+    /// internal clipboard.
+    pub fn richtext_copy(&mut self, id: &str) -> bool {
+        unsafe {
+            ffi::tokui_richtext_copy(
+                id.as_ptr(), id.len() as i64,
+            ) == 1
+        }
+    }
+    /// Native select popup: open state (-1/0/1), chosen
+    /// index/value, pick by index or value (picking
+    /// closes the popup; disabled rows refuse).
+    pub fn select_open(&mut self, id: &str) -> i64 {
+        unsafe {
+            ffi::tokui_select_open(id.as_ptr(), id.len() as i64)
+        }
+    }
+    /// See [`Tokui::select_open`].
+    pub fn select_index(&mut self, id: &str) -> i64 {
+        unsafe {
+            ffi::tokui_select_index(id.as_ptr(), id.len() as i64)
+        }
+    }
+    /// See [`Tokui::select_open`].
+    pub fn select_value(&mut self, id: &str) -> String {
+        err_string(
+            unsafe {
+                ffi::tokui_select_value_addr(
+                    id.as_ptr(), id.len() as i64,
+                )
+            },
+            unsafe {
+                ffi::tokui_select_value_len(
+                    id.as_ptr(), id.len() as i64,
+                )
+            },
+        )
+    }
+    /// See [`Tokui::select_open`].
+    pub fn select_pick(&mut self, id: &str, idx: i64) -> bool {
+        unsafe {
+            ffi::tokui_select_pick(
+                id.as_ptr(), id.len() as i64, idx,
+            ) == 1
+        }
+    }
+    /// See [`Tokui::select_open`].
+    pub fn select_pick_value(
+        &mut self, id: &str, value: &str,
+    ) -> bool {
+        unsafe {
+            ffi::tokui_select_pick_value(
+                id.as_ptr(), id.len() as i64,
+                value.as_ptr(), value.len() as i64,
+            ) == 1
+        }
+    }
+    /// Top modal dialog id (empty when no modal focus
+    /// trap is active).
+    pub fn modal_id(&mut self) -> String {
+        err_string(
+            unsafe { ffi::tokui_modal_id_addr() },
+            unsafe { ffi::tokui_modal_id_len() },
+        )
+    }
+    /// Accelerator registry: chord -> action, normalised
+    /// (`"Shift+Ctrl+S"` == `"ctrl+shift+s"`). Register
+    /// returns 1 bound, 0 already bound to the same action,
+    /// -1 conflict (registry unchanged), -2 invalid,
+    /// -3 full (64). Survives compiles.
+    pub fn accel_register(
+        &mut self, chord: &str, action: &str,
+    ) -> i64 {
+        unsafe {
+            ffi::tokui_accel_register(
+                chord.as_ptr(), chord.len() as i64,
+                action.as_ptr(), action.len() as i64,
+            )
+        }
+    }
+    /// See [`Tokui::accel_register`].
+    pub fn accel_unregister(&mut self, chord: &str) -> bool {
+        unsafe {
+            ffi::tokui_accel_unregister(
+                chord.as_ptr(), chord.len() as i64,
+            ) == 1
+        }
+    }
+    /// Dispatch a chord; on a hit returns the action name.
+    pub fn accel_dispatch(&mut self, chord: &str) -> Option<String> {
+        let hit = unsafe {
+            ffi::tokui_accel_dispatch(
+                chord.as_ptr(), chord.len() as i64,
+            )
+        };
+        if hit != 1 {
+            return None;
+        }
+        Some(err_string(
+            unsafe { ffi::tokui_accel_action_addr() },
+            unsafe { ffi::tokui_accel_action_len() },
+        ))
+    }
+    /// Registered bindings as (canonical chord, action).
+    pub fn accel_bindings(&mut self) -> Vec<(String, String)> {
+        let n = unsafe { ffi::tokui_accel_count() };
+        (0..n)
+            .map(|i| {
+                (
+                    err_string(
+                        unsafe { ffi::tokui_accel_chord_addr(i) },
+                        unsafe { ffi::tokui_accel_chord_len(i) },
+                    ),
+                    err_string(
+                        unsafe {
+                            ffi::tokui_accel_action_at_addr(i)
+                        },
+                        unsafe {
+                            ffi::tokui_accel_action_at_len(i)
+                        },
+                    ),
+                )
+            })
+            .collect()
+    }
+    /// Drop every accelerator binding.
+    pub fn accel_clear(&mut self) {
+        unsafe { ffi::tokui_accel_clear() };
+    }
+    /// One key route: Escape closes the top overlay first,
+    /// then a registered accelerator, then Tab/Shift+Tab
+    /// move focus. Returns 2 overlay closed
+    /// ([`Tokui::escape`] id via a fresh call is not
+    /// available; read it from the return of `escape`
+    /// instead when needed), 1 accelerator, 3 focus moved
+    /// (trapped inside a modal dialog), 4 select popup
+    /// key, 0 unhandled, -1 invalid chord.
+    pub fn key(&mut self, chord: &str) -> i64 {
+        unsafe {
+            ffi::tokui_key(chord.as_ptr(), chord.len() as i64)
+        }
+    }
+
     /// Max scroll offset (px) of the scrollable node with
     /// this `id=` (`scroll`, `vlist`/`list virtual`, or
     /// `list` with `y=`); `None` if there is no such node
@@ -763,8 +1400,10 @@ impl Tokui {
         let v = unsafe { ffi::tokui_scroll_to_thumb(id.as_ptr(), id.len() as i64, py) };
         if v < 0 { None } else { Some(v) }
     }
-    /// Set caret/selection on an input/textarea (clamped
-    /// into `value=`; negative clears that part).
+    /// Set caret/selection on an input/textarea. Indices
+    /// are UTF-8 byte offsets into `value=`, snapped to
+    /// grapheme-cluster boundaries (caret/selection start
+    /// down, selection end up); negative clears that part.
     pub fn caret_set(&mut self, id: &str, caret: i64, sel: Option<(i64, i64)>) -> bool {
         let (a, b) = sel.unwrap_or((-1, -1));
         (unsafe { ffi::tokui_caret_set(id.as_ptr(), id.len() as i64, caret, a, b) }) == 1
@@ -779,9 +1418,23 @@ impl Tokui {
         let b = self.id_i64(id, ffi::tokui_sel_end)?;
         Some((a, b))
     }
-    /// Click point -> text index in an input/textarea.
+    /// Click point -> caret byte index (nearest grapheme
+    /// boundary by painted cells) in an input/textarea.
     pub fn caret_at(&mut self, id: &str, x: i64, y: i64) -> Option<i64> {
         let v = unsafe { ffi::tokui_caret_at(id.as_ptr(), id.len() as i64, x, y) };
+        if v < 0 { None } else { Some(v) }
+    }
+    /// Move the caret by whole grapheme clusters in
+    /// logical order (a selection collapses to its
+    /// start/end first). Returns the new caret byte index.
+    pub fn caret_move(&mut self, id: &str, delta: i64) -> Option<i64> {
+        let v = unsafe { ffi::tokui_caret_move(id.as_ptr(), id.len() as i64, delta) };
+        if v < 0 { None } else { Some(v) }
+    }
+    /// [`Tokui::caret_move`] with the sign swapped under
+    /// an RTL base direction, for Left/Right keys.
+    pub fn caret_move_visual(&mut self, id: &str, delta: i64) -> Option<i64> {
+        let v = unsafe { ffi::tokui_caret_move_visual(id.as_ptr(), id.len() as i64, delta) };
         if v < 0 { None } else { Some(v) }
     }
     /// Show a `for=`-triggered context menu at a point.
@@ -906,7 +1559,9 @@ impl Tokui {
         let v = unsafe { ffi::tokui_edit_cut(id.as_ptr(), id.len() as i64) };
         if v < 0 { None } else { Some(v) }
     }
-    /// Paste/insert/backspace return the new caret.
+    /// Paste/insert/backspace/delete return the new
+    /// caret. Deletion removes the selection or one
+    /// whole grapheme cluster.
     pub fn edit_paste(&mut self, id: &str) -> Option<i64> {
         let v = unsafe { ffi::tokui_edit_paste(id.as_ptr(), id.len() as i64) };
         if v < 0 { None } else { Some(v) }
@@ -917,6 +1572,10 @@ impl Tokui {
     }
     pub fn edit_backspace(&mut self, id: &str) -> Option<i64> {
         let v = unsafe { ffi::tokui_edit_backspace(id.as_ptr(), id.len() as i64) };
+        if v < 0 { None } else { Some(v) }
+    }
+    pub fn edit_delete(&mut self, id: &str) -> Option<i64> {
+        let v = unsafe { ffi::tokui_edit_delete(id.as_ptr(), id.len() as i64) };
         if v < 0 { None } else { Some(v) }
     }
     /// IME composition seam: preview paints at the caret,
@@ -1061,8 +1720,9 @@ impl Tokui {
                 ffi::tokui_image_format_name_len(i))
         })
     }
-    /// Round 29: terminal cells for a UTF-8 string
-    /// (combining/ZWJ 0, wide/emoji 2, else 1).
+    /// Painted cells for a UTF-8 string, summed per
+    /// grapheme cluster (combining sequence 1,
+    /// wide/ZWJ-emoji/flag cluster 2, else 1).
     pub fn text_cells(&self, s: &str) -> i64 {
         unsafe {
             ffi::tokui_text_cells(s.as_ptr(), s.len() as i64)
@@ -1086,14 +1746,462 @@ impl Tokui {
             err_string(addr, len)
         }
     }
-    /// Round 33: Tok Mono paints this codepoint
-    /// natively (Latin-1/Ext-A, symbols/arrows) rather
-    /// than the placeholder glyph.
+    /// Grapheme-cluster count in `s`.
+    pub fn text_graphemes(&self, s: &str) -> i64 {
+        unsafe {
+            ffi::tokui_text_graphemes(s.as_ptr(), s.len() as i64)
+        }
+    }
+    /// Next grapheme boundary after byte index `i`
+    /// (clamped at the end; steps over a whole cluster).
+    pub fn text_grapheme_next(&self, s: &str, i: i64) -> i64 {
+        unsafe {
+            ffi::tokui_text_grapheme_next(
+                s.as_ptr(), s.len() as i64, i)
+        }
+    }
+    /// Previous grapheme boundary before byte index `i`.
+    pub fn text_grapheme_prev(&self, s: &str, i: i64) -> i64 {
+        unsafe {
+            ffi::tokui_text_grapheme_prev(
+                s.as_ptr(), s.len() as i64, i)
+        }
+    }
+    /// Byte index `i` snapped down to a grapheme boundary.
+    pub fn text_grapheme_snap(&self, s: &str, i: i64) -> i64 {
+        unsafe {
+            ffi::tokui_text_grapheme_snap(
+                s.as_ptr(), s.len() as i64, i)
+        }
+    }
+    /// Register a host-rasterised glyph for `cp` at
+    /// `scale` (2 = 12px cell, 3 = 18px cell) in the
+    /// provider cache, replacing any existing entry.
+    /// Returns 1 stored, 0 invalid, -1 cache full (512
+    /// pairs). Does not repaint; call
+    /// [`Tokui::glyph_provider_refresh`] after a batch.
+    /// Absent an entry the placeholder paints.
+    pub fn glyph_provider_set(
+        &mut self, cp: i64, scale: i64,
+        glyph: &GlyphBitmap,
+    ) -> i64 {
+        unsafe {
+            let metrics = ffi::tokui_glyph_metrics(
+                glyph.w, glyph.h, glyph.dx, glyph.dy);
+            ffi::tokui_glyph_provider_set(
+                cp, scale, metrics, glyph.alpha.as_ptr(),
+                glyph.alpha.len() as i64)
+        }
+    }
+    pub fn glyph_provider_remove(
+        &mut self, cp: i64, scale: i64,
+    ) -> bool {
+        unsafe { ffi::tokui_glyph_provider_remove(cp, scale) == 1 }
+    }
+    pub fn glyph_provider_clear(&mut self) {
+        unsafe { ffi::tokui_glyph_provider_clear() };
+    }
+    pub fn glyph_provider_count(&self) -> i64 {
+        unsafe { ffi::tokui_glyph_provider_count() }
+    }
+    pub fn glyph_provider_has(&self, cp: i64, scale: i64) -> bool {
+        unsafe { ffi::tokui_glyph_provider_has(cp, scale) == 1 }
+    }
+    /// Clusters painted from the provider / as
+    /// placeholder since the last clear.
+    pub fn glyph_provider_hits(&self) -> i64 {
+        unsafe { ffi::tokui_glyph_provider_hits() }
+    }
+    pub fn glyph_provider_misses(&self) -> i64 {
+        unsafe { ffi::tokui_glyph_provider_misses() }
+    }
+    /// Rebuild scene + draw list so registered glyphs
+    /// paint without a recompile.
+    pub fn glyph_provider_refresh(&mut self) -> bool {
+        unsafe { ffi::tokui_glyph_provider_refresh() == 1 }
+    }
+    /// `(codepoint, scale)` pairs in the current scene
+    /// still painting as placeholders, first-appearance
+    /// order.
+    pub fn missing_glyphs(&mut self) -> Vec<(i64, i64)> {
+        let n = unsafe { ffi::tokui_missing_glyph_count() };
+        (0..n)
+            .map(|i| unsafe {
+                (ffi::tokui_missing_glyph_cp(i),
+                 ffi::tokui_missing_glyph_scale(i))
+            })
+            .collect()
+    }
+    /// Run the host font callback for each codepoint at
+    /// one scale and register what it supplies; returns
+    /// how many were stored. Does not repaint.
+    pub fn register_glyph_provider<F>(
+        &mut self, cps: &[i64], scale: i64, mut provider: F,
+    ) -> i64
+    where
+        F: FnMut(i64, i64) -> Option<GlyphBitmap>,
+    {
+        let mut stored = 0;
+        for &cp in cps {
+            if let Some(glyph) = provider(cp, scale) {
+                if self.glyph_provider_set(cp, scale, &glyph) == 1 {
+                    stored += 1;
+                }
+            }
+        }
+        stored
+    }
+    /// Demand-driven flow: ask the current scene what is
+    /// missing, run the callback for exactly those
+    /// pairs, register, refresh. Returns how many were
+    /// stored; codepoints the callback declines keep
+    /// painting the placeholder.
+    pub fn fill_missing_glyphs<F>(&mut self, mut provider: F) -> i64
+    where
+        F: FnMut(i64, i64) -> Option<GlyphBitmap>,
+    {
+        let missing = self.missing_glyphs();
+        let mut stored = 0;
+        for (cp, scale) in missing {
+            if let Some(glyph) = provider(cp, scale) {
+                if self.glyph_provider_set(cp, scale, &glyph) == 1 {
+                    stored += 1;
+                }
+            }
+        }
+        if stored > 0 {
+            self.glyph_provider_refresh();
+        }
+        stored
+    }
+    /// Host contract v2: report host capabilities
+    /// ([`host_cap`] bits). Until a host reports a
+    /// capability, requests for it return
+    /// [`host_status::UNSUPPORTED`] -- never a fake
+    /// success. Returns the stored bits or `INVALID`.
+    pub fn host_caps_set(&mut self, bits: i64) -> i64 {
+        unsafe { ffi::tokui_host_caps_set(bits) }
+    }
+    pub fn host_caps(&self) -> i64 {
+        unsafe { ffi::tokui_host_caps() }
+    }
+    /// Reset the whole v2 seam (host restart / tests).
+    /// Request ids stay monotonic across resets.
+    pub fn host_seam_reset(&mut self) {
+        unsafe { ffi::tokui_host_seam_reset() };
+    }
+    /// Request fullscreen enter/exit on `output`
+    /// (-1 = current/primary). Returns a request id,
+    /// 0 when already satisfied or already heading
+    /// there, or a negative [`host_status`] code. The
+    /// state stays pending until the host reports.
+    pub fn fullscreen_request(
+        &mut self, on: bool, output: i64,
+    ) -> i64 {
+        unsafe {
+            ffi::tokui_fullscreen_request(
+                i64::from(on), output)
+        }
+    }
+    pub fn fullscreen_state(&self) -> FullscreenState {
+        match unsafe { ffi::tokui_fullscreen_state() } {
+            1 => FullscreenState::Fullscreen,
+            2 => FullscreenState::PendingEnter,
+            3 => FullscreenState::PendingExit,
+            _ => FullscreenState::Windowed,
+        }
+    }
+    /// Output the confirmed fullscreen is on, -1 none.
+    pub fn fullscreen_output(&self) -> i64 {
+        unsafe { ffi::tokui_fullscreen_output() }
+    }
+    /// Pending fullscreen target for the host to perform:
+    /// `Some((on, output))`, or `None` when settled.
+    pub fn fullscreen_pending(&self) -> Option<(bool, i64)> {
+        let target =
+            unsafe { ffi::tokui_fullscreen_pending() };
+        if target < 0 {
+            None
+        } else {
+            Some((
+                target == 1,
+                unsafe {
+                    ffi::tokui_fullscreen_pending_output()
+                },
+            ))
+        }
+    }
+    /// Host side: report the platform-confirmed
+    /// fullscreen state. This is the truth and clears
+    /// any pending target, including refusals.
+    pub fn fullscreen_report(
+        &mut self, fullscreen: bool, output: i64,
+    ) -> i64 {
+        unsafe {
+            ffi::tokui_fullscreen_report(
+                i64::from(fullscreen), output)
+        }
+    }
+    /// Host side: replace the output list (reset, then
+    /// add each output, then flags/work/name as known).
+    pub fn outputs_reset(&mut self) {
+        unsafe { ffi::tokui_outputs_reset() };
+    }
+    pub fn output_add(
+        &mut self, id: i64, x: i64, y: i64, w: i64,
+        h: i64, scale_milli: i64,
+    ) -> i64 {
+        unsafe {
+            ffi::tokui_output_add(
+                id, x, y, w, h, scale_milli)
+        }
+    }
+    pub fn output_flags(
+        &mut self, id: i64, primary: bool, current: bool,
+    ) -> i64 {
+        unsafe {
+            ffi::tokui_output_flags(
+                id, i64::from(primary), i64::from(current))
+        }
+    }
+    pub fn output_work(
+        &mut self, id: i64, x: i64, y: i64, w: i64, h: i64,
+    ) -> i64 {
+        unsafe { ffi::tokui_output_work(id, x, y, w, h) }
+    }
+    pub fn output_name_set(
+        &mut self, id: i64, name: &str,
+    ) -> i64 {
+        unsafe {
+            ffi::tokui_output_name_set(
+                id, name.as_ptr(), name.len() as i64)
+        }
+    }
+    /// The reported outputs, in host order (cap 16).
+    pub fn outputs(&self) -> Vec<HostOutput> {
+        let n = unsafe { ffi::tokui_output_count() };
+        (0..n)
+            .map(|i| {
+                let f = |field: i64| unsafe {
+                    ffi::tokui_output_field(i, field)
+                };
+                HostOutput {
+                    id: f(0),
+                    x: f(1),
+                    y: f(2),
+                    w: f(3),
+                    h: f(4),
+                    scale_milli: f(5),
+                    primary: f(6) == 1,
+                    current: f(7) == 1,
+                    work_x: f(8),
+                    work_y: f(9),
+                    work_w: f(10),
+                    work_h: f(11),
+                    name: err_string(
+                        unsafe {
+                            ffi::tokui_output_name_addr(i)
+                        },
+                        unsafe {
+                            ffi::tokui_output_name_len(i)
+                        },
+                    ),
+                }
+            })
+            .collect()
+    }
+    /// Output id containing the logical point, or -1.
+    pub fn output_at(&self, x: i64, y: i64) -> i64 {
+        unsafe { ffi::tokui_output_at(x, y) }
+    }
+    /// Output id with the largest overlap with the
+    /// logical rect (the placement rule), or -1.
+    pub fn output_pick(
+        &self, x: i64, y: i64, w: i64, h: i64,
+    ) -> i64 {
+        unsafe { ffi::tokui_output_pick(x, y, w, h) }
+    }
+    /// Host side: report window placement. `x`/`y` are
+    /// meaningful only with `has_position` (Wayland
+    /// reports false); `output` -1 = unknown.
+    pub fn placement_report(
+        &mut self, placement: &WindowPlacement,
+    ) -> i64 {
+        let rc = unsafe {
+            ffi::tokui_placement_report(
+                placement.x,
+                placement.y,
+                placement.w,
+                placement.h,
+                placement.output_id,
+                placement.scale_milli,
+            )
+        };
+        if rc != 0 {
+            return rc;
+        }
+        unsafe {
+            ffi::tokui_placement_flags(
+                i64::from(placement.has_position),
+                i64::from(placement.fullscreen),
+            )
+        }
+    }
+    pub fn window_placement(&self) -> Option<WindowPlacement> {
+        let f = |field: i64| unsafe {
+            ffi::tokui_placement_field(field)
+        };
+        if f(2) == -1_000_000_000 {
+            return None;
+        }
+        Some(WindowPlacement {
+            x: f(0),
+            y: f(1),
+            w: f(2),
+            h: f(3),
+            has_position: f(4) == 1,
+            output_id: f(5),
+            scale_milli: f(6),
+            fullscreen: f(7) == 1,
+        })
+    }
+    /// Output the window is on (reported, else largest
+    /// overlap for a positioned window), or -1 unknown.
+    pub fn window_output(&self) -> i64 {
+        unsafe { ffi::tokui_window_output() }
+    }
+    /// Request a native file dialog. One at a time: a
+    /// second request, or one before the previous
+    /// result is cleared, returns `BUSY`. `multiple`
+    /// is open-only. Returns the request id or a
+    /// negative [`host_status`] code.
+    pub fn file_dialog_request(
+        &mut self, save: bool, multiple: bool,
+        title: &str, initial_dir: &str,
+        initial_name: &str, filters: &str,
+    ) -> i64 {
+        // No auto-clear: an unconsumed result makes the
+        // stage call return BUSY, so a result is never
+        // silently overwritten. Clear explicitly first.
+        let stage = |field: i64, value: &str| unsafe {
+            ffi::tokui_file_dialog_stage(
+                field, value.as_ptr(), value.len() as i64)
+        };
+        for (field, value) in [
+            (0, title),
+            (1, initial_dir),
+            (2, initial_name),
+            (3, filters),
+        ] {
+            let rc = stage(field, value);
+            if rc != 0 {
+                // Drop staged strings only when idle; a
+                // busy result stays for the app to read.
+                if self.file_dialog_result_code()
+                    == host_status::NOT_READY
+                {
+                    unsafe { ffi::tokui_file_dialog_clear() };
+                }
+                return rc;
+            }
+        }
+        unsafe {
+            ffi::tokui_file_dialog_request(
+                i64::from(save), i64::from(multiple))
+        }
+    }
+    /// Host side: the pending dialog request to perform
+    /// with the platform dialog, or `None`.
+    pub fn file_dialog_pending(
+        &self,
+    ) -> Option<FileDialogRequest> {
+        let id = unsafe { ffi::tokui_file_dialog_pending() };
+        if id == 0 {
+            return None;
+        }
+        Some(FileDialogRequest {
+            id,
+            save: unsafe { ffi::tokui_file_dialog_kind() }
+                == 1,
+            multiple: unsafe {
+                ffi::tokui_file_dialog_multiple()
+            } == 1,
+            title: err_string(
+                unsafe { ffi::tokui_file_dialog_title_addr() },
+                unsafe { ffi::tokui_file_dialog_title_len() },
+            ),
+            initial_dir: err_string(
+                unsafe { ffi::tokui_file_dialog_dir_addr() },
+                unsafe { ffi::tokui_file_dialog_dir_len() },
+            ),
+            initial_name: err_string(
+                unsafe { ffi::tokui_file_dialog_name_addr() },
+                unsafe { ffi::tokui_file_dialog_name_len() },
+            ),
+            filters: err_string(
+                unsafe {
+                    ffi::tokui_file_dialog_filters_addr()
+                },
+                unsafe {
+                    ffi::tokui_file_dialog_filters_len()
+                },
+            ),
+        })
+    }
+    /// Host side: add one result path before sealing.
+    /// Returns the path count or a negative status.
+    pub fn file_dialog_path_add(
+        &mut self, path: &str,
+    ) -> i64 {
+        unsafe {
+            ffi::tokui_file_dialog_path_add(
+                path.as_ptr(), path.len() as i64)
+        }
+    }
+    /// Host side: seal the dialog result (`OK` with
+    /// paths added, `CANCELLED`, `UNSUPPORTED` or
+    /// `FAILED`). A stale id is ignored (returns 0);
+    /// sealing `OK` with no paths seals `FAILED`.
+    pub fn file_dialog_result(
+        &mut self, id: i64, code: i64,
+    ) -> i64 {
+        unsafe { ffi::tokui_file_dialog_result(id, code) }
+    }
+    /// `NOT_READY` before any request, `BUSY` while one
+    /// is in flight, otherwise the sealed result code.
+    pub fn file_dialog_result_code(&self) -> i64 {
+        unsafe { ffi::tokui_file_dialog_result_code() }
+    }
+    pub fn file_dialog_result_paths(&self) -> Vec<String> {
+        let n =
+            unsafe { ffi::tokui_file_dialog_result_count() };
+        (0..n)
+            .map(|i| {
+                err_string(
+                    unsafe {
+                        ffi::tokui_file_dialog_result_path_addr(i)
+                    },
+                    unsafe {
+                        ffi::tokui_file_dialog_result_path_len(i)
+                    },
+                )
+            })
+            .collect()
+    }
+    /// Consume the completed result so the next dialog
+    /// can be requested. `BUSY` while one is in flight.
+    pub fn file_dialog_clear(&mut self) -> i64 {
+        unsafe { ffi::tokui_file_dialog_clear() }
+    }
+    /// The bundled fonts paint this codepoint natively
+    /// rather than the placeholder glyph (a registered
+    /// provider glyph paints either way for a
+    /// single-codepoint cluster).
     pub fn glyph_supported(&self, cp: i64) -> bool {
         unsafe { ffi::tokui_glyph_supported(cp) == 1 }
     }
-    /// Round 33: clusters in `s` with no native glyph
-    /// (a host font / browser must shape those).
+    /// Clusters in `s` with neither a native glyph nor
+    /// a registered provider glyph (placeholder paint).
     pub fn text_missing(&self, s: &str) -> i64 {
         unsafe {
             ffi::tokui_text_missing(s.as_ptr(), s.len() as i64)
@@ -1484,6 +2592,62 @@ mod tests {
         assert!(ui.glyph_supported(0x5EA));
         assert!(!ui.glyph_supported(0x5EB));
         assert_eq!(ui.text_missing("שלום עולם"), 0);
+
+        // Grapheme caret/edit + host glyph provider
+        assert_eq!(ui.text_graphemes("e\u{301}x"), 2);
+        assert_eq!(ui.text_graphemes("👨‍👩‍👧x"), 2);
+        assert_eq!(ui.text_cells("👨‍👩‍👧x"), 3);
+        assert_eq!(ui.text_grapheme_next("e\u{301}x", 0), 3);
+        assert_eq!(ui.text_grapheme_prev("e\u{301}x", 4), 3);
+        assert_eq!(ui.text_grapheme_snap("e\u{301}x", 1), 0);
+        ui.compile(
+            "col pad=0 gap=0 { input id=who w=400 \
+             value=\"e\u{301}中x\" }",
+            "gr.tui", 400, 100,
+        )
+        .unwrap();
+        assert!(ui.caret_set("who", 1, None));
+        assert_eq!(ui.caret("who"), Some(0));
+        assert_eq!(ui.caret_move("who", 1), Some(3));
+        assert_eq!(ui.caret_move("who", 1), Some(6));
+        assert_eq!(ui.edit_backspace("who"), Some(3));
+        assert_eq!(ui.value("who"), "e\u{301}x");
+        assert_eq!(ui.edit_delete("who"), Some(3));
+        assert_eq!(ui.value("who"), "e\u{301}");
+        ui.glyph_provider_clear();
+        ui.compile(
+            "col pad=0 gap=0 { label \"中\" nowrap w=100 }",
+            "prov.tui", 200, 100,
+        )
+        .unwrap();
+        assert_eq!(ui.missing_glyphs(), vec![(0x4E2D, 2)]);
+        assert!(ui.glyph_provider_misses() >= 1);
+        let mut calls = 0;
+        let stored = ui.fill_missing_glyphs(|cp, scale| {
+            calls += 1;
+            if cp == 0x4E2D && scale == 2 {
+                Some(GlyphBitmap {
+                    w: 10,
+                    h: 20,
+                    dx: 1,
+                    dy: 0,
+                    alpha: vec![255; 200],
+                })
+            } else {
+                None
+            }
+        });
+        assert_eq!(stored, 1);
+        assert_eq!(calls, 1);
+        assert!(ui.glyph_provider_has(0x4E2D, 2));
+        assert!(ui.glyph_provider_hits() >= 1);
+        assert_eq!(ui.text_missing("中"), 0);
+        assert!(ui.missing_glyphs().is_empty());
+        let draw = String::from_utf8(ui.draw_json()).unwrap();
+        assert!(draw.contains("\"w\":10,\"h\":20,\"x\":1"));
+        ui.glyph_provider_clear();
+        assert_eq!(ui.glyph_provider_count(), 0);
+        assert_eq!(ui.text_missing("中"), 1);
         assert!(ui.ot_feature_supported("liga"));
         assert!(!ui.ot_feature_supported("zzzz"));
         assert_eq!(ui.text_kern(65, 86), -90);
@@ -1575,6 +2739,48 @@ mod tests {
         ui.parse_tdl(&merged).unwrap();
         ui.paint();
         assert!(ui.ppm().starts_with(b"P6"));
+        // Transitions, effects and reduced motion
+        ui.set_time(0);
+        ui.set_reduced_motion(true);
+        assert!(ui.reduced_motion());
+        ui.compile(
+            "col pad=0 gap=0 { spinner w=48 h=48 \
+             progress w=300 }",
+            "fx.tui", 400, 120,
+        )
+        .unwrap();
+        ui.set_time(500);
+        let draw = String::from_utf8(ui.draw_json()).unwrap();
+        assert!(draw.contains("\"partial\":1090"));
+        ui.set_reduced_motion(false);
+        assert!(!ui.reduced_motion());
+        let draw = String::from_utf8(ui.draw_json()).unwrap();
+        assert!(draw.contains("\"partial\":1315"));
+        ui.set_time(0);
+        ui.compile(
+            "col pad=2 gap=2 align=start { \
+             button \"Save\" transition=200 ease=linear \
+             w=120 h=36 panel w=200 h=90 opacity=50 \
+             shadow=12 gradient=#2563EB-#0F766E \
+             { label \"Gradient\" } }",
+            "fx.tui", 400, 300,
+        )
+        .unwrap();
+        let scene = String::from_utf8(ui.scene_json()).unwrap();
+        assert!(scene.contains("\"op\":\"shadow\""));
+        assert!(scene.contains("\"blur\":12"));
+        assert!(scene.contains("\"alpha\":127"));
+        assert!(scene.contains(
+            "\"gradient\":{\"to\":\"#0F766E\",\
+             \"dir\":\"vertical\"}"));
+        let draw = String::from_utf8(ui.draw_json()).unwrap();
+        assert!(draw.contains("#10101407"));
+        assert!(draw.contains("#2563E97F"));
+        assert!(!draw.contains("\"op\":\"shadow\""));
+        assert!(!draw.contains("gradient"));
+        ui.set_reduced_motion(false);
+        ui.set_time(0);
+
         // Round 3 host APIs
         ui.compile(
             "col pad=0 gap=0 { button \"File\" id=filebtn \
@@ -1673,5 +2879,72 @@ mod tests {
         assert!(ui.paint_region(0, 0, 320, 200).unwrap() > 0);
         assert!(matches!(ui.paint_region(0, 0, 0, 9),
                          Err(Error::DirtyRects)));
+        // Host contract v2 seam
+        ui.host_seam_reset();
+        assert_eq!(ui.fullscreen_request(true, -1),
+                   host_status::UNSUPPORTED);
+        assert_eq!(ui.file_dialog_request(
+                       false, false, "", "", "", ""),
+                   host_status::UNSUPPORTED);
+        assert_eq!(ui.host_caps_set(31), 31);
+        ui.outputs_reset();
+        assert_eq!(ui.output_add(1, 0, 0, 1920, 1080, 1000), 0);
+        assert_eq!(ui.output_add(2, 1920, 0, 1280, 1024, 1250), 0);
+        assert_eq!(ui.output_flags(1, true, true), 0);
+        assert_eq!(ui.output_name_set(2, "DP-1"), 0);
+        let outs = ui.outputs();
+        assert_eq!(outs.len(), 2);
+        assert!(outs[0].primary && outs[0].current);
+        assert_eq!(outs[1].name, "DP-1");
+        assert_eq!(outs[1].scale(), 1.25);
+        assert_eq!(ui.output_at(2000, 10), 2);
+        assert_eq!(ui.output_pick(1800, 0, 400, 400), 2);
+        assert_eq!(ui.placement_report(&WindowPlacement {
+            x: 1900, y: 10, w: 800, h: 600,
+            has_position: true, output_id: -1,
+            scale_milli: 1250, fullscreen: false,
+        }), 0);
+        assert_eq!(ui.window_output(), 2);
+        let fs = ui.fullscreen_request(true, 2);
+        assert!(fs > 0);
+        assert_eq!(ui.fullscreen_state(),
+                   FullscreenState::PendingEnter);
+        assert_eq!(ui.fullscreen_pending(), Some((true, 2)));
+        assert_eq!(ui.fullscreen_request(true, 2), 0);
+        assert_eq!(ui.fullscreen_report(true, 2), 0);
+        assert_eq!(ui.fullscreen_state(),
+                   FullscreenState::Fullscreen);
+        assert_eq!(ui.fullscreen_output(), 2);
+        let dlg = ui.file_dialog_request(
+            false, true, "Open", "/tmp", "",
+            "Images|*.png;*.jpg|Text|*.txt");
+        assert!(dlg > 0);
+        assert_eq!(ui.file_dialog_result_code(),
+                   host_status::BUSY);
+        let pending = ui.file_dialog_pending().unwrap();
+        assert_eq!(pending.id, dlg);
+        assert!(pending.multiple && !pending.save);
+        assert_eq!(pending.filters,
+                   "Images|*.png;*.jpg|Text|*.txt");
+        assert_eq!(ui.file_dialog_path_add("/tmp/a.png"), 1);
+        assert_eq!(ui.file_dialog_path_add("/tmp/b.jpg"), 2);
+        assert_eq!(ui.file_dialog_result(
+                       dlg + 99, host_status::OK), 0);
+        assert_eq!(ui.file_dialog_result(
+                       dlg, host_status::OK), 1);
+        assert_eq!(ui.file_dialog_result_paths(),
+                   vec!["/tmp/a.png", "/tmp/b.jpg"]);
+        assert_eq!(ui.file_dialog_request(
+                       false, false, "", "", "", ""),
+                   host_status::BUSY);
+        assert_eq!(ui.file_dialog_clear(), 0);
+        let dlg2 = ui.file_dialog_request(
+            true, false, "Save", "", "out.txt", "");
+        assert!(dlg2 > dlg);
+        assert_eq!(ui.file_dialog_result(
+                       dlg2, host_status::CANCELLED), 1);
+        assert!(ui.file_dialog_result_paths().is_empty());
+        assert_eq!(ui.file_dialog_clear(), 0);
+        ui.host_seam_reset();
     }
 }

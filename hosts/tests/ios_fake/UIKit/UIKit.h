@@ -22,6 +22,7 @@ typedef bool BOOL;
 #define NO false
 typedef unsigned long NSUInteger;
 typedef long NSInteger;
+enum { NSNotFound = 9223372036854775807L };
 typedef uint16_t unichar;
 typedef double CGFloat;
 typedef struct objc_class *Class;
@@ -83,7 +84,10 @@ void CGColorSpaceRelease(CGColorSpaceRef space);
 double CFAbsoluteTimeGetCurrent(void);
 
 @class NSString, NSArray, NSDictionary, NSSet, NSNotification;
+@class NSMutableArray, NSURL, UTType;
+@class UIDocumentPickerViewController;
 @class UIView, UIWindow, UIViewController, UIApplication;
+@class UIScreen;
 @class UITouch, UIPress, UIKey, UIEvent, UIPressesEvent;
 @class UITraitCollection;
 
@@ -116,6 +120,34 @@ enum { NSUTF8StringEncoding = 4 };
 @interface NSArray : NSObject
 - (NSUInteger)count;
 - (id)objectAtIndex:(NSUInteger)index;
+- (NSUInteger)indexOfObject:(id)object;
+@end
+
+@interface NSMutableArray : NSArray
++ (instancetype)array;
+- (void)addObject:(id)object;
+- (void)removeAllObjects;
+@end
+
+@interface NSURL : NSObject
+@property (nonatomic, readonly) NSString *path;
+- (BOOL)startAccessingSecurityScopedResource;
+- (void)stopAccessingSecurityScopedResource;
+@end
+
+/* UniformTypeIdentifiers slice (iOS 14+). */
+@interface UTType : NSObject
++ (UTType *)typeWithFilenameExtension:(NSString *)ext;
+@end
+extern UTType *const UTTypeData;
+
+@protocol UIDocumentPickerDelegate <NSObject>
+@optional
+- (void)documentPicker:
+    (UIDocumentPickerViewController *)controller
+    didPickDocumentsAtURLs:(NSArray *)urls;
+- (void)documentPickerWasCancelled:
+    (UIDocumentPickerViewController *)controller;
 @end
 
 @interface NSDictionary : NSObject
@@ -247,6 +279,7 @@ typedef enum { UIReturnKeyDefault = 0 } UIReturnKeyType;
 
 @interface UIWindow : UIView
 @property (nonatomic, strong) UIViewController *rootViewController;
+@property (nonatomic, readonly) UIScreen *screen;
 - (void)makeKeyAndOrderFront:(id)sender;
 @end
 
@@ -255,10 +288,25 @@ typedef enum { UIReturnKeyDefault = 0 } UIReturnKeyType;
 @property (nonatomic, strong) NSString *title;
 - (void)loadView;
 - (void)viewDidLoad;
+- (BOOL)prefersStatusBarHidden;
+- (BOOL)prefersHomeIndicatorAutoHidden;
+- (void)setNeedsStatusBarAppearanceUpdate;
+- (void)presentViewController:(UIViewController *)vc
+                     animated:(BOOL)animated
+                   completion:(id)completion; /* block in the SDK */
+@end
+
+@interface UIDocumentPickerViewController
+    : UIViewController
+- (instancetype)initForOpeningContentTypes:(NSArray *)types;
+@property (nonatomic, assign)
+    id<UIDocumentPickerDelegate> delegate;
+@property (nonatomic) BOOL allowsMultipleSelection;
 @end
 
 @interface UIScreen : NSObject
 + (UIScreen *)mainScreen;
++ (NSArray *)screens;
 @property (nonatomic, readonly) CGRect bounds;
 @property (nonatomic, readonly) CGFloat nativeScale;
 @property (nonatomic, readonly) CGFloat scale;

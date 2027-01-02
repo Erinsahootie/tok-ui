@@ -21,6 +21,21 @@ static int out_has(const char *needle, long n) {
     return 0;
 }
 
+/* Host glyph provider callback fixture: supplies a
+ * solid 10x20 bitmap for U+4E2D, declines the rest. */
+static unsigned char prov_alpha[200];
+static tokui_i64 test_glyph_provider(void *ctx, tokui_i64 cp,
+                                     tokui_i64 scale,
+                                     tokui_glyph_bitmap *out) {
+    long *calls = (long *)ctx;
+    (*calls)++;
+    if (cp != 0x4E2D || scale != 2) return 0;
+    memset(prov_alpha, 255, sizeof(prov_alpha));
+    out->w = 10; out->h = 20; out->dx = 1; out->dy = 0;
+    out->alpha = prov_alpha;
+    return 1;
+}
+
 int main(void) {
     tokui_init();
     const char *src = "window \"Cee\" { col pad=4 { label \"from C\" } }";
@@ -583,6 +598,261 @@ int main(void) {
               && strstr(ojson, "\"feature\":\"liga\"")
               && strstr(ojson, "\"subst\":189"));
     }
+
+    /* live interaction wiring through the C ABI */
+    {
+        const char *live_src =
+            "col pad=0 gap=0 { button \"Save\" id=save h=36"
+            " input id=who value=\"hi\" h=36"
+            " dialog \"Prefs\" id=prefs { label \"x\" } }";
+        st = tokui_compile(live_src, (long)strlen(live_src),
+                           "live.tui", 8, 400, 400);
+        check("live-pointer", st == 0 &&
+              tokui_pointer_move(50, 18) == 1 &&
+              tokui_hover_id_len() == 4 &&
+              tokui_pointer_down(50, 54) == 1 &&
+              tokui_pressed_id_len() == 3 &&
+              tokui_focused_id_len() == 3 &&
+              tokui_pointer_up(50, 54) == 1 &&
+              tokui_pressed_id_len() == 0 &&
+              tokui_focus_advance(1) == 0 &&
+              tokui_focus_set_id("who", 3) == 1);
+        check("live-overlay-escape",
+              tokui_overlay_open("prefs", 5) == 1 &&
+              tokui_overlay_is_open("prefs", 5) == 1 &&
+              tokui_overlay_count() == 1 &&
+              tokui_escape() == 1 &&
+              tokui_last_escape_len() == 5 &&
+              tokui_overlay_is_open("prefs", 5) == 0 &&
+              tokui_escape() == 0);
+        tokui_accel_clear();
+        check("live-accel",
+              tokui_accel_register("Shift+Ctrl+S", 12,
+                                   "save", 4) == 1 &&
+              tokui_accel_register("ctrl+shift+s", 12,
+                                   "other", 5) == -1 &&
+              tokui_accel_dispatch("ctrl+shift+s", 12) == 1 &&
+              tokui_accel_action_len() == 4 &&
+              tokui_key("tab", 3) == 3 &&
+              tokui_accel_unregister("ctrl+shift+s", 12) == 1 &&
+              tokui_accel_count() == 0);
+    }
+
+    /* overlay portal through the C ABI */
+    {
+        const char *portal_src =
+            "col pad=0 gap=0 { button \"Info\" id=info h=36"
+            " popover \"Details\" id=pop for=info"
+            " side=bottom { label \"Anchored\" }"
+            " select id=theme h=36 { item \"Dark\" sel"
+            " item \"Light\" value=light }"
+            " dialog \"Confirm\" id=confirm modal"
+            " { button \"Cancel\" id=cancel } }";
+        st = tokui_compile(portal_src,
+                           (long)strlen(portal_src),
+                           "portal.tui", 10, 400, 400);
+        check("portal-popover", st == 0 &&
+              tokui_popover_open("pop", 3) == 0 &&
+              tokui_popover_side("pop", 3) == 1 &&
+              tokui_popover_toggle("pop", 3) == 1 &&
+              tokui_popover_open("pop", 3) == 1 &&
+              tokui_escape() == 1 &&
+              tokui_popover_open("pop", 3) == 0);
+        check("portal-select", tokui_select_open("theme", 5) == 0 &&
+              tokui_select_index("theme", 5) == 0 &&
+              tokui_select_pick("theme", 5, 1) == 1 &&
+              tokui_select_value_len("theme", 5) == 5 &&
+              tokui_select_pick("theme", 5, 9) == 0 &&
+              tokui_select_pick_value("theme", 5, "Dark", 4) == 1);
+        check("portal-modal", tokui_modal_id_len() == 7 &&
+              tokui_focus_count() == 1 &&
+              tokui_escape() == 1 &&
+              tokui_modal_id_len() == 0);
+    }
+
+    /* transitions, effects and reduced motion */
+    {
+        check("fx-reduced-api",
+              tokui_reduced_motion(2) == 0
+              && tokui_reduced_motion_id() == 0
+              && tokui_reduced_motion(1) == 1
+              && tokui_reduced_motion_id() == 1
+              && tokui_token((const unsigned char *)
+                              "reduced-motion", 14, 0) == 1
+              && tokui_reduced_motion_id() == 0);
+        const char *anim_src =
+            "col pad=0 gap=0 { spinner w=48 h=48"
+            " progress w=300 }";
+        tokui_set_time(0);
+        tokui_reduced_motion(1);
+        st = tokui_compile(anim_src, (long)strlen(anim_src),
+                           "fx.tui", 6, 400, 120);
+        tokui_set_time(500);
+        n = tokui_draw_json();
+        check("fx-reduced-rest",
+              st == 0 && out_has("\"partial\":1090", n));
+        tokui_reduced_motion(0);
+        n = tokui_draw_json();
+        check("fx-reduced-resume",
+              out_has("\"partial\":1315", n));
+        const char *fx_src =
+            "col pad=2 gap=2 align=start {"
+            " button \"Save\" transition=200 ease=linear"
+            " w=120 h=36"
+            " panel w=200 h=90 opacity=50 shadow=12"
+            " gradient=#2563EB-#0F766E"
+            " { label \"Gradient\" } }";
+        tokui_set_time(0);
+        st = tokui_compile(fx_src, (long)strlen(fx_src),
+                           "fx.tui", 6, 400, 300);
+        n = tokui_scene_json();
+        check("fx-effects-scene",
+              st == 0 && out_has("\"op\":\"shadow\"", n)
+              && out_has("\"blur\":12", n)
+              && out_has("\"alpha\":127", n)
+              && out_has("\"gradient\":{\"to\":\"#0F766E\","
+                         "\"dir\":\"vertical\"}", n));
+        n = tokui_draw_json();
+        check("fx-effects-draw-lowering",
+              out_has("#10101407", n)
+              && out_has("#2563E97F", n)
+              && !out_has("\"op\":\"shadow\"", n)
+              && !out_has("gradient", n));
+        tokui_reduced_motion(0);
+        tokui_set_time(0);
+    }
+
+
+    /* Grapheme caret/edit + host glyph provider */
+    {
+        const char *fam = "\xf0\x9f\x91\xa8\xe2\x80\x8d"
+                          "\xf0\x9f\x91\xa9\xe2\x80\x8d"
+                          "\xf0\x9f\x91\xa7x";
+        check("gr-queries",
+              tokui_text_graphemes(fam, (long)strlen(fam)) == 2
+              && tokui_text_cells(fam, (long)strlen(fam)) == 3
+              && tokui_text_grapheme_next(fam,
+                     (long)strlen(fam), 0) == 18
+              && tokui_text_grapheme_prev(fam,
+                     (long)strlen(fam), 19) == 18
+              && tokui_text_grapheme_snap("e\xcc\x81x", 4, 1) == 0);
+        const char *gsrc =
+            "col pad=0 gap=0 { input id=who w=400"
+            " value=\"e\xcc\x81\xe4\xb8\xadx\" }";
+        st = tokui_compile(gsrc, (long)strlen(gsrc),
+                           "gr.tui", 6, 400, 100);
+        check("gr-caret-move-delete", st == 0
+              && tokui_caret_set("who", 3, 1, -1, -1) == 1
+              && tokui_caret("who", 3) == 0
+              && tokui_caret_move("who", 3, 1) == 3
+              && tokui_caret_move("who", 3, 1) == 6
+              && tokui_edit_backspace("who", 3) == 3
+              && tokui_value_len("who", 3) == 4
+              && tokui_edit_delete("who", 3) == 3
+              && tokui_value_len("who", 3) == 3);
+        tokui_glyph_provider_clear();
+        const char *psrc =
+            "col pad=0 gap=0 { label \"\xe4\xb8\xad\""
+            " nowrap w=100 }";
+        st = tokui_compile(psrc, (long)strlen(psrc),
+                           "prov.tui", 8, 200, 100);
+        long calls = 0;
+        check("prov-missing-list", st == 0
+              && tokui_missing_glyph_count() == 1
+              && tokui_missing_glyph_cp(0) == 0x4E2D
+              && tokui_missing_glyph_scale(0) == 2
+              && tokui_glyph_provider_misses() >= 1
+              && tokui_glyph_provider_hits() == 0);
+        check("prov-fill-missing-callback",
+              tokui_glyph_provider_fill_missing(
+                  test_glyph_provider, &calls) == 1
+              && calls == 1
+              && tokui_glyph_provider_has(0x4E2D, 2) == 1
+              && tokui_glyph_provider_hits() >= 1
+              && tokui_text_missing("\xe4\xb8\xad", 3) == 0
+              && tokui_missing_glyph_count() == 0);
+        n = tokui_draw_json();
+        check("prov-paints-host-ink",
+              out_has("\"w\":10,\"h\":20,\"x\":1", n));
+        long hits = tokui_glyph_provider_hits();
+        st = tokui_compile(psrc, (long)strlen(psrc),
+                           "prov.tui", 8, 200, 100);
+        check("prov-cache-survives-compile", st == 0
+              && tokui_glyph_provider_count() == 1
+              && tokui_glyph_provider_hits() > hits);
+        tokui_glyph_provider_clear();
+        st = tokui_compile(psrc, (long)strlen(psrc),
+                           "prov.tui", 8, 200, 100);
+        check("prov-clear-placeholder-fallback", st == 0
+              && tokui_glyph_provider_count() == 0
+              && tokui_missing_glyph_count() == 1
+              && tokui_glyph_provider_misses() >= 1);
+    }
+
+    /* host contract v2 seam through the C ABI */
+    tokui_host_seam_reset();
+    check("host2-unsupported-default",
+          tokui_fullscreen_request(1, -1) == -1
+          && tokui_file_dialog_request_full(
+                 0, 0, NULL, 0, NULL, 0, NULL, 0,
+                 NULL, 0) == -1
+          && tokui_host_caps_set(31) == 31);
+    tokui_outputs_reset();
+    check("host2-outputs",
+          tokui_output_add(1, 0, 0, 1920, 1080, 1000) == 0
+          && tokui_output_add(2, 1920, 0, 1280, 1024,
+                              1250) == 0
+          && tokui_output_flags(1, 1, 1) == 0
+          && tokui_output_name_set(2, "DP-1", 4) == 0
+          && tokui_output_count() == 2
+          && tokui_output_field(1, 5) == 1250
+          && tokui_output_name_len(1) == 4
+          && tokui_output_at(2000, 10) == 2
+          && tokui_output_pick(1800, 0, 400, 400) == 2);
+    check("host2-placement",
+          tokui_placement_report(1900, 10, 800, 600, -1,
+                                 1250) == 0
+          && tokui_placement_flags(1, 0) == 0
+          && tokui_window_output() == 2
+          && tokui_placement_field(4) == 1);
+    {
+        long fs = tokui_fullscreen_request(1, 2);
+        check("host2-fullscreen",
+              fs > 0 && tokui_fullscreen_state() == 2
+              && tokui_fullscreen_pending() == 1
+              && tokui_fullscreen_report(1, 2) == 0
+              && tokui_fullscreen_state() == 1
+              && tokui_fullscreen_output() == 2
+              && tokui_fullscreen_request(0, -1) > 0
+              && tokui_fullscreen_state() == 3
+              && tokui_fullscreen_report(0, -1) == 0);
+        const char *filters = "Images|*.png;*.jpg";
+        long dlg = tokui_file_dialog_request_full(
+            0, 1, "Open", 4, "/tmp", 4, NULL, 0,
+            filters, (long)strlen(filters));
+        check("host2-dialog",
+              dlg > 0
+              && tokui_file_dialog_pending() == dlg
+              && tokui_file_dialog_multiple() == 1
+              && tokui_file_dialog_title_len() == 4
+              && tokui_file_dialog_result_code() == -3
+              && tokui_file_dialog_path_add(
+                     "/tmp/a.png", 10) == 1
+              && tokui_file_dialog_result(dlg, 0) == 1
+              && tokui_file_dialog_result_count() == 1
+              && tokui_file_dialog_result_path_len(0) == 10
+              && tokui_file_dialog_request_full(
+                     0, 0, NULL, 0, NULL, 0, NULL, 0,
+                     NULL, 0) == -3
+              && tokui_file_dialog_clear() == 0);
+        check("host2-dialog-invalid-filter",
+              tokui_file_dialog_request_full(
+                  0, 0, NULL, 0, NULL, 0, NULL, 0,
+                  "Bad|png", 7) == -2
+              && tokui_file_dialog_pending() == 0
+              && tokui_file_dialog_result_code() == -4);
+    }
+    tokui_host_seam_reset();
 
     /* long session: arena inside the library must not grow */
     long arena0 = 0, renders = 0;

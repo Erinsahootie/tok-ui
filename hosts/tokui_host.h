@@ -47,7 +47,17 @@ typedef enum {
   TOKUI_EV_TOUCH_DOWN,  /* touch_id distinguishes fingers */
   TOKUI_EV_TOUCH_MOVE,
   TOKUI_EV_TOUCH_UP,
-  TOKUI_EV_FOCUS        /* focused = 1/0 */
+  TOKUI_EV_FOCUS,       /* focused = 1/0 */
+  /* Host contract v2 (additive; see the v2 section below
+   * the cursor enum). FULLSCREEN: fullscreen_state +
+   * output_id carry the host-confirmed state. OUTPUTS:
+   * the output list changed; re-query count/get and the
+   * placement. FILE_DIALOG: dialog_request_id +
+   * dialog_result carry the completed request; paths are
+   * read with tokui_host_file_dialog_result_path. */
+  TOKUI_EV_FULLSCREEN,
+  TOKUI_EV_OUTPUTS,
+  TOKUI_EV_FILE_DIALOG
 } TokuiHostEventType;
 
 typedef enum {
@@ -92,6 +102,11 @@ typedef struct {
   double scale;      /* RESIZE: device px per point */
   int touch_id;
   int focused;
+  /* Contract v2 fields (zero on v1 events). */
+  int fullscreen_state;  /* TokuiHostFullscreenState */
+  int output_id;         /* output concerned, -1 = none */
+  int dialog_request_id; /* FILE_DIALOG request id */
+  int dialog_result;     /* TokuiHostStatus result code */
 } TokuiHostEvent;
 
 typedef struct {
@@ -118,6 +133,290 @@ int tokui_host_clipboard_set(const char *utf8, long len);
 
 void tokui_host_set_cursor(TokuiHostCursor cursor);
 void tokui_host_quit(void); /* ask the loop to exit */
+
+/* ---- host contract v2: fullscreen, outputs, dialogs ----
+ * Additive over v1: a v1 app links unchanged. Every v2
+ * call returns a plain status code; a host that cannot
+ * do something returns TOKUI_HOST_UNSUPPORTED, never a
+ * silent no-op and never a fake success. The same numeric
+ * codes and state values are used by the core/runtime
+ * seam (tu_host_* in tokui.tok, tokui_* in tokui.h) and
+ * the Rust crate mirror, so a request can cross all three
+ * layers without translation.
+ *
+ * Geometry is logical points in the platform's global
+ * coordinate space where the platform exposes one
+ * (Win32 virtual screen, Cocoa global space with the
+ * origin flipped to top-left by the host, Wayland
+ * wl_output geometry). Scale is device px per point.
+ * Where a platform does not expose a fact (Wayland gives
+ * clients no window position and no primary output), the
+ * contract says so in the data (has_position = 0,
+ * primary = 0 on every output) instead of inventing one.
+ *
+ * Fullscreen is a request, not a fact: set() returns OK
+ * when the host accepted the request, the state reads
+ * PENDING_ENTER/PENDING_EXIT until the platform confirms
+ * (TOKUI_EV_FULLSCREEN), and the confirmed state is the
+ * platform's truth -- a compositor refusal or a user exit
+ * through the OS lands as WINDOWED. Hosts whose platform
+ * applies the change synchronously may confirm before
+ * set() returns. output_id -1 means the output the
+ * window is currently on (or the primary/first output).
+ *
+ * The file dialog is asynchronous and single-flight: one
+ * request at a time (a second returns BUSY), completion
+ * arrives as TOKUI_EV_FILE_DIALOG, and result paths stay
+ * readable until the next accepted request. Result codes
+ * are OK (paths follow), CANCELLED (user dismissed; zero
+ * paths -- not an error), UNSUPPORTED or FAILED. Filters
+ * use one portable spelling on every host:
+ * "Label|*.png;*.jpg|Text|*.txt" -- label/pattern pairs
+ * separated by '|', patterns separated by ';', each
+ * pattern "*.<ext>" or "*" for all files. NULL or empty
+ * filters means all files. multiple is open-only; a save
+ * request with multiple set is INVALID, as is a filter
+ * string that does not parse. Paths are UTF-8. On
+ * sandboxed platforms a returned path may be a
+ * security-scoped location the app must open promptly
+ * through the platform API; the contract does not hide
+ * that. */
+typedef enum {
+  TOKUI_HOST_OK = 0,
+  TOKUI_HOST_UNSUPPORTED = -1, /* platform/host cannot */
+  TOKUI_HOST_INVALID = -2,     /* bad argument/request */
+  TOKUI_HOST_BUSY = -3,        /* one already in flight */
+  TOKUI_HOST_NOT_READY = -4,   /* no window/output yet */
+  TOKUI_HOST_FAILED = -5,      /* platform call failed */
+  TOKUI_HOST_CANCELLED = -6    /* dialog: user dismissed */
+} TokuiHostStatus;
+
+enum {
+  TOKUI_HOST_CAP_FULLSCREEN = 1,
+  TOKUI_HOST_CAP_OUTPUTS = 2,
+  TOKUI_HOST_CAP_FILE_DIALOG_OPEN = 4,
+  TOKUI_HOST_CAP_FILE_DIALOG_SAVE = 8,
+  TOKUI_HOST_CAP_PLACEMENT = 16
+};
+
+typedef enum {
+  TOKUI_FS_WINDOWED = 0,
+  TOKUI_FS_FULLSCREEN = 1,
+  TOKUI_FS_PENDING_ENTER = 2,
+  TOKUI_FS_PENDING_EXIT = 3
+} TokuiHostFullscreenState;
+
+#define TOKUI_HOST_MAX_OUTPUTS 16
+#define TOKUI_HOST_MAX_DIALOG_PATHS 64
+
+typedef struct {
+  int id;            /* stable while listed; -1 invalid */
+  int x, y, w, h;    /* logical bounds, global space */
+  int work_x, work_y, work_w, work_h; /* usable area;
+                       equals bounds where unknown */
+  double scale;      /* device px per logical point */
+  int primary;       /* 1 primary, 0 not/unknown */
+  int current;       /* 1 window is on this output */
+  char name[64];     /* UTF-8, NUL-terminated, may be "" */
+} TokuiHostOutput;
+
+typedef struct {
+  int x, y, w, h;    /* logical; x/y valid iff
+                        has_position */
+  int has_position;  /* platform exposes position */
+  int output_id;     /* output the window is on, -1
+                        unknown/none */
+  double scale;      /* device px per point */
+  int fullscreen;    /* confirmed fullscreen 1/0 */
+} TokuiHostPlacement;
+
+typedef enum {
+  TOKUI_DIALOG_OPEN = 0,
+  TOKUI_DIALOG_SAVE = 1
+} TokuiHostDialogKind;
+
+typedef struct {
+  TokuiHostDialogKind kind;
+  int multiple;           /* open only */
+  const char *title;      /* UTF-8 or NULL */
+  const char *initial_dir;  /* UTF-8 path or NULL */
+  const char *initial_name; /* save file name or NULL */
+  const char *filters;    /* portable spelling, above */
+} TokuiHostFileDialogRequest;
+
+/* Capability bitmask (TOKUI_HOST_CAP_*). A capability
+ * bit means the host implements the call; the call can
+ * still return NOT_READY before the window exists. */
+int tokui_host_capabilities(void);
+int tokui_host_fullscreen_set(int on, int output_id);
+int tokui_host_fullscreen_state(void);
+int tokui_host_fullscreen_output(void);
+int tokui_host_output_count(void);
+int tokui_host_output_get(int index, TokuiHostOutput *out);
+int tokui_host_window_placement(TokuiHostPlacement *out);
+int tokui_host_file_dialog(
+    const TokuiHostFileDialogRequest *req,
+    int *request_id_out);
+/* Last dialog outcome: NOT_READY before any request,
+ * BUSY while one is in flight, otherwise its result. */
+int tokui_host_file_dialog_result_code(void);
+int tokui_host_file_dialog_result_count(void);
+/* Bytes needed for path index (copying min(cap), no NUL
+ * added, like clipboard get); -1 for a bad index. */
+long tokui_host_file_dialog_result_path(int index,
+                                        char *buf,
+                                        long cap);
+
+/* ---- contract v2 pure helpers (unit-tested) ---- */
+/* State after an accepted request, before confirmation:
+ * already there (or already heading there) keeps the
+ * state; a reversal replaces the pending direction. */
+static inline int tokui_host_fullscreen_pending_state(
+    int state, int on) {
+  if (on)
+    return state == TOKUI_FS_FULLSCREEN ||
+                   state == TOKUI_FS_PENDING_ENTER
+               ? state
+               : TOKUI_FS_PENDING_ENTER;
+  return state == TOKUI_FS_WINDOWED ||
+                 state == TOKUI_FS_PENDING_EXIT
+             ? state
+             : TOKUI_FS_PENDING_EXIT;
+}
+static inline int tokui_host_output_contains(
+    const TokuiHostOutput *out, int x, int y) {
+  return out && x >= out->x && y >= out->y &&
+         x < out->x + out->w && y < out->y + out->h;
+}
+/* Index of the output with the largest overlap area
+ * with the rect (ties: lowest index), -1 for no
+ * overlap. This is the placement rule: a window belongs
+ * to the output it mostly covers. */
+static inline int tokui_host_pick_output(
+    const TokuiHostOutput *outs, int n,
+    int x, int y, int w, int h) {
+  int best = -1;
+  long best_area = 0;
+  if (!outs || w <= 0 || h <= 0) return -1;
+  for (int i = 0; i < n; i++) {
+    int x0 = x > outs[i].x ? x : outs[i].x;
+    int y0 = y > outs[i].y ? y : outs[i].y;
+    int x1 = x + w < outs[i].x + outs[i].w
+                 ? x + w : outs[i].x + outs[i].w;
+    int y1 = y + h < outs[i].y + outs[i].h
+                 ? y + h : outs[i].y + outs[i].h;
+    if (x1 <= x0 || y1 <= y0) continue;
+    long area = (long)(x1 - x0) * (long)(y1 - y0);
+    if (area > best_area) { best_area = area; best = i; }
+  }
+  return best;
+}
+/* Logical points for a device-pixel size at a scale in
+ * thousandths (1250 = 1.25), rounded to nearest; 0 for
+ * non-positive input. */
+static inline int tokui_host_logical_size(int device_px,
+                                          int scale_milli) {
+  if (device_px <= 0 || scale_milli <= 0) return 0;
+  return (int)(((long)device_px * 1000 +
+                scale_milli / 2) / scale_milli);
+}
+/* Filter spelling check: 1 valid (NULL/empty = all
+ * files), 0 invalid. Pairs must be complete, labels
+ * non-empty, patterns "*.<ext>" or "*". */
+static inline int tokui_host_filter_validate(
+    const char *filters) {
+  if (!filters || !filters[0]) return 1;
+  const char *p = filters;
+  for (;;) {
+    const char *bar = p;
+    while (*bar && *bar != '|') bar++;
+    if (bar == p || !*bar) return 0; /* empty label */
+    p = bar + 1;
+    if (!*p || *p == '|') return 0;  /* empty patterns */
+    for (;;) {
+      if (*p != '*') return 0;
+      p++;
+      if (*p == '.') {
+        p++;
+        if (!((*p >= 'a' && *p <= 'z') ||
+              (*p >= 'A' && *p <= 'Z') ||
+              (*p >= '0' && *p <= '9')))
+          return 0;
+        while ((*p >= 'a' && *p <= 'z') ||
+               (*p >= 'A' && *p <= 'Z') ||
+               (*p >= '0' && *p <= '9') ||
+               *p == '-' || *p == '_' || *p == '+')
+          p++;
+      }
+      if (*p == ';') { p++; continue; }
+      break;
+    }
+    if (!*p) return 1;
+    if (*p != '|') return 0;
+    p++;
+    if (!*p) return 0; /* trailing separator */
+  }
+}
+/* Extension index i across all filter groups, without
+ * "*." ("*" itself for all-files): bytes needed, copying
+ * min(cap) with no NUL; -1 when there is no such index
+ * or the filters are invalid. Hosts whose dialog API
+ * takes extensions (Cocoa, iOS) build their list here. */
+static inline long tokui_host_filter_ext_at(
+    const char *filters, int index, char *buf, long cap) {
+  if (!tokui_host_filter_validate(filters) || index < 0)
+    return -1;
+  if (!filters || !filters[0]) {
+    if (index != 0) return -1;
+    if (buf && cap > 0) buf[0] = '*';
+    return 1;
+  }
+  const char *p = filters;
+  int seen = 0;
+  for (;;) {
+    while (*p && *p != '|') p++; /* label */
+    p++;                          /* patterns */
+    for (;;) {
+      p++; /* '*' */
+      const char *ext = p;
+      long len;
+      if (*p == '.') {
+        ext = ++p;
+        while (*p && *p != ';' && *p != '|') p++;
+        len = p - ext;
+      } else {
+        ext = "*";
+        len = 1;
+      }
+      if (seen == index) {
+        if (buf && cap > 0) {
+          long n = cap < len ? cap : len;
+          for (long k = 0; k < n; k++) buf[k] = ext[k];
+        }
+        return len;
+      }
+      seen++;
+      if (*p == ';') { p++; continue; }
+      break;
+    }
+    if (!*p) return -1;
+    p++; /* next label */
+  }
+}
+/* Request validation shared by every host and the core
+ * seam: OK or INVALID, before capability/busy checks. */
+static inline int tokui_host_dialog_validate(
+    const TokuiHostFileDialogRequest *req) {
+  if (!req) return TOKUI_HOST_INVALID;
+  if (req->kind != TOKUI_DIALOG_OPEN &&
+      req->kind != TOKUI_DIALOG_SAVE)
+    return TOKUI_HOST_INVALID;
+  if (req->multiple && req->kind == TOKUI_DIALOG_SAVE)
+    return TOKUI_HOST_INVALID;
+  if (!tokui_host_filter_validate(req->filters))
+    return TOKUI_HOST_INVALID;
+  return TOKUI_HOST_OK;
+}
 
 /* ---- key translation (pure, unit-tested) ---- */
 /* Windows virtual-key codes. */
@@ -420,6 +719,86 @@ static inline long tokui_utf8_from_utf16(const uint16_t *in, long len,
     }
   }
   return n;
+}
+
+/* ---- Wayland host helpers (pure, unit-tested) ----
+ * Decision logic for linux_wayland.c kept header-pure so it
+ * is testable without a compositor: cursor theme names to
+ * try in order, clipboard MIME preference, integer output
+ * scaling, and key-repeat timing from wl_keyboard
+ * repeat_info (rate = repeats/second, delay = ms before
+ * the first repeat; rate 0 disables repeat). */
+static inline const char *tokui_cursor_wayland_name(
+    TokuiHostCursor cursor, int index) {
+  static const char *const arrow[] = {
+    "default", "left_ptr", "arrow", NULL};
+  static const char *const text[] = {
+    "text", "xterm", "ibeam", NULL};
+  static const char *const pointer[] = {
+    "pointer", "hand2", "hand1", NULL};
+  static const char *const resize_ns[] = {
+    "ns-resize", "size_ver", "n-resize", "s-resize", NULL};
+  static const char *const resize_ew[] = {
+    "ew-resize", "size_hor", "e-resize", "w-resize", NULL};
+  static const char *const wait[] = {
+    "wait", "watch", "progress", NULL};
+  const char *const *names = arrow;
+  switch (cursor) {
+    case TOKUI_CURSOR_TEXT: names = text; break;
+    case TOKUI_CURSOR_POINTER: names = pointer; break;
+    case TOKUI_CURSOR_RESIZE_NS: names = resize_ns; break;
+    case TOKUI_CURSOR_RESIZE_EW: names = resize_ew; break;
+    case TOKUI_CURSOR_WAIT: names = wait; break;
+    default: names = arrow; break;
+  }
+  if (index < 0) return NULL;
+  for (int i = 0; i < index; i++)
+    if (!names[i]) return NULL;
+  return names[index];
+}
+
+/* Lower is better; -1 = not a text type this host accepts. */
+static inline int tokui_clipboard_mime_rank(const char *mime) {
+  if (!mime) return -1;
+  /* strcmp-free exact match: header stays dependency-light. */
+  const char *const want[] = {
+    "text/plain;charset=utf-8", "text/plain;charset=UTF-8",
+    "UTF8_STRING", "text/plain", "STRING", "TEXT", NULL};
+  for (int i = 0; want[i]; i++) {
+    const char *a = mime, *b = want[i];
+    while (*a && *a == *b) { a++; b++; }
+    if (*a == '\0' && *b == '\0') return i;
+  }
+  return -1;
+}
+
+/* Device px for a logical size at an integer output scale.
+ * Scale is clamped to 1..4 (wl_output scale is a small
+ * positive integer; anything else is a compositor bug and
+ * must not size a buffer). Returns 0 for non-positive size. */
+static inline int tokui_scaled_size(int logical, int scale) {
+  if (logical <= 0) return 0;
+  if (scale < 1) scale = 1;
+  if (scale > 4) scale = 4;
+  return logical * scale;
+}
+static inline int tokui_clamp_scale(int scale) {
+  return scale < 1 ? 1 : (scale > 4 ? 4 : scale);
+}
+
+/* Milliseconds between repeats; 0 = repeat disabled.
+ * Rate is clamped to 1..100/s so a bogus repeat_info
+ * cannot spin the event loop. */
+static inline int tokui_repeat_interval_ms(int rate) {
+  if (rate <= 0) return 0;
+  if (rate > 100) rate = 100;
+  return 1000 / rate;
+}
+static inline int tokui_repeat_delay_ms(int rate, int delay) {
+  if (rate <= 0) return 0;
+  if (delay < 0) delay = 0;
+  if (delay > 5000) delay = 5000;
+  return delay;
 }
 
 #ifdef __APPLE__

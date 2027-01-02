@@ -93,6 +93,10 @@ flag  ::= IDENT                      (from the flag set below)
 | `gap` | 0–16 | spacing between children, in 4px scale steps |
 | `pad` | 0–16 | inner padding, in 4px scale steps |
 | `w`, `h` | px | fixed width / height |
+| `min-w`, `max-w` | 0–1000000000 px | minimum / maximum width (see Layout) |
+| `min-h`, `max-h` | 0–1000000000 px | minimum / maximum height (see Layout) |
+| `x`, `y` | px (may be negative) | absolute offset inside a `stack` (see Layout; `y` elsewhere is the scroll offset) |
+| `flex-wrap` | `wrap nowrap` | line/column wrapping for `row`/`col` (also the `flex-wrap` flag) |
 | `grow` | int | share of leftover main-axis space (flex-grow) |
 | `cols` | int ≥ 1 | grid column count |
 | `align` | `start center end stretch` | cross-axis alignment |
@@ -110,6 +114,12 @@ flag  ::= IDENT                      (from the flag set below)
 | `value` | string/ident/int | field value: textarea/input content, checkbox/radio submitted value, select's chosen option value, an option's submitted value |
 | `placeholder` | string | placeholder text (input/textarea/select); overrides the positional string |
 | `rows` | 1–32 | textarea visible rows (default 4) |
+| `transition` | 0–5000 | state-change transition duration in milliseconds |
+| `ease` | `linear` / `ease-out` / `ease-in-out` | transition easing; requires `transition=`; default `ease-out` |
+| `opacity` | 0–100 | subtree opacity percentage |
+| `shadow` | 0–64 | shadow blur radius in pixels |
+| `gradient` | `#RRGGBB-#RRGGBB` | vertical base-fill gradient, top to bottom |
+| `gradient-h` | `#RRGGBB-#RRGGBB` | horizontal base-fill gradient, left to right |
 
 ### Flags
 
@@ -117,7 +127,8 @@ flag  ::= IDENT                      (from the flag set below)
 item/tab/radio/option), `on` (toggle/checkbox/radio; `checked`
 is an alias), `disabled` (any control: greyed paint, HTML
 `disabled`/`aria-disabled`), `dim` (muted text), `bold`,
-`wrap` / `nowrap` (text wrapping override, see Layout).
+`wrap` / `nowrap` (text wrapping override, see Layout),
+`flex-wrap` (`row`/`col` line wrapping, see Layout).
 
 Form syntax (the positional string is the label, except
 input/textarea where it is the placeholder, as `input` has
@@ -434,20 +445,22 @@ cell, every
 
 ### Text measurement (approximation)
 
-Layout measures text as monospace: 12px advance per character at
-base size (Tok Mono bitmap 10×20px in a 12px advance), 18px
-advance for `heading` (bitmap 15×30px). Advance and line steps
-(18px label / 26px heading) are unchanged from the previous 5×7 font,
-so layout, wrap and ellipsis measure exactly as before; only
-the glyphs and their centred vertical offset changed. Coverage
-is printable ASCII; any other byte paints a visible placeholder
-(hollow box + diagonal), except U+25CF `●`, the identity dot,
-which paints as a filled circle (measure stays byte-based, so
-it still advances three cells). The
-browser side uses an installed monospace font at 14px, whose advance is
-close to but not exactly 12px, so a text-heavy row may differ by
-a few pixels between outputs. Boxes, gaps, and alignment match;
-glyph shapes may differ.
+Layout measures text as monospace cells: 12px advance per cell
+at base size (bundled-font bitmap 10x20px in a 12px advance),
+18px advance for `heading` (bitmap 15x30px), line steps 18px
+label / 26px heading. Cells are summed per grapheme cluster
+(see Text honesty additions): a combining sequence is 1 cell,
+East-Asian wide, emoji, ZWJ-sequence and flag clusters are 2,
+everything else is 1, and an invalid byte is 1. The bundled
+fonts paint ASCII, Latin-1/Extended-A, Greek, Cyrillic,
+Armenian, Georgian, Hebrew and common symbols natively;
+clusters without a native glyph paint one visible placeholder
+per cluster unless the host registers a provider glyph for
+that codepoint (see Text honesty additions). The browser side
+uses an installed monospace font at 14px, whose advance is
+close to but not exactly 12px, so a text-heavy row may differ
+by a few pixels between outputs. Boxes, gaps, and alignment
+match; glyph shapes may differ.
 
 ## Layout rules
 
@@ -466,6 +479,62 @@ the native scene (the browser runs the same rules as CSS):
   for dock/tabs).
 - **Grid**: `cols` equal tracks, rows sized to their tallest
   child, `gap` between tracks and rows.
+- **Size constraints**: `min-w`/`max-w`/`min-h`/`max-h` (px)
+  clamp every sizing path the same way: natural and fixed
+  (`w`/`h`) size, `grow` distribution, shrink, cross-axis
+  stretch, grid tracks, stack fill, split panes and the root
+  box (which otherwise fills the viewport). A `grow` child
+  that reaches its `max-w`/`max-h` caps out and its excess
+  redistributes to the remaining growers; if every grower
+  caps, `justify` distributes the remainder. An explicit
+  `min-w`/`min-h` is a hard shrink floor: the box keeps the
+  floor and overflows/clips rather than squashing (intrinsic
+  minimums still yield, see Shrink). A width clamp re-derives
+  height at the clamped width, so wrapped text reflows,
+  single-line text ellipsizes at the capped width, and image
+  aspect is preserved. Scroll content height follows clamped
+  child heights; a virtual list item's `max-w`/`min-w`
+  applies to its width, while a `min-h`/`max-h` that
+  contradicts the uniform `row-h` is a compile error (the
+  stride cannot honour it). `min-w > max-w` or
+  `min-h > max-h`, negative values and values above
+  1000000000 are line-numbered compile errors. Table cell
+  constraints do not resize native table tracks (use `w`/`h`
+  on a cell for that); the CSS properties are still emitted
+  for the browser.
+- **Absolute placement**: a `stack` child with `x=` and/or
+  `y=` is positioned at that offset from the stack
+  content-box origin (the unset axis defaults to 0; negative
+  offsets are allowed and clip to the stack box). It sizes
+  to `w`/`h` or its natural size (clamped by `min-*`/`max-*`)
+  instead of filling the stack, and the stack's natural size
+  grows to contain its extent. Children without `x`/`y`
+  fill the stack as before. `x=`/`y=` on a node that is not
+  a stack child is a compile error (`y=` on `scroll`/`list`
+  outside a stack remains the scroll offset; on a
+  `scroll`/`list` inside a stack, `y=` is the placement and
+  the scroll offset starts at 0, settable via
+  `tu_scroll_to`). HTML emits `position:absolute` with
+  `left`/`top` and the arranged size pinned.
+- **Flex-wrap**: `row flex-wrap` (or `flex-wrap=wrap`;
+  `flex-wrap=nowrap` turns it back off) breaks children
+  greedily into lines at their clamped natural widths, with
+  `gap` on both axes. A child wider than the line shrinks
+  to the line (never below `min-w`; `shrink=0` stays rigid
+  and overflows). `grow` and `justify` apply per line,
+  `align` within each line's height, and the row's height
+  at a given width is the sum of its line heights, so a
+  parent column reserves the wrapped height. `col flex-wrap`
+  is the column twin against the column's definite height:
+  greedy columns at natural widths, `grow`/`justify` per
+  column, `align=stretch` expands children to their column
+  width (capped by `max-w`). Lines/columns keep natural
+  size: if they exceed the box, the overflow clips (no line
+  shrinking). `flex-wrap` on anything but `row`/`col` (or on
+  a table row) is a compile error. HTML emits
+  `flex-wrap:wrap;align-content:flex-start` plus a
+  `t-flex-wrap` class; `min-*`/`max-*` emit as the matching
+  CSS properties.
 - **Text wrap**: `label`/`heading` wrap by default; controls
   (button/tab/item/badge/toggle/input, window title) are
   single-line. `wrap`/`nowrap` flags override either way.
@@ -490,7 +559,9 @@ the native scene (the browser runs the same rules as CSS):
   dots — the bitmap font has no … glyph); wrapped text cut
   off by a fixed/shrunk height ellipsizes its last visible
   line. If even minimums do not fit, everything shrinks
-  toward zero and clips: overflow never paints outside its
+  toward zero and clips, except an explicit `min-w`/`min-h`,
+  which is a hard floor (above): overflow never paints
+  outside its
   box (leaves clip to their box, shrunk containers clip their
   children, `scroll` clips as before). The slider knob is the
   one deliberate exception (it rides the track edge).
@@ -519,7 +590,24 @@ positional label; `textarea`/`input` carry `name`, `rows`,
 content, escaped so a value cannot break out of the element.
 Slider/progress carry `role=slider`/`progressbar` +
 `aria-valuenow`; disabled items/tabs carry `aria-disabled` /
-`disabled`.
+`disabled`. State paint transitions for 120 ms by default;
+`transition=`/`ease=` emit a `--t-trans` custom property that
+retimes the element and its child spans. Overlay opacity,
+tooltip opacity and control colour, border, transform,
+position and shadow use the same variable. `@starting-style`
+provides an opacity fade-in where supported and is ignored
+where unsupported. The `prefers-reduced-motion` media query
+rests transitions and animations; when the reduced-motion
+token is set before generation, an unconditional rule rests
+them regardless of the media query. `opacity=` emits CSS
+`opacity`, `shadow=` emits `box-shadow`, and gradients emit a
+`--t-grad` custom property (or `--t-track` for slider and
+progress tracks) so hover, pressed, selected and disabled
+state fills replace the gradient as they do in native paint.
+CSS opacity is group opacity; native opacity is per-operation
+alpha, as specified below. A native select popup remains
+browser-controlled in HTML and cannot be transitioned by page
+CSS.
 
 ### Native scene (JSON display list)
 
@@ -535,7 +623,12 @@ Ops: `rect` (fill + corner radius `r`), `text` (one op per
 wrapped/ellipsized line, bitmap scale), `icon`, `line`,
 `circle`, `ring` (spinner), `border` (fill + border colour +
 `width` + `r`; `fill:"transparent"` for an outline over an
-image), `image` (`fit`, `scale`, `src`, natural `iw`/`ih`).
+image), `image` (`fit`, `scale`, `src`, natural `iw`/`ih`), and
+`shadow` (`x`, `y`, `w`, `h`, `r`, `blur`, `color`). Relevant
+ops carry `alpha` when below 255. A rect or border base fill
+with a gradient carries
+`"gradient":{"to":"#RRGGBB","dir":"vertical"}` or
+`"dir":"horizontal"`; the op fill is the gradient from-colour.
 Paint order
 is op order. Ops that paint outside their clip carry a `clip`
 box. Ops from a node with `id=` carry that `id`. The scene is
@@ -608,11 +701,18 @@ skipped by the reference painter, never a crash.
 | `line` | `x1 y1 x2 y2 width color` | capsule line, round limits |
 | `fill_circle` | `cx cy r color` | filled circle |
 | `ring` | `cx cy r width partial color` | ring stroke; `partial=1` omits the bottom-left quadrant (spinner/wifi) |
-| `image_blit` | `img x y w h r sx sy sw sh scale` | RGBA image `img` src rect scaled into dst rect, rounded corners `r`, `scale` = `bilinear`/`nearest` |
+| `image_blit` | `img x y w h r sx sy sw sh scale alpha?` | RGBA image `img` src rect scaled into dst rect, rounded corners `r`, `scale` = `bilinear`/`nearest`; JSON `alpha` is present when below 255 |
 
 Fit is resolved at lowering time: `image_blit` already
 carries the letterboxed/cropped dst+src rects, so hosts only
-blit. JSON encoding: `{"format":"tok-ui-draw","version":2,
+blit. Opacity, shadow and gradient do not add a draw-list op
+kind: opacity multiplies existing per-op alpha, a shadow lowers
+to expanding alpha `fill_rect` layers, and a gradient lowers to
+colour-lerped alpha `fill_rect` strips (with a transparent-fill
+border ring where the scene op has a border). The `.tdl` format
+is unchanged, canvas replay uses the existing alpha colours and
+`image_blit` alpha, and a wgpu painter needs no shader, instance
+layout or op-kind change for these effects. JSON encoding: `{"format":"tok-ui-draw","version":2,
 "viewport":[w,h],"atlas":{...},"images":[{"w":..,"h":..,"frames":..,"duration":..,
 "loop":..,"colour":..,"gamma":..,"intent":..,
 "rgba_b64":"..."}] (animation + colour totals, Rounds 25/26;
@@ -754,8 +854,13 @@ snap ghost, so chrome needs no extra component compiles.
 
 - The compiler outputs alone have no reactivity; reactivity
   lives in the runtime (below), not in .tui source.
-- No animation except the CSS spinner; native spinner is a
-  static ring segment.
+- Animation is host-clock driven: state transitions,
+  spinner, indeterminate progress, caret blink and retained
+  animated images advance through `tu_set_time(ms)` and rest
+  under the reduced-motion token. Value, text, layout and
+  scroll-position changes are not transitioned. Overlay close
+  is instant; overlay open fades in. There is no general
+  keyframe or property-animation syntax in `.tui` source.
 - Images are PNG/APNG/JPEG (baseline + progressive)/GIF/PPM/PAM/
   WebP lossless (no arithmetic JPEG, no lossy/
   animated WebP; ICC matrix
@@ -965,7 +1070,15 @@ ptr+len, outputs as length + `tokui_out_addr()`):
   the deepest node wins in normal nesting, a later `stack`
   child covers an earlier one, and a later sibling subtree
   wins an overlap even if shallower — that is what is on
-  top. Nodes without `id=` never block. Window/dialog
+  top. Overlay portal roots (open popover, dialog, menu,
+  visible contextmenu, the select popup rows and the
+  tooltip bubble) are candidates after the whole flow tree,
+  clipped only by the viewport: they escape scroll and
+  overflow clipping and sit above parents and later
+  siblings. Between overlays, non-stack portals come in
+  source order, then the overlay stack in open order (last
+  opened on top); a portal nested inside another portal
+  follows its container. Nodes without `id=` never block. Window/dialog
   title controls are synthetic candidates at their window's
   place in paint order: centres `x+w-60/-40/-20`, `y+20`,
   hit box `|dx| ≤ 10`, `|dy| ≤ 11` (the runtime host's
@@ -977,12 +1090,114 @@ ptr+len, outputs as length + `tokui_out_addr()`):
   `Tokui::hit_test -> Option<Hit>`.
 - Focus order: `tu_focus_count()`, `tu_focus_id/kind/
   node(i)` (out of range: `""` / -1) — focusable kinds
-  (button, input, toggle, slider, tab, item) with an `id=`
-  and a non-empty visible box (box ∩ effective clip), in
-  source order. Each call is one O(nodes) walk, allocates
-  nothing. The host owns the current-focus index: next is
-  `(cur+1) % count`. C: `tokui_focus_*`; Rust:
-  `Tokui::focusables -> Vec<FocusTarget>`.
+  (button, input, toggle, slider, tab, item, checkbox,
+  radio, select, textarea, tnode, draggable/dropzone)
+  with an `id=` and a non-empty visible box (box ∩
+  effective clip), in source order, then focusables inside
+  overlay portals in portal order (viewport clip only, so
+  an open popover or dialog inside a scroll container is
+  reachable). While a modal dialog is topmost the order is
+  restricted to that dialog and portals nested inside it:
+  Tab/Shift+Tab cycle there and `tu_focus_set_id` outside
+  it fails (the focus trap). Each call is one
+  O(nodes) walk, allocates nothing. `tu_focus_next/prev`
+  are the pure index math; the live current field is set
+  by `tu_focus_set(i)` / `tu_focus_set_id(id)` /
+  `tu_focus_advance(dir)` / pointer down (below), read
+  with `tu_focus_current()` / `tu_focused_id()`. C:
+  `tokui_focus_*`; Rust: `Tokui::focusables`,
+  `focus_set_id`, `focus_advance`.
+- Live interaction wiring: the host feeds raw events and
+  the hover/pressed/focused paint state follows with no
+  recompile and no flag bookkeeping. `tu_pointer_move(x,
+  y)`, `tu_pointer_down(x, y)`, `tu_pointer_up(x, y)` and
+  `tu_pointer_leave()` return true when the scene changed
+  (repaint; false = skip the frame). Hover/pressed apply
+  to the hit node (`id=` required) when it is an
+  interactive kind and not disabled; pressed paint shows
+  only while the pointer is over the pressed node (drag
+  off un-presses, drag back re-presses). Pointer down
+  focuses a focusable field (focus event queued) and
+  blurs on a click elsewhere; `tu_hover_id()` /
+  `tu_pressed_id()` / `tu_focused_id()` read the live
+  nodes. The focused field paints a per-field ring in the
+  scene (2px secondary outline offset 2px, op carries the
+  field id; input/select/textarea borders take the
+  secondary colour, hover the hover colour). Source
+  `hover`/`pressed`/`focused` flags remain the static
+  assertion and OR with live state; all live state resets
+  on `tu_compile`. Pointer entry into a tooltip starts
+  its `delay=` clock exactly like `tu_hover_begin`;
+  leaving ends it. HTML parity: `:hover`/`:active`/
+  `:focus-visible` paint the same colours live, and a
+  `tu_html()` snapshot after pointer/focus calls carries
+  `hover`/`pressed`/`focused` classes on the live nodes.
+  C: `tokui_pointer_*`, `tokui_hover_id_*` etc.; Rust:
+  `Tokui::pointer_move/down/up/leave`, `hover_id`,
+  `pressed_id`, `focused_id`.
+- Overlay stack and Escape: dialog, menu, contextmenu,
+  tooltip, select and popover nodes with an `id=` open onto a
+  stack (cap 32, re-opening moves to the top) via
+  `tu_overlay_open(id)`; `tu_overlay_close(id)`,
+  `tu_overlay_is_open(id)` (-1 not an overlay kind / 0 /
+  1), `tu_overlay_count()` and `tu_overlay_top_id()` read
+  it. `tu_escape()` closes the top showing overlay only
+  and returns its id (`""` = nothing open, the key is the
+  host's); stale entries are dropped on the way down.
+  Closing hides a dialog/menu/static contextmenu
+  (layout/paint/hit/focus prune it, HTML emits `hidden`)
+  until re-opened, clears a triggered contextmenu's or
+  popover's `open` state, dismisses a tooltip bubble until
+  the pointer/focus leaves and returns, and closes a
+  select's native popup. Opening is explicit except where
+  unambiguous: `tu_contextmenu_show`, `tu_hover_begin`,
+  pointer entry into a tooltip, pointer down on a select
+  (toggles its popup; pointer down on a popup row picks
+  that row and closes; pointer down elsewhere closes an
+  open select, triggered contextmenu or popover, HTML
+  parity), pointer down on a popover's anchor (toggles
+  it), and a source-`open` overlay or modal dialog at
+  compile. HTML Escape closes the top overlay in document
+  order the same way (the select popup itself is the
+  browser's own; `aria-expanded` reflects the native
+  state). C: `tokui_overlay_*`, `tokui_escape` +
+  `tokui_last_escape_*`; Rust:
+  `Tokui::overlay_open/close/is_open/count/top_id`,
+  `escape`.
+- Accelerators: a small app-level registry (cap 64,
+  survives `tu_compile`; `tu_accel_clear()` drops it)
+  mapping chord to action name.
+  `tu_accel_register(chord, action)` returns 1 bound, 0
+  already bound to the same action (idempotent), -1
+  conflict (chord taken by a different action; registry
+  unchanged, the host decides — e.g. unregister first),
+  -2 invalid chord/action, -3 full.
+  `tu_accel_unregister(chord)`, `tu_accel_dispatch(chord)`
+  (true + `tu_accel_action()`; a miss clears it),
+  `tu_accel_count()`, `tu_accel_chord(i)` /
+  `tu_accel_action_at(i)` for help listings. Chords
+  normalise case, modifier order and aliases, so
+  `"Shift+Ctrl+S"`, `"ctrl+shift+s"` and
+  `"control+shift+s"` are one binding: modifiers `ctrl`
+  (control), `alt` (option), `shift`, `meta`
+  (cmd/command/super/win) plus one key token (a character
+  or a name such as `f5`, `home`, `escape` (esc), `tab`,
+  `enter` (return), `space`, `delete` (del), `plus`).
+  Modifier-only, duplicate-modifier, multi-key and empty
+  chords are invalid. `tu_key(chord)` is the one key
+  route, in priority order: Escape closes the top
+  overlay first (an `escape` accelerator fires only when
+  nothing was open), then a registered accelerator, then
+  select popup keys on a focused select (Enter/Space
+  toggles, Down/Up open and move the chosen row, skipping
+  disabled rows), then Tab/Shift+Tab move per-field focus
+  (trapped inside a modal dialog); it returns 2
+  overlay closed (`tu_last_escape_id()`), 1 accelerator,
+  3 focus moved, 4 select popup key, 0 unhandled,
+  -1 invalid. C:
+  `tokui_accel_*`, `tokui_key`; Rust:
+  `Tokui::accel_register/unregister/dispatch/bindings/
+  clear`, `key`.
 - In-memory composite: `tu_comp_begin(w,h)`, then items in
   paint order — `tu_comp_region(x,y,w,h)` sets the pending
   region, `tu_comp_layer(label, data)` copies layer bytes
@@ -1017,7 +1232,7 @@ host, component imports/reuse, cursor sprite (host
 composites it), alternate-screen terminal. (wgpu painter
 subset was introduced in Round 6; host integration remains pending.)
 
-## Platform hosts (stage 1: Linux, Windows, macOS, Android, iOS)
+## Platform hosts (Linux, Windows, macOS, Android, iOS)
 
 `hosts/tokui_host.h` is the host contract: the host owns the
 window and event loop, the app paints RGBA8 frames on demand
@@ -1026,9 +1241,11 @@ scroll, key, committed UTF-32 text, touch, focus, quit),
 plus UTF-8 clipboard and named cursors. One host linked per
 binary; single thread; errors are codes.
 
-Hosts: Linux/Wayland (`hosts/linux_wayland.c`, wl_shm,
-generalised from the previously validated gist-browser shim; clipboard/cursor/
-scale/key-repeat stage 2), Windows (`hosts/windows_win32.c`,
+Hosts: Linux/Wayland (`hosts/linux_wayland.c`, wl_shm;
+clipboard selection, named cursors, integer output
+scale, and key repeat implemented, fractional scaling
+and drag-and-drop not implemented, target-device
+validation pending via `hosts/proof/proof-linux-wayland.sh`), Windows (`hosts/windows_win32.c`,
 StretchDIBits, CF_UNICODETEXT), macOS (`hosts/macos_cocoa.m`,
 CGImage/NSView, NSPasteboard, Retina scale), Android
 (`hosts/android_ndk.c`, pure-C NativeActivity, ANativeWindow
@@ -1093,7 +1310,9 @@ host paints the same draw ops.
   Host: `tu_split_ratio/set/dir/handle(id)`.
 - Caret/selection: `caret=N`, `sel-start=N sel-end=M`
   (pair, `0 <= start <= end <= len(value)`) on
-  input/textarea only, byte indices into `value=`.
+  input/textarea only, UTF-8 byte indices into `value=`
+  snapped to grapheme boundaries (see Text honesty
+  additions).
   Native: Vibrant Indigo selection rect(s) behind the
   text (per wrapped line in textarea), 2px Turquoise
   caret blinking 530ms on/off on the animation clock
@@ -1101,7 +1320,7 @@ host paints the same draw ops.
   `setSelectionRange` (focus only with the `focused`
   flag), Turquoise `caret-color`, Indigo `::selection`.
   Host: `tu_caret_set/caret/sel_start/sel_end/caret_at`
-  (click point -> index, 12px glyphs / 18px lines,
+  (click point -> index, 12px cells / 18px lines,
   textarea wrap-aware). No IME/clipboard yet.
 - Triggered context menu: `contextmenu for=<id>` is an
   overlay — hidden and reserving no layout space until
@@ -1140,6 +1359,550 @@ host paints the same draw ops.
   C ABI (tokui.h) and as a `Tokui::` method in the Rust
   crate. Unknown/wrong-kind id is -1/false/None, never
   an error; mutating calls re-layout the current tree.
+
+## Overlay portal additions (unreleased, 43 primitives)
+
+- Kind 43: `popover` (43 primitives). Syntax:
+  `popover "Title" id=pop for=anchor
+  side=top|bottom|left|right open { children }`. The title
+  is optional when children exist; one of title/children is
+  required. `for=` names the anchor node id in the same
+  file (without it the panel anchors at its flow position);
+  `side=` defaults to `bottom`; `x=`/`y=` are rejected.
+  A popover reserves no layout space whether open or
+  closed. Placement follows the shell model solver:
+  preferred side with an 8px gap, flip only when the
+  preferred side overflows the viewport and the opposite
+  side fits, then clamp with 4px viewport padding; the
+  arrow points at the anchor centre, kept 12px from the
+  panel edges. Natural width is the widest of title and
+  children (160..640px, `w=`/min/max honoured, viewport
+  capped). Host: `tu_popover_open(id)` (-1/0/1),
+  `tu_popover_side(id)` (effective placed side 0 top,
+  1 bottom, 2 left, 3 right), `tu_popover_toggle(id)`;
+  open/close also go through the overlay stack. Pointer
+  down on the anchor toggles, pointer down outside
+  closes, Escape closes it when it is the top overlay.
+  HTML: fixed-position panel, `role="dialog"`, title as
+  the accessible name, `data-for`/`data-side`, `hidden`
+  while closed; the page script places it with the same
+  solver, toggles from the anchor, tracks the anchor's
+  `aria-haspopup="dialog"`/`aria-expanded`, and closes on
+  outside click or Escape. Accessibility export: role
+  dialog with expanded state; a closed popover is omitted.
+- Native select popup: `select id=theme open { item ... }`
+  in source, pointer down on the control, or Enter/Space
+  while focused opens the option list as native paint in
+  the top layer: 36px rows below the control, flipping
+  above when below overflows and above fits, clamped to
+  the viewport (height capped, rows past the cap neither
+  paint nor hit). The chosen row paints with the accent
+  fill and a check mark; hover and disabled rows paint as
+  in the closed control. Pointer down on a row picks it,
+  closes the popup and keeps focus on the select; a
+  disabled row refuses. Down/Up while open move the chosen
+  row (skipping disabled, no wrap). Host:
+  `tu_select_open(id)` (-1/0/1), `tu_select_index(id)`,
+  `tu_select_value(id)`, `tu_select_pick(id, index)` and
+  `tu_select_pick_value(id, value)` (picking closes the
+  popup and syncs `value=`; disabled/out-of-range picks
+  refuse). HTML keeps the browser's own popup (a static
+  page cannot force it open) and carries
+  `aria-haspopup="listbox"` with `aria-expanded`
+  reflecting the native open state. Accessibility export
+  reports expanded state, and open option bounds are the
+  painted row boxes.
+- Modal dialog: `dialog "Confirm" id=confirm modal open
+  { ... }`; `modal` is valid only on `dialog`, and `open`
+  is accepted on tnode/contextmenu/popover/select/dialog/
+  menu. A showing modal dialog is the focus trap: the
+  focus order contains only its subtree and portals nested
+  inside it, Tab/Shift+Tab cycle, opening moves focus to
+  its first focusable, closing returns focus to the field
+  that had it on open (when still focusable), and pointer
+  down below the top modal is swallowed (no focus, press
+  or activation underneath; overlays above the modal still
+  work). Escape closes it through the overlay stack.
+  Host: `tu_modal_id()` (top modal id, `""` when no trap
+  is active). HTML: `modal` class, `aria-modal="true"`,
+  and a page-script Tab trap. Accessibility export
+  reports `"modal":true`.
+- Portal order and clipping: overlay subtrees (open
+  popover, dialog, menu, visible contextmenu), the select
+  popup and the tooltip bubble paint, hit-test, focus and
+  drag after the flow tree, clipped only by the viewport,
+  so they escape scroll/overflow clipping and sit above
+  parents and later siblings. Dialog/menu still reserve
+  their layout space and keep their arranged position;
+  only clipping is escaped. Non-stack portals paint in
+  source order, then stack portals in open order; nested
+  portals follow their container. The descriptor
+  validator/generator accept `popover` descriptors
+  (`for`/`side`/`open` fields). Note: the separate mockup
+  builder palette still lists 42 primitives and does not
+  include popover yet; its count is stale.
+- Every overlay-portal `tu_*` is mirrored as `tokui_*` in
+  the C ABI (tokui.h) and as a `Tokui::` method in the
+  Rust crate. Unknown/wrong-kind id is -1/false/empty,
+  never an error; mutating calls re-layout the tree.
+
+## Widget promotion additions (unreleased, 47 primitives)
+
+Three shell-model widgets are promoted to primitives:
+accordion (kinds 44-45), the integer number stepper
+(kind 46) and rich-text runs (kind 47). All three are
+keyboard/focus operable (focus order requires `id=`, as
+elsewhere), work inside overlays (popover/dialog/menu/
+modal paint, hit-test and focus in the top layer; the
+modal trap includes them and blocks input below it),
+and have HTML parity. Escape still closes only the top
+overlay, and registered accelerators keep precedence
+over widget keys. Note: the separate mockup builder
+palette still lists 42 primitives and does not include
+popover or these promotions yet; its count is stale
+relative to the current 47 primitives.
+
+- Kinds 44/45: `accordion` / `section`. Syntax:
+
+  ```text
+  accordion id=faq {
+    section "Shipping" id=ship open {
+      label "Ships in two days"
+    }
+    section "Returns" id=returns {
+      label "30 days"
+    }
+  }
+  accordion multiple { ... }
+  accordion always-open { ... }
+  ```
+
+  An accordion's children must be sections; a section
+  must sit inside an accordion and needs a title.
+  Default mode is single-open and collapsible: opening
+  a section closes its siblings, and source with more
+  than one `open` section is a compile error.
+  `multiple` allows several open sections.
+  `always-open` is the non-collapsible form: at least
+  one enabled section stays open (closing the sole open
+  section is refused; with none open in source, the
+  first enabled section opens). A disabled section
+  cannot toggle and cannot be `open` in source. The
+  section header is 36px; closed section children are
+  pruned from layout, paint, hit-testing, focus, HTML
+  visibility and the accessibility tree. Pointer down
+  on the header toggles; a focused header toggles on
+  Enter/Space, Down/Up move between enabled sibling
+  headers (wrapping), Home/End jump to the first/last.
+  Host: `tu_accordion_open(id)` (-1 unknown/wrong kind,
+  0 closed, 1 open; the id names a section),
+  `tu_accordion_toggle(id)`, `tu_accordion_set(id, open)`.
+  HTML: heading + button header with `aria-expanded`,
+  region body `hidden` while closed, and a page script
+  implementing the single/multiple/always-open rules
+  and header arrow/Home/End movement. Accessibility
+  export: section role `button` with expanded state;
+  bridge actions press/expand/collapse/focus.
+- Kind 46: `stepper`, the integer number stepper.
+  Syntax:
+
+  ```text
+  stepper "Quantity" id=qty min=0 max=10 step=1 value=3
+  stepper "Volume" id=vol min=0 max=10 step=1 value=5 unit="%"
+  stepper "Channel" id=chan min=1 max=8 step=1 value=8 cyclic
+  ```
+
+  Defaults are `min=0`, `max=100`, `step=1`; bounds are
+  -1000000000..1000000000, `min < max`, `step` is
+  1..(max-min) and must divide `max-min`, so every
+  value sits exactly on the step grid anchored at
+  `min`. Source and host values snap to the grid and
+  clamp to [min, max]; `cyclic` wraps instead at the
+  bounds (the flag is `cyclic`, not `wrap`, which
+  already means text wrapping). `value=` syncs with
+  the numeric value, so `tu_value(id)` reads it back.
+  The label paints left of the control and is the
+  accessible name; the decrement/increment zones dim
+  at a non-cyclic bound. Pointer down in the left/right
+  zone steps; the middle focuses. Keyboard on the
+  focused stepper: Right/Up +step, Left/Down -step,
+  PageUp/PageDown 10 steps, Home/End min/max. Host:
+  `tu_stepper_value(id)` (0 for unknown/wrong kind;
+  use `tu_stepper_can(id, dir)` — -1 unknown, 0 cannot,
+  1 can — to distinguish, since -1 is a value),
+  `tu_stepper_set(id, value)`, `tu_stepper_step(id, dir)`
+  (false at a non-cyclic bound), and
+  `tu_stepper_input(id, text)` for strict typed input
+  (one signed integer, optional exact unit suffix;
+  anything else is refused). HTML: labelled control
+  with decrement/increment buttons, a number input and
+  optional unit; the page script snaps/clamps or wraps,
+  disables bound buttons, and keeps `aria-valuenow`
+  in sync. Accessibility export: role `spinbutton`
+  with `value_now`/`value_min`/`value_max`; bridge
+  actions increment/decrement/set-value/focus.
+  Limits: integer values only (the shell model also
+  supports decimal steps; the primitive does not), and
+  no hold-to-repeat — hosts repeat pointer/key events
+  if they want it.
+- Kind 47: `richtext`, rich-text runs with selection.
+  Syntax:
+
+  ```text
+  richtext "Hello **bold**, *italic*, `code`, [docs](https://example.com)" id=rt sel-start=6 sel-end=10
+  ```
+
+  Markup: `**bold**`, `*italic*`, `` `code` `` and
+  `[link text](href)`; bold and italic combine, code
+  suppresses inner markup, link text is plain and keeps
+  the surrounding marks, and a backslash escapes a
+  markup character. Hrefs are allowlisted to `http://`,
+  `https://` and `mailto:` with no whitespace/control
+  characters; unclosed marks and malformed links are
+  line-numbered compile errors. Plain text (markup
+  stripped, at most 8192 bytes) is stored in `value=`;
+  caret/selection indices are plain-text UTF-8 byte
+  offsets, grapheme-snapped like input/textarea.
+  Native paint wraps across runs: bold is a dilated
+  glyph variant, italic a sheared glyph variant, code
+  sits on a filled background, links are coloured and
+  underlined, the selection paints behind the text and
+  the caret is a bar. Scene text ops carry a `marks`
+  array (`bold`/`italic`/`code`/`link`). Focusable
+  with an `id=`; Left/Right move the caret by grapheme,
+  Shift+Left/Right extend the selection, Home/End jump
+  to the start/end, pointer down places the caret and
+  dragging extends the selection. Host:
+  `tu_richtext_text(id)` (plain text),
+  `tu_richtext_copy(id)` (selected plain text to the
+  internal clipboard), plus `tu_caret_set`/`tu_caret`/
+  `tu_sel_start`/`tu_sel_end`/`tu_caret_at`. HTML:
+  semantic `strong`/`em`/`code`/`a` runs, `tabindex=0`
+  when focusable, and `data-caret`/`data-sel-*` in
+  UTF-16 plain-text indices applied by the page
+  script. Accessibility export: role `document`, plain
+  text as name/value, selection offsets when set.
+  Limits: this is a display/selection primitive, not
+  an editor — no insert/delete editing, pending marks,
+  undo/redo, IME composition or underline mark (the
+  shell model keeps those); hosts that need editing
+  keep the model and recompile.
+- The descriptor validator/generator accept
+  `accordion`/`section`/`stepper`/`richtext`
+  descriptors (section children, `multiple`/
+  `alwaysOpen`, stepper `min`/`max`/`step`/`value`/
+  `cyclic`/`unit`, richtext markup in `label` with
+  `selStart`/`selEnd`); the audit checks structure,
+  ranges and markup, and its focus order includes
+  enabled sections/steppers/richtext with closed
+  section children pruned.
+- Every widget-promotion `tu_*` is mirrored as
+  `tokui_*` in the C ABI (tokui.h) and as a `Tokui::`
+  method in the Rust crate. Unknown/wrong-kind id is
+  -1/false/empty (stepper value excepted, above),
+  never an error; mutating calls re-layout the tree.
+
+## Transitions and effects additions (unreleased)
+
+Syntax:
+
+```text
+button "Save" transition=200 ease=ease-out
+panel opacity=50 shadow=12 gradient=#2563EB-#0F766E {
+  label "Gradient"
+}
+panel gradient-h=#111827-#F59E0B { label "Horizontal" }
+```
+
+- `transition=<0..5000>` sets a state-change duration in
+  milliseconds. `ease=linear|ease-out|ease-in-out` selects the
+  easing and requires `transition=`; the default easing is
+  `ease-out`. Linear progress is `p`; ease-out is quadratic
+  `1 - (1-p)^2`; ease-in-out is smoothstep `3p^2 - 2p^3`.
+  Progress uses per-mille integer arithmetic.
+- The transitioned state signature contains hover, pressed,
+  focused, disabled, open, on/checked and selected state where
+  those states apply to the component. Live host APIs that
+  change state rebuild the scene, and the rebuild stamps the
+  change with the current `tu_set_time(ms)` clock. Later clock
+  ticks rebuild while a transition is active, including the
+  endpoint frame at elapsed time equal to the duration. The
+  first scene after compilation records the initial signature
+  without a transition, so source-open overlays and initial
+  modal focus do not fade in at compile time.
+- Paint blends the previous and current signatures. Colours
+  mix directly; focus-ring, selection, checked-mark and similar
+  paint cross-fades by alpha; the toggle knob position blends;
+  the pressed content shift is an integer pixel offset and
+  therefore steps at the midpoint. Reversing to the previous
+  signature mid-transition continues from the displayed blend.
+  Changing to a third signature starts from the previous target
+  signature. Value changes, text changes, layout changes and
+  scroll position are not transitioned.
+- Open state fades in through subtree alpha for popover,
+  select popup, tree node, tooltip bubble, triggered
+  context menu, dialog, menu and static context menu where the
+  open state applies. Close is instant because the subtree
+  leaves layout, hit-testing and focus immediately. Disabled
+  state is part of the signature and paint blend, but no host
+  API currently toggles disabled after compilation; recompiling
+  resets transitions. Disabled transition support is therefore
+  completeness for internal and future mutation paths and for
+  HTML parity, not a current host workflow.
+- The reduced-motion token is host state and survives
+  compilation. Tok hosts use `tu_reduced_motion(0|1)` and
+  `tu_reduced_motion_id()`; `tu_token("reduced-motion", value)`
+  accepts a nonzero value for on and zero for off. The C ABI
+  mirrors these as `tokui_reduced_motion` and
+  `tokui_reduced_motion_id`; the Rust crate provides
+  `set_reduced_motion(bool)` and `reduced_motion()`. The CLI
+  flag is `--reduced-motion`, including in `--paint` mode.
+  Invalid setter values other than 0 and 1 return 0 and do not
+  change the setting. When reduced motion is on, state
+  transitions are instant, the spinner rests at its initial
+  angle with phase honoured, indeterminate progress rests at
+  its initial position, the caret is solid, and retained
+  animated images rest at the frame covering time zero and do
+  not advance. Turning the token off resumes retained animated
+  images and other animation at the current clock. Tooltip
+  delay is timing rather than motion and remains in effect.
+  Scroll fling is host-tick driven and is not changed by the
+  token.
+- `opacity=<0..100>` is a percentage applied to the node
+  subtree. Native paint multiplies the alpha of each scene and
+  draw operation in the subtree. This is not CSS group
+  isolation: overlapping descendants blend individually in
+  native paint, while HTML CSS `opacity` composites the subtree
+  as a group before blending it with the page.
+- `shadow=<0..64>` is a blur radius in pixels. The scene emits
+  a `shadow` op in the deep token colour with base alpha 96
+  before opacity and open-fade multiplication. Draw lowering
+  expands rounded rectangles downward by `blur/3` and outward
+  through a bounded number of alpha `fill_rect` layers whose
+  composite approaches the scene alpha. HTML emits
+  `box-shadow:0 <blur/3>px <blur>px #10101459`, with the
+  existing inset border shadow retained for window and dialog.
+- `gradient=#RRGGBB-#RRGGBB` is a vertical base-fill gradient
+  and `gradient-h=#RRGGBB-#RRGGBB` is horizontal. Values may be
+  quoted or unquoted. The from-colour is stored as the node
+  background colour, so a later `bg=` replaces the from-colour
+  while retaining the to-colour and direction. Gradient is
+  restricted to components with a rect fill: panel, card,
+  window, dock, menu, dialog, button, label, heading, input,
+  toggle, slider, progress, badge, item, tab, checkbox, select,
+  textarea, table, cell, tnode, tooltip, contextmenu, popover
+  and toast. Other components are a compile error. The gradient
+  applies to the base fill only; hover, pressed, on/checked,
+  selected and disabled fills replace it where those states
+  have their own fill. During a transition back to base, the
+  gradient appears when progress reaches the end and the current
+  state is base. A select gradient applies to the closed control
+  and the native popup fill. Draw lowering uses colour-lerped
+  strips sampled at strip centres, with rounded-corner insets;
+  border gradients use inset strips plus a transparent-fill
+  border ring.
+- Effects assessment: opacity, shadow and gradient are all
+  included because each lowers cleanly to existing alpha draw
+  operations across the native scene, draw list, HTML and wgpu
+  painter. No new draw-list op kind, `.tdl` format change, wgpu
+  shader branch or wgpu instance field is required. Target
+  device rendering validation remains pending and is not claimed
+  by this specification.
+
+## Host contract v2 additions (unreleased)
+
+Fullscreen, multi-monitor geometry and native file
+dialogs across the platform hosts, with a matching
+core/runtime seam. Version remains 0.99.99; the
+primitive count is unchanged (47).
+
+- **Contract** (`hosts/tokui_host.h`, additive over
+  v1): plain status codes (0 ok, -1 unsupported,
+  -2 invalid, -3 busy, -4 not ready, -5 failed,
+  -6 cancelled), a capability bitmask, and three new
+  events (`TOKUI_EV_FULLSCREEN`, `TOKUI_EV_OUTPUTS`,
+  `TOKUI_EV_FILE_DIALOG`). A host that cannot do
+  something returns unsupported; there are no silent
+  no-ops and no fake successes.
+- **Fullscreen** is request plus confirmed state
+  (windowed / fullscreen / pending-enter /
+  pending-exit) on a chosen output (`-1` = current or
+  primary). The confirmed state is the platform's
+  truth, including refusals and user exits.
+- **Outputs** list up to 16 displays with logical
+  bounds and work area in the platform global space,
+  scale, primary/current flags and name where
+  provided. Window placement reports the logical
+  rect, output and scale; facts a platform does not
+  expose are stated in the data (Wayland:
+  `has_position = 0`, no primary), never invented.
+  The placement rule is largest overlap, ties to the
+  first listed output.
+- **File dialog** is asynchronous and single-flight:
+  open/save, multiple (open only), title, initial
+  directory/name, and filters in one portable
+  spelling (`"Images|*.png;*.jpg|Text|*.txt"`, empty
+  = all files; malformed filters and save+multiple
+  are invalid). Completion is an event with ok paths
+  (UTF-8, readable until the next accepted request),
+  cancelled, unsupported or failed.
+- **Per host**: Wayland `xdg_toplevel` fullscreen
+  (configure-confirmed) and `wl_output` geometry,
+  dialog unsupported (no Wayland dialog protocol;
+  xdg-desktop-portal not implemented). Windows
+  borderless fullscreen with restore,
+  `EnumDisplayMonitors` + per-monitor DPI, common
+  dialog open/save. macOS `toggleFullScreen`
+  (delegate-confirmed, moves to the requested screen
+  first), `NSScreen` geometry with the Cocoa
+  bottom-left origin flipped to top-left,
+  `NSOpenPanel`/`NSSavePanel`. Android immersive
+  window flag and the single activity display, dialog
+  unsupported (Storage Access Framework needs a Java
+  activity-result shim). iOS status-bar/home-indicator
+  hiding, `UIScreen.screens`, document-picker open;
+  save unsupported (export needs a source file).
+- **Core/runtime seam** (`tu_host_*`, mirrored as
+  `tokui_*` in the C ABI and `Tokui::host_*` /
+  `fullscreen_*` / `outputs` / `file_dialog_*` in
+  Rust, same codes): the host reports capabilities,
+  confirmed fullscreen, outputs, placement and dialog
+  results; application logic requests and polls.
+  With no capability reported, requests return
+  unsupported. Dialog results stay readable until
+  explicitly cleared, a request before that is busy,
+  stale result ids are ignored, and sealing ok with
+  no paths seals failed. Scale crosses the seam in
+  thousandths so no float crosses the C ABI; dialog
+  request strings stage before the request because a
+  slice costs two argument registers (the C and Rust
+  wrappers hide the staging).
+- **Validation**: contract logic and state machines
+  are pinned by the host contract tests (166 checks;
+  core suite 1668 passed, 0 failed),
+  the Tok library tests, the C ABI tests, the Rust
+  crate test, the Android fake-NDK harness and the
+  iOS stub-header syntax check, all in the core
+  suite. Windows/macOS were syntax-checked against
+  minimal stub headers in the test environment, not
+  the production SDKs. No v2 behaviour is
+  target-validated: `hosts/proof/CHECKLISTS.md`
+  carries the per-host F11 / Ctrl+O demonstration
+  items owed on target hardware.
+
+## Text honesty additions (unreleased)
+
+- **Grapheme clusters**: one cluster is one caret step,
+  one deletion unit and one painted glyph. Segmentation
+  is a UAX #29 subset: base + combining marks (including
+  Indic vowel signs by block pattern, Hebrew/Arabic
+  marks, variation selectors, emoji skin-tone modifiers,
+  tag characters and keycap), ZWJ chains, virama/coeng
+  conjuncts (linker + next base), regional-indicator
+  pairs (flags), Hangul jamo sequences, prepend + next
+  base, and CRLF. Invalid bytes are one-byte clusters.
+  Not implemented: the full Indic conjunct (GB9c) state
+  machine, extended-pictographic lookback beyond ZWJ,
+  and spacing-mark tables for every script. Cells are
+  summed per cluster (combining sequence 1, wide/emoji/
+  ZWJ/flag cluster 2, else 1); wrap, ellipsis, visual
+  order and paint break only on cluster boundaries.
+- **Index compatibility**: caret, selection and edit
+  indices remain UTF-8 byte offsets into `value=`, as
+  in earlier releases, so stored positions keep their
+  meaning. Every index is snapped to a cluster boundary
+  on entry: caret and `sel-start` snap down to the
+  cluster start, `sel-end` snaps up to the cluster end,
+  so a selection covers whole clusters and the caret
+  never sits inside a combining sequence, a ZWJ emoji
+  sequence or a UTF-8 sequence. This applies to
+  `caret=`/`sel-start=`/`sel-end=` in source,
+  `tu_caret_set`, edit ranges (which expand to whole
+  clusters) and the caret after an insert (which snaps
+  up, since inserted text may merge with a following
+  mark). HTML `data-caret`/`data-sel-*` are the one
+  exception: they feed `setSelectionRange`, so they are
+  UTF-16 code-unit indices converted from the byte
+  indices; ASCII values are unchanged.
+- **Movement and deletion**: `tu_caret_move(id, delta)`
+  steps whole clusters in logical order (any integer
+  delta, clamped at the ends; with a selection, a
+  negative delta first collapses to its start and a
+  positive delta to its end).
+  `tu_caret_move_visual` swaps the sign under an RTL
+  base direction for Left/Right keys.
+  `tu_edit_backspace` / `tu_edit_delete` remove the
+  selection or one whole cluster. `tu_caret_at` maps a
+  click point by painted cells (mirrored under RTL) to
+  the nearest boundary, ties to the later boundary.
+  Caret, selection and IME-preview paint x is measured
+  in painted cells, never bytes, mirrored within the
+  line under an RTL base direction; mixed-direction
+  runs use that base-direction approximation, and full
+  UAX #9 caret affinity is not claimed.
+  `tu_text_graphemes/next/prev/snap(s, i)` expose the
+  same segmentation over host strings. Tok/C/Rust.
+- **Host glyph provider**: scripts the bundled fonts do
+  not cover (CJK, Arabic, Indic, emoji, ...) paint one
+  placeholder per cluster unless the host supplies real
+  glyphs from its own font. The host rasterises by
+  codepoint and registers the bitmap:
+  `tu_glyph_provider_set(cp, scale, metrics, alpha)`
+  with scale 2 (12px cell) or 3 (18px cell), metrics
+  packed by `tu_glyph_metrics(w, h, dx, dy)` (ink box
+  plus offset from the cell origin; advance stays the
+  monospace cell measure), and `alpha` w*h coverage
+  bytes copied on registration. Returns 1 stored, 0
+  invalid, -1 cache full (512 codepoint+scale pairs,
+  64 KiB of alpha; the bound is the arena budget).
+  Entries survive compiles, re-registering replaces,
+  `tu_glyph_provider_remove/clear/count/has` manage the
+  cache, and `tu_glyph_provider_hits/misses` count
+  clusters painted from the provider / as placeholder
+  since the last clear. Registration does not repaint:
+  `tu_glyph_provider_refresh()` rebuilds scene + draw
+  list, or the host recompiles. Provider ink travels
+  through the same glyph atlas and `glyph_blit` ops as
+  native glyphs, so CPU, canvas and GPU painters need
+  no change and `.tdl` files carry the host ink.
+- **Provider callback seam**: the callback runs
+  host-side; the core never calls back into host code
+  (Tok fn values have no C ABI, and lowering must not
+  re-enter the host). C hosts implement
+  `tokui_glyph_provider_fn` and use the header helpers
+  `tokui_glyph_provider_register_all` /
+  `tokui_glyph_provider_fill_missing`; Rust hosts pass
+  a closure to `Tokui::register_glyph_provider` /
+  `Tokui::fill_missing_glyphs`; Tok hosts loop over
+  their own fn value and call `tu_glyph_provider_set`.
+  `tu_missing_glyph_count/cp/scale` lists the distinct
+  (codepoint, scale) pairs the current scene still
+  paints as placeholders, in first-appearance order,
+  so registration is demand-driven: compile, ask what
+  is missing, run the callback for those pairs,
+  register, refresh. A callback that declines a
+  codepoint leaves the placeholder, which is also the
+  fallback with no provider at all: never blank, never
+  a crash.
+- **Provider limits, stated plainly**: no shaper is
+  built. Lookup is per cluster base codepoint at one
+  scale (register both scales if both paint; there is
+  no resampling). Arabic letters paint in the form the
+  host bitmap shows (typically isolated); joining,
+  ligatures and kerning are not performed. Combining
+  marks on a placeholder cluster are not composed onto
+  a provider bitmap, and a ZWJ sequence paints the
+  provider glyph for its first codepoint. A provider
+  glyph overrides a native glyph for a
+  single-codepoint cluster (font rental is opt-in),
+  while a composed cluster (base + marks with a native
+  composition) keeps the native glyph so the mark is
+  not lost. `tu_glyph_supported` still reports native
+  coverage only; `tu_text_missing` counts clusters with
+  neither native nor provider coverage, and
+  `tu_text_shape` / `tu_text_ot` report glyph `host`
+  where a provider glyph will paint. HTML output is
+  unchanged: the browser shapes with its own fonts.
 
 ## Drag-and-drop additions (0.7.0)
 
@@ -1206,8 +1969,9 @@ panel not a live snapshot of the source subtree.
   caret/selection, repaint immediately, return bytes
   copied or the new caret; `tu_value(id)` reads the
   current value. Input strips newlines, tab becomes a
-  space. Indices are bytes (multi-byte UTF-8 counts per
-  byte-based indexing is a known limitation). Tok/C/Rust.
+  space. Indices are UTF-8 byte offsets snapped to
+  grapheme boundaries; deletion removes whole clusters
+  (see Text honesty additions). Tok/C/Rust.
 - **IME seam**: `tu_ime_begin/update/commit/cancel/
   active/text`. Composition preview paints at the caret
   in Turquoise with an underline over the committed
@@ -1872,8 +2636,10 @@ and signing/aarch64 blockers reported by name. Example
   joining, ligatures, kerning) and Tok Mono has no
   non-ASCII glyphs yet, so clusters paint one
   placeholder glyph natively — hosts with a suitable font shape from
-  scene text + dir. Caret/selection
-  indices remain byte indices into value=.
+  scene text + dir. Caret/selection indices are byte
+  offsets into value= (grapheme snapping and the host
+  glyph provider are specified under Text honesty
+  additions).
 
 ## Round 30 additions (0.34.0)
 
@@ -2838,7 +3604,7 @@ WM/dock-visibility/switcher/workspaces/
  0.99.100 packs to
   10000 = 1.0.0 and was not released.
 - Contracts: docs/rustos-shell-models.md. Tests: shell
-  models 516/516 (shell), core suite 843/843
+  models 518/518 (shell), core suite 843/843
   (core, counted separately), rustos_shell
   selftest 46/46, drag_window 29/29. Known limitations: models are not
   yet integrated with a host (pointer, keys, painting, persistence);

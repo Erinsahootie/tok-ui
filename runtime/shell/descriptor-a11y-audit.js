@@ -16,6 +16,16 @@
 //                     tooltip (no accessible name)
 //   duplicate-id      id reused (click routing and
 //                     focus identity both break)
+//   popover-no-id/-name/-bad-side  anchored panel a
+//                     host cannot route/name/place
+//   accordion-*/section-*  section outside an
+//                     accordion, non-section child,
+//                     missing id/title, several open
+//                     in single mode, disabled open
+//   stepper-*         missing id/name, non-integer or
+//                     out-of-range min/max/step/value
+//   richtext-*        missing id, empty/unclosed markup,
+//                     bad link href, bad selection
 //   unknown-icon      icon outside the fixed .tui
 //                     set (a compile error there)
 //   too-deep/too-wide nesting past the caps
@@ -27,7 +37,9 @@
 //   disabled-with-badge is fine and not flagged.
 //
 // The report carries the focus order (enabled
-// buttons, depth-first = paint order) so a host
+// buttons/sections/steppers/richtext with ids,
+// depth-first = paint order; closed section
+// children pruned) so a host
 // can diff it against its own tab order, plus
 // node/button/label counts. Audit never throws:
 // malformed input is a finding, not a crash.
@@ -36,7 +48,8 @@
 // host/on-box work, owed as before.
 var DescriptorA11yAudit = (function () {
   var KINDS = ["panel", "col", "row", "button",
-    "label", "badge", "spacer", "sep"];
+    "label", "badge", "spacer", "sep", "popover",
+    "accordion", "section", "stepper", "richtext"];
   // Mirror of view-descriptors ICONS; opts.icons
   // overrides if a host paints a wider set.
   var ICONS = ["folder", "file", "term", "clock",
@@ -90,7 +103,43 @@ var DescriptorA11yAudit = (function () {
         path: path });
     }
 
-    function walk(node, path, depth) {
+    function richPlain(markup) {
+      // returns plain text, or null on bad markup/link
+      var out = "", marks = 0, i = 0;
+      while (i < markup.length) {
+        var c = markup[i];
+        if (c === "\\" && i + 1 < markup.length &&
+            "*`[]\\".indexOf(markup[i + 1]) >= 0) {
+          out += markup[i + 1]; i += 2; continue;
+        }
+        if (!(marks & 4) && c === "*" &&
+            markup[i + 1] === "*") {
+          marks ^= 1; i += 2; continue;
+        }
+        if (!(marks & 4) && c === "*") {
+          marks ^= 2; i += 1; continue;
+        }
+        if (c === "`") { marks ^= 4; i += 1; continue; }
+        if (!(marks & 4) && c === "[") {
+          var j = markup.indexOf("]", i + 1);
+          if (j <= i + 1 || markup[j + 1] !== "(")
+            return null;
+          var k = markup.indexOf(")", j + 2);
+          if (k <= j + 2) return null;
+          var href = markup.slice(j + 2, k);
+          if (!/^(https?:\/\/|mailto:)/.test(href) ||
+              /[\s<>"\x00-\x1f\x7f]/.test(href) ||
+              href.length > 512)
+            return null;
+          out += markup.slice(i + 1, j)
+            .replace(/\\([*`\[\]\\])/g, "$1");
+          i = k + 1; continue;
+        }
+        out += c; i += 1;
+      }
+      return marks === 0 ? out : null;
+    }
+    function walk(node, path, depth, parentKind) {
       if (!isObj(node)) {
         err("not-a-node", null, path);
         return;
@@ -126,10 +175,97 @@ var DescriptorA11yAudit = (function () {
         else if (!label)
           warn("tooltip-only-name", node, path);
         if (node.disabled) stats.disabled++;
-        else if (node.id) {
+        else if (node.id &&
+            parentKind !== "closed-section") {
           stats.focusable++;
           focusOrder.push(node.id);
         }
+      }
+      if (node.kind === "popover") {
+        if (!node.id) err("popover-no-id", node, path);
+        if (!label && !text(node.tooltip) &&
+            !(Array.isArray(node.children) &&
+              node.children.length))
+          err("popover-no-name", node, path);
+        if (node.side !== undefined &&
+            ["top", "bottom", "left", "right"]
+              .indexOf(node.side) < 0)
+          err("popover-bad-side", node, path);
+      }
+      var focusableKind = ["section", "stepper",
+        "richtext"].indexOf(node.kind) >= 0;
+      if (focusableKind) {
+        if (node.disabled) stats.disabled++;
+        else if (node.id &&
+            parentKind !== "closed-section") {
+          stats.focusable++;
+          focusOrder.push(node.id);
+        }
+      }
+      if (node.kind === "accordion") {
+        var secs = Array.isArray(node.children)
+          ? node.children : [];
+        if (!secs.length)
+          err("accordion-empty", node, path);
+        var openCount = 0;
+        secs.forEach(function (c) {
+          if (!isObj(c) || c.kind !== "section")
+            err("accordion-child-not-section", c, path);
+          else if (c.open && !c.disabled) openCount++;
+        });
+        if (!node.multiple && openCount > 1)
+          err("accordion-multiple-open", node, path);
+        if (node.alwaysOpen && secs.length &&
+            !secs.some(function (c) {
+              return isObj(c) && !c.disabled;
+            }))
+          err("accordion-no-enabled-section", node, path);
+      }
+      if (node.kind === "section") {
+        if (parentKind !== "accordion")
+          err("section-outside-accordion", node, path);
+        if (!node.id) err("section-no-id", node, path);
+        if (!label) err("section-no-name", node, path);
+        if (node.open && node.disabled)
+          err("section-disabled-open", node, path);
+      }
+      if (node.kind === "stepper") {
+        if (!node.id) err("stepper-no-id", node, path);
+        if (!label && !text(node.tooltip))
+          err("stepper-no-name", node, path);
+        var mn = node.min === undefined ? 0 : node.min;
+        var mx = node.max === undefined ? 100 : node.max;
+        var st = node.step === undefined ? 1 : node.step;
+        var val = node.value === undefined ? mn : node.value;
+        function isInt(v) {
+          return typeof v === "number" &&
+            isFinite(v) && Math.round(v) === v;
+        }
+        if (!isInt(mn) || !isInt(mx) || !isInt(st) ||
+            !isInt(val) || mn >= mx || st < 1 ||
+            st > mx - mn || (mx - mn) % st !== 0 ||
+            val < mn || val > mx ||
+            (val - mn) % st !== 0)
+          err("stepper-bad-range", node, path);
+        if (node.unit !== undefined &&
+            (typeof node.unit !== "string" ||
+             node.unit.length > 16))
+          err("stepper-bad-unit", node, path);
+      }
+      if (node.kind === "richtext") {
+        if (!node.id) err("richtext-no-id", node, path);
+        var plain = typeof node.label === "string"
+          ? richPlain(node.label) : null;
+        if (plain === null || !plain)
+          err("richtext-bad-markup", node, path);
+        else if ((node.selStart !== undefined ||
+            node.selEnd !== undefined) &&
+            !(typeof node.selStart === "number" &&
+              typeof node.selEnd === "number" &&
+              node.selStart >= 0 &&
+              node.selEnd >= node.selStart &&
+              node.selEnd <= plain.length))
+          err("richtext-bad-selection", node, path);
       }
       if (node.kind === "label") {
         stats.labels++;
@@ -152,9 +288,14 @@ var DescriptorA11yAudit = (function () {
         if (kids.length > MAX_CHILDREN)
           err("too-wide", node, path);
         kids.forEach(function (kid, i) {
+          var pk = node.kind;
+          if (node.kind === "section" && !node.open)
+            pk = "closed-section";
+          if (parentKind === "closed-section")
+            pk = "closed-section";
           walk(kid, path + "/" +
             (isObj(kid) && kid.kind || "?") +
-            "[" + i + "]", depth + 1);
+            "[" + i + "]", depth + 1, pk);
         });
       }
     }

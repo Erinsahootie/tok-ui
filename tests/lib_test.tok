@@ -1061,6 +1061,1031 @@ fn main() -> i64 !io {
            tu_image_frame(0) == 1)
   tu_set_time(0)
 
+  // Live interaction wiring: pointer hover/pressed,
+  // per-field focus ring, overlay Escape, accelerators.
+  live_src := "col pad=0 gap=0 { button \"Save\" id=save h=36 input id=who value=\"hi\" h=36 button \"Off\" id=off disabled h=36 }"
+  st = tu_compile(live_src, "live.tui", 400, 300)
+  lt_check("live/hover", st == 0 &&
+           tu_pointer_move(50, 18) &&
+           eq(tu_hover_id(), "save") &&
+           lt_has(tu_scene_json(), "#3B82F6") &&
+           !tu_pointer_move(60, 18))
+  lt_check("live/hover-field-border",
+           tu_pointer_move(50, 54) &&
+           eq(tu_hover_id(), "who") &&
+           lt_has(tu_scene_json(),
+                  "\"color\":\"#3B82F6\",\"id\":\"who\""))
+  lt_check("live/disabled-no-hover",
+           tu_pointer_move(50, 90) &&
+           eq(tu_hover_id(), "") &&
+           tu_pointer_leave() == false)
+  lt_check("live/pressed-focus-ring",
+           tu_pointer_down(50, 54) &&
+           eq(tu_pressed_id(), "who") &&
+           eq(tu_focused_id(), "who") &&
+           tu_focus_current() == 1 &&
+           lt_has(tu_scene_json(),
+                  "\"op\":\"border\",\"x\":-2,\"y\":34") &&
+           lt_has(tu_scene_json(),
+                  "\"color\":\"#0F766E\",\"id\":\"who\""))
+  lt_check("live/pressed-drag-off",
+           tu_pointer_move(50, 18) &&
+           eq(tu_pressed_id(), "") &&
+           tu_pointer_move(50, 54) &&
+           eq(tu_pressed_id(), "who") &&
+           tu_pointer_up(50, 54) &&
+           eq(tu_pressed_id(), "") &&
+           eq(tu_hover_id(), "who") &&
+           eq(tu_focused_id(), "who"))
+  lt_check("live/click-blur",
+           tu_pointer_down(50, 150) &&
+           eq(tu_focused_id(), "") &&
+           tu_focus_current() == -1 &&
+           tu_pointer_up(50, 150))
+  lt_check("live/focus-set-ring",
+           tu_focus_set_id("save") &&
+           eq(tu_focused_id(), "save") &&
+           lt_has(tu_scene_json(),
+                  "\"op\":\"border\",\"x\":-2,\"y\":-2") &&
+           !tu_focus_set_id("off") &&
+           !tu_focus_set_id("nope"))
+  lt_check("live/focus-advance-tab",
+           tu_focus_advance(1) == 1 &&
+           eq(tu_focused_id(), "who") &&
+           tu_focus_advance(1) == 0 &&
+           tu_focus_advance(-1) == 1 &&
+           tu_key("shift+tab") == 3 &&
+           eq(tu_focused_id(), "save") &&
+           tu_key("tab") == 3 &&
+           eq(tu_focused_id(), "who"))
+  lt_check("live/html-classes",
+           tu_pointer_move(50, 18) &&
+           lt_has(tu_html(), "t-button hover") &&
+           lt_has(tu_html(), "t-input focused"))
+  // overlay stack: dialog under context menu under select
+  ov_src := "col pad=0 gap=0 { button \"File\" id=filebtn h=36 select id=theme h=36 { item \"Dark\" sel item \"Light\" } dialog \"Prefs\" id=prefs { label \"x\" } contextmenu id=filemenu for=filebtn { item \"Copy\" id=copy } }"
+  st = tu_compile(ov_src, "ov.tui", 400, 400)
+  lt_check("live/overlay-open",
+           st == 0 && tu_overlay_count() == 0 &&
+           tu_overlay_open("prefs") &&
+           tu_overlay_is_open("prefs") == 1 &&
+           tu_contextmenu_show("filemenu", 40, 60) &&
+           tu_overlay_count() == 2 &&
+           eq(tu_overlay_top_id(), "filemenu") &&
+           tu_overlay_is_open("filebtn") == -1 &&
+           !tu_overlay_open("filebtn"))
+  lt_check("live/escape-top-only",
+           eq(tu_escape(), "filemenu") &&
+           tu_contextmenu_open("filemenu") == 0 &&
+           tu_overlay_is_open("prefs") == 1 &&
+           lt_has(tu_scene_json(), "Prefs"))
+  lt_check("live/escape-dialog-hides",
+           eq(tu_escape(), "prefs") &&
+           tu_overlay_is_open("prefs") == 0 &&
+           !lt_has(tu_scene_json(), "Prefs") &&
+           lt_has(tu_html(), "t-dialog\" hidden") &&
+           eq(tu_escape(), ""))
+  lt_check("live/overlay-reopen",
+           tu_overlay_open("prefs") &&
+           lt_has(tu_scene_json(), "Prefs") &&
+           tu_overlay_close("prefs") &&
+           !tu_overlay_close("prefs"))
+  lt_check("live/select-toggle-escape",
+           tu_pointer_down(50, 54) &&
+           tu_overlay_is_open("theme") == 1 &&
+           eq(tu_focused_id(), "theme") &&
+           tu_pointer_up(50, 54) &&
+           eq(tu_escape(), "theme") &&
+           tu_overlay_is_open("theme") == 0)
+  lt_check("live/select-outside-click",
+           tu_pointer_down(50, 54) && tu_pointer_up(50, 54) &&
+           tu_overlay_is_open("theme") == 1 &&
+           tu_pointer_down(50, 18) && tu_pointer_up(50, 18) &&
+           tu_overlay_is_open("theme") == 0)
+  // tooltip: pointer entry starts delay, Escape dismisses
+  tu_set_time(0)
+  st = tu_compile(tip_src, "tip.tui", 300, 200)
+  lt_check("live/tooltip-pointer-delay",
+           st == 0 && tu_pointer_move(50, 50) &&
+           tu_tooltip_visible("tip") == 0)
+  tu_set_time(700)
+  lt_check("live/tooltip-escape",
+           tu_tooltip_visible("tip") == 1 &&
+           eq(tu_escape(), "tip") &&
+           tu_tooltip_visible("tip") == 0 &&
+           tu_pointer_leave() &&
+           tu_pointer_move(50, 50))
+  tu_set_time(1400)
+  lt_check("live/tooltip-rearms",
+           tu_tooltip_visible("tip") == 1 &&
+           tu_pointer_leave())
+  tu_set_time(0)
+  // accelerators: normalise, conflict, dispatch, remove
+  tu_accel_clear()
+  lt_check("live/accel-register",
+           tu_accel_register("Shift+Ctrl+S", "save") == 1 &&
+           tu_accel_register("control+shift+s", "save") == 0 &&
+           tu_accel_register("ctrl+shift+s", "save-as") == -1 &&
+           tu_accel_count() == 1 &&
+           eq(tu_accel_chord(0), "ctrl+shift+s") &&
+           eq(tu_accel_action_at(0), "save"))
+  lt_check("live/accel-invalid",
+           tu_accel_register("ctrl+", "x") == -2 &&
+           tu_accel_register("ctrl+ctrl+s", "x") == -2 &&
+           tu_accel_register("ctrl", "x") == -2 &&
+           tu_accel_register("a+b", "x") == -2 &&
+           tu_accel_register("ctrl+q", "") == -2 &&
+           tu_accel_register("", "x") == -2)
+  lt_check("live/accel-dispatch",
+           tu_accel_dispatch("SHIFT+ctrl+s") &&
+           eq(tu_accel_action(), "save") &&
+           !tu_accel_dispatch("ctrl+s") &&
+           eq(tu_accel_action(), "") &&
+           tu_key("ctrl+shift+s") == 1 &&
+           eq(tu_accel_action(), "save") &&
+           tu_key("ctrl+alt+z") == 0 &&
+           tu_key("ctrl+") == -1)
+  lt_check("live/accel-survives-compile",
+           tu_compile(live_src, "live.tui", 400, 300) == 0 &&
+           tu_accel_dispatch("ctrl+shift+s") &&
+           eq(tu_hover_id(), "") &&
+           eq(tu_focused_id(), ""))
+  lt_check("live/accel-unregister",
+           tu_accel_unregister("ctrl+shift+s") &&
+           !tu_accel_unregister("ctrl+shift+s") &&
+           tu_accel_count() == 0 &&
+           tu_accel_register("esc", "cancel") == 1 &&
+           tu_key("escape") == 1 &&
+           eq(tu_accel_action(), "cancel"))
+  tu_accel_clear()
+  lt_check("live/accel-clear",
+           tu_accel_count() == 0 && tu_key("escape") == 0)
+
+  // overlay portal: popover anchor toggle/outside/escape,
+  // native select popup pick, modal focus trap
+  portal_src := "col pad=0 gap=0 { button \"Info\" id=info h=36 popover \"Details\" id=pop for=info side=bottom { label \"Anchored panel\" button \"OK\" id=pop-ok } select id=theme h=36 { item \"Dark\" sel item \"Light\" value=light item \"Auto\" value=auto disabled } label \"tail\" }"
+  st = tu_compile(portal_src, "portal.tui", 400, 400)
+  lt_check("portal/popover-closed",
+           st == 0 && tu_popover_open("pop") == 0 &&
+           tu_popover_side("pop") == 1 &&
+           tu_popover_open("info") == -1 &&
+           !lt_has(tu_scene_json(), "Anchored panel") &&
+           tu_focus_index_of_id("pop-ok") == -1)
+  lt_check("portal/popover-anchor-toggle",
+           tu_pointer_down(50, 18) && tu_pointer_up(50, 18) &&
+           tu_popover_open("pop") == 1 &&
+           eq(tu_overlay_top_id(), "pop") &&
+           lt_has(tu_scene_json(), "Anchored panel") &&
+           tu_focus_index_of_id("pop-ok") >= 0)
+  lt_check("portal/popover-hit-child",
+           tu_hit_test(200, 120) &&
+           eq(tu_hit_id(), "pop-ok"))
+  lt_check("portal/popover-outside-close",
+           tu_pointer_down(390, 390) &&
+           tu_pointer_up(390, 390) &&
+           tu_popover_open("pop") == 0)
+  lt_check("portal/popover-escape",
+           tu_popover_toggle("pop") &&
+           tu_popover_open("pop") == 1 &&
+           eq(tu_escape(), "pop") &&
+           tu_popover_open("pop") == 0)
+  // select popup: down on control opens, row pick closes
+  lt_check("portal/select-open-pick",
+           tu_select_open("theme") == 0 &&
+           eq(tu_select_value("theme"), "Dark") &&
+           tu_pointer_down(50, 54) && tu_pointer_up(50, 54) &&
+           tu_select_open("theme") == 1 &&
+           lt_has(tu_scene_json(), "Light"))
+  lt_check("portal/select-row-pick",
+           tu_pointer_down(50, 80 + 36 + 18) &&
+           tu_select_open("theme") == 0 &&
+           eq(tu_select_value("theme"), "light") &&
+           tu_select_index("theme") == 1 &&
+           eq(tu_focused_id(), "theme"))
+  lt_check("portal/select-pick-api",
+           tu_select_pick("theme", 0) &&
+           eq(tu_select_value("theme"), "Dark") &&
+           !tu_select_pick("theme", 2) &&
+           !tu_select_pick("theme", 9) &&
+           tu_select_pick_value("theme", "light") &&
+           tu_select_index("theme") == 1 &&
+           !tu_select_pick_value("theme", "nope") &&
+           tu_select_open("info") == -1)
+  lt_check("portal/select-keyboard",
+           tu_focus_set_id("theme") &&
+           tu_key("enter") == 4 &&
+           tu_select_open("theme") == 1 &&
+           tu_key("up") == 4 &&
+           tu_select_index("theme") == 0 &&
+           tu_key("down") == 4 &&
+           tu_select_index("theme") == 1 &&
+           tu_key("escape") == 2 &&
+           tu_select_open("theme") == 0)
+  // modal trap: focus cycles inside, outside blocked,
+  // escape restores prior focus
+  modal_src := "col pad=0 gap=0 { button \"Before\" id=before h=36 button \"After\" id=after h=36 dialog \"Confirm\" id=confirm modal { button \"Cancel\" id=cancel button \"Delete\" id=delete primary } }"
+  st = tu_compile(modal_src, "modal.tui", 400, 400)
+  lt_check("portal/modal-source-trap",
+           st == 0 && eq(tu_modal_id(), "confirm") &&
+           tu_focus_count() == 2 &&
+           eq(tu_focused_id(), "cancel") &&
+           !tu_focus_set_id("before"))
+  lt_check("portal/modal-tab-cycle",
+           tu_key("tab") == 3 &&
+           eq(tu_focused_id(), "delete") &&
+           tu_key("tab") == 3 &&
+           eq(tu_focused_id(), "cancel") &&
+           tu_key("shift+tab") == 3 &&
+           eq(tu_focused_id(), "delete"))
+  lt_check("portal/modal-pointer-block",
+           !tu_pointer_down(50, 18) &&
+           eq(tu_focused_id(), "delete"))
+  lt_check("portal/modal-escape",
+           eq(tu_escape(), "confirm") &&
+           eq(tu_modal_id(), "") &&
+           tu_focus_count() == 2)
+  lt_check("portal/modal-return-focus",
+           tu_focus_set_id("before") &&
+           tu_overlay_open("confirm") &&
+           eq(tu_focused_id(), "cancel") &&
+           tu_overlay_close("confirm") &&
+           eq(tu_focused_id(), "before"))
+  // portal clipping: popover inside a small scroll paints
+  // and hits outside the scroll box
+  clip_src := "col pad=0 gap=0 { scroll h=60 id=sc { col pad=0 gap=0 { button \"Info\" id=cinfo h=36 popover \"Deep\" id=cpop for=cinfo side=bottom open { label \"Outside clip\" button \"Go\" id=cgo } panel h=300 } } }"
+  st = tu_compile(clip_src, "clip.tui", 400, 400)
+  lt_check("portal/scroll-clip-escape",
+           st == 0 && tu_popover_open("cpop") == 1 &&
+           lt_has(tu_scene_json(), "Outside clip") &&
+           tu_hit_test(200, 120) &&
+           eq(tu_hit_id(), "cgo"))
+
+  // State transitions + effects + reduced motion.
+  // Colours below are exact integer blends of the neutral
+  // token colours at the stated clock times.
+  tu_reduced_motion(0)
+  tu_set_time(0)
+  fx_btn := "col pad=0 gap=0 { button \"Save\" id=save w=120 h=36 transition=200 ease=linear }"
+  st = tu_compile(fx_btn, "fx.tui", 400, 300)
+  lt_check("fx/hover-start",
+           st == 0 && lt_has(tu_scene_json(), "#3D3D4A") &&
+           tu_pointer_move(50, 18) &&
+           lt_has(tu_scene_json(), "#3D3D4A") &&
+           !lt_has(tu_scene_json(), "#3C5FA0"))
+  tu_set_time(100)
+  lt_check("fx/hover-linear-midpoint",
+           lt_has(tu_scene_json(), "#3C5FA0"))
+  tu_set_time(200)
+  lt_check("fx/hover-endpoint",
+           lt_has(tu_scene_json(), "#3B82F6") &&
+           tu_pointer_leave() &&
+           lt_has(tu_scene_json(), "#3B82F6"))
+  tu_set_time(300)
+  lt_check("fx/hover-reversal-midpoint",
+           lt_has(tu_scene_json(), "#3C60A0"))
+  tu_set_time(400)
+  lt_check("fx/hover-reversal-endpoint",
+           lt_has(tu_scene_json(), "#3D3D4A") &&
+           !lt_has(tu_scene_json(), "#3B82F6"))
+
+  // Default easing is ease-out; ease-in-out is behind
+  // linear at the quarter point and equal at midpoint.
+  tu_set_time(0)
+  st = tu_compile("col pad=0 gap=0 { button \"Save\" id=save w=120 h=36 transition=200 }",
+                  "fx.tui", 400, 300)
+  tu_pointer_move(50, 18)
+  tu_set_time(100)
+  lt_check("fx/ease-out-default-midpoint",
+           st == 0 && lt_has(tu_scene_json(), "#3C70CB"))
+  tu_set_time(200)
+  lt_check("fx/ease-out-endpoint",
+           lt_has(tu_scene_json(), "#3B82F6"))
+  tu_set_time(0)
+  st = tu_compile("col pad=0 gap=0 { button \"Save\" id=save w=120 h=36 transition=200 ease=ease-in-out }",
+                  "fx.tui", 400, 300)
+  tu_pointer_move(50, 18)
+  tu_set_time(50)
+  lt_check("fx/ease-in-out-quarter",
+           st == 0 && lt_has(tu_scene_json(), "#3D4764"))
+  tu_set_time(100)
+  lt_check("fx/ease-in-out-midpoint",
+           lt_has(tu_scene_json(), "#3C5FA0"))
+  tu_set_time(200)
+  lt_check("fx/ease-in-out-endpoint",
+           lt_has(tu_scene_json(), "#3B82F6"))
+
+  // Pressed blends from the hover colour and back.
+  tu_set_time(0)
+  st = tu_compile(fx_btn, "fx.tui", 400, 300)
+  tu_pointer_move(50, 18)
+  tu_set_time(200)
+  lt_check("fx/pressed-start",
+           st == 0 && tu_pointer_down(50, 18) &&
+           lt_has(tu_scene_json(), "#3B82F6"))
+  tu_set_time(300)
+  lt_check("fx/pressed-midpoint",
+           lt_has(tu_scene_json(), "#3073F1"))
+  tu_set_time(400)
+  lt_check("fx/pressed-endpoint",
+           lt_has(tu_scene_json(), "#2563EB") &&
+           tu_pointer_up(50, 18) &&
+           lt_has(tu_scene_json(), "#2563EB"))
+  tu_set_time(500)
+  lt_check("fx/pressed-release-midpoint",
+           lt_has(tu_scene_json(), "#3072F0"))
+  tu_set_time(600)
+  lt_check("fx/pressed-release-endpoint",
+           lt_has(tu_scene_json(), "#3B82F6"))
+
+  // Focus border colour and focus-ring alpha fade in and
+  // out; the ring remains painted during fade-out.
+  tu_set_time(0)
+  st = tu_compile("col pad=0 gap=0 { input id=who value=\"hi\" w=180 h=36 transition=200 ease=linear button \"Other\" id=other w=120 h=36 transition=200 ease=linear }",
+                  "fx.tui", 400, 300)
+  lt_check("fx/focus-start",
+           st == 0 && tu_focus_set_id("who") &&
+           lt_has(tu_scene_json(),
+                  "\"color\":\"#737382\",\"id\":\"who\"") &&
+           !lt_has(tu_scene_json(), "\"alpha\":127"))
+  tu_set_time(100)
+  lt_check("fx/focus-midpoint",
+           lt_has(tu_scene_json(), "\"alpha\":127") &&
+           lt_has(tu_scene_json(),
+                  "\"color\":\"#417478\",\"id\":\"who\""))
+  tu_set_time(200)
+  lt_check("fx/focus-endpoint",
+           !lt_has(tu_scene_json(), "\"alpha\":127") &&
+           lt_has(tu_scene_json(),
+                  "\"color\":\"#0F766E\",\"id\":\"who\"") &&
+           tu_focus_set_id("other") &&
+           !lt_has(tu_scene_json(), "\"alpha\":127"))
+  tu_set_time(300)
+  lt_check("fx/focus-fade-out-midpoint",
+           lt_has(tu_scene_json(), "\"alpha\":127"))
+  tu_set_time(400)
+  lt_check("fx/focus-fade-out-endpoint",
+           !lt_has(tu_scene_json(), "\"alpha\":127"))
+
+  // Checked state: toggle track colour and knob position,
+  // checkbox fill/outline/mark alpha crossfade.
+  tu_set_time(0)
+  st = tu_compile("col pad=0 gap=0 { toggle \"Wi-Fi\" id=wifi w=160 h=28 transition=200 ease=linear }",
+                  "fx.tui", 400, 300)
+  lt_check("fx/toggle-start",
+           st == 0 && lt_has(tu_scene_json(), "#3D3D4A") &&
+           lt_has(tu_scene_json(),
+                  "\"op\":\"circle\",\"cx\":11") &&
+           tu_a11y_action("wifi", "toggle") &&
+           lt_has(tu_scene_json(), "#3D3D4A") &&
+           lt_has(tu_scene_json(),
+                  "\"op\":\"circle\",\"cx\":11"))
+  tu_set_time(100)
+  lt_check("fx/toggle-midpoint",
+           lt_has(tu_scene_json(), "#31509A") &&
+           lt_has(tu_scene_json(),
+                  "\"op\":\"circle\",\"cx\":20"))
+  tu_set_time(200)
+  lt_check("fx/toggle-endpoint",
+           lt_has(tu_scene_json(), "#2563EB") &&
+           lt_has(tu_scene_json(),
+                  "\"op\":\"circle\",\"cx\":29") &&
+           tu_a11y_action("wifi", "toggle"))
+  tu_set_time(300)
+  lt_check("fx/toggle-reversal-midpoint",
+           lt_has(tu_scene_json(), "#31509B") &&
+           lt_has(tu_scene_json(),
+                  "\"op\":\"circle\",\"cx\":20"))
+  tu_set_time(400)
+  lt_check("fx/toggle-reversal-endpoint",
+           lt_has(tu_scene_json(), "#3D3D4A") &&
+           lt_has(tu_scene_json(),
+                  "\"op\":\"circle\",\"cx\":11"))
+
+  tu_set_time(0)
+  st = tu_compile("col pad=0 gap=0 { checkbox \"C\" id=c w=160 h=28 transition=200 ease=linear }",
+                  "fx.tui", 400, 300)
+  lt_check("fx/checkbox-start",
+           st == 0 && tu_a11y_action("c", "toggle") &&
+           lt_has(tu_scene_json(), "#737382") &&
+           !lt_has(tu_scene_json(), "\"alpha\":127"))
+  tu_set_time(100)
+  lt_check("fx/checkbox-midpoint",
+           lt_has(tu_scene_json(), "\"alpha\":127") &&
+           lt_has(tu_scene_json(), "\"alpha\":128"))
+  tu_set_time(200)
+  lt_check("fx/checkbox-endpoint",
+           lt_has(tu_scene_json(), "#2563EB") &&
+           !lt_has(tu_scene_json(), "\"alpha\":127") &&
+           tu_a11y_action("c", "toggle"))
+  tu_set_time(300)
+  lt_check("fx/checkbox-reversal-midpoint",
+           lt_has(tu_scene_json(), "\"alpha\":127") &&
+           lt_has(tu_scene_json(), "\"alpha\":128"))
+  tu_set_time(400)
+  lt_check("fx/checkbox-reversal-endpoint",
+           lt_has(tu_scene_json(), "#737382") &&
+           !lt_has(tu_scene_json(), "\"alpha\":127"))
+
+  // Selected state crossfades for tabs and list items.
+  tu_set_time(0)
+  st = tu_compile("col pad=0 gap=0 { tabs { tab \"One\" id=one sel w=120 h=36 transition=200 ease=linear tab \"Two\" id=two w=120 h=36 transition=200 ease=linear } }",
+                  "fx.tui", 400, 300)
+  lt_check("fx/tab-sel-start",
+           st == 0 && tu_a11y_action("two", "press") &&
+           !lt_has(tu_scene_json(), "\"alpha\":127"))
+  tu_set_time(100)
+  lt_check("fx/tab-sel-midpoint",
+           lt_has(tu_scene_json(), "\"alpha\":127"))
+  tu_set_time(200)
+  lt_check("fx/tab-sel-endpoint",
+           !lt_has(tu_scene_json(), "\"alpha\":127"))
+  tu_set_time(0)
+  st = tu_compile("col pad=0 gap=0 { list { item \"One\" id=one sel w=160 h=36 transition=200 ease=linear item \"Two\" id=two w=160 h=36 transition=200 ease=linear } }",
+                  "fx.tui", 400, 300)
+  lt_check("fx/item-sel-start",
+           st == 0 && tu_a11y_action("two", "press") &&
+           !lt_has(tu_scene_json(), "\"alpha\":127"))
+  tu_set_time(100)
+  lt_check("fx/item-sel-midpoint",
+           lt_has(tu_scene_json(), "\"alpha\":127"))
+  tu_set_time(200)
+  lt_check("fx/item-sel-endpoint",
+           lt_has(tu_scene_json(), "#2563EB") &&
+           !lt_has(tu_scene_json(), "\"alpha\":127"))
+
+  // Open fades in for popover and select popup; close is
+  // instant because the subtree leaves paint/hit/focus.
+  tu_set_time(0)
+  st = tu_compile("col pad=0 gap=0 { button \"Info\" id=info h=36 popover \"Details\" id=pop for=info side=bottom transition=200 ease=linear { label \"Anchored panel\" } }",
+                  "fx.tui", 400, 400)
+  lt_check("fx/popover-open-start",
+           st == 0 && tu_overlay_open("pop") &&
+           lt_has(tu_scene_json(), "Anchored panel") &&
+           lt_has(tu_scene_json(), "\"alpha\":0"))
+  tu_set_time(100)
+  lt_check("fx/popover-open-midpoint",
+           lt_has(tu_scene_json(), "\"alpha\":127"))
+  tu_set_time(200)
+  lt_check("fx/popover-open-endpoint",
+           lt_has(tu_scene_json(), "Anchored panel") &&
+           !lt_has(tu_scene_json(), "\"alpha\":127") &&
+           tu_overlay_close("pop") &&
+           !lt_has(tu_scene_json(), "Anchored panel"))
+
+  tu_set_time(0)
+  st = tu_compile("col pad=0 gap=0 { select id=theme w=180 h=36 transition=200 ease=linear { item \"Dark\" sel item \"Light\" } }",
+                  "fx.tui", 400, 300)
+  lt_check("fx/select-open-start",
+           st == 0 && tu_overlay_open("theme") &&
+           lt_has(tu_scene_json(), "Light") &&
+           lt_has(tu_scene_json(), "\"alpha\":0"))
+  tu_set_time(100)
+  lt_check("fx/select-open-midpoint",
+           lt_has(tu_scene_json(), "\"alpha\":127"))
+  tu_set_time(200)
+  lt_check("fx/select-open-endpoint",
+           lt_has(tu_scene_json(), "Light") &&
+           !lt_has(tu_scene_json(), "\"alpha\":127") &&
+           tu_overlay_close("theme") &&
+           !lt_has(tu_scene_json(), "Light"))
+
+  // Tooltip delay remains timing; once the bubble opens,
+  // its alpha follows the transition clock.
+  tu_set_time(0)
+  st = tu_compile("tooltip \"Save it\" delay=100 id=tip transition=200 ease=linear { button \"Save\" id=save }",
+                  "fx.tui", 300, 200)
+  lt_check("fx/tooltip-delay",
+           st == 0 && tu_hover_begin("tip") &&
+           tu_tooltip_visible("tip") == 0)
+  tu_set_time(100)
+  lt_check("fx/tooltip-open-start",
+           tu_tooltip_visible("tip") == 1 &&
+           lt_has(tu_scene_json(), "\"alpha\":0"))
+  tu_set_time(200)
+  lt_check("fx/tooltip-open-midpoint",
+           lt_has(tu_scene_json(), "\"alpha\":127"))
+  tu_set_time(300)
+  lt_check("fx/tooltip-open-endpoint",
+           !lt_has(tu_scene_json(), "\"alpha\":127"))
+
+  // Effects in scene/draw/canvas: shadow is a scene op,
+  // gradient and opacity lower to existing alpha ops.
+  tu_set_time(0)
+  st = tu_compile("col pad=2 gap=2 align=start { panel w=200 h=90 opacity=50 shadow=12 gradient=#2563EB-#0F766E { label \"Gradient\" } panel w=200 h=40 gradient-h=#111827-#F59E0B { label \"Horizontal\" } }",
+                  "fx.tui", 400, 300)
+  fx_scene := lt_copy(tu_scene_json())
+  lt_check("fx/effects-scene",
+           st == 0 &&
+           lt_has(fx_scene, "\"op\":\"shadow\"") &&
+           lt_has(fx_scene, "\"blur\":12") &&
+           lt_has(fx_scene, "\"alpha\":47") &&
+           lt_has(fx_scene, "\"alpha\":127") &&
+           lt_has(fx_scene,
+                  "\"gradient\":{\"to\":\"#0F766E\",\"dir\":\"vertical\"}") &&
+           lt_has(fx_scene,
+                  "\"gradient\":{\"to\":\"#F59E0B\",\"dir\":\"horizontal\"}"))
+  fx_draw := lt_copy(tu_draw_json())
+  lt_check("fx/effects-draw-lowering",
+           lt_has(fx_draw, "#10101407") &&
+           lt_has(fx_draw, "#2563E97F") &&
+           !lt_has(fx_draw, "\"op\":\"shadow\"") &&
+           !lt_has(fx_draw, "gradient"))
+  lt_check("fx/effects-canvas-alpha",
+           lt_has(tu_canvas(), "globalAlpha"))
+
+  // Reduced-motion token API, alias and validation.
+  lt_check("fx/reduced-api",
+           tu_reduced_motion(2) == 0 &&
+           tu_reduced_motion_id() == 0 &&
+           tu_token("reduced-motion", 1) == 1 &&
+           tu_reduced_motion_id() == 1 &&
+           tu_token("reduced-motion", 0) == 1 &&
+           tu_reduced_motion_id() == 0)
+
+  // Reduced motion makes state paint instant; turning it
+  // off resumes transitions from the current signature.
+  tu_set_time(0)
+  tu_reduced_motion(1)
+  st = tu_compile(fx_btn, "fx.tui", 400, 300)
+  lt_check("fx/reduced-transition-instant",
+           st == 0 && tu_pointer_move(50, 18) &&
+           lt_has(tu_scene_json(), "#3B82F6") &&
+           !lt_has(tu_scene_json(), "#3C5FA0") &&
+           lt_has(tu_html(),
+                  "transition:none!important;animation:none!important"))
+  tu_reduced_motion(0)
+  lt_check("fx/reduced-off-resumes",
+           tu_pointer_leave() &&
+           lt_has(tu_scene_json(), "#3B82F6"))
+  tu_set_time(100)
+  lt_check("fx/reduced-off-midpoint",
+           lt_has(tu_scene_json(), "#3C60A0"))
+  tu_set_time(200)
+  lt_check("fx/reduced-off-endpoint",
+           lt_has(tu_scene_json(), "#3D3D4A") &&
+           !lt_has(tu_html(),
+                   "transition:none!important;animation:none!important"))
+
+  // Spinner, indeterminate progress and caret rest under
+  // reduced motion, then resume at the current clock.
+  tu_set_time(0)
+  st = tu_compile("col pad=0 gap=0 { spinner w=48 h=48 progress w=300 input id=who value=\"hi\" caret=1 w=180 h=36 }",
+                  "fx.tui", 400, 300)
+  tu_reduced_motion(1)
+  tu_set_time(500)
+  lt_check("fx/reduced-animation-rest",
+           st == 0 &&
+           lt_has(tu_scene_json(), "\"start\":90") &&
+           lt_has(tu_draw_json(), "\"partial\":1090") &&
+           lt_has(tu_scene_json(),
+                  "\"op\":\"rect\",\"x\":0,\"y\":48,\"w\":100") &&
+           lt_has(tu_scene_json(),
+                  "\"op\":\"rect\",\"x\":24,\"y\":65,\"w\":2,\"h\":22"))
+  tu_reduced_motion(0)
+  lt_check("fx/reduced-animation-resume",
+           lt_has(tu_scene_json(), "\"start\":315") &&
+           lt_has(tu_draw_json(), "\"partial\":1315"))
+  tu_set_time(600)
+  lt_check("fx/caret-blink-resume",
+           !lt_has(tu_scene_json(),
+                   "\"op\":\"rect\",\"x\":24,\"y\":65,\"w\":2,\"h\":22"))
+
+  // Retained animated images rest at the initial frame
+  // and do not advance while reduced motion is on.
+  tu_set_time(0)
+  st = tu_compile("window \"G\" { col { image \"examples/round23-art.gif\" w=96 h=96 fit=fill } }",
+                  "fx.tui", 320, 240)
+  tu_set_time(500)
+  lt_check("fx/animated-image-advance",
+           st == 0 && tu_image_frame(0) == 2)
+  tu_reduced_motion(1)
+  lt_check("fx/animated-image-rest",
+           tu_image_frame(0) == 0)
+  tu_set_time(1250)
+  lt_check("fx/animated-image-held",
+           tu_image_frame(0) == 0)
+  tu_reduced_motion(0)
+  lt_check("fx/animated-image-resume",
+           tu_image_frame(0) == 1)
+  tu_reduced_motion(0)
+  tu_set_time(0)
+
+  // Grapheme clusters: combining, ZWJ, flag, skin tone,
+  // keycap, virama conjunct, jamo, CRLF are one cluster
+  // and one caret step; indices stay byte offsets.
+  lt_check("gr/counts",
+           tu_text_graphemes("éx") == 2 &&
+           tu_text_graphemes("👨‍👩‍👧") == 1 &&
+           tu_text_graphemes("🇬🇧x") == 2 &&
+           tu_text_graphemes("👍🏽") == 1 &&
+           tu_text_graphemes("1️⃣") == 1 &&
+           tu_text_graphemes("क्ष") == 1 &&
+           tu_text_graphemes("कि") == 1 &&
+           tu_text_graphemes("각") == 1 &&
+           tu_text_graphemes("a\r\nb") == 3)
+  lt_check("gr/steps-cells",
+           tu_text_grapheme_next("éx", 0) == 3 &&
+           tu_text_grapheme_prev("éx", 4) == 3 &&
+           tu_text_grapheme_snap("éx", 1) == 0 &&
+           tu_text_grapheme_snap("éx", 2) == 0 &&
+           tu_text_grapheme_next("🇬🇧x", 0) == 8 &&
+           tu_text_cells("éx") == 2 &&
+           tu_text_cells("👨‍👩‍👧") == 2 &&
+           tu_text_cells("🇬🇧x") == 3 &&
+           tu_text_cells("👍🏽") == 2)
+  // value bytes: e+acute 3, CJK 3, family ZWJ 18, x 1
+  gr_src := "col pad=0 gap=0 { input id=who w=400 value=\"é中👨‍👩‍👧x\" }"
+  st = tu_compile(gr_src, "gr.tui", 400, 100)
+  lt_check("gr/caret-snap", st == 0 &&
+           tu_caret_set("who", 1, 1, 4) &&
+           tu_caret("who") == 0 &&
+           tu_sel_start("who") == 0 &&
+           tu_sel_end("who") == 6)
+  lt_check("gr/caret-move",
+           tu_caret_set("who", 0, -1, -1) &&
+           tu_caret_move("who", 1) == 3 &&
+           tu_caret_move("who", 1) == 6 &&
+           tu_caret_move("who", 1) == 24 &&
+           tu_caret_move("who", 1) == 25 &&
+           tu_caret_move("who", 1) == 25 &&
+           tu_caret_move("who", -2) == 6)
+  lt_check("gr/selection-collapse",
+           tu_caret_set("who", 6, 3, 6) &&
+           tu_caret_move("who", -1) == 3 &&
+           tu_caret_set("who", 6, 3, 6) &&
+           tu_caret_move("who", 1) == 6 &&
+           tu_caret_move("who", 1) == 24)
+  lt_check("gr/caret-at-cells",
+           tu_caret_at("who", 12, 18) == 0 &&
+           tu_caret_at("who", 18, 18) == 3 &&
+           tu_caret_at("who", 30, 18) == 6 &&
+           tu_caret_at("who", 999, 18) == 25)
+  lt_check("gr/backspace-cluster",
+           tu_caret_set("who", 6, -1, -1) &&
+           tu_edit_backspace("who") == 3 &&
+           len(tu_value("who")) == 22)
+  lt_check("gr/delete-cluster",
+           tu_edit_delete("who") == 3 &&
+           len(tu_value("who")) == 4 &&
+           tu_edit_backspace("who") == 0 &&
+           tu_value("who") == "x")
+  // insert merging with a following combining mark:
+  // caret snaps past the merged cluster
+  st = tu_compile("col pad=0 gap=0 { input id=who w=400 value=\"́x\" }",
+                  "gr2.tui", 400, 100)
+  lt_check("gr/insert-merge", st == 0 &&
+           tu_caret_set("who", 0, -1, -1) &&
+           tu_edit_insert("who", "e") == 3 &&
+           tu_value("who") == "éx")
+  // RTL visual movement swaps sign
+  st = tu_compile("col pad=0 gap=0 { input id=who w=400 value=\"שלום\" }",
+                  "gr3.tui", 400, 100)
+  lt_check("gr/rtl-visual-move", st == 0 &&
+           tu_caret_set("who", 8, -1, -1) &&
+           tu_caret_move_visual("who", 1) == 6 &&
+           tu_caret_move_visual("who", -1) == 8 &&
+           tu_caret_move("who", -1) == 6)
+
+  // Host glyph provider: placeholder -> demand list ->
+  // register -> refresh paints host ink; cache survives
+  // compiles; absent entry falls back to placeholder.
+  tu_glyph_provider_clear()
+  prov_alpha := alloc(u8, 200)
+  for i in 0..200 { prov_alpha[i] = 255 }
+  st = tu_compile("col pad=0 gap=0 { label \"中\" nowrap w=100 }",
+                  "prov.tui", 200, 100)
+  lt_check("prov/missing-list", st == 0 &&
+           tu_missing_glyph_count() == 1 &&
+           tu_missing_glyph_cp(0) == 0x4E2D &&
+           tu_missing_glyph_scale(0) == 2 &&
+           tu_missing_glyph_cp(1) == -1 &&
+           tu_glyph_provider_misses() >= 1 &&
+           tu_glyph_provider_hits() == 0 &&
+           tu_text_missing("中") == 1)
+  lt_check("prov/set-invalid",
+           tu_glyph_provider_set(0x4E2D, 4,
+             tu_glyph_metrics(10, 20, 0, 0),
+             prov_alpha) == 0 &&
+           tu_glyph_provider_set(0xD800, 2,
+             tu_glyph_metrics(10, 20, 0, 0),
+             prov_alpha) == 0 &&
+           tu_glyph_provider_set(0x4E2D, 2,
+             tu_glyph_metrics(10, 20, 0, 0),
+             sub(prov_alpha, 0, 199)) == 0 &&
+           tu_glyph_provider_count() == 0)
+  lt_check("prov/set-refresh-paint",
+           tu_glyph_provider_set(0x4E2D, 2,
+             tu_glyph_metrics(10, 20, 1, 0),
+             prov_alpha) == 1 &&
+           tu_glyph_provider_has(0x4E2D, 2) == 1 &&
+           tu_glyph_provider_has(0x4E2D, 3) == 0 &&
+           tu_text_missing("中") == 0 &&
+           lt_has(lt_copy(tu_text_shape("中")),
+                  "\"glyph\":\"host\"") &&
+           tu_glyph_provider_refresh() == 1 &&
+           tu_glyph_provider_hits() >= 1 &&
+           lt_has(lt_copy(tu_draw_json()),
+                  "\"w\":10,\"h\":20,\"x\":1") &&
+           tu_missing_glyph_count() == 0)
+  hits_before := tu_glyph_provider_hits()
+  st = tu_compile("col pad=0 gap=0 { label \"中\" nowrap w=100 }",
+                  "prov.tui", 200, 100)
+  lt_check("prov/cache-survives-compile", st == 0 &&
+           tu_glyph_provider_count() == 1 &&
+           tu_glyph_provider_hits() > hits_before &&
+           tu_glyph_provider_set(0x4E2D, 2,
+             tu_glyph_metrics(10, 20, 1, 0),
+             prov_alpha) == 1 &&
+           tu_glyph_provider_count() == 1)
+  // Arabic: provider covers one letter, rest placeholder
+  lt_check("prov/arabic-partial",
+           tu_glyph_provider_set(0x633, 2,
+             tu_glyph_metrics(10, 20, 0, 0),
+             prov_alpha) == 1 &&
+           tu_text_missing("سلام") == 3)
+  st = tu_compile("col pad=0 gap=0 { label \"سلام\" nowrap w=200 }",
+                  "prov2.tui", 300, 100)
+  lt_check("prov/arabic-missing-list", st == 0 &&
+           tu_missing_glyph_count() == 3)
+  // single-codepoint native glyph can be overridden;
+  // a composed cluster keeps native composition
+  tu_glyph_provider_clear()
+  lt_check("prov/override-single",
+           tu_glyph_provider_set(0x5D0, 2,
+             tu_glyph_metrics(10, 20, 0, 0),
+             prov_alpha) == 1)
+  st = tu_compile("col pad=0 gap=0 { label \"א\" nowrap w=100 }",
+                  "prov3.tui", 200, 100)
+  lt_check("prov/override-paints", st == 0 &&
+           tu_glyph_provider_hits() >= 1)
+  tu_glyph_provider_clear()
+  lt_check("prov/composed-keeps-native",
+           tu_glyph_provider_set(101, 2,
+             tu_glyph_metrics(10, 20, 0, 0),
+             prov_alpha) == 1)
+  st = tu_compile("col pad=0 gap=0 { label \"é\" nowrap w=100 }",
+                  "prov4.tui", 200, 100)
+  lt_check("prov/composed-no-hit", st == 0 &&
+           tu_glyph_provider_hits() == 0)
+  st = tu_compile("col pad=0 gap=0 { label \"e\" nowrap w=100 }",
+                  "prov5.tui", 200, 100)
+  lt_check("prov/plain-e-hit", st == 0 &&
+           tu_glyph_provider_hits() >= 1 &&
+           tu_glyph_provider_remove(101, 2) == 1 &&
+           tu_glyph_provider_has(101, 2) == 0 &&
+           tu_glyph_provider_remove(101, 2) == 0)
+  tu_glyph_provider_clear()
+  lt_check("prov/clear", tu_glyph_provider_count() == 0 &&
+           tu_text_missing("中") == 1)
+
+  // widget promotions: accordion/stepper/richtext
+  st = tu_compile("col pad=0 gap=0 { accordion id=faq { section \"Shipping\" id=ship open { label \"Ships\" } section \"Returns\" id=ret { label \"30 days\" button \"Go\" id=go } } stepper \"Quantity\" id=qty min=0 max=10 step=1 value=3 richtext \"Hello **bold** world\" id=rt caret=10 sel-start=6 sel-end=10 }",
+                  "widget.tui", 400, 300)
+  lt_check("widget/compile", st == 0)
+  lt_check("widget/accordion-state",
+           tu_accordion_open("ship") == 1 &&
+           tu_accordion_open("ret") == 0 &&
+           tu_accordion_open("qty") == -1 &&
+           tu_accordion_open("nope") == -1)
+  lt_check("widget/accordion-toggle-single",
+           tu_accordion_toggle("ret") &&
+           tu_accordion_open("ret") == 1 &&
+           tu_accordion_open("ship") == 0 &&
+           tu_accordion_toggle("ret") &&
+           tu_accordion_open("ret") == 0)
+  lt_check("widget/accordion-set",
+           tu_accordion_set("ship", true) &&
+           tu_accordion_open("ship") == 1)
+  // focus order: ship, ret, qty, rt (go pruned closed)
+  lt_check("widget/focus-order",
+           tu_focus_count() == 4 &&
+           tu_focus_set_id("ship") &&
+           tu_key("down") == 4 &&
+           eq(tu_focused_id(), "ret") &&
+           tu_key("enter") == 4 &&
+           tu_accordion_open("ret") == 1 &&
+           tu_focus_count() == 5)
+  lt_check("widget/stepper-value",
+           tu_stepper_value("qty") == 3 &&
+           tu_stepper_can("qty", 1) == 1 &&
+           tu_stepper_can("nope", 1) == -1)
+  lt_check("widget/stepper-step-clamp",
+           tu_stepper_step("qty", 1) &&
+           tu_stepper_value("qty") == 4 &&
+           tu_stepper_set("qty", 99) &&
+           tu_stepper_value("qty") == 10 &&
+           tu_stepper_can("qty", 1) == 0 &&
+           !tu_stepper_step("qty", 1) &&
+           tu_stepper_set("qty", -5) &&
+           tu_stepper_value("qty") == 0 &&
+           tu_stepper_can("qty", -1) == 0)
+  lt_check("widget/stepper-input",
+           tu_stepper_input("qty", "7") &&
+           tu_stepper_value("qty") == 7 &&
+           !tu_stepper_input("qty", "7.5") &&
+           !tu_stepper_input("qty", "abc") &&
+           tu_stepper_value("qty") == 7)
+  lt_check("widget/stepper-keyboard",
+           tu_focus_set_id("qty") &&
+           tu_key("right") == 4 &&
+           tu_stepper_value("qty") == 8 &&
+           tu_key("pageup") == 4 &&
+           tu_stepper_value("qty") == 10 &&
+           tu_key("home") == 4 &&
+           tu_stepper_value("qty") == 0 &&
+           tu_key("end") == 4 &&
+           tu_stepper_value("qty") == 10 &&
+           tu_key("left") == 4 &&
+           tu_stepper_value("qty") == 9)
+  lt_check("widget/richtext-text",
+           eq(tu_richtext_text("rt"),
+                 "Hello bold world") &&
+           eq(tu_value("rt"), "Hello bold world") &&
+           tu_sel_start("rt") == 6 &&
+           tu_sel_end("rt") == 10)
+  lt_check("widget/richtext-copy",
+           tu_richtext_copy("rt") &&
+           eq(tu_clipboard_get(), "bold"))
+  lt_check("widget/richtext-keyboard",
+           tu_focus_set_id("rt") &&
+           tu_key("shift+right") == 4 &&
+           tu_sel_end("rt") == 11 &&
+           tu_key("left") == 4 &&
+           tu_caret("rt") == 6 &&
+           tu_sel_start("rt") == -1)
+  // pointer: stepper zones + section header
+  st = tu_compile("col pad=0 gap=0 { accordion { section \"A\" id=sa open { label \"a\" } section \"B\" id=sb { label \"b\" } } stepper \"Q\" id=q min=0 max=10 value=5 w=200 }",
+                  "widget2.tui", 400, 300)
+  lt_check("widget/pointer-compile", st == 0)
+  // section B header is below A (36 header + body)
+  lt_check("widget/pointer-section",
+           tu_pointer_down(20, 100) &&
+           tu_accordion_open("sb") == 1 &&
+           tu_accordion_open("sa") == 0)
+  tu_pointer_up(20, 100)
+  // stepper row below accordion; inc zone at right
+  lt_check("widget/pointer-stepper",
+           tu_hit_test(190, 132) &&
+           tu_pointer_down(190, 132) &&
+           tu_stepper_value("q") == 6)
+  tu_pointer_up(190, 132)
+  // cyclic wrap + always-open refusal
+  st = tu_compile("col pad=0 gap=0 { accordion always-open { section \"A\" id=sa { label \"a\" } section \"B\" id=sb { label \"b\" } } stepper \"C\" id=c min=1 max=8 value=8 cyclic }",
+                  "widget3.tui", 400, 300)
+  lt_check("widget/always-open-normalizes",
+           st == 0 && tu_accordion_open("sa") == 1 &&
+           !tu_accordion_toggle("sa") &&
+           tu_accordion_open("sa") == 1 &&
+           tu_accordion_toggle("sb") &&
+           tu_accordion_open("sb") == 1 &&
+           tu_accordion_open("sa") == 0)
+  lt_check("widget/stepper-cyclic",
+           tu_stepper_can("c", 1) == 1 &&
+           tu_stepper_step("c", 1) &&
+           tu_stepper_value("c") == 1 &&
+           tu_stepper_step("c", -1) &&
+           tu_stepper_value("c") == 8)
+  // a11y bridge actions
+  lt_check("widget/a11y-action",
+           tu_a11y_action("sa", "expand") &&
+           tu_accordion_open("sa") == 1 &&
+           tu_a11y_action("c", "increment") &&
+           tu_stepper_value("c") == 1 &&
+           tu_a11y_set_value("c", "4") &&
+           tu_stepper_value("c") == 4)
+  lt_check("widget/a11y-json",
+           lt_has(lt_copy(tu_a11y_json()),
+                  "\"role\":\"spinbutton\"") &&
+           lt_has(lt_copy(tu_a11y_bridge_json("atspi")),
+                  "\"platform_role\":\"spin button\""))
+
+  // host contract v2 seam: unsupported by default,
+  // fullscreen pending/report, outputs, placement,
+  // dialog request/result state machines
+  tu_host_seam_reset()
+  lt_check("host2/unsupported-default",
+           tu_host_fullscreen_request(1, -1) == -1 &&
+           tu_host_file_dialog_request(0, 0) == -1 &&
+           tu_host_caps() == 0 &&
+           tu_host_caps_set(32) == -2 &&
+           tu_host_caps_set(31) == 31)
+  tu_host_outputs_reset()
+  lt_check("host2/outputs-add",
+           tu_host_output_add(1, 0, 0, 1920, 1080,
+                              1000) == 0 &&
+           tu_host_output_add(2, 1920, 0, 1280, 1024,
+                              1250) == 0 &&
+           tu_host_output_add(3, 0, 0, 0, 10, 1000) == -2 &&
+           tu_host_output_add(3, 0, 0, 10, 10, 100) == -2 &&
+           tu_host_output_flags(1, 1, 1) == 0 &&
+           tu_host_output_flags(9, 0, 0) == -2 &&
+           tu_host_output_work(1, 0, 0, 1920, 1040) == 0 &&
+           tu_host_output_name_set(2, "DP-1") == 0 &&
+           tu_host_output_count() == 2 &&
+           tu_host_output_field(1, 5) == 1250 &&
+           tu_host_output_field(0, 11) == 1040 &&
+           tu_host_output_field(9, 0) == -1000000000 &&
+           eq(tu_host_output_name(1), "DP-1"))
+  lt_check("host2/output-geometry",
+           tu_host_output_at(10, 10) == 1 &&
+           tu_host_output_at(2000, 10) == 2 &&
+           tu_host_output_at(1920, 2000) == -1 &&
+           tu_host_output_pick(1800, 0, 400, 400) == 2 &&
+           tu_host_output_pick(0, 2000, 100, 100) == -1)
+  lt_check("host2/placement",
+           tu_host_window_output() == -1 &&
+           tu_host_placement_report(1900, 10, 800, 600,
+                                    -1, 1250) == 0 &&
+           tu_host_placement_flags(1, 0) == 0 &&
+           tu_host_placement_field(2) == 800 &&
+           tu_host_window_output() == 2 &&
+           tu_host_placement_flags(0, 0) == 0 &&
+           tu_host_window_output() == -1)
+  fs_id := tu_host_fullscreen_request(1, 2)
+  lt_check("host2/fullscreen-pending",
+           fs_id > 0 &&
+           tu_host_fullscreen_state() == 2 &&
+           tu_host_fullscreen_pending() == 1 &&
+           tu_host_fullscreen_pending_output() == 2 &&
+           tu_host_fullscreen_request(1, 2) == 0 &&
+           tu_host_fullscreen_request(2, -1) == -2 &&
+           tu_host_fullscreen_request(1, 99) == -2)
+  lt_check("host2/fullscreen-refusal-is-truth",
+           tu_host_fullscreen_report(0, -1) == 0 &&
+           tu_host_fullscreen_state() == 0 &&
+           tu_host_fullscreen_pending() == -1)
+  fs_id = tu_host_fullscreen_request(1, -1)
+  lt_check("host2/fullscreen-confirm-exit",
+           fs_id > 0 &&
+           tu_host_fullscreen_report(1, 1) == 0 &&
+           tu_host_fullscreen_state() == 1 &&
+           tu_host_fullscreen_output() == 1 &&
+           tu_host_fullscreen_request(1, -1) == 0 &&
+           tu_host_fullscreen_request(0, -1) > 0 &&
+           tu_host_fullscreen_state() == 3 &&
+           tu_host_fullscreen_report(0, -1) == 0 &&
+           tu_host_fullscreen_state() == 0)
+  lt_check("host2/dialog-validate",
+           tu_host_file_dialog_stage(3, "Bad|png") == -2 &&
+           tu_host_file_dialog_stage(3, "Images|") == -2 &&
+           tu_host_file_dialog_stage(3, "|*.png") == -2 &&
+           tu_host_file_dialog_stage(9, "x") == -2 &&
+           tu_host_file_dialog_request(1, 1) == -2 &&
+           tu_host_file_dialog_request(7, 0) == -2 &&
+           tu_host_file_dialog_result_code() == -4)
+  lt_check("host2/dialog-stage",
+           tu_host_file_dialog_stage(0, "Open") == 0 &&
+           tu_host_file_dialog_stage(1, "/tmp") == 0 &&
+           tu_host_file_dialog_stage(3,
+               "Images|*.png;*.jpg|Text|*.txt") == 0)
+  dlg_id := tu_host_file_dialog_request(0, 1)
+  lt_check("host2/dialog-pending",
+           dlg_id > 0 &&
+           tu_host_file_dialog_pending() == dlg_id &&
+           tu_host_file_dialog_kind() == 0 &&
+           tu_host_file_dialog_multiple() == 1 &&
+           eq(tu_host_file_dialog_title(), "Open") &&
+           eq(tu_host_file_dialog_filters(),
+              "Images|*.png;*.jpg|Text|*.txt") &&
+           tu_host_file_dialog_result_code() == -3 &&
+           tu_host_file_dialog_request(0, 0) == -3 &&
+           tu_host_file_dialog_stage(0, "x") == -3 &&
+           tu_host_file_dialog_clear() == -3)
+  lt_check("host2/dialog-result",
+           tu_host_file_dialog_path_add("/tmp/a.png") == 1 &&
+           tu_host_file_dialog_path_add("/tmp/b.jpg") == 2 &&
+           tu_host_file_dialog_result(dlg_id + 99, 0) == 0 &&
+           tu_host_file_dialog_result(dlg_id, 0) == 1 &&
+           tu_host_file_dialog_result_code() == 0 &&
+           tu_host_file_dialog_result_count() == 2 &&
+           eq(tu_host_file_dialog_result_path(0),
+              "/tmp/a.png") &&
+           eq(tu_host_file_dialog_result_path(1),
+              "/tmp/b.jpg") &&
+           tu_host_file_dialog_request(0, 0) == -3 &&
+           tu_host_file_dialog_clear() == 0 &&
+           tu_host_file_dialog_result_count() == 0)
+  dlg_id = tu_host_file_dialog_request(1, 0)
+  lt_check("host2/dialog-cancel",
+           dlg_id > 0 &&
+           tu_host_file_dialog_path_add("/tmp/x") == 1 &&
+           tu_host_file_dialog_result(dlg_id, -6) == 1 &&
+           tu_host_file_dialog_result_code() == -6 &&
+           tu_host_file_dialog_result_count() == 0 &&
+           tu_host_file_dialog_clear() == 0)
+  dlg_id = tu_host_file_dialog_request(0, 0)
+  lt_check("host2/dialog-ok-no-paths-fails",
+           dlg_id > 0 &&
+           tu_host_file_dialog_result(dlg_id, 0) == 1 &&
+           tu_host_file_dialog_result_code() == -5 &&
+           tu_host_file_dialog_clear() == 0)
+  tu_host_seam_reset()
+  lt_check("host2/reset",
+           tu_host_caps() == 0 &&
+           tu_host_output_count() == 0 &&
+           tu_host_fullscreen_state() == 0 &&
+           tu_host_file_dialog_result_code() == -4)
+
   // long session: 600 renders, alternating sources/sizes,
   // image compile every 10th, composite + paint each time.
   // Arena must not grow after warm-up.

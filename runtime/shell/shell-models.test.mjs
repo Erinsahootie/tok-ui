@@ -7175,8 +7175,9 @@ check("audit: docs name blockers, no 1.0 claim", () => {
   const dir = new URL(".", import.meta.url).pathname;
   const audit = readFileSync(
     dir + "../../docs/api-stability-audit.md", "utf8");
-  for (const needle of ["host-wiring", "on-box",
-      "api-stability", "0.100.0", "not ready"])
+  for (const needle of ["host integration",
+      "target-device", "API-stability", "0.100.0",
+      "not ready"])
     assert.equal(audit.includes(needle), true, needle);
   const proof = readFileSync(dir +
     "../../hosts/proof/proof-shell-host.sh", "utf8");
@@ -7465,7 +7466,7 @@ check("version: compare + legacy decode ambiguity named",
   const proposal = readFileSync(dir +
     "../../docs/version-encoding-proposal.md", "utf8");
   for (const needle of ["tu_version_packed_v2",
-      "no breaking change", "Decision owed"])
+      "no breaking change", "Decision required"])
     assert.equal(proposal.includes(needle), true,
       needle);
 });
@@ -17089,5 +17090,77 @@ check("flipclock: 12h, no-seconds, reduced motion, snapshot", () => {
   assert.equal(n.setTime("nope", 0, 0).ok, false);
 });
 
+
+check("portal: popover descriptor audit + tui", () => {
+  const tree = { kind: "col", children: [
+    { kind: "button", id: "info", label: "Info" },
+    { kind: "popover", id: "pop", label: "Details",
+      for: "info", side: "bottom", open: true,
+      children: [
+        { kind: "label", label: "Anchored" },
+        { kind: "button", id: "ok", label: "OK" }] }] };
+  const audit = DescriptorA11yAudit.auditDescriptor(tree);
+  assert.equal(audit.ok, true, JSON.stringify(audit.errors));
+  assert.equal(DescriptorA11yAudit.KINDS
+    .includes("popover"), true);
+  const src = ViewDescriptors.toTui(tree);
+  assert.equal(src.includes(
+    'popover "Details" id=pop for=info side=bottom open {'),
+    true, src);
+  const bad = DescriptorA11yAudit.auditDescriptor(
+    { kind: "popover", side: "diagonal" });
+  const rules = bad.errors.map((e) => e.rule);
+  assert.equal(rules.includes("popover-no-id"), true);
+  assert.equal(rules.includes("popover-no-name"), true);
+  assert.equal(rules.includes("popover-bad-side"), true);
+});
+
+check("widget: accordion/stepper/richtext descriptors", () => {
+  const tree = { kind: "col", children: [
+    { kind: "accordion", id: "faq", children: [
+      { kind: "section", id: "ship", label: "Shipping",
+        open: true,
+        children: [{ kind: "label", label: "Ships" }] },
+      { kind: "section", id: "ret", label: "Returns",
+        children: [
+          { kind: "button", id: "go", label: "Go" }] }] },
+    { kind: "stepper", id: "qty", label: "Quantity",
+      min: 0, max: 10, step: 1, value: 3 },
+    { kind: "richtext", id: "rt",
+      label: "Hello **bold**", selStart: 6, selEnd: 10 }] };
+  const audit = DescriptorA11yAudit.auditDescriptor(tree);
+  assert.equal(audit.ok, true, JSON.stringify(audit.errors));
+  for (const k of ["accordion", "section", "stepper",
+      "richtext"])
+    assert.equal(DescriptorA11yAudit.KINDS.includes(k),
+      true, k);
+  // closed section child button is pruned from focus
+  assert.deepEqual(audit.focusOrder,
+    ["ship", "ret", "qty", "rt"]);
+  const src = ViewDescriptors.toTui(tree);
+  assert.equal(src.includes("accordion id=faq {"), true, src);
+  assert.equal(src.includes(
+    'section "Shipping" id=ship open {'), true, src);
+  assert.equal(src.includes(
+    'stepper "Quantity" id=qty min=0 max=10 step=1 value=3'),
+    true, src);
+  assert.equal(src.includes(
+    'richtext "Hello **bold**" id=rt sel-start=6 sel-end=10'),
+    true, src);
+  const bad = DescriptorA11yAudit.auditDescriptor(
+    { kind: "col", children: [
+      { kind: "section", label: "X" },
+      { kind: "stepper", label: "Q", min: 5, max: 5 },
+      { kind: "richtext", label: "**open" },
+      { kind: "accordion", children: [
+        { kind: "label", label: "x" }] }] });
+  const rules = bad.errors.map((e) => e.rule);
+  for (const rule of ["section-outside-accordion",
+      "section-no-id", "stepper-no-id",
+      "stepper-bad-range", "richtext-no-id",
+      "richtext-bad-markup",
+      "accordion-child-not-section"])
+    assert.equal(rules.includes(rule), true, rule);
+});
 
 console.log("\nshell-models: " + passed + " checks ALL PASS");

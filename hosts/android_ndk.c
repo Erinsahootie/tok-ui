@@ -54,6 +54,7 @@
 #include <string.h>
 #include <unistd.h>
 #include "tokui_host.h"
+#include "host_v2_common.h"
 
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "tokui", __VA_ARGS__)
 #define IDENT_WAKE 1
@@ -759,4 +760,92 @@ void ANativeActivity_onCreate(ANativeActivity *activity,
     pthread_detach(thread);
   else
     LOGI("failed to spawn host thread");
+}
+
+/* ---- host contract v2 ----
+ * The activity surface is already the whole display;
+ * fullscreen here is the immersive window flag
+ * (ANativeActivity_setWindowFlags with
+ * AWINDOW_FLAG_FULLSCREEN, hiding the status bar),
+ * applied synchronously with no confirmation callback
+ * in the NDK, so the state confirms on request.
+ * Outputs: the single activity display (bounds are the
+ * surface in logical points at the density scale;
+ * external displays are not exposed to NativeActivity
+ * in stage 1). The native file dialog is the Storage
+ * Access Framework, which needs an activity-result
+ * round trip a pure-C NativeActivity cannot receive
+ * (no onActivityResult callback in the NDK); it
+ * returns the plain unsupported code until the Java
+ * shim planned for soft-keyboard text exists. */
+int tokui_host_capabilities(void) {
+  return TOKUI_HOST_CAP_FULLSCREEN |
+         TOKUI_HOST_CAP_OUTPUTS |
+         TOKUI_HOST_CAP_PLACEMENT;
+}
+
+int tokui_host_fullscreen_set(int on, int output_id) {
+  if (!g_activity) return TOKUI_HOST_NOT_READY;
+  if (output_id < -1 || output_id > 0)
+    return TOKUI_HOST_INVALID;
+  ANativeActivity_setWindowFlags(
+      g_activity, on ? AWINDOW_FLAG_FULLSCREEN : 0,
+      on ? 0 : AWINDOW_FLAG_FULLSCREEN);
+  if (tokui_v2_fs_set(on ? TOKUI_FS_FULLSCREEN
+                         : TOKUI_FS_WINDOWED,
+                      on ? 0 : -1)) {
+    TokuiHostEvent ev; memset(&ev, 0, sizeof ev);
+    ev.type = TOKUI_EV_FULLSCREEN;
+    ev.fullscreen_state = tokui_host_fullscreen_state();
+    ev.output_id = tokui_host_fullscreen_output();
+    ev.scale = g_scale;
+    send_event(&ev);
+  }
+  return TOKUI_HOST_OK;
+}
+
+int tokui_host_output_count(void) {
+  return g_window ? 1 : 0;
+}
+int tokui_host_output_get(int index,
+                          TokuiHostOutput *out) {
+  if (!out || index != 0) return TOKUI_HOST_INVALID;
+  if (!g_window) return TOKUI_HOST_NOT_READY;
+  memset(out, 0, sizeof *out);
+  out->id = 0;
+  int scale_milli = (int)(g_scale * 1000.0 + 0.5);
+  out->w = tokui_host_logical_size(g_w, scale_milli);
+  out->h = tokui_host_logical_size(g_h, scale_milli);
+  out->work_w = out->w;
+  out->work_h = out->h;
+  out->scale = g_scale;
+  out->primary = 1;
+  out->current = 1;
+  memcpy(out->name, "display", 8);
+  return TOKUI_HOST_OK;
+}
+int tokui_host_window_placement(TokuiHostPlacement *out) {
+  if (!out) return TOKUI_HOST_INVALID;
+  if (!g_window) return TOKUI_HOST_NOT_READY;
+  memset(out, 0, sizeof *out);
+  int scale_milli = (int)(g_scale * 1000.0 + 0.5);
+  out->w = tokui_host_logical_size(g_w, scale_milli);
+  out->h = tokui_host_logical_size(g_h, scale_milli);
+  out->has_position = 1; /* surface origin */
+  out->output_id = 0;
+  out->scale = g_scale;
+  out->fullscreen =
+      tokui_host_fullscreen_state() ==
+              TOKUI_FS_FULLSCREEN
+          ? 1 : 0;
+  return TOKUI_HOST_OK;
+}
+
+int tokui_host_file_dialog(
+    const TokuiHostFileDialogRequest *req,
+    int *request_id_out) {
+  int rc = tokui_host_dialog_validate(req);
+  if (rc != TOKUI_HOST_OK) return rc;
+  if (request_id_out) *request_id_out = 0;
+  return TOKUI_HOST_UNSUPPORTED; /* SAF needs Java shim */
 }

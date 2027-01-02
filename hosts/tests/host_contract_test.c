@@ -131,6 +131,135 @@ int main(void) {
     CHECK(tokui_utf8_from_utf16(&lone, 1, back, sizeof back) == 3);
     CHECK(memcmp(back, "\xef\xbf\xbd", 3) == 0);
   }
+  /* Wayland helpers: cursor names, MIME rank, scale,
+   * repeat timing (pure; compositor behaviour is the
+   * proof-linux-wayland.sh target-device run). */
+  CHECK(tokui_cursor_wayland_name(TOKUI_CURSOR_ARROW, 0) != NULL);
+  CHECK(strcmp(tokui_cursor_wayland_name(TOKUI_CURSOR_TEXT, 0),
+               "text") == 0);
+  CHECK(strcmp(tokui_cursor_wayland_name(TOKUI_CURSOR_POINTER, 0),
+               "pointer") == 0);
+  CHECK(tokui_cursor_wayland_name(TOKUI_CURSOR_WAIT, 99) == NULL);
+  CHECK(tokui_cursor_wayland_name(TOKUI_CURSOR_ARROW, -1) == NULL);
+  /* Unknown cursor values fall back to the arrow names. */
+  CHECK(tokui_cursor_wayland_name((TokuiHostCursor)99, 0) ==
+        tokui_cursor_wayland_name(TOKUI_CURSOR_ARROW, 0));
+  CHECK(tokui_clipboard_mime_rank("text/plain;charset=utf-8") == 0);
+  CHECK(tokui_clipboard_mime_rank("UTF8_STRING") <
+        tokui_clipboard_mime_rank("text/plain"));
+  CHECK(tokui_clipboard_mime_rank("image/png") == -1);
+  CHECK(tokui_clipboard_mime_rank(NULL) == -1);
+  CHECK(tokui_clipboard_mime_rank("text/plain;charset=utf-8x") == -1);
+  CHECK(tokui_scaled_size(720, 1) == 720);
+  CHECK(tokui_scaled_size(720, 2) == 1440);
+  CHECK(tokui_scaled_size(720, 0) == 720);   /* clamp low */
+  CHECK(tokui_scaled_size(720, 99) == 2880); /* clamp high */
+  CHECK(tokui_scaled_size(0, 2) == 0);
+  CHECK(tokui_scaled_size(-5, 2) == 0);
+  CHECK(tokui_clamp_scale(3) == 3);
+  CHECK(tokui_repeat_interval_ms(0) == 0);   /* disabled */
+  CHECK(tokui_repeat_interval_ms(-5) == 0);
+  CHECK(tokui_repeat_interval_ms(25) == 40);
+  CHECK(tokui_repeat_interval_ms(10000) == 10); /* clamped */
+  CHECK(tokui_repeat_delay_ms(0, 500) == 0);
+  CHECK(tokui_repeat_delay_ms(25, 500) == 500);
+  CHECK(tokui_repeat_delay_ms(25, -1) == 0);
+  CHECK(tokui_repeat_delay_ms(25, 99999) == 5000);
+  /* Contract v2 pure helpers: fullscreen pending
+   * states, output geometry/pick, logical size, filter
+   * spelling and extension extraction, dialog
+   * validation. Platform behaviour is the proof
+   * checklists; these pin the shared logic. */
+  CHECK(tokui_host_fullscreen_pending_state(
+            TOKUI_FS_WINDOWED, 1) == TOKUI_FS_PENDING_ENTER);
+  CHECK(tokui_host_fullscreen_pending_state(
+            TOKUI_FS_FULLSCREEN, 1) == TOKUI_FS_FULLSCREEN);
+  CHECK(tokui_host_fullscreen_pending_state(
+            TOKUI_FS_PENDING_ENTER, 1) ==
+        TOKUI_FS_PENDING_ENTER);
+  CHECK(tokui_host_fullscreen_pending_state(
+            TOKUI_FS_PENDING_ENTER, 0) ==
+        TOKUI_FS_PENDING_EXIT);
+  CHECK(tokui_host_fullscreen_pending_state(
+            TOKUI_FS_FULLSCREEN, 0) == TOKUI_FS_PENDING_EXIT);
+  CHECK(tokui_host_fullscreen_pending_state(
+            TOKUI_FS_WINDOWED, 0) == TOKUI_FS_WINDOWED);
+  {
+    TokuiHostOutput outs[2];
+    memset(outs, 0, sizeof outs);
+    outs[0].id = 1; outs[0].w = 1920; outs[0].h = 1080;
+    outs[0].scale = 1.0;
+    outs[1].id = 2; outs[1].x = 1920; outs[1].w = 1280;
+    outs[1].h = 1024; outs[1].scale = 1.25;
+    CHECK(tokui_host_output_contains(&outs[0], 0, 0));
+    CHECK(tokui_host_output_contains(&outs[0], 1919, 1079));
+    CHECK(!tokui_host_output_contains(&outs[0], 1920, 0));
+    CHECK(tokui_host_output_contains(&outs[1], 1920, 0));
+    CHECK(!tokui_host_output_contains(NULL, 0, 0));
+    CHECK(tokui_host_pick_output(outs, 2, 100, 100,
+                                 800, 600) == 0);
+    CHECK(tokui_host_pick_output(outs, 2, 1800, 0,
+                                 400, 400) == 1);
+    CHECK(tokui_host_pick_output(outs, 2, 0, 2000,
+                                 100, 100) == -1);
+    CHECK(tokui_host_pick_output(outs, 2, 0, 0, 0, 10) == -1);
+    CHECK(tokui_host_pick_output(NULL, 0, 0, 0, 10, 10) == -1);
+  }
+  CHECK(tokui_host_logical_size(1920, 1000) == 1920);
+  CHECK(tokui_host_logical_size(2560, 2000) == 1280);
+  CHECK(tokui_host_logical_size(1600, 1250) == 1280);
+  CHECK(tokui_host_logical_size(100, 1500) == 67);
+  CHECK(tokui_host_logical_size(0, 1000) == 0);
+  CHECK(tokui_host_logical_size(100, 0) == 0);
+  CHECK(tokui_host_filter_validate(NULL) == 1);
+  CHECK(tokui_host_filter_validate("") == 1);
+  CHECK(tokui_host_filter_validate(
+            "Images|*.png;*.jpg|Text|*.txt") == 1);
+  CHECK(tokui_host_filter_validate("All|*") == 1);
+  CHECK(tokui_host_filter_validate("Bad|png") == 0);
+  CHECK(tokui_host_filter_validate("Images|") == 0);
+  CHECK(tokui_host_filter_validate("|*.png") == 0);
+  CHECK(tokui_host_filter_validate("Images|*.png|") == 0);
+  CHECK(tokui_host_filter_validate("Images|*.") == 0);
+  CHECK(tokui_host_filter_validate("Images|*.p ng") == 0);
+  {
+    char ext[16];
+    const char *f = "Images|*.png;*.jpg|Text|*.txt";
+    CHECK(tokui_host_filter_ext_at(f, 0, ext,
+                                   sizeof ext) == 3 &&
+          memcmp(ext, "png", 3) == 0);
+    CHECK(tokui_host_filter_ext_at(f, 1, ext,
+                                   sizeof ext) == 3 &&
+          memcmp(ext, "jpg", 3) == 0);
+    CHECK(tokui_host_filter_ext_at(f, 2, ext,
+                                   sizeof ext) == 3 &&
+          memcmp(ext, "txt", 3) == 0);
+    CHECK(tokui_host_filter_ext_at(f, 3, ext,
+                                   sizeof ext) == -1);
+    CHECK(tokui_host_filter_ext_at(NULL, 0, ext,
+                                   sizeof ext) == 1 &&
+          ext[0] == '*');
+    CHECK(tokui_host_filter_ext_at("Bad|png", 0, ext,
+                                   sizeof ext) == -1);
+    CHECK(tokui_host_filter_ext_at(f, 0, ext, 2) == 3);
+  }
+  {
+    TokuiHostFileDialogRequest req;
+    memset(&req, 0, sizeof req);
+    req.kind = TOKUI_DIALOG_OPEN; req.multiple = 1;
+    req.filters = "Images|*.png";
+    CHECK(tokui_host_dialog_validate(&req) == TOKUI_HOST_OK);
+    req.kind = TOKUI_DIALOG_SAVE;
+    CHECK(tokui_host_dialog_validate(&req) ==
+          TOKUI_HOST_INVALID);
+    req.multiple = 0;
+    CHECK(tokui_host_dialog_validate(&req) == TOKUI_HOST_OK);
+    req.filters = "nope";
+    CHECK(tokui_host_dialog_validate(&req) ==
+          TOKUI_HOST_INVALID);
+    CHECK(tokui_host_dialog_validate(NULL) ==
+          TOKUI_HOST_INVALID);
+  }
   /* Event struct defaults a host must zero. */
   TokuiHostEvent ev;
   memset(&ev, 0, sizeof ev);

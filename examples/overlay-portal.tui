@@ -1,0 +1,25 @@
+// Overlay portal: anchored popover, native select popup,
+// modal dialog focus trap. Overlays paint in a top layer,
+// escaping scroll clipping.
+col pad=2 gap=2 {
+  heading "Overlay portal"
+  row gap=2 {
+    button "Info" id=info
+    popover "Details" id=pop for=info side=bottom {
+      label "Anchored panel"
+      button "OK" id=pop-ok
+    }
+    select id=theme {
+      item "Dark" sel
+      item "Light" value=light
+      item "Auto" value=auto disabled
+    }
+  }
+  dialog "Confirm" id=confirm modal {
+    label "Delete this item?"
+    row gap=2 {
+      button "Cancel" id=cancel
+      button "Delete" id=delete primary
+    }
+  }
+}

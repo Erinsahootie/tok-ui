@@ -10,7 +10,7 @@
 //! open at start, Pluto / paint / risky / RustyIDE one
 //! dock click away. Drag by the titlebar, resize from
 //! the bottom-right corner, click to focus (raises z),
-//! minimize / maximize / close per Erin's settled spec
+//! minimize / maximize / close per the settled specification
 //! (2026-12-22 evening: solid blue rocket, Violet square
 //! / orbiting double-ring restore, red pixel-delete B).
 //! Dock click opens or focuses;
@@ -22,13 +22,13 @@
 //! draw-list ops painted by tokui-wgpu, following the
 //! drag_window.rs patterns (proven 60fps on HD 4600).
 //!
-//! Run on Joel's box:
+//! Run on the reference system:
 //!   cd crates/tokui-wgpu
 //!   cargo run --release --example rustos_shell
 //! Headless logic proof (no window, no GPU):
 //!   cargo run --example rustos_shell -- --selftest
 //!
-//! GPU honesty (Erin's rule): the adapter is named on
+//! GPU honesty (hardware-GPU policy): the adapter is named on
 //! stderr, in the OS titlebar and on-screen. No adapter
 //! = loud message + exit 2, never silent software. A
 //! CPU adapter (llvmpipe/SwiftShader/...) still runs but
@@ -711,7 +711,7 @@ fn ring(ops: &mut Vec<Op>, cx: f32, cy: f32, r: u16, col: [u8; 3], width: i16) {
     ops.push(o);
 }
 
-/// Settled window controls (Erin, 2026-12-22 evening):
+/// Settled window controls:
 /// minimize = horizontal solid blue rocket #3366FF,
 /// maximize = Violet square, restore (maximized) =
 /// double ring (blue front / Violet back) orbiting like

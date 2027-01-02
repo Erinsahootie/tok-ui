@@ -17,15 +17,81 @@ items.
       record the backend and do not force the selection)
 - [ ] No `NO ADAPTER` / llvmpipe / SwiftShader line
       (any of those indicates CPU fallback; validation failed)
-- [ ] `out.ppm` visually compared with CPU `demo.png`: same
-      layout/colours/glyphs (edge AA may differ ±1)
-- [ ] Scaled form also renders:
-      `cargo run --offline --example paint_tdl --
-      ../../demo.tdl out2.ppm 2 10 10` (in
-      `crates/tokui-wgpu`)
+- [ ] `GPU-VALIDATE` lines all `PASS` (adapter,
+      identity, scale/composite, clip, glyph, image,
+      timed renders); timed figure recorded
+- [ ] `PPM-DIFF PASS` line: GPU paint within the AA
+      budget of the CPU reference (beyond-tolerance
+      percentage and worst channel recorded)
+- [ ] Scaled paint reported `1930x1290` and
+      `gpu-scaled.ppm` visually inspected (no clipping,
+      offset margin present)
 - [ ] Evidence retained: complete script output and
-      captured image
+      captured images (`gpu.ppm`, `cpu.ppm`,
+      `gpu-scaled.ppm`)
 - Adapter line observed: __________________________
+- PPM-DIFF line observed: _________________________
+- Date / validator: _______________________________
+
+## Linux / Wayland host (reference system)
+
+Run inside the Wayland session, one step at a time:
+`sh hosts/proof/proof-linux-wayland.sh`, then in the
+probe window press the keys below in order. The probe
+needs no libtokui object. An item is satisfied only by
+the observed line or behaviour on that system.
+
+- [ ] Script prerequisites all named present
+      (wayland-client/cursor, xkbcommon, wayland-scanner,
+      xdg-shell.xml) and probe window opens
+- [ ] Clipboard set: press `C`, `PROBE PASS
+      clipboard-set` logged; paste into another
+      application (or `wl-paste` in a terminal) yields
+      exactly `tok-ui wayland clipboard proof`
+- [ ] Clipboard get (own selection): press `V`,
+      `PROBE PASS clipboard-get` with matching string
+- [ ] Clipboard get (other application): copy different
+      text in another application, focus the probe, press
+      `V`; logged bytes match the copied text
+- [ ] Cursors: press `1` to `6` in order, moving the
+      pointer over the window after each; arrow, text,
+      pointer, resize-ns, resize-ew, and wait shapes each
+      observed (record any shape the theme lacks)
+- [ ] Key repeat: hold `A` for about two seconds and
+      release; `PROBE PASS key-repeat` count is greater
+      than 1 and text stops on release; repeat also stops
+      when focus is lost mid-hold
+- [ ] Scale: `PROBE INFO resize` lines report device px
+      and scale; on a scaled output (scale 2) the
+      checkerboard stays sharp (no blur) and pointer-down
+      coordinates are device px; moving the window
+      between outputs of different scale logs a new
+      resize with the new scale. Fractional scaling is
+      not implemented: record the integer scale reported
+      for a fractional-scale output as a known limit
+- [ ] Resize: dragging the window edge repaints at the
+      new size with no smearing; titlebar-band drag moves
+      the window
+- [ ] Contract v2 fullscreen: in the demonstration
+      application press F11; the window fills the
+      output, stderr logs pending then confirmed
+      fullscreen with the output id, and F11 again (or
+      the compositor fullscreen-exit gesture) returns
+      to windowed with the confirmed event
+- [ ] Contract v2 outputs: stderr `demo outputs` /
+      `demo output` lines match the real displays
+      (bounds, logical size, scale, current output);
+      moving the window to another output or
+      hot-plugging a display logs a new outputs event;
+      placement reports `pos=0` (Wayland exposes no
+      window position)
+- [ ] Contract v2 file dialog: Ctrl+O logs the plain
+      unsupported result (no portal implementation);
+      no dialog appears and the application keeps
+      running
+- [ ] Esc or `Q` quits; summary line retained
+- [ ] Evidence retained: complete script + probe output
+- Session / compositor / scale observed: ___________
 - Date / validator: _______________________________
 
 ## Shell host integration (0.99.1-0.99.99, reference system)
@@ -75,7 +141,21 @@ items.
 - [ ] Demo window opens, clicks are counted, typing is counted,
       Esc quits, Ctrl+C copies (paste into another application)
 - [ ] Resize repaints at the new size, no smearing
+- [ ] Contract v2 fullscreen: F11 enters native
+      fullscreen (pending then delegate-confirmed
+      event on stderr), F11 or Esc exits; with two
+      displays, fullscreen lands on the window's
+      display and the outputs log matches System
+      Settings (bounds, scale, primary, current)
+- [ ] Contract v2 file dialog: Ctrl+O opens
+      NSOpenPanel with the image/text filters, multiple
+      selection returns every chosen path on stderr,
+      and cancelling logs the cancelled result with
+      zero paths; a save request (host application)
+      shows NSSavePanel with the proposed name
 - [ ] Evidence: complete output and captured image of the
+      demo window
+- Machine / macOS version: ________________________- [ ] Evidence: complete output and captured image of the
       demo window
 - Machine / macOS version: ________________________
 
@@ -89,7 +169,22 @@ items.
 - [ ] Resize repaints; assess HiDPI scaling behaviour
       (phase 1 has no GetDpiForWindow; record blur and size
       behaviour and do not claim HiDPI support)
+- [ ] Contract v2 fullscreen: F11 goes borderless
+      fullscreen on the window's monitor and F11 again
+      restores the exact previous position, size and
+      frame; with two monitors the outputs log matches
+      Display Settings (bounds, work area, scale,
+      primary, current)
+- [ ] Contract v2 file dialog: Ctrl+O opens the
+      common dialog with the image/text filters,
+      multiple selection returns every chosen path on
+      stderr, and cancelling logs the cancelled result
+      with zero paths; a save request (host
+      application) shows the save dialog with the
+      proposed name and overwrite prompt
 - [ ] Evidence: complete output and captured image of the
+      demo window
+- Machine / Windows version: ______________________- [ ] Evidence: complete output and captured image of the
       demo window
 - Machine / Windows version: ______________________
 
@@ -107,7 +202,14 @@ items.
 - [ ] Soft-keyboard committed text: known phase-2 gap (Java
       InputConnection shim); record it as missing and do not
       mark it as operational
+- [ ] Contract v2: fullscreen request hides the
+      status bar (immersive flag) and exit restores it;
+      outputs log shows the single display at the
+      density scale; Ctrl+O / dialog request logs the
+      plain unsupported result (Storage Access
+      Framework shim not yet implemented)
 - [ ] Evidence: complete output, `adb devices` line, and
+      captured image or video from the device- [ ] Evidence: complete output, `adb devices` line, and
       captured image or video from the device
 - Device / Android version / NDK version: _________
 
@@ -127,7 +229,17 @@ items.
 - [ ] Enter/Tab/Backspace single-fire behaviour (the 50 ms
       deduplication guard is pending target-device
       validation; enter text and verify the event count)
+- [ ] Contract v2: fullscreen request hides the
+      status bar and home indicator and exit restores
+      them; outputs log matches the device (and any
+      external display) bounds and native scale;
+      dialog open shows the document picker with the
+      requested content types, multiple selection
+      returns readable paths, cancelling logs the
+      cancelled result, and a save request logs the
+      plain unsupported result
 - [ ] Evidence: complete output and captured image from the
+      device- [ ] Evidence: complete output and captured image from the
       device
 - Device / iOS version / Xcode version: ___________
 

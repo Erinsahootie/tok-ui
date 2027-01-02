@@ -66,14 +66,19 @@
  * device proof stays manual).
  */
 #import <UIKit/UIKit.h>
+#if __has_include(<UniformTypeIdentifiers/UniformTypeIdentifiers.h>)
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#endif
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #include "tokui_host.h"
+#include "host_v2_common.h"
 
 static TokuiHostApp *g_app;
 static TokuiHostCursor g_cursor = TOKUI_CURSOR_ARROW;
 static int g_keyboard_shown;
+static int g_fs_on; /* contract v2 fullscreen request */
 static int g_keyboard_height_px; /* device px, 0 = hidden */
 
 @interface TokuiView : UIView <UIKeyInput> {
@@ -465,6 +470,10 @@ static int touch_slot(UITouch *touch, int allocate) {
   [super viewDidLoad];
   if (g_app) [g_view hostAttach];
 }
+- (BOOL)prefersStatusBarHidden { return g_fs_on != 0; }
+- (BOOL)prefersHomeIndicatorAutoHidden {
+  return g_fs_on != 0;
+}
 @end
 
 @interface TokuiAppDelegate : NSObject <UIApplicationDelegate>
@@ -611,4 +620,202 @@ void tokui_host_ios_safe_area_insets(int *left, int *top,
 
 int tokui_host_ios_keyboard_height(void) {
   return g_keyboard_height_px;
+}
+
+/* ---- host contract v2 ----
+ * The app already owns the whole screen; fullscreen
+ * here hides the status bar and home indicator
+ * (prefersStatusBarHidden /
+ * prefersHomeIndicatorAutoHidden on the view
+ * controller), applied synchronously. Outputs are
+ * UIScreen.screens (main plus any external display;
+ * bounds are logical points, scale is nativeScale).
+ * The file dialog is UIDocumentPickerViewController
+ * for open (import semantics: picked files are copied
+ * into the app sandbox / security-scoped; access is
+ * held until the next dialog request, and paths are
+ * UTF-8). Save is unsupported: the document picker's
+ * export mode needs an existing source file URL, and
+ * the contract request carries only a proposed name
+ * -- returning a fake path would be worse than the
+ * plain unsupported code. */
+static NSMutableArray *g_scoped_urls;
+static id g_picker_delegate; /* retained while presented */
+
+static void ios_dialog_finish(int code) {
+  int id = tokui_v2_dialog_id();
+  code = tokui_v2_dialog_finish(code);
+  TokuiHostEvent ev; memset(&ev, 0, sizeof ev);
+  ev.type = TOKUI_EV_FILE_DIALOG;
+  ev.dialog_request_id = id;
+  ev.dialog_result = code;
+  if (g_view) ev.scale = [g_view hostScale];
+  send_event(&ev);
+}
+
+@interface TokuiDocumentPickerDelegate
+    : NSObject <UIDocumentPickerDelegate>
+@end
+@implementation TokuiDocumentPickerDelegate
+- (void)documentPicker:
+            (UIDocumentPickerViewController *)controller
+    didPickDocumentsAtURLs:(NSArray *)urls {
+  (void)controller;
+  int result = TOKUI_HOST_OK;
+  if (!g_scoped_urls)
+    g_scoped_urls = [NSMutableArray array];
+  for (NSUInteger i = 0; i < [urls count]; i++) {
+    NSURL *url = [urls objectAtIndex:i];
+    [url startAccessingSecurityScopedResource];
+    [g_scoped_urls addObject:url];
+    const char *path = [[url path] UTF8String];
+    if (!path ||
+        tokui_v2_dialog_add_path(path) != TOKUI_HOST_OK)
+      result = TOKUI_HOST_FAILED;
+  }
+  g_picker_delegate = nil;
+  ios_dialog_finish(result);
+}
+- (void)documentPickerWasCancelled:
+    (UIDocumentPickerViewController *)controller {
+  (void)controller;
+  g_picker_delegate = nil;
+  ios_dialog_finish(TOKUI_HOST_CANCELLED);
+}
+@end
+
+int tokui_host_capabilities(void) {
+  return TOKUI_HOST_CAP_FULLSCREEN |
+         TOKUI_HOST_CAP_OUTPUTS |
+         TOKUI_HOST_CAP_FILE_DIALOG_OPEN |
+         TOKUI_HOST_CAP_PLACEMENT;
+}
+
+static int ios_current_output(void) {
+  if (!g_view || ![g_view window] ||
+      ![[g_view window] screen])
+    return -1;
+  NSUInteger idx = [[UIScreen screens]
+      indexOfObject:[[g_view window] screen]];
+  return idx == NSNotFound ? -1 : (int)idx;
+}
+
+int tokui_host_fullscreen_set(int on, int output_id) {
+  if (!g_view) return TOKUI_HOST_NOT_READY;
+  if (output_id >= (int)[[UIScreen screens] count])
+    return TOKUI_HOST_INVALID;
+  g_fs_on = on ? 1 : 0;
+  UIViewController *vc =
+      [[g_view window] rootViewController];
+  [vc setNeedsStatusBarAppearanceUpdate];
+  int out = on ? (output_id >= 0 ? output_id
+                                 : ios_current_output())
+               : -1;
+  if (tokui_v2_fs_set(on ? TOKUI_FS_FULLSCREEN
+                         : TOKUI_FS_WINDOWED, out)) {
+    TokuiHostEvent ev; memset(&ev, 0, sizeof ev);
+    ev.type = TOKUI_EV_FULLSCREEN;
+    ev.fullscreen_state = tokui_host_fullscreen_state();
+    ev.output_id = tokui_host_fullscreen_output();
+    ev.scale = [g_view hostScale];
+    send_event(&ev);
+  }
+  return TOKUI_HOST_OK;
+}
+
+int tokui_host_output_count(void) {
+  return (int)[[UIScreen screens] count];
+}
+int tokui_host_output_get(int index,
+                          TokuiHostOutput *out) {
+  if (!out || index < 0) return TOKUI_HOST_INVALID;
+  NSArray *screens = [UIScreen screens];
+  if (index >= (int)[screens count])
+    return TOKUI_HOST_INVALID;
+  UIScreen *screen = [screens objectAtIndex:(NSUInteger)index];
+  CGRect bounds = [screen bounds];
+  memset(out, 0, sizeof *out);
+  out->id = index;
+  out->x = (int)lround(bounds.origin.x);
+  out->y = (int)lround(bounds.origin.y);
+  out->w = (int)lround(bounds.size.width);
+  out->h = (int)lround(bounds.size.height);
+  out->work_x = out->x;
+  out->work_y = out->y;
+  out->work_w = out->w;
+  out->work_h = out->h;
+  out->scale = [screen nativeScale];
+  if (out->scale <= 0) out->scale = 1;
+  out->primary = screen == [UIScreen mainScreen] ? 1 : 0;
+  out->current = index == ios_current_output() ? 1 : 0;
+  return TOKUI_HOST_OK;
+}
+int tokui_host_window_placement(TokuiHostPlacement *out) {
+  if (!out) return TOKUI_HOST_INVALID;
+  if (!g_view) return TOKUI_HOST_NOT_READY;
+  CGRect frame = [[g_view window] frame];
+  memset(out, 0, sizeof *out);
+  out->x = (int)lround(frame.origin.x);
+  out->y = (int)lround(frame.origin.y);
+  out->w = (int)lround(frame.size.width);
+  out->h = (int)lround(frame.size.height);
+  out->has_position = 1;
+  out->output_id = ios_current_output();
+  out->scale = [g_view hostScale];
+  out->fullscreen = g_fs_on;
+  return TOKUI_HOST_OK;
+}
+
+int tokui_host_file_dialog(
+    const TokuiHostFileDialogRequest *req,
+    int *request_id_out) {
+  int rc = tokui_host_dialog_validate(req);
+  if (rc != TOKUI_HOST_OK) return rc;
+  if (req->kind == TOKUI_DIALOG_SAVE) {
+    if (request_id_out) *request_id_out = 0;
+    return TOKUI_HOST_UNSUPPORTED; /* see section note */
+  }
+  if (!g_view) return TOKUI_HOST_NOT_READY;
+  rc = tokui_v2_dialog_begin(req, request_id_out);
+  if (rc != TOKUI_HOST_OK) return rc;
+  /* Release the previous pick's security scope. */
+  if (g_scoped_urls) {
+    for (NSUInteger i = 0; i < [g_scoped_urls count]; i++)
+      [[g_scoped_urls objectAtIndex:i]
+          stopAccessingSecurityScopedResource];
+    [g_scoped_urls removeAllObjects];
+  }
+  NSMutableArray *types = [NSMutableArray array];
+  char ext[64];
+  for (int i = 0;; i++) {
+    long n = tokui_host_filter_ext_at(
+        req->filters, i, ext, sizeof ext - 1);
+    if (n < 0) break;
+    if (n >= (long)sizeof ext) continue;
+    ext[n] = '\0';
+    if (strcmp(ext, "*") == 0) {
+      [types removeAllObjects];
+      [types addObject:UTTypeData];
+      break;
+    }
+    UTType *type = [UTType
+        typeWithFilenameExtension:
+            [NSString stringWithUTF8String:ext]];
+    if (type) [types addObject:type];
+  }
+  if ([types count] == 0) [types addObject:UTTypeData];
+  UIDocumentPickerViewController *picker =
+      [[UIDocumentPickerViewController alloc]
+          initForOpeningContentTypes:types];
+  picker.allowsMultipleSelection =
+      req->multiple ? YES : NO;
+  g_picker_delegate =
+      [[TokuiDocumentPickerDelegate alloc] init];
+  picker.delegate = g_picker_delegate;
+  UIViewController *vc =
+      [[g_view window] rootViewController];
+  [vc presentViewController:picker
+                   animated:YES
+                 completion:nil];
+  return TOKUI_HOST_OK;
 }

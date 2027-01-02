@@ -1,12 +1,12 @@
 #!/bin/sh
-# tok-ui shell/host proof (0.99.52): run on Joel's box.
+# tok-ui shell/host proof: run on the reference system.
 #   sh hosts/proof/proof-shell-host.sh
 # Checks, in order: VERSION is a 0.99.x patch, the shell
 # model suite passes, the fake-host harness wires
 # controller/dock/notifications/tray/launcher, and a
 # generated .tui compiles with the tokui CLI when one is
 # built. This proves the seam runs on that machine; the
-# real-host + GPU + Erin's-eye proof is CHECKLISTS.md
+# real-host + GPU + maintainer visual proof is CHECKLISTS.md
 # and stays unticked until seen there. Evidence to
 # keep: this whole output + a photo of the shell.
 set -u
@@ -73,5 +73,5 @@ if [ -x ./tokui ]; then
 else
   echo "PROOF shell-host: note: no ./tokui CLI built, compile check skipped"
 fi
-echo "PROOF shell-host: next: CHECKLISTS.md shell section + photo + Erin verdict"
+echo "PROOF shell-host: next: CHECKLISTS.md shell section + photo + maintainer verdict"
 echo "COMPLETED SUCCESS!!!"

@@ -33,7 +33,8 @@ jobs:
         run: |
           cd hosts
           wayland-scanner client-header /usr/share/wayland-protocols/stable/xdg-shell/xdg-shell.xml xdg-shell-client-protocol.h
-          cc -O2 -Wall -Wextra -c linux_wayland.c $(pkg-config --cflags wayland-client xkbcommon)
+          cc -O2 -Wall -Wextra -c linux_wayland.c $(pkg-config --cflags wayland-client wayland-cursor xkbcommon)
+          cc -O2 -Wall -Wextra -I. -c proof/wayland_probe.c
           cc -O2 -Wall -Wextra -c host_demo.c
   windows-host:
     runs-on: windows-latest

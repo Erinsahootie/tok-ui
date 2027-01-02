@@ -55,11 +55,11 @@ window "rustos" {
 }
 ```
 
-42 primitives (row/col/grid/stack/split, panel/card/window/dock/menu/
+47 primitives (row/col/grid/stack/split, panel/card/window/dock/menu/
 dialog/tabs, button/label/input/toggle/slider/progress/badge/
 icon/image/checkbox/radio/select/textarea, list/item,
 heading/avatar/spinner/toast, table/cell/tree/tnode/tooltip/
-contextmenu/sep), a fixed set of 162 named icons drawn by
+contextmenu/sep/popover, accordion/section/stepper/richtext), a fixed set of 162 named icons drawn by
 tok-ui itself (including documents, downloads, internet,
 login, logout, bluetooth, refresh, back, forward, up, down,
 unknown-file, tok, stop, pdf, epub, markdown and media
@@ -81,7 +81,29 @@ level blocks, an alpha glyph-atlas export
 (`tools/icon_atlas.py`), and an extension-to-icon mapping
 in the
 file-manager model;
-see SPEC.md), a 4px
+see SPEC.md). Overlays (dialog, menu, contextmenu, tooltip,
+select popup, popover) paint, hit-test and take focus in a
+top-layer portal above their parents, escaping scroll
+clipping; the overlay stack orders them and Escape closes
+the top one only. A popover anchors to a named node
+(`popover "Details" id=pop for=info side=bottom open { ... }`,
+placement flips/clamps into the viewport, pointer down on
+the anchor toggles it), a select paints its native option
+popup (pointer down on a row picks it), and
+`dialog ... modal` traps Tab focus inside, blocks pointer
+input below it, and returns focus on close. Note: the
+separate mockup builder palette still lists 42 primitives
+and does not include popover or the widget promotions
+(accordion/section/stepper/richtext) yet; its count is
+stale relative to the current 47 primitives. Widget
+promotions: `accordion { section "Title" id=s open { ... } }`
+(single-open by default; `multiple` and `always-open`
+variants), the integer number stepper
+(`stepper "Quantity" id=qty min=0 max=10 step=1 value=3`,
+optional `unit="%"` and `cyclic`), and rich-text runs
+(`richtext "Hello **bold**, *italic*, ` + "`code`" + `, [docs](https://example.com)" id=rt`)
+with selection. All three are keyboard/focus operable,
+work inside overlays, and have HTML parity; see SPEC.md. A 4px
 spacing scale, neutral theme tokens (alternate theme by explicit opt-in), and two bundled fonts:
 Tok Mono (bundled font originating in RustyIDE; stroke data and bitmaps)
 and Sightline (bundled screenshot-readable monospace font,
@@ -249,7 +271,7 @@ Contracts/seams:
 [docs/rustos-shell-models.md](docs/rustos-shell-models.md);
 walkthrough `node examples/shell-models-demo.mjs`.
 Tests: `node runtime/shell/shell-models.test.mjs`
-(516/516 shell; core suite also 843/843,
+(518/518 shell; core suite also 843/843,
 counted separately),
 `cargo run --example rustos_shell -- --selftest` (46/46),
 `cargo run --example drag_window -- --selftest` (29/29).
@@ -534,7 +556,21 @@ checked, dim disabled). See `examples/form.tui`.
 Text: `label`/`heading` wrap by default (`wrap`/`nowrap`
 flags override), controls ellipsize with a visible `...`,
 children shrink proportionally (`shrink=0` rigid) instead of
-overflowing. Images: `image "photo.jpg" fit=cover` decodes
+overflowing. Layout constraints: `min-w`/`max-w`/`min-h`/
+`max-h` clamp natural, fixed, grown and shrunk sizes (a
+capped grower's excess redistributes; an explicit minimum
+is a hard shrink floor), `x=`/`y=` place a child absolutely
+inside a `stack` at its natural or fixed size, and
+`row flex-wrap` / `col flex-wrap` break children into
+lines/columns with per-line `grow`/`justify`/`align`.
+For example `panel w=50 max-w=80 grow=1`,
+`badge "3" x=120 y=40` inside a `stack`, and
+`row flex-wrap gap=2 { ... }`. HTML emits the matching
+`min-width`/`max-width`/`min-height`/`max-height`,
+`position:absolute` and `flex-wrap:wrap` CSS. Invalid
+combinations (minimum above maximum, `x=` outside a
+`stack`, `flex-wrap` on a non-row/col) are line-numbered
+compile errors. Images: `image "photo.jpg" fit=cover` decodes
 PNG (pure Tok: inflate, filters, Adam7, palette/tRNS,
 1/2/4/8/16-bit), GIF87a/89a (pure Tok LZW, interlace,
 transparency/disposal, NETSCAPE loop; the frame at
@@ -556,6 +592,28 @@ applied, kind 4). GIF/APNG advance live on
 `tu_set_time` after one compile (Round 28).
 Missing or corrupt image files are line-numbered compile
 errors.
+
+Transitions and effects: `button "Save" transition=200
+ease=ease-out` animates hover, pressed, focused, open,
+checked and selected state paint on the host clock
+(`tu_set_time(ms)`; CLI `--time MS`). Easings are `linear`,
+`ease-out` (default) and `ease-in-out`. Overlay open fades
+in; close is instant. Hosts and applications can set the
+reduced-motion token (`tu_reduced_motion(1)`,
+`tokui_reduced_motion(1)`, Rust `set_reduced_motion(true)`,
+CLI `--reduced-motion`) so transitions, spinner and
+indeterminate progress, caret blink and retained animated
+images rest. Effects use `opacity=<0..100>`,
+`shadow=<0..64>` blur pixels, `gradient=#RRGGBB-#RRGGBB`
+(vertical) and `gradient-h=#RRGGBB-#RRGGBB` (horizontal),
+for example `panel opacity=50 shadow=12
+gradient=#2563EB-#0F766E { label "Gradient" }`. Native
+opacity multiplies per-operation alpha; HTML uses CSS group
+opacity. Shadow and gradient lower to existing alpha draw
+operations, so the draw-list format is unchanged and the
+wgpu painter needs no new op kind or shader branch. HTML
+uses CSS transitions with the same duration and easing,
+plus the `prefers-reduced-motion` media query.
 
 Demo: [demo.tui](demo.tui) → [demo.html](demo.html) +
 [demo.json](demo.json) + [demo.png](demo.png) (native render,
@@ -951,6 +1009,32 @@ non-joining, strong-RTL, bidi seam reverses runs,
 niqqud marks compose. Example
 `examples/glyphs-hebrew.tui`. Placeholder coverage remains for CJK, Arabic, and Indic.
 
+Text honesty (unreleased): caret, selection and edit
+indices remain UTF-8 byte offsets into `value=`, now
+snapped to grapheme-cluster boundaries (caret and
+selection start down, selection end up), so a combining
+sequence or ZWJ emoji sequence is one caret step, one
+backspace (`tu_edit_backspace` / `tu_edit_delete`), and
+one painted glyph; `tu_caret_move` /
+`tu_caret_move_visual` step whole clusters, click
+mapping and caret/selection paint measure painted cells
+(mirrored under an RTL base), and HTML `data-caret` /
+`data-sel-*` are UTF-16 units for `setSelectionRange`.
+Scripts without native glyphs (CJK, Arabic, Indic,
+emoji) paint placeholders unless the host registers
+glyphs from its own font through the provider seam:
+`tu_glyph_provider_set` caches host bitmaps by
+codepoint+scale (512 pairs, 64 KiB of alpha, survives
+compiles), `tu_missing_glyph_*` lists what the current
+scene still lacks, and the C/Rust callback helpers
+(`tokui_glyph_provider_fill_missing`,
+`Tokui::fill_missing_glyphs`) run the host font
+callback for exactly those pairs and refresh. No shaper
+is built: lookup is per cluster base codepoint, Arabic
+paints in the supplied form, and absent a provider
+glyph the placeholder paints. Tok/C/Rust; see SPEC.md
+"Text honesty additions" for the contract and limits.
+
 ## Known limitations
 
 - The compiler alone has no reactivity; the runtime (below)
@@ -970,16 +1054,19 @@ niqqud marks compose. Example
   Limits 64 images / 524,288 pixels
   total. Bare `image` with no source remains a
   placeholder box.
-- Text: Latin-1/Ext-A + symbols (Round 33), Greek
-  + Cyrillic (Round 35) and ligatures (Round 36)
-  paint natively; no OpenType GSUB/GPOS table
-  parsing (Round 36 is the plan seam: kern is
-  plan-only, native paint stays monospace, dlig/
-  case/onum substitutes are host-supplied) and no
-  CJK/Arabic/Hebrew/Armenian/Georgian or Greek
-  polytonic glyphs yet (placeholder natively,
-  `tu_text_missing` counts them, HTML/host performs full shaping); caret
-  indices are byte indices. Live
+- Text: Latin-1/Ext-A + symbols, Greek, Cyrillic,
+  Armenian, Georgian, Hebrew and ligatures paint
+  natively; no OpenType GSUB/GPOS table parsing
+  (the OpenType seam is a plan: kern is plan-only,
+  native paint stays monospace, dlig/case/onum
+  substitutes are host-supplied) and no native CJK,
+  Arabic or Indic glyphs (placeholder per cluster
+  unless the host registers provider glyphs from its
+  own font; `tu_text_missing` counts uncovered
+  clusters, HTML/browser performs full shaping).
+  Grapheme segmentation is a UAX #29 subset (no full
+  Indic conjunct state machine); caret indices are
+  byte offsets snapped to cluster boundaries. Live
   events queue for the host to drain into the
   Round 32 bridge seam; no AT-SPI/UIA/AX calls
   in-tree (host owns them; the OS host integration
@@ -1062,7 +1149,19 @@ Interaction: `tu_hit_test(x, y)` / `tokui_hit_test` /
 point (kind, box, depth, window title controls included)
 on the last compiled component, and `tu_focus_count` /
 `tu_focus_id(i)` gives the focus order — hosts no longer
-scan scene JSON themselves to dispatch clicks.
+scan scene JSON themselves to dispatch clicks. Live
+interaction is wired the same way: feed
+`tu_pointer_move/down/up/leave` and hover/pressed paint,
+per-field focus (ring in the scene) and tooltip timing
+follow automatically; `tu_overlay_open` + `tu_escape()`
+close the top dialog/menu/contextmenu/tooltip/select one
+at a time; `tu_accel_register("ctrl+s", "save")` +
+`tu_key(chord)` dispatch accelerators (normalised chords,
+conflicts reported, never silently replaced), with
+Escape-to-overlay and Tab focus movement built into the
+same route. C and Rust hosts get the same calls as
+`tokui_pointer_*`/`tokui_overlay_*`/`tokui_accel_*` and
+`Tokui::pointer_*`/`overlay_*`/`accel_*`.
 
 Project: tok-ui. Licence: GPL-3.0-or-later (see below).
 
@@ -1072,10 +1171,20 @@ Native windows for the same .tui app: Linux/Wayland, Windows
 (Win32), macOS (Cocoa), Android (NDK NativeActivity) and
 iPhone/iPadOS (UIKit) hosts behind a common contract
 (`hosts/tokui_host.h`), with a shared demonstration application
-(`hosts/host_demo.c`). Android validation currently uses a simulated-NDK
-test harness, and iOS validation is a test-double-header syntax check.
-Neither constitutes device validation; see
-[hosts/README.md](hosts/README.md).
+(`hosts/host_demo.c`). Host contract v2 adds fullscreen
+request/confirmed state, multi-monitor output geometry with
+window placement, and native file dialogs (open/save, filters,
+multiple selection, cancelled/unsupported results) across the
+hosts, plus a matching core/runtime seam in Tok, the C ABI and
+the Rust crate. Where a platform cannot provide a feature the
+result is a plain unsupported code: Wayland and Android file
+dialogs and iOS save are unsupported in this release, with the
+reasons stated in [hosts/README.md](hosts/README.md). Android
+validation currently uses a simulated-NDK test harness, and iOS
+validation is a test-double-header syntax check. Neither
+constitutes device validation, and no contract v2 behaviour is
+target-validated yet; see [hosts/README.md](hosts/README.md)
+and `hosts/proof/CHECKLISTS.md`.
 
 ## Licence
 

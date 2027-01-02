@@ -7,7 +7,7 @@
  * GetDpiForWindow where available.
  *
  * Build (MSVC):  cl /O2 host_demo.c windows_win32.c tokui_lib.obj
- *                  user32.lib gdi32.lib
+ *                  user32.lib gdi32.lib comdlg32.lib
  * Build (clang cross from Linux, needs mingw sysroot):
  *   clang --target=x86_64-windows-gnu host_demo.c \
  *     windows_win32.c tokui_lib.s -o tokui-demo.exe \
@@ -20,9 +20,12 @@
  */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <commdlg.h>
 #include <stdlib.h>
 #include <string.h>
+#include <wchar.h>
 #include "tokui_host.h"
+#include "host_v2_common.h"
 
 static TokuiHostApp *g_app;
 static HWND g_hwnd;
@@ -45,6 +48,10 @@ static int mods_now(void) {
 static void send_event(TokuiHostEvent *ev) {
   if (g_app && g_app->event(g_app->user, ev)) g_dirty = 1;
 }
+
+/* Contract v2 helpers (defined with the v2 section). */
+static double window_scale(HWND hwnd);
+static int current_output_id(void);
 
 static void paint(HWND hwnd) {
   PAINTSTRUCT ps;
@@ -87,7 +94,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg,
                                  WPARAM wp, LPARAM lp) {
   TokuiHostEvent ev;
   memset(&ev, 0, sizeof ev);
-  ev.scale = 1.0;
+  ev.scale = window_scale(hwnd);
   switch (msg) {
     case WM_PAINT: paint(hwnd); return 0;
     case WM_ERASEBKGND: return 1;
@@ -150,6 +157,12 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg,
         ev.ch = c;
       }
       if (ev.ch >= 32 && ev.ch != 127) send_event(&ev);
+      break;
+    }
+    case WM_DISPLAYCHANGE: {
+      ev.type = TOKUI_EV_OUTPUTS;
+      ev.output_id = current_output_id();
+      send_event(&ev);
       break;
     }
     case WM_SETFOCUS:
@@ -254,4 +267,349 @@ int tokui_host_clipboard_set(const char *utf8, long len) {
   }
   CloseClipboard();
   return 0;
+}
+
+/* ---- host contract v2 ----
+ * Fullscreen is borderless-fullscreen on one monitor
+ * (style/placement saved and restored; the platform
+ * applies it synchronously, so the state confirms
+ * before set returns). Outputs come from
+ * EnumDisplayMonitors with per-monitor DPI where the
+ * OS provides it (GetDpiForMonitor, loaded dynamically
+ * so older Windows still runs at scale 1). The file
+ * dialog is the common dialog (GetOpenFileNameW /
+ * GetSaveFileNameW); it is modal and pumps messages
+ * while open, so call it from the host loop thread,
+ * not from render. Completion is delivered as
+ * TOKUI_EV_FILE_DIALOG after the modal returns. */
+typedef HRESULT (WINAPI *GetDpiForMonitorFn)(
+    HMONITOR, int, UINT *, UINT *);
+typedef UINT (WINAPI *GetDpiForWindowFn)(HWND);
+
+static double monitor_scale(HMONITOR mon) {
+  static GetDpiForMonitorFn fn;
+  static int tried;
+  if (!tried) {
+    tried = 1;
+    HMODULE shcore = LoadLibraryA("shcore.dll");
+    if (shcore)
+      fn = (GetDpiForMonitorFn)GetProcAddress(
+          shcore, "GetDpiForMonitor");
+  }
+  if (fn && mon) {
+    UINT dx = 96, dy = 96;
+    if (fn(mon, 0 /* MDT_EFFECTIVE_DPI */, &dx, &dy) ==
+            S_OK &&
+        dx > 0)
+      return dx / 96.0;
+  }
+  return 1.0;
+}
+static double window_scale(HWND hwnd) {
+  static GetDpiForWindowFn fn;
+  static int tried;
+  if (!tried) {
+    tried = 1;
+    HMODULE user32 = LoadLibraryA("user32.dll");
+    if (user32)
+      fn = (GetDpiForWindowFn)GetProcAddress(
+          user32, "GetDpiForWindow");
+  }
+  if (fn && hwnd) {
+    UINT dpi = fn(hwnd);
+    if (dpi > 0) return dpi / 96.0;
+  }
+  if (hwnd)
+    return monitor_scale(
+        MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST));
+  return 1.0;
+}
+
+struct MonitorList {
+  TokuiHostOutput outs[TOKUI_HOST_MAX_OUTPUTS];
+  HMONITOR mons[TOKUI_HOST_MAX_OUTPUTS];
+  int n;
+};
+static BOOL CALLBACK collect_monitor(HMONITOR mon, HDC dc,
+                                     LPRECT rect,
+                                     LPARAM param) {
+  (void)dc; (void)rect;
+  struct MonitorList *list = (struct MonitorList *)param;
+  if (list->n >= TOKUI_HOST_MAX_OUTPUTS) return FALSE;
+  MONITORINFOEXW info;
+  memset(&info, 0, sizeof info);
+  info.cbSize = sizeof info;
+  if (!GetMonitorInfoW(mon, (MONITORINFO *)&info))
+    return TRUE;
+  TokuiHostOutput *out = &list->outs[list->n];
+  memset(out, 0, sizeof *out);
+  out->id = list->n;
+  out->x = info.rcMonitor.left;
+  out->y = info.rcMonitor.top;
+  out->w = info.rcMonitor.right - info.rcMonitor.left;
+  out->h = info.rcMonitor.bottom - info.rcMonitor.top;
+  out->work_x = info.rcWork.left;
+  out->work_y = info.rcWork.top;
+  out->work_w = info.rcWork.right - info.rcWork.left;
+  out->work_h = info.rcWork.bottom - info.rcWork.top;
+  out->scale = monitor_scale(mon);
+  out->primary =
+      (info.dwFlags & MONITORINFOF_PRIMARY) ? 1 : 0;
+  out->current = g_hwnd &&
+      MonitorFromWindow(g_hwnd,
+                        MONITOR_DEFAULTTONEAREST) == mon;
+  WideCharToMultiByte(CP_UTF8, 0, info.szDevice, -1,
+                      out->name, (int)sizeof out->name,
+                      NULL, NULL);
+  list->mons[list->n] = mon;
+  list->n++;
+  return TRUE;
+}
+static int collect_monitors(struct MonitorList *list) {
+  memset(list, 0, sizeof *list);
+  EnumDisplayMonitors(NULL, NULL, collect_monitor,
+                      (LPARAM)list);
+  return list->n;
+}
+static int current_output_id(void) {
+  struct MonitorList list;
+  collect_monitors(&list);
+  for (int i = 0; i < list.n; i++)
+    if (list.outs[i].current) return list.outs[i].id;
+  return list.n > 0 ? list.outs[0].id : -1;
+}
+
+int tokui_host_capabilities(void) {
+  return TOKUI_HOST_CAP_FULLSCREEN |
+         TOKUI_HOST_CAP_OUTPUTS |
+         TOKUI_HOST_CAP_FILE_DIALOG_OPEN |
+         TOKUI_HOST_CAP_FILE_DIALOG_SAVE |
+         TOKUI_HOST_CAP_PLACEMENT;
+}
+
+static LONG_PTR g_saved_style, g_saved_exstyle;
+static RECT g_saved_rect;
+static int g_saved_valid;
+
+int tokui_host_fullscreen_set(int on, int output_id) {
+  if (!g_hwnd) return TOKUI_HOST_NOT_READY;
+  int state = tokui_host_fullscreen_state();
+  if (on && state == TOKUI_FS_FULLSCREEN &&
+      (output_id < 0 ||
+       output_id == tokui_host_fullscreen_output()))
+    return TOKUI_HOST_OK;
+  if (!on && state == TOKUI_FS_WINDOWED)
+    return TOKUI_HOST_OK;
+  struct MonitorList list;
+  collect_monitors(&list);
+  if (on) {
+    int idx = output_id >= 0 ? output_id
+                             : current_output_id();
+    if (idx < 0 || idx >= list.n)
+      return TOKUI_HOST_INVALID;
+    if (!g_saved_valid) {
+      g_saved_style = GetWindowLongPtr(g_hwnd, GWL_STYLE);
+      g_saved_exstyle =
+          GetWindowLongPtr(g_hwnd, GWL_EXSTYLE);
+      GetWindowRect(g_hwnd, &g_saved_rect);
+      g_saved_valid = 1;
+    }
+    TokuiHostOutput *o = &list.outs[idx];
+    SetWindowLongPtr(g_hwnd, GWL_STYLE,
+                     WS_POPUP | WS_VISIBLE);
+    SetWindowLongPtr(g_hwnd, GWL_EXSTYLE, 0);
+    SetWindowPos(g_hwnd, HWND_TOP, o->x, o->y, o->w,
+                 o->h, SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+    if (tokui_v2_fs_set(TOKUI_FS_FULLSCREEN, o->id)) {
+      TokuiHostEvent ev; memset(&ev, 0, sizeof ev);
+      ev.type = TOKUI_EV_FULLSCREEN;
+      ev.fullscreen_state = TOKUI_FS_FULLSCREEN;
+      ev.output_id = o->id;
+      ev.scale = window_scale(g_hwnd);
+      send_event(&ev);
+    }
+    return TOKUI_HOST_OK;
+  }
+  if (g_saved_valid) {
+    SetWindowLongPtr(g_hwnd, GWL_STYLE, g_saved_style);
+    SetWindowLongPtr(g_hwnd, GWL_EXSTYLE, g_saved_exstyle);
+    SetWindowPos(g_hwnd, NULL, g_saved_rect.left,
+                 g_saved_rect.top,
+                 g_saved_rect.right - g_saved_rect.left,
+                 g_saved_rect.bottom - g_saved_rect.top,
+                 SWP_NOZORDER | SWP_FRAMECHANGED |
+                     SWP_SHOWWINDOW);
+    g_saved_valid = 0;
+  }
+  if (tokui_v2_fs_set(TOKUI_FS_WINDOWED, -1)) {
+    TokuiHostEvent ev; memset(&ev, 0, sizeof ev);
+    ev.type = TOKUI_EV_FULLSCREEN;
+    ev.fullscreen_state = TOKUI_FS_WINDOWED;
+    ev.output_id = -1;
+    ev.scale = window_scale(g_hwnd);
+    send_event(&ev);
+  }
+  return TOKUI_HOST_OK;
+}
+
+int tokui_host_output_count(void) {
+  struct MonitorList list;
+  return collect_monitors(&list);
+}
+int tokui_host_output_get(int index,
+                          TokuiHostOutput *out) {
+  if (!out || index < 0) return TOKUI_HOST_INVALID;
+  struct MonitorList list;
+  collect_monitors(&list);
+  if (index >= list.n) return TOKUI_HOST_INVALID;
+  *out = list.outs[index];
+  return TOKUI_HOST_OK;
+}
+int tokui_host_window_placement(TokuiHostPlacement *out) {
+  if (!out) return TOKUI_HOST_INVALID;
+  if (!g_hwnd) return TOKUI_HOST_NOT_READY;
+  RECT r;
+  if (!GetWindowRect(g_hwnd, &r)) return TOKUI_HOST_FAILED;
+  memset(out, 0, sizeof *out);
+  out->x = r.left;
+  out->y = r.top;
+  out->w = r.right - r.left;
+  out->h = r.bottom - r.top;
+  out->has_position = 1;
+  out->output_id = current_output_id();
+  out->scale = window_scale(g_hwnd);
+  out->fullscreen =
+      tokui_host_fullscreen_state() ==
+              TOKUI_FS_FULLSCREEN
+          ? 1 : 0;
+  return TOKUI_HOST_OK;
+}
+
+/* UTF-8 -> malloc'd wide string (NULL input = NULL). */
+static WCHAR *wide_dup(const char *utf8) {
+  if (!utf8) return NULL;
+  int n = MultiByteToWideChar(CP_UTF8, 0, utf8, -1,
+                              NULL, 0);
+  if (n <= 0) return NULL;
+  WCHAR *wide = (WCHAR *)malloc((size_t)n * sizeof(WCHAR));
+  if (wide)
+    MultiByteToWideChar(CP_UTF8, 0, utf8, -1, wide, n);
+  return wide;
+}
+/* Portable filters -> common-dialog filter block:
+ * "Label\0*.png;*.jpg\0Text\0*.txt\0\0". */
+static WCHAR *wide_filters(const char *filters) {
+  if (!filters || !filters[0])
+    return wide_dup("All files|*.*");
+  /* '|' becomes NUL; one extra NUL terminates. */
+  size_t len = strlen(filters);
+  char *tmp = (char *)malloc(len + 2);
+  if (!tmp) return NULL;
+  memcpy(tmp, filters, len + 1);
+  for (size_t i = 0; i < len; i++)
+    if (tmp[i] == '|') tmp[i] = '\0';
+  int n = MultiByteToWideChar(CP_UTF8, 0, tmp, (int)len,
+                              NULL, 0);
+  WCHAR *wide = NULL;
+  if (n > 0) {
+    wide = (WCHAR *)calloc((size_t)n + 2, sizeof(WCHAR));
+    if (wide)
+      MultiByteToWideChar(CP_UTF8, 0, tmp, (int)len,
+                          wide, n);
+  }
+  free(tmp);
+  return wide;
+}
+static int add_wide_path(const WCHAR *wide) {
+  int bytes = WideCharToMultiByte(CP_UTF8, 0, wide, -1,
+                                  NULL, 0, NULL, NULL);
+  if (bytes <= 0) return TOKUI_HOST_FAILED;
+  char *utf8 = (char *)malloc((size_t)bytes);
+  if (!utf8) return TOKUI_HOST_FAILED;
+  WideCharToMultiByte(CP_UTF8, 0, wide, -1, utf8, bytes,
+                      NULL, NULL);
+  int rc = tokui_v2_dialog_add_path(utf8);
+  free(utf8);
+  return rc;
+}
+
+int tokui_host_file_dialog(
+    const TokuiHostFileDialogRequest *req,
+    int *request_id_out) {
+  int rc = tokui_v2_dialog_begin(req, request_id_out);
+  if (rc != TOKUI_HOST_OK) return rc;
+  int id = tokui_v2_dialog_id();
+  WCHAR *filter = wide_filters(req->filters);
+  WCHAR *title = wide_dup(req->title);
+  WCHAR *dir = wide_dup(req->initial_dir);
+  WCHAR *name = wide_dup(req->initial_name);
+  const DWORD cap = 65536;
+  WCHAR *file = (WCHAR *)calloc(cap, sizeof(WCHAR));
+  int result = TOKUI_HOST_FAILED;
+  if (file) {
+    if (name) {
+      size_t n = wcslen(name);
+      if (n >= cap) n = cap - 1;
+      memcpy(file, name, n * sizeof(WCHAR));
+    }
+    OPENFILENAMEW ofn;
+    memset(&ofn, 0, sizeof ofn);
+    ofn.lStructSize = sizeof ofn;
+    ofn.hwndOwner = g_hwnd;
+    ofn.lpstrFilter = filter;
+    ofn.lpstrFile = file;
+    ofn.nMaxFile = cap;
+    ofn.lpstrInitialDir = dir;
+    ofn.lpstrTitle = title;
+    ofn.Flags = OFN_EXPLORER | OFN_HIDEREADONLY |
+                OFN_PATHMUSTEXIST;
+    BOOL ok;
+    if (req->kind == TOKUI_DIALOG_OPEN) {
+      ofn.Flags |= OFN_FILEMUSTEXIST;
+      if (req->multiple) ofn.Flags |= OFN_ALLOWMULTISELECT;
+      ok = GetOpenFileNameW(&ofn);
+    } else {
+      ofn.Flags |= OFN_OVERWRITEPROMPT;
+      ok = GetSaveFileNameW(&ofn);
+    }
+    if (ok) {
+      result = TOKUI_HOST_OK;
+      /* Multi-select: dir NUL name NUL name NUL NUL.
+       * Single: one full path. */
+      const WCHAR *second = file + wcslen(file) + 1;
+      if (req->multiple && *second) {
+        const WCHAR *p = second;
+        while (*p) {
+          size_t need = wcslen(file) + 1 + wcslen(p) + 1;
+          WCHAR *joined =
+              (WCHAR *)malloc(need * sizeof(WCHAR));
+          if (!joined) { result = TOKUI_HOST_FAILED; break; }
+          wsprintfW(joined, L"%s\\%s", file, p);
+          if (add_wide_path(joined) != TOKUI_HOST_OK)
+            result = TOKUI_HOST_FAILED;
+          free(joined);
+          p += wcslen(p) + 1;
+        }
+      } else if (add_wide_path(file) != TOKUI_HOST_OK) {
+        result = TOKUI_HOST_FAILED;
+      }
+    } else {
+      result = CommDlgExtendedError() == 0
+                   ? TOKUI_HOST_CANCELLED
+                   : TOKUI_HOST_FAILED;
+    }
+  }
+  free(filter);
+  free(title);
+  free(dir);
+  free(name);
+  free(file);
+  result = tokui_v2_dialog_finish(result);
+  TokuiHostEvent ev; memset(&ev, 0, sizeof ev);
+  ev.type = TOKUI_EV_FILE_DIALOG;
+  ev.dialog_request_id = id;
+  ev.dialog_result = result;
+  ev.scale = window_scale(g_hwnd);
+  send_event(&ev);
+  return TOKUI_HOST_OK;
 }

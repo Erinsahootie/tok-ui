@@ -1,4 +1,4 @@
-# tok-ui target-host validation preparation (0.22.0)
+# tok-ui target-host validation preparation
 
 Validation in a test environment is not a substitute for
 target-host validation. This directory provides one script
@@ -10,11 +10,12 @@ as target-host validation.
 
 | Host | Script | Validates | Outstanding requirement |
 |---|---|---|---|
-| Linux / HD 4600 (reference system) | `proof-linux-hd4600.sh` | wgpu rendering on the physical HD 4600 (adapter named in log; software rendering or no adapter is a failure) and wgpu cargo tests | execution on the target system and visual comparison with CPU `demo.png` |
-| macOS | `proof-macos.sh` | Cocoa host and contract compilation on a Mac; demo linking/execution when `tokui_lib.s` is present | availability of a Mac; first Tok execution on Apple Silicon |
-| Windows | `proof-windows.ps1` / `.cmd` | Win32 host and contract compilation (MSVC); demo linking when `tokui_lib.obj` is present | availability of a Windows system or CI runner |
-| Android | `proof-android.sh` | host library build with the production NDK | device demonstration: no aarch64 libtokui object is available (Tok does not yet provide an aarch64-linux target); IME text is planned for phase 2 |
-| iOS/iPadOS | `proof-ios.sh` | UIKit host compilation against the production SDK (device and simulator) | signed device demonstration: signing team, bundle identifier, and arm64 libtokui (Tok does not yet provide an arm64-ios target) |
+| Linux / HD 4600 (reference system) | `proof-linux-hd4600.sh` | wgpu rendering on the physical HD 4600: `gpu_validate` synthetic-scene checks, GPU paint diffed pixel-by-pixel against the CPU reference (`ppm_diff.py`), scaled paint, wgpu cargo tests (adapter named in log; software rendering or no adapter is a failure) | execution on the target system |
+| Linux / Wayland (reference system) | `proof-linux-wayland.sh` | Wayland host clipboard (set/get), named cursors, integer output scale, and key repeat, via the interactive `wayland_probe.c` (no libtokui object needed); contract v2 fullscreen/outputs/dialog-unsupported via the demonstration application (F11 / Ctrl+O, checklist) | execution in a Wayland session on the target system, plus the human observations in `CHECKLISTS.md` |
+| macOS | `proof-macos.sh` | Cocoa host and contract compilation on a Mac; demo linking/execution when `tokui_lib.s` is present; contract v2 fullscreen/outputs/file dialog via the demonstration application (checklist) | availability of a Mac; first Tok execution on Apple Silicon |
+| Windows | `proof-windows.ps1` / `.cmd` | Win32 host and contract compilation (MSVC); demo linking when `tokui_lib.obj` is present; contract v2 fullscreen/outputs/file dialog via the demonstration application (checklist) | availability of a Windows system or CI runner |
+| Android | `proof-android.sh` | host library build with the production NDK; contract v2 immersive fullscreen/output/dialog-unsupported on device (checklist) | device demonstration: no aarch64 libtokui object is available (Tok does not yet provide an aarch64-linux target); IME text is planned for phase 2 |
+| iOS/iPadOS | `proof-ios.sh` | UIKit host compilation against the production SDK (device and simulator); contract v2 fullscreen/outputs/document-picker on device (checklist) | signed device demonstration: signing team, bundle identifier, and arm64 libtokui (Tok does not yet provide an arm64-ios target) |
 
 Requirements applicable to every script:
 
@@ -36,8 +37,16 @@ Requirements applicable to every script:
   captured image or log named in `CHECKLISTS.md`. Retain the
   complete output; do not omit the adapter or status lines.
 - Scripts write build outputs under `/tmp` (or
-  `$TOKUI_PROOF_OUT`), not into the repository, except for
-  regeneration of `demo.tdl` on Linux when it is missing.
+  `$TOKUI_PROOF_OUT` / `$TOKUI_PROOF_OUTDIR`), not into
+  the repository. The HD 4600 script regenerates its draw
+  list and CPU reference image inside its output
+  directory.
+- The Wayland probe reports machine-checked results as
+  `PROBE PASS` lines; cursor shapes, pasting into another
+  application, and scale sharpness remain human checklist
+  observations. Compile-only mode
+  (`TOKUI_PROOF_COMPILE_ONLY=1`) is labelled and validates
+  no compositor behaviour.
 
 CI route: `hosts/ci/hosts.yml.draft` covers contract and host
 compilation on ubuntu, windows, and macos runners, Android

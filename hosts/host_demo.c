@@ -8,7 +8,10 @@
  * and typed characters, and re-renders -- proving resize,
  * pointer, key/text and repaint through the host contract.
  * Esc or window close quits; Ctrl+C copies a greeting to the
- * clipboard where the host supports it.
+ * clipboard where the host supports it. Contract v2:
+ * F11 toggles fullscreen, Ctrl+O opens the native file
+ * dialog; fullscreen/output/dialog events log to stderr
+ * and the label (unsupported hosts say so plainly).
  *
  * Build (Linux): see hosts/README.md.
  */
@@ -97,6 +100,33 @@ static int demo_event(void *user, const TokuiHostEvent *ev) {
       return 1;
     case TOKUI_EV_KEY_DOWN:
       if (ev->key == TOKUI_KEY_ESCAPE) { tokui_host_quit(); return 0; }
+      if (ev->key == TOKUI_KEY_F11) {
+        int on = tokui_host_fullscreen_state() !=
+                 TOKUI_FS_FULLSCREEN;
+        int rc = tokui_host_fullscreen_set(on, -1);
+        snprintf(d->last, sizeof d->last,
+                 "fullscreen rc=%d", rc);
+        fprintf(stderr, "demo fullscreen request on=%d "
+                        "rc=%d caps=%d\n",
+                on, rc, tokui_host_capabilities());
+        return 1;
+      }
+      if (ev->key == TOKUI_KEY_O && (ev->mods & TOKUI_MOD_CTRL)) {
+        TokuiHostFileDialogRequest req;
+        memset(&req, 0, sizeof req);
+        req.kind = TOKUI_DIALOG_OPEN;
+        req.multiple = 1;
+        req.title = "Open";
+        req.filters = "Images|*.png;*.jpg|Text|*.txt|"
+                      "All files|*";
+        int id = 0;
+        int rc = tokui_host_file_dialog(&req, &id);
+        snprintf(d->last, sizeof d->last,
+                 "dialog rc=%d id=%d", rc, id);
+        fprintf(stderr, "demo dialog request rc=%d "
+                        "id=%d\n", rc, id);
+        return 1;
+      }
       if (ev->key == TOKUI_KEY_C && (ev->mods & TOKUI_MOD_CTRL)) {
         const char *msg = "hello from tok-ui";
         if (tokui_host_clipboard_set(msg, (long)strlen(msg)) == 0)
@@ -107,6 +137,59 @@ static int demo_event(void *user, const TokuiHostEvent *ev) {
       }
       snprintf(d->last, sizeof d->last, "key %d", (int)ev->key);
       return 1;
+    case TOKUI_EV_FULLSCREEN:
+      snprintf(d->last, sizeof d->last, "fullscreen %d",
+               ev->fullscreen_state);
+      fprintf(stderr, "demo fullscreen state=%d "
+                      "output=%d\n",
+              ev->fullscreen_state, ev->output_id);
+      return 1;
+    case TOKUI_EV_OUTPUTS: {
+      int n = tokui_host_output_count();
+      snprintf(d->last, sizeof d->last, "outputs %d", n);
+      fprintf(stderr, "demo outputs=%d current=%d\n",
+              n, ev->output_id);
+      for (int i = 0; i < n; i++) {
+        TokuiHostOutput out;
+        if (tokui_host_output_get(i, &out) == 0)
+          fprintf(stderr,
+                  "demo output id=%d %d,%d %dx%d "
+                  "scale=%.2f primary=%d current=%d "
+                  "name=%s\n",
+                  out.id, out.x, out.y, out.w, out.h,
+                  out.scale, out.primary, out.current,
+                  out.name);
+      }
+      TokuiHostPlacement place;
+      if (tokui_host_window_placement(&place) == 0)
+        fprintf(stderr,
+                "demo placement %d,%d %dx%d pos=%d "
+                "output=%d scale=%.2f fs=%d\n",
+                place.x, place.y, place.w, place.h,
+                place.has_position, place.output_id,
+                place.scale, place.fullscreen);
+      return 1;
+    }
+    case TOKUI_EV_FILE_DIALOG: {
+      int n = tokui_host_file_dialog_result_count();
+      snprintf(d->last, sizeof d->last, "dialog %d/%d",
+               ev->dialog_result, n);
+      fprintf(stderr, "demo dialog id=%d result=%d "
+                      "paths=%d\n",
+              ev->dialog_request_id, ev->dialog_result, n);
+      for (int i = 0; i < n; i++) {
+        char path[1024];
+        long need = tokui_host_file_dialog_result_path(
+            i, path, sizeof path - 1);
+        if (need >= 0) {
+          path[need < (long)sizeof path - 1
+                   ? need
+                   : (long)sizeof path - 1] = '\0';
+          fprintf(stderr, "demo dialog path %s\n", path);
+        }
+      }
+      return 1;
+    }
     default:
       return 0;
   }

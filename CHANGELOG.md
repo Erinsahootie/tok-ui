@@ -35,6 +35,361 @@ the packed version encoding cannot represent
 0.99.1-0.99.99 are patch releases addressing the
 remaining 1.0 readiness items.
 
+## Unreleased — host contract v2 (2027-01-01)
+
+Fullscreen, multi-monitor geometry and native file
+dialogs across the platform hosts, with a matching
+core/runtime seam. Version remains 0.99.99; 47
+primitives, unchanged.
+
+- Contract (`hosts/tokui_host.h`, additive over v1):
+  plain status codes (0 ok, -1 unsupported, -2
+  invalid, -3 busy, -4 not ready, -5 failed,
+  -6 cancelled), capability bitmask, and
+  `TOKUI_EV_FULLSCREEN` / `TOKUI_EV_OUTPUTS` /
+  `TOKUI_EV_FILE_DIALOG` events. Unsupported is a
+  code, never a silent no-op or fake success.
+- Fullscreen is a request on a chosen output with
+  confirmed state (windowed / fullscreen /
+  pending-enter / pending-exit); the platform's
+  confirmed state wins, including refusals and user
+  exits. Outputs list up to 16 displays (logical
+  bounds/work area, scale, primary/current, name)
+  with a placement query; facts a platform does not
+  expose are stated in the data (Wayland
+  `has_position = 0`, no primary output). The file
+  dialog is asynchronous and single-flight (open/save,
+  multiple open-only, portable filter spelling
+  `"Images|*.png;*.jpg|Text|*.txt"`, ok paths /
+  cancelled / unsupported / failed).
+- Per host: Wayland `xdg_toplevel` fullscreen
+  (configure-confirmed) and `wl_output` geometry,
+  dialog unsupported (no Wayland dialog protocol;
+  xdg-desktop-portal not implemented). Windows
+  borderless fullscreen with style/rect restore,
+  `EnumDisplayMonitors` with per-monitor DPI and work
+  areas, common-dialog open/save (link `comdlg32`).
+  macOS `toggleFullScreen` delegate-confirmed (moves
+  to the requested screen first), `NSScreen` geometry
+  flipped to top-left origin, `NSOpenPanel` /
+  `NSSavePanel`. Android immersive window flag and
+  the single activity display, dialog unsupported
+  (Storage Access Framework needs a Java
+  activity-result shim). iOS status-bar /
+  home-indicator hiding, `UIScreen.screens`,
+  document-picker open with security-scoped paths
+  held until the next request; save unsupported
+  (export needs a source file).
+- Core/runtime seam with the same codes and states:
+  `tu_host_*` (Tok), `tokui_*` (C ABI; scale in
+  thousandths, dialog strings staged, one-call
+  `tokui_file_dialog_request_full` helper) and Rust
+  `Tokui::host_*` / `fullscreen_*` / `outputs` /
+  `window_placement` / `file_dialog_*`. The host
+  reports capabilities and confirmed truth;
+  application logic requests and polls. No capability
+  reported means unsupported. Dialog results stay
+  readable until explicitly cleared (requesting
+  before that is busy), stale result ids are ignored,
+  and sealing ok with no paths seals failed.
+- Demonstration application: F11 toggles fullscreen,
+  Ctrl+O opens the dialog, v2 events log to stderr.
+- Validation: contract logic and state machines are
+  pinned in the core suite (1668 passed, 0 failed;
+  host contract 166 checks,
+  Tok/C/Rust seam tests, Android fake-NDK harness
+  50+49+48, iOS stub-header syntax check).
+  Windows/macOS were syntax-checked against minimal
+  stub headers in the test environment, not the
+  production SDKs; the Wayland host against installed
+  wayland-client headers with an xdg-shell
+  generated-header stub. No v2 behaviour is
+  target-validated yet: `hosts/proof/CHECKLISTS.md`
+  carries the per-host items owed on target hardware.
+- Also corrected: the shell-models audit-docs check
+  now expects the current corporate wording of
+  `docs/api-stability-audit.md` ("host integration",
+  "target-device", "API-stability") instead of the
+  pre-standardisation terms, at the same strength.
+
+## Unreleased — widget promotions (2027-01-01)
+
+47 primitives. Three shell-model widgets are promoted
+to primitives: `accordion`/`section` (kinds 44-45),
+the integer number `stepper` (kind 46) and `richtext`
+runs (kind 47). Version remains 0.99.99.
+
+- Accordion: `accordion { section "Title" id=s open
+  { ... } }`, single-open and collapsible by default,
+  with `multiple` and `always-open` (non-collapsible)
+  variants. Closed section children are pruned from
+  layout, paint, hit-testing, focus, HTML visibility
+  and the accessibility tree. Header pointer toggle;
+  Enter/Space toggle, Down/Up/Home/End header movement.
+  Host `tu_accordion_open/toggle/set` (id names a
+  section). HTML heading/button headers with
+  `aria-expanded`, hidden region bodies, and a script
+  implementing the mode rules.
+- Stepper: `stepper "Quantity" id=qty min=0 max=10
+  step=1 value=3`, optional `unit="%"` and `cyclic`
+  wrap. Values snap to the step grid anchored at `min`
+  and clamp to [min, max]; `step` must divide
+  `max-min`. Pointer zones, Right/Up/Left/Down,
+  PageUp/PageDown and Home/End keys, strict typed
+  input via `tu_stepper_input`, host
+  `tu_stepper_value/can/set/step/input`. HTML buttons
+  plus a number input with `aria-valuenow` sync;
+  accessibility role `spinbutton`. Integer values
+  only; no hold-to-repeat.
+- Richtext: `richtext "Hello **bold**, *italic*,
+  `code`, [docs](https://example.com)" id=rt` with
+  plain-text caret/selection (`sel-start=`/`sel-end=`
+  byte offsets, grapheme-snapped). Bold/italic paint
+  as dilated/sheared glyph variants, code on a filled
+  background, links coloured and underlined; scene
+  text ops carry a `marks` array. Pointer caret/drag
+  selection, Left/Right/Shift/Home/End keys, host
+  `tu_richtext_text/copy` plus the caret APIs. HTML
+  semantic `strong`/`em`/`code`/`a` runs. Display and
+  selection only: no editing, pending marks, undo/redo,
+  IME composition or underline mark.
+- All three work inside overlays (top-layer paint,
+  hit-test and focus; modal trap included), and the
+  descriptor validator/generator/audit accept the new
+  descriptor kinds with structural, range and markup
+  checks. Note: the separate mockup builder palette
+  still lists 42 primitives and does not include
+  popover or these promotions yet; its count is stale
+  relative to the current 47 primitives.
+
+## Unreleased — grapheme editing and host glyph provider (2027-01-01)
+
+Caret, selection and edit indices remain UTF-8 byte
+offsets into `value=`, now snapped to grapheme-cluster
+boundaries on entry (caret and selection start down,
+selection end up), so stored positions keep their
+meaning and no operation splits a combining sequence,
+a ZWJ emoji sequence or a UTF-8 sequence. Segmentation
+is a UAX #29 subset: combining marks (including Indic
+vowel signs by block pattern, variation selectors,
+skin-tone modifiers, tag characters, keycap), ZWJ
+chains, virama/coeng conjuncts, regional-indicator
+pairs, Hangul jamo sequences, prepend, and CRLF; the
+full Indic conjunct state machine is not implemented.
+Cells are summed per cluster, and caret, selection,
+IME-preview and click mapping measure painted cells
+(mirrored under an RTL base direction) instead of
+bytes. New APIs, mirrored in the C ABI and the Rust
+crate: `tu_caret_move` / `tu_caret_move_visual`
+(whole-cluster movement, selection collapse),
+`tu_edit_delete` (forward cluster delete; backspace
+now deletes a whole cluster), and
+`tu_text_graphemes/next/prev/snap`. HTML
+`data-caret`/`data-sel-*` are now UTF-16 code-unit
+indices for `setSelectionRange`, converted from the
+byte indices (ASCII unchanged).
+
+Host glyph provider: scripts without native glyphs
+(CJK, Arabic, Indic, emoji) paint placeholders unless
+the host registers bitmaps rasterised from its own
+font. `tu_glyph_provider_set(cp, scale, metrics,
+alpha)` caches by codepoint+scale (512 pairs, 64 KiB
+of alpha, survives compiles, replacement and
+remove/clear supported, hit/miss counters);
+`tu_missing_glyph_count/cp/scale` lists the pairs the
+current scene still paints as placeholders, and
+`tu_glyph_provider_refresh` repaints without a
+recompile. Provider ink travels through the existing
+glyph atlas and `glyph_blit` ops, so draw lists and
+`.tdl` files carry it and no painter changes. The
+provider callback runs host-side (the core never calls
+back into host code): C hosts use
+`tokui_glyph_provider_fn` with the
+`tokui_glyph_provider_register_all` /
+`tokui_glyph_provider_fill_missing` header helpers,
+Rust hosts pass a closure to
+`Tokui::register_glyph_provider` /
+`Tokui::fill_missing_glyphs`, Tok hosts loop over
+their own fn value. No shaper is built: lookup is per
+cluster base codepoint at one scale, Arabic paints in
+the supplied form, combining marks are not composed
+onto provider bitmaps, and a declined or absent glyph
+falls back to the placeholder. `tu_text_missing` now
+counts clusters with neither native nor provider
+coverage, and `tu_text_shape` / `tu_text_ot` report
+glyph `host` where a provider glyph will paint.
+Version remains 0.99.99.
+
+## Unreleased — transitions and effects (2027-01-01)
+
+State transitions are available through
+`transition=<0..5000>` milliseconds and
+`ease=linear|ease-out|ease-in-out` (default `ease-out`),
+driven by the `tu_set_time(ms)` host clock. Hover, pressed,
+focused, disabled, open, on/checked and selected state paint
+blends between signatures; reversal continues from the
+displayed blend, overlay open fades in, and overlay close is
+instant. HTML parity uses CSS transitions through a
+`--t-trans` custom property, retaining the previous 120 ms
+default for components without `transition=`.
+
+The reduced-motion token can be set by hosts and
+applications through `tu_reduced_motion`,
+`tu_token("reduced-motion", value)`, the C ABI
+`tokui_reduced_motion`, the Rust crate
+`set_reduced_motion(bool)`, or the CLI `--reduced-motion`
+flag. When enabled, transitions are instant and spinner,
+indeterminate progress, caret blink and retained animated
+images rest; HTML also honours `prefers-reduced-motion` and
+emits an unconditional rest rule when the token is set
+before generation.
+
+Opacity, shadow and gradient effects are included after
+assessment across the native scene, draw list, HTML and
+wgpu lowering. `opacity=<0..100>` multiplies native
+per-operation alpha for a subtree and emits CSS group
+opacity in HTML. `shadow=<0..64>` emits a scene shadow op
+and lowers to expanding alpha `fill_rect` layers; HTML
+emits `box-shadow`. `gradient=#RRGGBB-#RRGGBB` and
+`gradient-h=#RRGGBB-#RRGGBB` set a vertical or horizontal
+base-fill gradient on components with a rect fill and lower
+to colour-lerped alpha strips; state fills replace the
+gradient. No new draw-list op kind is added, the `.tdl`
+format is unchanged, and the wgpu painter requires no
+shader, instance-layout or op-kind change. Version remains
+0.99.99.
+
+## Unreleased — overlay portal (2027-01-01)
+
+43 primitives. New `popover` primitive (kind 43), promoted
+from the shell tooltip-popover/dialog-modal models:
+`popover "Title" id=pop for=anchor side=top|bottom|left|right
+open { ... }` reserves no layout space, anchors to the named
+node (or its flow position without `for=`), and placement
+uses the model solver (preferred side, flip only when it
+overflows and the opposite fits, clamp with 4px viewport
+padding, 8px gap, arrow kept 12px from the panel edges).
+Pointer down on the anchor toggles it, pointer down outside
+closes it, and it joins the overlay stack, so Escape closes
+the top overlay only. The select popup is native now:
+pointer down on the control (or `open` in source, or
+Enter/Space while focused) paints the option rows in the top
+layer, flipping above the control near the viewport bottom;
+pointer down on a row picks it and closes, Up/Down move the
+chosen row, and `tu_select_open/index/value/pick/pick_value`
+read and set the choice. `dialog ... modal` traps focus:
+Tab/Shift+Tab cycle inside the top modal, focus starts
+inside on open and returns to the previous field on close,
+and pointer input below the modal is swallowed. All overlays
+(dialog, menu, contextmenu, tooltip bubble, select popup,
+popover) paint, hit-test, focus and drag in a top-layer
+portal pass after the flow tree, clipped only by the
+viewport, so they escape scroll/overflow clipping and sit
+above parents and later siblings; stack order decides
+between overlays. HTML parity: fixed-position popover with
+the same placement solver in the page script, anchor
+`aria-haspopup`/`aria-expanded`, outside-click and Escape
+close; modal dialog `aria-modal` plus a Tab trap; select
+keeps the browser popup with `aria-haspopup="listbox"` and
+`aria-expanded` reflecting the native state. Accessibility
+export reports popover as a dialog, expanded state for
+select/popover, and modal state for dialogs. New host APIs
+are mirrored in the C ABI and the Rust crate
+(`tu_popover_open/side/toggle`, `tu_select_*`, `tu_modal_id`;
+`tu_key` returns 4 for select popup keys). The descriptor
+validator and generator accept `popover`. Note: the separate
+mockup builder palette still lists 42 primitives and does not
+include popover yet; its count is stale. Version remains
+0.99.99.
+
+## Unreleased — layout constraints (2027-01-01)
+
+Size constraints, absolute stack placement and flex-wrap
+added to the layout engine. `min-w`/`max-w`/`min-h`/`max-h`
+(px) clamp natural and fixed size, `grow` distribution
+(a capped grower's excess redistributes to the remaining
+growers, then to `justify`), shrink (an explicit minimum
+is a hard floor; intrinsic minimums still yield),
+cross-axis stretch, grid tracks, stack fill, split panes
+and the root box. Width clamps re-derive height, so
+wrapped text reflows, single-line text ellipsizes at the
+capped width, and image aspect is preserved. Scroll
+content follows clamped child heights; a virtual-list
+item `min-h`/`max-h` contradicting the uniform `row-h`
+is a compile error. A `stack` child with `x=` and/or `y=`
+is placed at that offset from the content-box origin at
+its natural or fixed size (negative offsets clip to the
+stack box); other stack children fill as before.
+`row flex-wrap` / `col flex-wrap` (flag or
+`flex-wrap=wrap|nowrap`) break children greedily into
+lines/columns with `gap` on both axes and per-line
+`grow`/`justify`/`align`; overflow lines clip rather
+than shrink. HTML parity: `min-width`/`max-width`/
+`min-height`/`max-height`, `position:absolute` with
+`left`/`top`, and `flex-wrap:wrap` inline styles.
+Invalid values (negative or over-range constraints,
+minimum above maximum, `x=` outside a `stack`,
+`flex-wrap` on a non-row/col or table row) are
+line-numbered compile errors. Version remains 0.99.99.
+
+## Unreleased — live interaction wiring (2027-01-01)
+
+Hosts no longer track hover/pressed/focused flags or
+recompile to paint them: `tu_pointer_move/down/up/leave`
+drive hover and pressed paint from the hit node (pressed
+only while the pointer stays over it), pointer down
+focuses the field under it (blur elsewhere), and
+`tu_focus_set`/`tu_focus_set_id`/`tu_focus_advance` paint
+the per-field focus ring in the scene, op carrying the
+field id. Pointer entry starts a tooltip's `delay=`
+clock. An overlay stack (`tu_overlay_open/close/is_open/
+count/top_id`) covers dialog, menu, contextmenu, tooltip
+and select; `tu_escape()` closes the top one only and
+returns its id. A small accelerator registry
+(`tu_accel_register/unregister/dispatch`, cap 64, survives
+compiles) normalises chords (`"Shift+Ctrl+S"` ==
+`"ctrl+shift+s"`), reports conflicts instead of replacing
+bindings, and `tu_key(chord)` routes Escape-to-overlay,
+then accelerators, then Tab/Shift+Tab focus movement.
+HTML parity: live `:hover`/`:active`/`:focus-visible`
+paint, snapshot classes for live state, and an Escape
+script that closes the top overlay only. C ABI
+(`tokui_pointer_*`, `tokui_overlay_*`, `tokui_accel_*`,
+`tokui_key`) and the Rust crate mirror the Tok API.
+Version remains 0.99.99.
+
+## Unreleased — host validation preparation (2027-01-01)
+
+Linux/Wayland host stage 2 implemented: clipboard
+selection (`wl_data_device`, UTF-8 text, inbound and
+outbound), named cursors (wayland-cursor theme surface),
+integer output scaling (`wl_output` scale; device-px
+frame buffer, RESIZE, and pointer events), and key
+repeat (`wl_keyboard` repeat_info with a timerfd).
+Fractional scaling and drag-and-drop remain
+unimplemented. Pure decision helpers (cursor names,
+clipboard MIME rank, scale clamp, repeat timing) are in
+`hosts/tokui_host.h` and unit-tested in the host contract
+tests. Target-device validation is pending:
+`hosts/proof/proof-linux-wayland.sh` builds and runs the
+interactive `hosts/proof/wayland_probe.c` (no libtokui
+object needed) with plain `PROBE PASS/FAIL` lines and a
+matching checklist section; compile-only mode is
+explicitly labelled and validates no compositor
+behaviour.
+
+wgpu target-device validation harness added:
+`crates/tokui-wgpu/examples/gpu_validate.rs` renders
+synthetic known scenes (hardware-adapter check, identity,
+scale/composite, clip, glyph, image, timed offscreen
+renders) with plain verdict lines, and
+`hosts/proof/proof-linux-hd4600.sh` now runs it first,
+then diffs the GPU paint against the CPU reference
+painter pixel-by-pixel (`hosts/proof/ppm_diff.py`), then
+the scaled paint and crate tests. No target-device
+validation is claimed by this entry; version remains
+0.99.99.
+
 ## Unreleased — icon states and OS icon set (2027-01-01)
 
 Icon states added: `state=` (`normal`, `off`, `error`,

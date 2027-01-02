@@ -55,6 +55,10 @@ enum {
 void ANativeActivity_onCreate(ANativeActivity *, void *, size_t);
 void ANativeActivity_finish(ANativeActivity *);
 void ANativeActivity_setWindowFormat(ANativeActivity *, int32_t);
+enum { AWINDOW_FLAG_FULLSCREEN = 0x00000400 };
+void ANativeActivity_setWindowFlags(ANativeActivity *,
+                                    uint32_t add,
+                                    uint32_t remove);
 void ANativeActivity_showSoftInput(ANativeActivity *, uint32_t);
 void ANativeActivity_hideSoftInput(ANativeActivity *, uint32_t);
 #endif

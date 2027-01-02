@@ -14,9 +14,16 @@
 //
 // Descriptor node:
 //   { kind: "panel"|"col"|"row"|"button"|"label"|
-//           "badge"|"spacer"|"sep",
+//           "badge"|"spacer"|"sep"|"popover"|
+//           "accordion"|"section"|"stepper"|"richtext",
 //     id?, label?, icon?, badge?, primary?, ghost?,
-//     dim?, disabled?, tooltip?, children? }
+//     dim?, disabled?, tooltip?, children?,
+//     for?, side?, open?, multiple?, alwaysOpen?,
+//     value?, min?, max?, step?, cyclic?, unit?,
+//     selStart?, selEnd? }  (popover: anchor id, one of
+//     top/bottom/left/right, initially open; accordion
+//     children are sections; stepper is the integer
+//     number stepper; richtext label carries markup)
 // Ids are stable and namespaced (dock:<id>,
 // notify:<id>, notify:<id>:<action>, tray:<id>,
 // launch:<name>; .tui source joins with "-" because
@@ -414,6 +421,7 @@ var ViewDescriptors = (function () {
     if (n.primary) out += " primary";
     if (n.ghost) out += " ghost";
     if (n.dim) out += " dim";
+    if (n.disabled) out += " disabled";
     if (n.id) out += " id=" +
       String(n.id).replace(/[^A-Za-z0-9_.-]/g, "-");
     return out;
@@ -434,6 +442,110 @@ var ViewDescriptors = (function () {
         label += " (" + escapeTui(n.badge) + ")";
       lines.push(pad + n.kind + " \"" + label + "\"" +
         attrs(n));
+      return;
+    }
+    if (n.kind === "popover") {
+      var side = ["top", "bottom", "left", "right"]
+        .indexOf(n.side) >= 0 ? n.side : "bottom";
+      var phead = pad + "popover";
+      if (n.label)
+        phead += " \"" + escapeTui(n.label) + "\"";
+      phead += attrs(n);
+      if (n.for)
+        phead += " for=" + String(n.for)
+          .replace(/[^A-Za-z0-9_.-]/g, "-");
+      phead += " side=" + side;
+      if (n.open) phead += " open";
+      if (!kids.length) {
+        lines.push(phead);
+        return;
+      }
+      lines.push(phead + " {");
+      for (var j = 0; j < kids.length; j++)
+        emit(kids[j], depth + 1, lines);
+      lines.push(pad + "}");
+      return;
+    }
+    if (n.kind === "accordion") {
+      var ahead = pad + "accordion" + attrs(n);
+      if (n.multiple) ahead += " multiple";
+      if (n.alwaysOpen) ahead += " always-open";
+      var secs = kids.filter(function (c) {
+        return isObj(c) && c.kind === "section";
+      });
+      if (!secs.length)
+        secs = [{ kind: "section", label: "Section",
+          children: [{ kind: "label", label: "" }] }];
+      // single-open: keep only the first open section;
+      // disabled sections never open
+      var seenOpen = false;
+      secs = secs.map(function (c) {
+        var copy = {};
+        for (var kk in c) copy[kk] = c[kk];
+        if (copy.disabled) copy.open = false;
+        if (copy.open && !n.multiple) {
+          if (seenOpen) copy.open = false;
+          seenOpen = true;
+        }
+        return copy;
+      });
+      lines.push(ahead + " {");
+      for (var ai = 0; ai < secs.length; ai++)
+        emit(secs[ai], depth + 1, lines);
+      lines.push(pad + "}");
+      return;
+    }
+    if (n.kind === "section") {
+      var shead = pad + "section \"" +
+        escapeTui(n.label || "Section") + "\"" + attrs(n);
+      if (n.open && !n.disabled) shead += " open";
+      if (!kids.length) {
+        lines.push(shead + " {");
+        lines.push(pad + "  label \"\"");
+        lines.push(pad + "}");
+        return;
+      }
+      lines.push(shead + " {");
+      for (var si = 0; si < kids.length; si++)
+        emit(kids[si], depth + 1, lines);
+      lines.push(pad + "}");
+      return;
+    }
+    if (n.kind === "stepper") {
+      function intOr(v, dflt) {
+        v = Math.round(Number(v));
+        return isFinite(v) ? v : dflt;
+      }
+      var mn = intOr(n.min, 0), mx = intOr(n.max, 100);
+      if (mx <= mn) { mn = 0; mx = 100; }
+      var st = intOr(n.step, 1);
+      if (st < 1 || st > mx - mn ||
+          (mx - mn) % st !== 0) st = 1;
+      var val = intOr(n.value, mn);
+      val = Math.max(mn, Math.min(mx, val));
+      val = mn + Math.round((val - mn) / st) * st;
+      var sthead = pad + "stepper";
+      if (n.label)
+        sthead += " \"" + escapeTui(n.label) + "\"";
+      sthead += attrs(n);
+      sthead += " min=" + mn + " max=" + mx +
+        " step=" + st + " value=" + val;
+      if (n.unit)
+        sthead += " unit=\"" +
+          escapeTui(String(n.unit).slice(0, 16)) + "\"";
+      if (n.cyclic) sthead += " cyclic";
+      lines.push(sthead);
+      return;
+    }
+    if (n.kind === "richtext") {
+      var rhead = pad + "richtext \"" +
+        escapeTui(n.label || "text") + "\"" + attrs(n);
+      if (typeof n.selStart === "number" &&
+          typeof n.selEnd === "number" &&
+          n.selStart >= 0 && n.selEnd >= n.selStart)
+        rhead += " sel-start=" + Math.round(n.selStart) +
+          " sel-end=" + Math.round(n.selEnd);
+      lines.push(rhead);
       return;
     }
     // containers: panel/col/row

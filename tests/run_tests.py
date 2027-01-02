@@ -3515,7 +3515,7 @@ console.log(JSON.stringify(calls));
         ("contextmenu-non-item", 'contextmenu { label "x" }', 1,
          "contextmenu children must be item or sep"),
         ("sep-outside", 'col { sep }', 1,
-         "sep must be inside contextmenu or menu"),
+         "sep must be inside contextmenu, menu or popover"),
         ("head-misuse", 'row head { label "x" }', 1,
          "head is only for a row in a table"),
         ("open-misuse", 'panel open { label "x" }', 1,
@@ -3658,8 +3658,9 @@ console.log(JSON.stringify(calls));
           and ".t-checkbox.pressed:not(.disabled) .t-box"
               in html_b, html_b[:400])
     check("state/css-transition",
-          "transition:background-color 120ms ease,"
-          "border-color 120ms ease" in html_b, html_b[:400])
+          "transition:background-color var(--t-trans,120ms ease),"
+          "border-color var(--t-trans,120ms ease)" in html_b,
+          html_b[:400])
     check("state/css-reduced-motion",
           "@media (prefers-reduced-motion: reduce)"
           "{.t-spinner,.t-progress.indeterminate .t-fill"
@@ -3667,6 +3668,248 @@ console.log(JSON.stringify(calls));
           and "transition:none}}" in html_b, html_b[:400])
     check("state/css-spinner-sync",
           "animation:t-spin 0.8s linear infinite" in html_b)
+
+    # ---- transitions + effects (opacity/shadow/gradient) ----
+    fx_src = ('col pad=2 gap=2 align=start { '
+              'button "Save" transition=200 ease=ease-out '
+              'w=120 h=36 '
+              'panel w=200 h=90 opacity=50 shadow=12 '
+              'gradient=#2563EB-#0F766E { label "Gradient" } '
+              'panel w=200 h=40 '
+              'gradient-h=#111827-#F59E0B '
+              '{ label "Horizontal" } '
+              'spinner w=48 h=48 progress w=300 }')
+    r, fx_scene, fx_html, fx_ppm = run(fx_src, w=400, h=300)
+    fx_shadows = [o for o in fx_scene["ops"]
+                  if o["op"] == "shadow"]
+    fx_grads = [o for o in fx_scene["ops"] if "gradient" in o]
+    check("fx/scene-shadow-gradient-opacity",
+          r.returncode == 0 and len(fx_shadows) == 1
+          and fx_shadows[0]["blur"] == 12
+          and fx_shadows[0]["alpha"] == 47
+          and fx_shadows[0]["color"] == "#101014"
+          and [o["gradient"] for o in fx_grads] == [
+              {"to": "#0F766E", "dir": "vertical"},
+              {"to": "#F59E0B", "dir": "horizontal"}]
+          and fx_grads[0]["fill"] == "#2563EB"
+          and fx_grads[0]["alpha"] == 127
+          and any(o.get("text") == "Gradient"
+                  and o.get("alpha") == 127
+                  for o in fx_scene["ops"]),
+          str(fx_scene["ops"]))
+    check("fx/html-inline-effects",
+          "--t-trans:200ms ease-out;" in fx_html
+          and "opacity:50%;" in fx_html
+          and "box-shadow:0 4px 12px #10101459;" in fx_html
+          and "--t-grad:linear-gradient(180deg,#2563EB,#0F766E);"
+              in fx_html
+          and "--t-grad:linear-gradient(90deg,#111827,#F59E0B);"
+              in fx_html
+          and ".t-panel,.t-card,.t-window,.t-dialog,.t-dock,"
+              ".t-menu,.t-contextmenu,.t-popover,.t-toast,"
+              ".t-label,.t-heading,.t-badge,.t-table,.t-cell,"
+              ".t-accordion,.t-section-head,.t-step-box,.t-richtext"
+              "{background-image:var(--t-grad,none)}" in fx_html
+          and ".t-button:not(.hover):not(.pressed):not(:hover)"
+              ":not(:active):not(:disabled)" in fx_html
+          and "transition:opacity var(--t-trans,120ms ease)"
+              in fx_html
+          and "@starting-style" in fx_html,
+          fx_html[-1200:])
+    fx_top = ppm_px(fx_ppm, 400, 100, 56)
+    fx_bottom = ppm_px(fx_ppm, 400, 100, 138)
+    fx_shadow_px = ppm_px(fx_ppm, 400, 214, 100)
+    check("fx/painted-gradient-opacity-shadow",
+          fx_top[2] > fx_bottom[2] + 30
+          and fx_bottom[1] > fx_top[1]
+          and fx_top != (0x25, 0x63, 0xEB)
+          and sum(fx_shadow_px) < sum((0x23, 0x23, 0x2C)),
+          f"top={fx_top} bottom={fx_bottom} "
+          f"shadow={fx_shadow_px}")
+
+    r, fx_out = run_draw(fx_src, w=400, h=300, tag="fx")
+    fx_draw = fx_out.get("draw", {"ops": []})
+    fx_kinds = {o["op"] for o in fx_draw["ops"]}
+    fx_fills = [o for o in fx_draw["ops"]
+                if o["op"] == "fill_rect"]
+    check("fx/draw-lowering-existing-ops",
+          r.returncode == 0
+          and fx_kinds <= {"clip_push", "clip_pop", "fill_rect",
+                           "border_rect", "glyph_blit", "line",
+                           "fill_circle", "ring", "image_blit"}
+          and any(o["color"] == "#10101407" for o in fx_fills)
+          and any(o["color"] == "#2563E97F" for o in fx_fills)
+          and any(o["color"] == "#1075717F" for o in fx_fills)
+          and any(o["color"] == "#151A27FF" for o in fx_fills)
+          and "globalAlpha" in fx_out.get("canvas", ""),
+          str(fx_kinds))
+    fx_paint_ppm = os.path.join(TMP, "fx-paint.ppm")
+    r = subprocess.run([BIN, "--paint", fx_out["tdl_path"],
+                        "--ppm", fx_paint_ppm, "--check"],
+                       capture_output=True, text=True)
+    check("fx/tdl-roundtrip",
+          r.returncode == 0
+          and open(fx_paint_ppm, "rb").read() == fx_out["ppm"],
+          r.stdout + r.stderr)
+
+    # Gradient is the base fill: a state fill replaces it,
+    # and a later bg= replaces the from-colour.
+    r, scene, _, _ = run(
+        'col pad=0 gap=0 { button "Save" hover w=120 h=36 '
+        'gradient=#2563EB-#0F766E }', w=200, h=100)
+    check("fx/gradient-state-replaces",
+          r.returncode == 0
+          and not any("gradient" in o for o in scene["ops"])
+          and any(o.get("color") == "#3B82F6"
+                  for o in scene["ops"]), str(scene["ops"]))
+    r, scene, _, _ = run(
+        'col pad=0 gap=0 { panel w=120 h=60 '
+        'gradient=#2563EB-#0F766E bg=#000000 '
+        '{ label "x" } }',
+        w=200, h=100)
+    grad = [o for o in scene["ops"] if "gradient" in o]
+    check("fx/gradient-bg-from-colour",
+          r.returncode == 0 and len(grad) == 1
+          and grad[0]["fill"] == "#000000"
+          and grad[0]["gradient"]["to"] == "#0F766E",
+          str(scene["ops"]))
+
+    # HTML parity for every easing and for gradient paint
+    # that lives on a child span, track or pseudo-element.
+    fx_html_src = (
+        'col pad=0 gap=0 { '
+        'button "A" transition=200 ease=linear '
+        'button "B" transition=300 ease=ease-out '
+        'button "C" transition=400 ease=ease-in-out '
+        'toggle "T" transition=200 '
+        'gradient=#111827-#F59E0B '
+        'checkbox "C" transition=200 '
+        'gradient=#111827-#F59E0B '
+        'slider 50 gradient=#111827-#F59E0B '
+        'progress 50 gradient=#111827-#F59E0B '
+        'select transition=200 gradient=#111827-#F59E0B '
+        '{ item "Dark" sel } '
+        'tooltip "Hint" transition=200 '
+        'gradient=#111827-#F59E0B { button "Save" } '
+        'popover "Details" id=pop transition=200 '
+        '{ label "x" } '
+        'dialog "Prefs" id=prefs transition=200 '
+        '{ label "x" } '
+        'menu transition=200 { item "Open" } '
+        'contextmenu transition=200 { item "Copy" } }')
+    r, _, fx_html2, _ = run(fx_html_src, w=500, h=700)
+    check("fx/html-transition-easings",
+          r.returncode == 0
+          and "--t-trans:200ms linear;" in fx_html2
+          and "--t-trans:300ms ease-out;" in fx_html2
+          and "--t-trans:400ms ease-in-out;" in fx_html2
+          and ".t-popover,.t-dialog,.t-menu,.t-contextmenu"
+              "{transition:opacity var(--t-trans,120ms ease)}"
+              in fx_html2
+          and "transition:opacity var(--t-trans,120ms ease) "
+              "var(--t-tip-delay,0ms)" in fx_html2,
+          fx_html2[-1600:])
+    check("fx/html-gradient-child-paint",
+          "--t-grad:linear-gradient(180deg,#111827,#F59E0B);"
+              in fx_html2
+          and "--t-track:linear-gradient(180deg,#111827,#F59E0B);"
+              in fx_html2
+          and ".t-select:not(:disabled){background-image:"
+              "var(--t-grad,linear-gradient(transparent,"
+              "transparent)),url(" in fx_html2
+          and ".t-track{background:var(--t-grad,var(--hover))}"
+              in fx_html2
+          and ".t-checkbox input:checked+.t-box"
+              "{background:var(--t-grad,var(--accent))}"
+              in fx_html2
+          and ".t-tooltip::after"
+              "{background:var(--t-grad,var(--accent))}"
+              in fx_html2,
+          fx_html2[-1600:])
+
+    # Image opacity travels in the existing image_blit
+    # alpha field and canvas replay honours it.
+    fx_img = os.path.join(ROOT, "examples", "round5-art.png")
+    r, fx_iout = run_draw(
+        f'col pad=0 gap=0 {{ image "{fx_img}" w=96 h=96 '
+        'fit=fill opacity=50 }',
+        w=160, h=160, tag="fx-image")
+    fx_blits = [o for o in fx_iout.get("draw", {}).get("ops", [])
+                if o["op"] == "image_blit"]
+    check("fx/image-opacity",
+          r.returncode == 0 and len(fx_blits) == 1
+          and fx_blits[0].get("alpha") == 127
+          and "globalAlpha" in fx_iout.get("canvas", ""),
+          str(fx_blits))
+
+    # Reduced-motion CLI token rests native animation and
+    # emits an unconditional HTML rule.
+    fx_anim = ('col pad=0 gap=0 { spinner w=48 h=48 '
+               'progress w=300 }')
+    r, fx_red = run_draw(fx_anim, w=400, h=120, tag="fx-red",
+                         tms=500, extra=("--reduced-motion",))
+    fx_ring = [o for o in fx_red.get("draw", {}).get("ops", [])
+               if o["op"] == "ring"]
+    fx_seg = [o for o in fx_red.get("draw", {}).get("ops", [])
+              if o.get("color") == "#2563EBFF"]
+    check("fx/reduced-cli-native-rest",
+          r.returncode == 0 and fx_ring
+          and fx_ring[0]["partial"] == 1090
+          and fx_seg and fx_seg[0]["x"] == 0,
+          f"{fx_ring} {fx_seg}")
+    fx_red_in = os.path.join(TMP, "fx-red.tui")
+    fx_red_html = os.path.join(TMP, "fx-red.html")
+    open(fx_red_in, "w").write(fx_src)
+    r = subprocess.run([BIN, fx_red_in, "--w", "400", "--h",
+                        "300", "--reduced-motion", "--time",
+                        "500", "--html", fx_red_html],
+                       capture_output=True, text=True)
+    check("fx/reduced-cli-html",
+          r.returncode == 0
+          and "transition:none!important;"
+              "animation:none!important"
+              in open(fx_red_html).read(),
+          r.stdout + r.stderr)
+    r, fx_norm = run_draw(fx_anim, w=400, h=120,
+                          tag="fx-norm", tms=500)
+    fx_red_ppm = os.path.join(TMP, "fx-red-paint.ppm")
+    r2 = subprocess.run([BIN, "--paint", fx_norm["tdl_path"],
+                         "--reduced-motion", "--time", "500",
+                         "--ppm", fx_red_ppm],
+                        capture_output=True, text=True)
+    check("fx/reduced-paint-tdl-rest",
+          r.returncode == 0 and r2.returncode == 0
+          and open(fx_red_ppm, "rb").read() == fx_red["ppm"],
+          r2.stdout + r2.stderr)
+
+    for name, src, frag in (
+            ("transition-range",
+             'button "x" transition=5001',
+             "transition must be 0..5000 (ms)"),
+            ("ease-value",
+             'button "x" transition=200 ease=bogus',
+             "ease must be linear, ease-out or ease-in-out"),
+            ("ease-without-transition",
+             'button "x" ease=linear',
+             "ease= needs transition=ms"),
+            ("opacity-range", 'panel opacity=101 { label "x" }',
+             "opacity must be 0..100 (percent)"),
+            ("shadow-range", 'panel shadow=65 { label "x" }',
+             "shadow must be 0..64 (blur px)"),
+            ("gradient-form",
+             'panel gradient=#2563EB { label "x" }',
+             "gradient must be #RRGGBB-#RRGGBB"),
+            ("gradient-kind",
+             'avatar "E" gradient=#2563EB-#0F766E',
+             "gradient= is not for this component"),
+            ("gradient-radio",
+             'radio "R" gradient=#2563EB-#0F766E',
+             "gradient= is not for this component")):
+        r, *_ = run(src)
+        check(f"fx/error-{name}",
+              r.returncode == 1 and "line 1:" in r.stderr
+              and frag in r.stderr,
+              f"rc={r.returncode} err={r.stderr.strip()}")
 
     # ---- composite rect/ring chrome items ----
     comp_tdl = os.path.join(TMP, "chrome.tdl")
@@ -4030,6 +4273,41 @@ console.log(JSON.stringify(calls));
             if m:
                 passed += int(m.group(1))
 
+    # ---- host contract v2 (pure helpers + fake hosts) ----
+    r = subprocess.run(
+        ["cc", "-O1", "-Wall", "-Wextra",
+         os.path.join(ROOT, "hosts", "tests",
+                      "host_contract_test.c"),
+         "-o", "/tmp/tokui-host-contract-test"],
+        capture_output=True, text=True)
+    check("host2/contract-builds", r.returncode == 0,
+          r.stderr[-500:])
+    if r.returncode == 0:
+        r = subprocess.run(["/tmp/tokui-host-contract-test"],
+                           capture_output=True, text=True,
+                           timeout=60)
+        print(r.stdout.strip())
+        m = re.search(r"host contract: (\d+) passed, "
+                      r"(\d+) failed", r.stdout)
+        check("host2/contract", r.returncode == 0 and m
+              and int(m.group(2)) == 0,
+              r.stdout[-500:] + r.stderr[-500:])
+        if m:
+            passed += int(m.group(1))
+    r = subprocess.run(
+        ["sh", os.path.join(ROOT, "hosts", "tests",
+                            "run_android_fake.sh")],
+        capture_output=True, text=True, timeout=120)
+    check("host2/android-fake", r.returncode == 0
+          and "0 failed" in r.stdout,
+          r.stdout[-500:] + r.stderr[-500:])
+    r = subprocess.run(
+        ["sh", os.path.join(ROOT, "hosts", "tests",
+                            "run_ios_fake.sh")],
+        capture_output=True, text=True, timeout=120)
+    check("host2/ios-fake-syntax", r.returncode == 0,
+          r.stdout[-500:] + r.stderr[-500:])
+
     # ---- Lane D: scroll offset + scrollbar + virtual list ----
     def thumb(scene):
         t = [o for o in ops(scene, "rect", color="#2563EB")
@@ -4252,6 +4530,67 @@ console.log(JSON.stringify(calls));
           len(sel) == 1 and sel[0]["x"] == 12
           and sel[0]["w"] == 84 and sel[0]["y"] > 20,
           str(scene["ops"]))
+
+    # grapheme caret/selection: byte indices snapped to
+    # cluster boundaries, x measured in painted cells,
+    # HTML data-* converted to UTF-16 units for the
+    # browser. Value: e+acute (3B/1 cell), CJK (3B/2),
+    # family ZWJ sequence (18B/2), x (1B/1).
+    gr_val = "e\u0301\u4e2d\U0001F468\u200d\U0001F469\u200d\U0001F467x"
+    r, scene, html, _ = run(
+        f'col pad=0 gap=0 {{ input id=a w=400 value="{gr_val}" '
+        'caret=3 sel-start=3 sel-end=6 focused }',
+        w=400, h=100)
+    sel = [o for o in ops(scene, "rect", color="#2563EB")]
+    caret = [o for o in ops(scene, "rect", color="#38BDF8")
+             if o["w"] == 2]
+    check("grapheme/caret-selection-cells",
+          r.returncode == 0 and sel and sel[0]["x"] == 24
+          and sel[0]["w"] == 24 and caret
+          and caret[0]["x"] == 24, str(scene["ops"]))
+    check("grapheme/html-utf16-indices",
+          'data-caret="2"' in html
+          and 'data-sel-start="2"' in html
+          and 'data-sel-end="3"' in html, html[-600:])
+    # source caret inside a cluster snaps to its start
+    r, scene, html, _ = run(
+        f'col pad=0 gap=0 {{ input id=a w=400 value="{gr_val}" '
+        'caret=1 focused }', w=400, h=100)
+    caret = [o for o in ops(scene, "rect", color="#38BDF8")
+             if o["w"] == 2]
+    check("grapheme/source-caret-snaps",
+          caret and caret[0]["x"] == 12
+          and 'data-caret="0"' in html, str(scene["ops"]))
+    # one glyph blit per cluster; CJK/family placeholder
+    # without a host provider (CLI registers none)
+    r, o = run_draw(
+        f'col pad=0 gap=0 {{ label "{gr_val}" nowrap w=400 }}',
+        w=400, h=100, tag="grapheme")
+    bl = [b for b in o["draw"]["ops"]
+          if b["op"] == "glyph_blit"]
+    check("grapheme/one-blit-per-cluster",
+          [b["x"] for b in bl] == [0, 12, 36, 60],
+          str(bl))
+    # RTL base: caret mirrors within the line (4 Hebrew
+    # letters = 4 cells; caret at logical end paints at
+    # the left edge, logical start at the right edge)
+    r, scene, html, _ = run(
+        'col pad=0 gap=0 { input id=a w=400 '
+        'value="\u05e9\u05dc\u05d5\u05dd" caret=8 focused }',
+        w=400, h=100)
+    caret = [o for o in ops(scene, "rect", color="#38BDF8")
+             if o["w"] == 2]
+    check("grapheme/rtl-caret-mirror",
+          caret and caret[0]["x"] == 12, str(scene["ops"]))
+    r, scene, html, _ = run(
+        'col pad=0 gap=0 { input id=a w=400 '
+        'value="\u05e9\u05dc\u05d5\u05dd" caret=0 focused }',
+        w=400, h=100)
+    caret = [o for o in ops(scene, "rect", color="#38BDF8")
+             if o["w"] == 2]
+    check("grapheme/rtl-caret-start-right",
+          caret and caret[0]["x"] == 12 + 4 * 12,
+          str(scene["ops"]))
     # triggered menu: hidden, no layout space, HTML wiring
     menu_src = ('col pad=0 gap=0 { button "File" id=filebtn '
                 'contextmenu id=filemenu for=filebtn '
@@ -4294,6 +4633,27 @@ console.log(JSON.stringify(calls));
               if o["h"] == 28]
     check("round3/tooltip-hover-flag-shows", len(bubble) == 1,
           str(scene["ops"]))
+    # live wiring HTML parity: Escape closes the top
+    # overlay only; hover/pressed/focused paint live
+    r, scene, html, _ = run(
+        'col { button "File" id=filebtn '
+        'dialog "Prefs" id=prefs { label "x" } '
+        'contextmenu id=filemenu for=filebtn open '
+        '{ item "Copy" } tooltip "hint" id=tip '
+        '{ button "Save" id=save } }', w=400, h=400)
+    check("live/html-escape-top-only",
+          r.returncode == 0
+          and ".t-contextmenu.triggered:not([hidden])" in html
+          and "ms[ms.length-1].hidden=true" in html
+          and "ds[ds.length-1].hidden=true" in html
+          and "t-dismissed" in html
+          and ".t-dialog[hidden]" in html, html[-900:])
+    check("live/html-state-paint",
+          ".t-button:not(:disabled):hover" in html
+          and ".t-button:not(:disabled):active" in html
+          and ".t-input:focus-visible" in html
+          and ".focused{outline:2px solid var(--secondary)"
+          in html, html[:2000])
     for name, src, frag in [
             ("split-children", 'split { label "a" }',
              "split needs exactly two children"),
@@ -4301,7 +4661,7 @@ console.log(JSON.stringify(calls));
              'split ratio=99 { label "a" label "b" }',
              "ratio must be 5..95"),
             ("ratio-kind", 'label "a" ratio=30',
-             "ratio= is for split"),
+             "ratio=/min= is for split/stepper"),
             ("caret-kind", 'label "a" caret=1',
              "are for input/textarea"),
             ("caret-past-end", 'input value="hi" caret=9',
@@ -4312,7 +4672,7 @@ console.log(JSON.stringify(calls));
              'input value="hello" sel-start=4 sel-end=2',
              "selection must satisfy"),
             ("delay-kind", 'button "a" delay=5',
-             "delay= is for tooltip"),
+             "delay=/step= is for tooltip/stepper"),
             ("for-kind", 'button "a" for=x',
              "for= is for contextmenu"),
             ("for-missing",
@@ -4836,6 +5196,530 @@ console.log(JSON.stringify(calls));
           and ext_out["extCount"] >= 100
           and all(v in ICONS_ALL for v in ext_out["vals"]),
           f"{ext_out} {r.stderr.strip()}")
+
+
+    # ---- layout constraints: min/max, absolute, flex-wrap ----
+    def borders(scene):
+        return ops(scene, "border", color="#737382")
+    # max-w caps grow, excess redistributes to other growers
+    r, scene, html, _ = run(
+        'row pad=0 gap=0 { panel w=50 max-w=80 grow=1 '
+        'panel w=50 grow=1 }')
+    b = borders(scene)
+    check("layout/max-w-grow-cap",
+          [o["w"] for o in b] == [80, 320]
+          and "max-width:80px" in html, str(b))
+    # max-h caps grow in a column the same way
+    r, scene, html, _ = run(
+        'col pad=0 gap=0 { panel h=50 max-h=80 grow=1 '
+        'panel h=50 grow=1 }', w=200, h=400)
+    b = borders(scene)
+    check("layout/max-h-grow-cap",
+          [o["h"] for o in b] == [80, 320]
+          and "max-height:80px" in html, str(b))
+    # every grower capped: justify spends the remainder
+    r, scene, _, _ = run(
+        'row pad=0 gap=0 justify=end { '
+        'panel w=50 max-w=80 grow=1 }')
+    b = borders(scene)
+    check("layout/max-w-justify-leftover",
+          b and b[0]["x"] == 320 and b[0]["w"] == 80, str(b))
+    # explicit min-w/min-h are hard shrink floors (overflow
+    # clips; intrinsic minimums still yield)
+    r, scene, html, _ = run(
+        'row pad=0 gap=0 { panel w=300 min-w=250 '
+        'panel w=300 }', w=200, h=100)
+    b = borders(scene)
+    check("layout/min-w-shrink-floor",
+          b and b[0]["w"] == 250 and "min-width:250px" in html,
+          str(b))
+    r, scene, html, _ = run(
+        'col pad=0 gap=0 { panel h=300 min-h=250 '
+        'panel h=300 }', w=200, h=200)
+    b = borders(scene)
+    check("layout/min-h-shrink-floor",
+          b and b[0]["h"] == 250 and "min-height:250px" in html,
+          str(b))
+    # min/max clamp natural and fixed sizes, cross-axis too
+    r, scene, _, _ = run(
+        'col pad=0 gap=0 align=start { '
+        'panel w=300 max-w=120 h=40 }', h=100)
+    check("layout/max-w-fixed",
+          borders(scene)[0]["w"] == 120, str(borders(scene)))
+    r, scene, _, _ = run(
+        'row pad=0 gap=0 align=start { '
+        'panel w=100 h=200 max-h=60 }')
+    check("layout/max-h-cross",
+          borders(scene)[0]["h"] == 60, str(borders(scene)))
+    r, scene, _, _ = run(
+        'col pad=0 gap=0 { panel min-h=120 label "x" }',
+        w=200)
+    check("layout/min-h-natural",
+          borders(scene)[0]["h"] == 120, str(borders(scene)))
+    # root max caps the viewport box
+    r, scene, html, _ = run('panel max-w=150 max-h=90')
+    b = borders(scene)
+    check("layout/root-max",
+          b and (b[0]["w"], b[0]["h"]) == (150, 90)
+          and "max-width:150px" in html, str(b))
+    # ellipsis follows the capped width; wrapped text
+    # reflows and its height follows the capped width
+    r, scene, _, _ = run(
+        'row pad=0 gap=0 { label '
+        '"hello world this is long" nowrap max-w=60 }',
+        h=100)
+    t = ops(scene, "text")
+    check("layout/max-w-ellipsis",
+          t and t[0]["text"] == "he..." and t[0]["w"] == 60,
+          str(t))
+    r, scene, _, _ = run(
+        'col pad=0 gap=0 align=start { label '
+        '"one two three four five" max-w=120 }', h=200)
+    t = [o["text"] for o in ops(scene, "text")]
+    check("layout/max-w-wrap-height",
+          t == ["one two", "three four", "five"], str(t))
+    # grid tracks honour min/max; stack fill honours max
+    r, scene, _, _ = run(
+        'grid cols=2 pad=0 gap=0 { panel h=40 max-w=90 '
+        'panel h=40 min-w=250 }', h=200)
+    b = borders(scene)
+    check("layout/grid-min-max",
+          [(o["x"], o["w"]) for o in b] == [(0, 90), (200, 250)],
+          str(b))
+    r, scene, _, _ = run(
+        'stack pad=0 { panel max-w=120 max-h=80 }',
+        w=300, h=200)
+    b = borders(scene)
+    check("layout/stack-fill-max",
+          b and (b[0]["w"], b[0]["h"]) == (120, 80), str(b))
+    # split panes clamp and the second pane shifts
+    r, scene, _, _ = run(
+        'split pad=0 { panel max-w=100 panel }', h=100)
+    b = borders(scene)
+    check("layout/split-max-w",
+          [(o["x"], o["w"]) for o in b] == [(0, 100), (108, 292)],
+          str(b))
+    # image aspect follows a max-w clamp
+    r, scene, _, _ = run(
+        'col pad=0 gap=0 align=start { image max-w=80 }',
+        h=200)
+    b = borders(scene)
+    check("layout/image-max-w-aspect",
+          b and (b[0]["w"], b[0]["h"]) == (80, 50), str(b))
+    # absolute placement inside stack: offset, natural size
+    r, scene, html, _ = run(
+        'stack pad=0 { panel { label "base" } '
+        'badge "3" x=120 y=40 }', w=300, h=200)
+    badge = [o for o in ops(scene, "rect")
+             if o["w"] == 28 and o["h"] == 20]
+    check("layout/abs-stack",
+          badge and (badge[0]["x"], badge[0]["y"]) == (120, 40)
+          and "position:absolute;left:120px;top:40px" in html
+          and "right:auto;bottom:auto" in html,
+          f"{badge} {html[-300:]}")
+    # x= alone defaults y to the content-box top
+    r, scene, _, _ = run(
+        'stack pad=0 { badge "3" x=50 }', w=300, h=200)
+    badge = [o for o in ops(scene, "rect") if o["w"] == 28]
+    check("layout/abs-x-only",
+          badge and (badge[0]["x"], badge[0]["y"]) == (50, 0),
+          str(badge))
+    # negative offsets clip to the stack box
+    r, scene, _, _ = run(
+        'stack pad=0 { panel { label "base" } '
+        'badge "3" x=-8 y=-4 }', w=300, h=200)
+    badge = [o for o in ops(scene, "rect") if o["w"] == 28]
+    check("layout/abs-negative-clip",
+          badge and badge[0].get("clip") == [0, 0, 20, 16],
+          str(badge))
+    # a stack of absolute children measures to their extent
+    r, scene, _, _ = run(
+        'col pad=0 gap=0 align=start { '
+        'stack pad=0 { badge "3" x=120 y=40 } '
+        'label "below" }', w=300, h=200)
+    t = ops(scene, "text", text="below")
+    check("layout/abs-stack-extent",
+          t and t[0]["y"] == 59, str(t))
+    # flex-wrap row: greedy lines, gap on both axes
+    r, scene, html, _ = run(
+        'row flex-wrap pad=0 gap=2 { panel w=150 h=40 '
+        'panel w=150 h=40 panel w=150 h=40 }')
+    b = borders(scene)
+    check("layout/flex-wrap-row",
+          [(o["x"], o["y"]) for o in b]
+          == [(0, 0), (158, 0), (0, 48)]
+          and "flex-wrap:wrap" in html
+          and "t-flex-wrap" in html, str(b))
+    # prop form, and nowrap turning the flag back off
+    r, scene, _, _ = run(
+        'row flex-wrap=wrap pad=0 gap=0 { panel w=150 h=40 '
+        'panel w=150 h=40 panel w=150 h=40 }')
+    check("layout/flex-wrap-prop",
+          borders(scene)[2]["y"] == 40, str(borders(scene)))
+    r, scene, _, _ = run(
+        'row flex-wrap flex-wrap=nowrap pad=0 gap=0 { '
+        'panel w=150 h=40 panel w=150 h=40 '
+        'panel w=150 h=40 }')
+    check("layout/flex-wrap-nowrap",
+          all(o["y"] == 0 for o in borders(scene)),
+          str(borders(scene)))
+    # grow inside a wrap line still caps at max-w
+    r, scene, _, _ = run(
+        'row flex-wrap pad=0 gap=0 { '
+        'panel w=100 h=40 grow=1 max-w=120 '
+        'panel w=100 h=40 grow=1 '
+        'panel w=100 h=40 grow=1 }', h=200)
+    check("layout/flex-wrap-grow-cap",
+          [o["w"] for o in borders(scene)] == [120, 140, 140],
+          str(borders(scene)))
+    # justify applies per line (lone last-line item at start)
+    r, scene, _, _ = run(
+        'row flex-wrap pad=0 gap=0 justify=between { '
+        'panel w=150 h=40 panel w=150 h=40 '
+        'panel w=150 h=40 }', h=200)
+    b = borders(scene)
+    check("layout/flex-wrap-justify",
+          [(o["x"], o["y"]) for o in b]
+          == [(0, 0), (250, 0), (0, 40)],
+          str(b))
+    # a wrapping row in a column reports its line height
+    r, scene, _, _ = run(
+        'col pad=0 gap=0 { row flex-wrap pad=0 gap=0 { '
+        'panel w=150 h=40 panel w=150 h=40 '
+        'panel w=150 h=40 } label "after" }')
+    t = ops(scene, "text", text="after")
+    check("layout/flex-wrap-height-at",
+          t and t[0]["y"] == 79, str(t))
+    # min-w forces a wrap instead of a shrink
+    r, scene, _, _ = run(
+        'row flex-wrap pad=0 gap=0 { '
+        'panel w=100 h=40 min-w=320 panel w=100 h=40 }',
+        h=200)
+    b = borders(scene)
+    check("layout/flex-wrap-min-w",
+          [(o["x"], o["y"], o["w"]) for o in b]
+          == [(0, 0, 320), (0, 40, 100)], str(b))
+    # flex-wrap column: greedy columns against the height
+    r, scene, html, _ = run(
+        'col flex-wrap pad=0 gap=2 { panel w=100 h=90 '
+        'panel w=100 h=90 panel w=100 h=90 }', h=200)
+    b = borders(scene)
+    check("layout/flex-wrap-col",
+          [(o["x"], o["y"]) for o in b]
+          == [(0, 0), (0, 98), (108, 0)]
+          and "flex-wrap:wrap" in html, str(b))
+    # grow inside a wrap column caps at max-h
+    r, scene, _, _ = run(
+        'col flex-wrap pad=0 gap=0 { '
+        'panel w=100 h=90 grow=1 max-h=100 '
+        'panel w=100 h=90 grow=1 panel w=100 h=90 }',
+        h=200)
+    b = borders(scene)
+    check("layout/flex-wrap-col-grow-cap",
+          [(o["x"], o["h"]) for o in b]
+          == [(0, 100), (0, 100), (100, 90)], str(b))
+    # scroll content honours max-h/min-h of its children
+    r, scene, _, _ = run(
+        'col pad=0 gap=0 { scroll h=100 y=0 id=s { '
+        'col pad=0 gap=0 { panel h=200 max-h=60 '
+        'panel h=200 } } }')
+    b = borders(scene)
+    check("layout/scroll-max-h-content",
+          [o["h"] for o in b] == [60, 200]
+          and b[1]["y"] == 60, str(b))
+    r, scene, _, _ = run(
+        'col pad=0 gap=0 { scroll h=100 y=0 id=s { '
+        'col pad=0 gap=0 { panel h=50 min-h=150 '
+        'panel h=50 } } }')
+    b = borders(scene)
+    check("layout/scroll-min-h-content",
+          [o["h"] for o in b] == [150, 50]
+          and b[1]["y"] == 150, str(b))
+    # virtual list: item max-w applies, row stride intact;
+    # the list itself caps under grow
+    r, scene, html, _ = run(
+        'col pad=0 gap=0 { vlist h=100 row-h=25 y=0 { '
+        'item "a" sel max-w=90 item "b" item "c" '
+        'item "d" item "e" } }', h=200)
+    sel = [o for o in ops(scene, "rect")
+           if o["h"] == 25 and o["w"] == 90]
+    check("layout/vlist-item-max-w",
+          bool(sel) and "max-width:90px" in html, str(sel))
+    r, scene, _, _ = run(
+        'col pad=0 gap=0 { vlist grow=1 max-h=80 row-h=25 '
+        'y=0 { item "a" item "b" item "c" item "d" } '
+        'panel h=40 }', h=300)
+    b = borders(scene)
+    check("layout/vlist-max-h-grow",
+          b and b[0]["y"] == 80 and b[0]["h"] == 40, str(b))
+    # invalid values and placements are clean errors
+    for name, src, frag in [
+            ("min-w-negative", 'panel min-w=-1',
+             "min-w must be 0..1000000000"),
+            ("max-h-negative", 'panel max-h=-5',
+             "max-h must be 0..1000000000"),
+            ("min-over-max-w", 'panel min-w=100 max-w=50',
+             "min-w must not exceed max-w"),
+            ("min-over-max-h", 'panel max-h=10 min-h=90',
+             "min-h must not exceed max-h"),
+            ("x-outside-stack", 'row { panel x=10 }',
+             "absolute placement is for stack children"),
+            ("x-on-root", 'panel x=10',
+             "absolute placement is for stack children"),
+            ("flex-wrap-panel", 'panel flex-wrap',
+             "flex-wrap is for row/col"),
+            ("flex-wrap-grid", 'grid flex-wrap { panel }',
+             "flex-wrap is for row/col"),
+            ("flex-wrap-bad-value",
+             'row flex-wrap=sideways { panel }',
+             "flex-wrap must be wrap or nowrap"),
+            ("flex-wrap-table-row",
+             'table { row flex-wrap { cell "a" } }',
+             "flex-wrap is not for a table row"),
+            ("vlist-item-min-h",
+             'vlist h=100 row-h=25 { item "a" min-h=40 }',
+             "must allow the vlist row-h"),
+            ("vlist-item-max-h",
+             'vlist h=100 row-h=25 { item "a" max-h=10 }',
+             "must allow the vlist row-h")]:
+        r, *_ = run(src)
+        check(f"layout-error/{name}",
+              r.returncode == 1 and "line 1:" in r.stderr
+              and frag in r.stderr,
+              f"rc={r.returncode} err={r.stderr.strip()}")
+
+    # ---- overlay portal (round 4): popover, select popup,
+    # modal trap, top-layer clipping escape ----
+    pop_src = ('col pad=0 gap=0 { button "Info" id=info h=36 '
+               'popover "Details" id=pop for=info side=bottom open '
+               '{ label "Anchored panel" button "OK" id=ok } '
+               'label "after" }')
+    r, scene, html, _ = run(pop_src)
+    panel = [o for o in scene["ops"]
+             if o.get("id") == "pop" and o["op"] == "border"]
+    after = ops(scene, "text", text="after")
+    check("portal/popover-placement",
+          r.returncode == 0 and panel and panel[0]["y"] == 44
+          and panel[0]["x"] == 104 and panel[0]["w"] == 192,
+          str(panel))
+    check("portal/popover-no-layout-space",
+          after and after[0]["y"] == 35, str(after))
+    check("portal/popover-html",
+          't-popover open' in html
+          and 'data-for="info"' in html
+          and 'data-side="bottom"' in html
+          and 'role="dialog"' in html
+          and "tPlace" in html and ".t-popover{" in html,
+          html[:300])
+    # closed popover: no paint, hidden in HTML
+    r, scene, html, _ = run(pop_src.replace(" open", ""))
+    check("portal/popover-closed",
+          not ops(scene, "text", text="Anchored panel")
+          and 'data-side="bottom" hidden' in html, html[:300])
+    # flip: bottom anchor near viewport bottom flips to top
+    r, scene, html, _ = run(
+        'col pad=0 gap=0 { panel h=240 '
+        'button "Info" id=info h=36 '
+        'popover "Details" id=pop for=info side=bottom open '
+        '{ label "Anchored panel" } }', h=300)
+    panel = [o for o in scene["ops"]
+             if o.get("id") == "pop" and o["op"] == "border"]
+    check("portal/popover-flip",
+          panel and panel[0]["y"] + panel[0]["h"] == 232,
+          str(panel))
+    # clamp: anchor at left edge, panel clamped to padding 4
+    r, scene, html, _ = run(
+        'row pad=0 gap=0 { button "I" id=info w=40 h=36 '
+        'popover "Details" id=pop for=info side=bottom open '
+        '{ label "Anchored panel" } }')
+    panel = [o for o in scene["ops"]
+             if o.get("id") == "pop" and o["op"] == "border"]
+    check("portal/popover-clamp",
+          panel and panel[0]["x"] == 4, str(panel))
+    # portal clipping escape: popover inside small scroll
+    # paints below the scroll box, above a later sibling
+    r, scene, html, ppm = run(
+        'col pad=0 gap=0 { scroll h=60 id=sc { col pad=0 gap=0 { '
+        'button "Info" id=info h=36 '
+        'popover "Deep" id=pop for=info side=bottom open '
+        '{ label "Outside clip" button "Go" id=go } '
+        'panel h=300 } } panel h=200 }')
+    deep = ops(scene, "text", text="Outside clip")
+    check("portal/scroll-clip-escape",
+          deep and deep[0]["y"] > 60
+          and deep[0].get("clip", [0, 999])[1] > 60, str(deep))
+    # select popup: source open paints rows, selected check;
+    # closed paints no rows; HTML aria state
+    sel_src = ('col pad=0 gap=0 { select id=theme h=36 open { '
+               'item "Dark" sel item "Light" value=light } '
+               'label "tail" }')
+    r, scene, html, _ = run(sel_src)
+    light = ops(scene, "text", text="Light")
+    check("portal/select-popup-open",
+          light and light[0]["y"] > 36
+          and 'aria-haspopup="listbox"' in html
+          and 'aria-expanded="true"' in html, str(light))
+    r, scene, html, _ = run(sel_src.replace(" open", ""))
+    check("portal/select-popup-closed",
+          not ops(scene, "text", text="Light")
+          and 'aria-expanded="false"' in html, html[:200])
+    # select popup flips above near the bottom
+    r, scene, html, _ = run(
+        'col pad=0 gap=0 { panel h=240 select id=theme h=36 open { '
+        'item "Dark" sel item "Light" } }', h=300)
+    light = ops(scene, "text", text="Light")
+    check("portal/select-popup-flip",
+          light and light[0]["y"] < 240, str(light))
+    # modal dialog HTML parity
+    r, scene, html, _ = run(
+        'col { dialog "Confirm" id=confirm modal open { '
+        'button "Cancel" id=cancel } }')
+    check("portal/modal-html",
+          't-dialog open modal' in html
+          and 'aria-modal="true"' in html
+          and ".t-dialog.modal" in html, html[:300])
+    # validation errors
+    for name, src, frag in [
+            ("side-bad",
+             'popover "x" id=p side=diagonal', "side must be"),
+            ("side-button", 'button "x" side=bottom',
+             "side= is for popover"),
+            ("modal-panel", 'panel modal { label "x" }',
+             "modal is only for dialog"),
+            ("popover-empty", 'popover id=p',
+             "popover needs a title or children"),
+            ("popover-for-unknown",
+             'popover "x" id=p for=nope', "popover for= matches no id"),
+            ("popover-x", 'popover "x" id=p x=10',
+             "x=/y= are not for popover"),
+            ("open-label", 'label "x" open', "open is only for")]:
+        r, *_ = run(src)
+        check(f"portal-error/{name}",
+              r.returncode == 1 and frag in r.stderr,
+              f"rc={r.returncode} err={r.stderr.strip()}")
+    # ---- widget promotions (round 7): accordion,
+    # stepper, richtext ----
+    acc_src = ('col pad=0 gap=0 { accordion id=faq { '
+               'section "Shipping" id=ship open { '
+               'label "Ships in two days" } '
+               'section "Returns" id=returns { '
+               'label "30 days" } } label "tail" }')
+    r, scene, html, _ = run(acc_src)
+    check("widget/accordion-open-paints",
+          r.returncode == 0
+          and ops(scene, "text", text="Ships in two days")
+          and not ops(scene, "text", text="30 days"),
+          r.stderr)
+    check("widget/accordion-html",
+          't-accordion' in html
+          and 'aria-expanded="true"' in html
+          and 'aria-expanded="false"' in html
+          and 'role="region" hidden' in html
+          and ".t-section-head" in html, html[:300])
+    r, scene, html, _ = run(acc_src.replace(
+        "accordion id=faq", "accordion multiple id=faq")
+        .replace('section "Returns" id=returns',
+                 'section "Returns" id=returns open'))
+    check("widget/accordion-multiple",
+          ops(scene, "text", text="Ships in two days")
+          and ops(scene, "text", text="30 days"), "")
+    # stepper paint + html
+    r, scene, html, _ = run(
+        'col pad=0 gap=0 { stepper "Quantity" id=qty '
+        'min=0 max=10 step=1 value=3 '
+        'stepper "Volume" id=vol min=0 max=10 step=1 '
+        'value=5 unit="%" }')
+    check("widget/stepper-paint",
+          r.returncode == 0
+          and ops(scene, "text", text="Quantity")
+          and ops(scene, "text", text="3")
+          and ops(scene, "text", text="5 %"), r.stderr)
+    check("widget/stepper-html",
+          'role="spinbutton"' in html
+          and 'aria-valuenow="3"' in html
+          and 'type="number"' in html
+          and 'data-unit="%"' in html
+          and ".t-step-box" in html, html[:300])
+    # richtext runs paint + html + selection
+    r, scene, html, _ = run(
+        'col pad=0 gap=0 { richtext "Hello **bold**, '
+        '*italic*, `code`, [docs](https://example.com)" '
+        'id=rt sel-start=6 sel-end=10 }')
+    marks = {tuple(o.get("marks", [])): o.get("text")
+             for o in scene["ops"] if o.get("marks")}
+    check("widget/richtext-marks",
+          r.returncode == 0
+          and marks.get(("bold",)) == "bold"
+          and marks.get(("italic",)) == "italic"
+          and marks.get(("code",)) == "code"
+          and marks.get(("link",)) == "docs", str(marks))
+    check("widget/richtext-html",
+          "<strong>bold</strong>" in html
+          and "<em>italic</em>" in html
+          and "<code>code</code>" in html
+          and '<a href="https://example.com">docs</a>'
+          in html
+          and 'data-sel-start="6"' in html
+          and 'tabindex="0"' in html, html[:300])
+    sel_rects = [o for o in scene["ops"]
+                 if o["op"] == "rect" and o["w"] == 48
+                 and o["h"] == 18]
+    check("widget/richtext-selection-rect",
+          bool(sel_rects), str(scene["ops"][:5]))
+    # widget inside popover (overlay integration)
+    r, scene, html, _ = run(
+        'col pad=0 gap=0 { button "Info" id=info h=36 '
+        'popover "Details" id=pop for=info side=bottom open '
+        '{ stepper "Qty" id=pqty min=0 max=5 value=2 } }')
+    check("widget/stepper-in-popover",
+          r.returncode == 0
+          and ops(scene, "text", text="Qty"), r.stderr)
+    # validation errors
+    for name, src, frag in [
+            ("acc-child",
+             'accordion { label "x" }',
+             "accordion children must be section"),
+            ("acc-two-open",
+             'accordion { section "A" open { label "a" } '
+             'section "B" open { label "b" } }',
+             "more than one open section"),
+            ("section-outside",
+             'section "A" { label "a" }',
+             "section must be inside accordion"),
+            ("section-disabled-open",
+             'accordion { section "A" open disabled '
+             '{ label "a" } }',
+             "disabled section cannot be open"),
+            ("stepper-range",
+             'stepper "Q" min=5 max=5',
+             "min= must be less than max="),
+            ("stepper-grid",
+             'stepper "Q" min=0 max=10 step=3',
+             "step= must divide max-min"),
+            ("stepper-value",
+             'stepper "Q" value=abc',
+             "value= must be an integer"),
+            ("rich-unclosed",
+             'richtext "**bold"',
+             "unclosed"),
+            ("rich-bad-link",
+             'richtext "[x](javascript:alert)"',
+             "link must be"),
+            ("multiple-button",
+             'button "x" multiple',
+             "multiple is only for accordion"),
+            ("cyclic-button",
+             'button "x" cyclic',
+             "cyclic is only for stepper")]:
+        r, *_ = run(src)
+        check(f"widget-error/{name}",
+              r.returncode == 1 and frag in r.stderr,
+              f"rc={r.returncode} err={r.stderr.strip()}")
+    # primitive count in current-state docs
+    for doc in ("SPEC.md", "README.md", "llms.txt"):
+        text = open(os.path.join(ROOT, doc)).read()
+        check(f"widget/count-{doc}", "47 primitives" in text,
+              doc)
 
     print(f"{passed} passed, {failed} failed")
     for f in failures:

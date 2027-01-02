@@ -221,7 +221,7 @@ Scope that 1.0 would freeze, audited in its current form:
   0.99.99/9999
   is the ceiling and no further 0.99.x exists.
 - **Documentation and tests as contract**: shell suite
-  (516/516 shell; core suite also 843/843,
+  (518/518 shell; core suite also 843/843,
   counted separately) +
   core suite counts, the registry audit (catalog versus
   tree versus documentation), the intent-source audit and the

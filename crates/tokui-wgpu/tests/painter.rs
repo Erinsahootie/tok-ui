@@ -210,7 +210,7 @@ fn shader_validates_with_naga() {
         .expect("WGSL validates");
 }
 
-/// On a machine with a GPU (Joel's box) this renders a known
+/// On a machine with a GPU (the reference system) this renders a known
 /// frame and checks pixels. In the sandbox (no adapter) it
 /// asserts the loud-fallback error instead — either way the
 /// host contract is proven, never a silent software paint.
