@@ -476,27 +476,28 @@ check("wm: open/focus/z stack + snapshot shape", () => {
 });
 
 check("wm: control rects are Bright & Cool chrome", () => {
-  // Revised 2026-12-22 evening: rocket / Violet square /
-  // pixel-delete B; double-ring when maximized.
+  // Rocket / double-ring maximize+restore / square
+  // disintegrating close, 32px pitch.
   const win = { x: 100, y: 80, w: 480, h: 320 };
   const ctrls = WmModel.controlRects(win);
   assert.deepEqual(ctrls.map(c => c.kind),
     ["minimize", "maximize", "close"]);
-  assert.deepEqual(ctrls.map(c => c.cx), [520, 540, 560]);
+  assert.deepEqual(ctrls.map(c => c.cx), [496, 528, 560]);
+  assert.ok(ctrls.every(c => c.w === 32));
   assert.ok(ctrls.every(c => c.cy === 100 && c.h === 40));
   assert.equal(ctrls[0].shape, "rocket");
   assert.equal(ctrls[0].orientation, "horizontal");
   assert.equal(ctrls[0].color, "#3366FF");
   assert.equal(ctrls[0].fill, "#3366FF"); // solid
   assert.equal(ctrls[0].animation.name, "rocket-launch");
-  assert.equal(ctrls[1].shape, "square");
+  assert.equal(ctrls[1].shape, "double-ring");
   assert.equal(ctrls[1].action, "maximize");
-  assert.equal(ctrls[1].color, "#8F00FF");
-  assert.equal(ctrls[1].fill, "#8F00FF");
+  assert.equal(ctrls[1].glyph.front.color, "#3366FF");
+  assert.equal(ctrls[1].glyph.back.color, "#8F00FF");
   assert.equal(ctrls[2].shape, "pixel-delete");
   assert.equal(ctrls[2].variant, "B");
   assert.equal(ctrls[2].color, "#E5484D");
-  assert.equal(ctrls[2].glyph.pixels.length, 7);
+  assert.equal(ctrls[2].glyph.pixels.length, 15);
   assert.deepEqual(ctrls[2].glyph.pixels,
     WmModel.PIXEL_DELETE_B);
   assert.notEqual(ctrls[2].glyph.pixels,
@@ -549,7 +550,7 @@ check("wm: control animation frames are deterministic", () => {
   assert.deepEqual(A("restore", 1600).front, f.front);
   assert.equal(A("maximize", 0, { maximized: true }).name,
     "planet-orbit");
-  assert.equal(A("maximize", 0).name, "static-square");
+  assert.equal(A("maximize", 0).name, "planet-orbit");
   // Pixel dissolve: scatter grows, pixels vanish staggered.
   f = A("close", 0);
   assert.ok(f.pixels.every(p => p.opacity === 1 &&
@@ -572,8 +573,8 @@ check("wm: control animation frames are deterministic", () => {
 check("wm: hit test controls/titlebar/body/resize, topmost", () => {
   const wm = freshWM(); // terminal on top at 200,140 480x320
   assert.equal(wm.hitTest(660, 160).zone, "close");
-  assert.equal(wm.hitTest(640, 160).zone, "maximize");
-  assert.equal(wm.hitTest(620, 160).zone, "minimize");
+  assert.equal(wm.hitTest(628, 160).zone, "maximize");
+  assert.equal(wm.hitTest(596, 160).zone, "minimize");
   assert.equal(wm.hitTest(300, 160).zone, "titlebar");
   assert.equal(wm.hitTest(300, 300).zone, "body");
   assert.equal(wm.hitTest(680, 460).zone, "resize-se");
@@ -723,8 +724,8 @@ check("wm: control press acts on release, cancel off-control", () => {
   assert.equal(wm.get("terminal").open, false);
   // Minimize + maximize controls, dblclick title.
   const wm2 = freshWM();
-  wm2.pointerDown(620, 160);
-  wm2.pointerUp(620, 160);
+  wm2.pointerDown(596, 160);
+  wm2.pointerUp(596, 160);
   assert.equal(wm2.get("terminal").minimized, true);
   wm2.restore("terminal");
   const dbl = wm2.dblClick(300, 160);

@@ -337,31 +337,32 @@ def main():
     white = sum(1 for i in range(0, len(pix), 3)
                 if pix[i] > 230 and pix[i+1] > 230 and pix[i+2] > 230)
     check("raster/text-pixels", white > 50, str(white))
-    # Window title controls RIGHT, Windows order, settled
-    # 2026-12-22 evening (Erin): solid blue rocket #2563EB
-    # minimize, Violet square maximize / blue-front
-    # Violet-back double-ring restore, red pixel-delete B
-    # close. This window fills the viewport = maximized,
-    # so the middle glyph is restore. Centres 260/280/300.
+    # Window title controls RIGHT, Windows order: blue
+    # rocket minimize, double-ring maximize AND restore,
+    # red square-disintegrating close (pixel square,
+    # bottom-right corner breaking away; not an X).
+    # Centres 236/268/300 (32px pitch). This window fills
+    # the viewport = maximized, rings swapped front/back.
     check("controls/minimize-blue-rocket",
-          px(260, 20) == (0x60, 0xA5, 0xFA)
-          and px(254, 15) == (0x60, 0xA5, 0xFA)   # top fin
-          and px(254, 25) == (0x60, 0xA5, 0xFA)   # bottom fin
-          and px(267, 20) == (0x60, 0xA5, 0xFA)   # nose tip
-          and px(260, 14) == (0x1F, 0x29, 0x37)
-          and px(260, 26) == (0x1F, 0x29, 0x37),
-          f"{px(260,20)} {px(254,15)} {px(267,20)}")
+          px(236, 20) == (0x60, 0xA5, 0xFA)
+          and px(228, 14) == (0x60, 0xA5, 0xFA)   # top fin
+          and px(228, 26) == (0x60, 0xA5, 0xFA)   # bottom fin
+          and px(245, 20) == (0x60, 0xA5, 0xFA)   # nose tip
+          and px(236, 13) == (0x1F, 0x29, 0x37)
+          and px(236, 27) == (0x1F, 0x29, 0x37),
+          f"{px(236,20)} {px(228,14)} {px(245,20)}")
     check("controls/restore-double-ring",
-          px(283, 12) == (0x3B, 0x82, 0xF6)       # Violet back
-          and px(277, 28) == (0x60, 0xA5, 0xFA),  # blue front
-          f"{px(283,12)} {px(277,28)}")
-    check("controls/close-pixel-delete-b",
-          px(293, 14) == (0xE5, 0x48, 0x4D)
-          and px(299, 20) == (0xE5, 0x48, 0x4D)
-          and px(306, 21) == (0xE5, 0x48, 0x4D)   # stray pixel
-          and px(300, 14) == (0x1F, 0x29, 0x37)   # sparse gaps
-          and px(300, 26) == (0x1F, 0x29, 0x37),
-          f"{px(293,14)} {px(299,20)} {px(300,14)}")
+          px(265, 11) == (0x3B, 0x82, 0xF6)       # Violet back
+          and px(271, 29) == (0x60, 0xA5, 0xFA),  # blue front
+          f"{px(265,11)} {px(271,29)}")
+    check("controls/close-square-disintegrating",
+          px(292, 12) == (0xE5, 0x48, 0x4D)       # square corner
+          and px(300, 12) == (0xE5, 0x48, 0x4D)   # top edge
+          and px(292, 20) == (0xE5, 0x48, 0x4D)   # left edge
+          and px(311, 29) == (0xE5, 0x48, 0x4D)   # drifting pixel
+          and px(300, 20) == (0x1F, 0x29, 0x37)   # hollow, not X
+          and px(304, 26) == (0x1F, 0x29, 0x37),  # corner gone
+          f"{px(292,12)} {px(300,20)} {px(311,29)}")
     check("controls/none-on-left",
           px(20, 20) == (0x1F, 0x29, 0x37)
           or px(20, 20)[0] > 200, str(px(20, 20)))
@@ -371,22 +372,35 @@ def main():
           and 't-ctl max restore" title="restore"' in html
           and 't-ctl close" title="close" aria-label="close"></button>'
               in html
+          and '.t-ctl{width:32px;height:32px' in html
           and '.t-ctl.min{margin-left:auto;background:var(--accent);'
               'clip-path:polygon(' in html
           and '.t-ctl.max::before{' in html
-          and 'background:var(--purple)' in html
-          and '.t-ctl.max.restore::after{' in html
+          and 'border:2px solid var(--purple)' in html
+          and '.t-ctl.max::after{' in html
           and 'border:2px solid var(--accent)' in html
           and '.t-ctl.close::before{' in html
-          and 'box-shadow:3px 3px var(--danger)' in html
+          and 'box-shadow:4px 0 var(--danger),8px 0 var(--danger)'
+              in html
           and html.index('title="minimize"')
           < html.index('title="restore"')
           < html.index('title="close"')
           and html.index('class="t-title"')
           < html.index('title="minimize"'),
           html[:600])
-    # Non-maximized window: middle glyph is the Violet
-    # square (solid), HTML says maximize, not restore.
+    check("controls/html-interactions",
+          ".t-slider').forEach" in html
+          and "pointerdown" in html
+          and "tokui-change" in html
+          and ".t-list>.t-item" in html
+          and ".t-tnode').forEach" in html
+          and ".t-table').forEach" in html
+          and "tokui-sort" in html
+          and "--titlebar:#E8E8EE" in html,
+          html[:400])
+    # Non-maximized window: middle glyph is the same
+    # double ring (Violet back upper-right, blue front
+    # lower-left), HTML says maximize, not restore.
     r, scene, html2, ppm2 = run(
         'col pad=0 { window "S" w=320 h=120 { label "x" } }',
         w=400, h=300)
@@ -395,14 +409,14 @@ def main():
     def px2(x, y):
         i = (y * 400 + x) * 3
         return tuple(pix2[i:i+3])
-    check("controls/maximize-violet-square",
+    check("controls/maximize-double-ring",
           r.returncode == 0
-          and px2(280, 20) == (0x3B, 0x82, 0xF6)
-          and px2(275, 15) == (0x3B, 0x82, 0xF6)
-          and px2(260, 20) == (0x60, 0xA5, 0xFA)
+          and px2(271, 11) == (0x3B, 0x82, 0xF6)
+          and px2(265, 29) == (0x60, 0xA5, 0xFA)
+          and px2(236, 20) == (0x60, 0xA5, 0xFA)
           and 't-ctl max" title="maximize"' in html2
           and 'title="restore"' not in html2,
-          f"rc={r.returncode} {px2(280,20)} {r.stderr.strip()}")
+          f"rc={r.returncode} {px2(271,11)} {r.stderr.strip()}")
     # vibrant identity exact hexes (Erin 2026-12-18)
     for var, hexv in (("--bg", "#23232C"), ("--hover", "#3D3D4A"),
                       ("--divider", "#3D3D4A"),
@@ -3527,7 +3541,7 @@ console.log(JSON.stringify(calls));
     ax = ops(scene, "text", text="A")[0]["x"]
     bx = ops(scene, "text", text="B")[0]["x"]
     check("laneA/table-equal-share", bx - ax == 199, f"{ax} {bx}")
-    check("laneA/table-css", ".t-table thead th{background:var(--depth)"
+    check("laneA/table-css", ".t-table thead th{background:var(--titlebar)"
           in html and "tbody tr:nth-child(even)" in html
           and "tbody tr:hover td{background:var(--purple)" in html)
 
@@ -3542,8 +3556,11 @@ console.log(JSON.stringify(calls));
           and 'aria-expanded="false"' in html
           and 'aria-selected="true"' in html
           and 'role="group"' in html, html[-500:])
+    # closed children ship hidden so the chevron click
+    # can expand them in the browser; native never paints
     check("laneA/tree-closed-hides",
-          "hidden.tok" not in html
+          'role="group" hidden' in html
+          and "hidden.tok" in html
           and not ops(scene, "text", text="hidden.tok")
           and bool(ops(scene, "text", text="deep.tok")))
     src_x = ops(scene, "text", text="src")[0]["x"]

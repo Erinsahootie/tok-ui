@@ -726,17 +726,29 @@ static void ptr_button(void *d, struct wl_pointer *p, uint32_t s,
   ev.x = ptr_x * cur_scale; ev.y = ptr_y * cur_scale;
   send_event(&ev);
 }
+static double axis_acc_x, axis_acc_y;
 static void ptr_axis(void *d, struct wl_pointer *p, uint32_t t,
                      uint32_t axis, wl_fixed_t val) {
   (void)d; (void)p; (void)t;
+  /* Wayland axis values are continuous: a wheel notch is
+   * ~10 units, trackpads send small fractions. Scale to
+   * pixels (54px per notch) and accumulate the fraction
+   * so small trackpad deltas are never truncated away. */
+  double px = wl_fixed_to_double(val) * 5.4;
   TokuiHostEvent ev; memset(&ev, 0, sizeof ev);
   ev.type = TOKUI_EV_SCROLL;
   ev.x = ptr_x * cur_scale; ev.y = ptr_y * cur_scale;
-  if (axis == WL_POINTER_AXIS_VERTICAL_SCROLL)
-    ev.dy = wl_fixed_to_int(val);
-  else if (axis == WL_POINTER_AXIS_HORIZONTAL_SCROLL)
-    ev.dx = wl_fixed_to_int(val);
-  else return;
+  if (axis == WL_POINTER_AXIS_VERTICAL_SCROLL) {
+    axis_acc_y += px;
+    ev.dy = (int)axis_acc_y;
+    axis_acc_y -= ev.dy;
+    if (ev.dy == 0) return;
+  } else if (axis == WL_POINTER_AXIS_HORIZONTAL_SCROLL) {
+    axis_acc_x += px;
+    ev.dx = (int)axis_acc_x;
+    axis_acc_x -= ev.dx;
+    if (ev.dx == 0) return;
+  } else return;
   send_event(&ev);
 }
 static void ptr_frame(void *d, struct wl_pointer *p) {

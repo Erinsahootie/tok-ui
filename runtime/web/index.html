@@ -43,11 +43,11 @@
   .win.focused .titlebar{background:#4B0082;color:#fff}
   .titlebar .t{flex:1;font-size:14px;font-weight:600;white-space:nowrap;
     overflow:hidden;text-overflow:ellipsis}
-  .ctl{width:20px;height:40px;flex:0 0 20px;border:0;background:transparent;
+  .ctl{width:32px;height:40px;flex:0 0 32px;border:0;background:transparent;
     cursor:pointer;padding:0;display:flex;align-items:center;
     justify-content:center}
   .ctl:hover{background:rgba(143,0,255,.35)}
-  .ctl svg{width:20px;height:20px;pointer-events:none}
+  .ctl svg{width:24px;height:24px;pointer-events:none}
   .body{flex:1;overflow:auto;padding:12px;background:#23232C;
     -webkit-user-select:text;user-select:text}
   #ghost{position:absolute;z-index:55;border:2px solid #2EB8A8;
@@ -186,25 +186,22 @@ function icon(name) {
     '<path d="' + p + '"/><circle cx="19" cy="5" r="1.6" ' +
     'fill="#40E0D0" stroke="none"/></svg>';
 }
-/* Settled controls (2026-12-22): horizontal blue rocket min,
-   Violet square max, blue-front/Violet-back double-ring
-   restore, red pixel-delete B close (WmModel pixel list). */
+/* Controls: horizontal blue rocket min, blue-front/
+   Violet-back double-ring maximize/restore, red square
+   disintegrating close (WmModel pixel list). */
 function ctlGlyph(kind, maximized) {
   if (kind === "minimize")
     return '<svg viewBox="0 0 20 20"><path fill="#3366FF" d="' +
       'M2 12 L5 8 L13 6 L18 10 L13 14 L5 12 Z"/>' +
       '<path fill="#3366FF" d="M5 12 L2 16 L7 14 Z"/>' +
       '<circle cx="12" cy="10" r="1.7" fill="#BFE3FF"/></svg>';
-  if (kind === "maximize" && !maximized)
-    return '<svg viewBox="0 0 20 20"><rect x="4" y="4" ' +
-      'width="12" height="12" rx="2" fill="#8F00FF"/></svg>';
   if (kind === "maximize")
     return '<svg viewBox="0 0 20 20" fill="none" stroke-width="2">' +
       '<circle cx="13" cy="7" r="5" stroke="#8F00FF"/>' +
       '<circle cx="7" cy="13" r="5" stroke="#3366FF"/></svg>';
   var rects = WmModel.PIXEL_DELETE_B.map(function (p) {
     return '<rect x="' + (10 + p.x) + '" y="' + (10 + p.y) +
-      '" width="2" height="2" fill="#E5484D"/>';
+      '" width="3" height="3" fill="#E5484D"/>';
   }).join("");
   return '<svg viewBox="0 0 20 20">' + rects + "</svg>";
 }

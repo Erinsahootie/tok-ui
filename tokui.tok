@@ -194,6 +194,8 @@ g_spacing := 4
 g_ctl_side := 0
 g_ctl_style := 0
 C_ON_HOVER := 0xFFFFFF
+C_TITLEBAR := 0x1F2937
+C_TITLEBAR_TEXT := 0xFFFFFF
 // Legacy Pluto palette (pre-2026-12-18), documented only:
 // bg 2E2E2E surface 383838 hover 434343 border 4A4A4A
 // divider C0C0C0 accent 3E88FF secondary A1C0EB purple CF7DFF
@@ -3614,7 +3616,7 @@ fn text_avail(node:i64, w:i64) -> i64 {
   else if k == K_CHECKBOX || k == K_RADIO { a = w - 28 }
   else if k == K_SELECT { a = w - 44 }
   else if k == K_TEXTAREA { a = w - 24 }
-  else if k == K_WINDOW || k == K_DIALOG { a = w - 92 }
+  else if k == K_WINDOW || k == K_DIALOG { a = w - 124 }
   else if k == K_CELL { a = w - 24 }
   else if k == K_TNODE {
     a = w - 36
@@ -12967,27 +12969,26 @@ fn window_radius(x:i64, y:i64, w:i64, h:i64) -> i64 {
 fn window_maximized(x:i64, y:i64, w:i64, h:i64) -> bool {
   ret x <= 0 && y <= 0 && x + w >= g_vw && y + h >= g_vh
 }
-// Window title controls, settled 2026-12-22 evening
-// (Erin): right side, Windows order, centres
-// x+w-60/-40/-20, y+20. Minimize = horizontal solid blue
-// rocket #3366FF (nose right, fins top/bottom, titlebar-
-// colour porthole), maximize = Violet square, restore
-// (maximized) = double ring (Violet back upper-right,
-// blue front lower-left), close = red pixel-delete B
-// variant (sparse/almost-gone: the 7 pixels below, same
-// offsets as wm-model.js PIXEL_DELETE_B). Approximated
-// with the existing rect/circle/ring ops only -- no new
-// draw op. Static here; rustos animates launch/orbit/
-// dissolve from wm-model controlAnimation() frames.
+// Window title controls: right side, Windows order,
+// centres x+w-84/-52/-20, y+20 (32px pitch, comfortable
+// hit targets). Minimize = horizontal solid blue rocket
+// (nose right, fins top/bottom, titlebar-colour
+// porthole), maximize AND restore = double ring (Violet
+// back upper-right, blue front lower-left), close = red
+// square disintegrating: a pixel square whose
+// bottom-right corner breaks away into drifting pixels
+// (same offsets as wm-model.js PIXEL_DELETE_B). Not an X.
+// Approximated with rect/circle/ring ops only. Static
+// here; rustos animates launch/orbit/dissolve.
 fn ctl_cx(x:i64, w:i64, which:i64) -> i64 {
   // which 0 min 1 max 2 close. Right default order
   // min,max,close; left mirrors to close,min,max.
   if g_ctl_side == 1 {
     if which == 2 { ret x + 20 }
-    if which == 0 { ret x + 40 }
-    ret x + 60
+    if which == 0 { ret x + 52 }
+    ret x + 84
   }
-  ret x + w - 60 + which * 20
+  ret x + w - 84 + which * 32
 }
 fn emit_window_controls(x:i64, y:i64, w:i64, maxed:bool) {
   cy := y + g_titlebar_h / 2
@@ -13004,28 +13005,42 @@ fn emit_window_controls(x:i64, y:i64, w:i64, maxed:bool) {
     }
     ret
   }
-  op_rect(cx - 7, cy - 6, 4, 3, C_ROCKET, 1)
-  op_rect(cx - 7, cy + 3, 4, 3, C_ROCKET, 1)
-  op_rect(cx - 8, cy - 2, 2, 4, C_ROCKET, 1)
-  op_rect(cx - 6, cy - 3, 10, 6, C_ROCKET, 3)
-  op_rect(cx + 4, cy - 2, 2, 4, C_ROCKET, 0)
-  op_rect(cx + 6, cy - 1, 2, 2, C_ROCKET, 0)
-  op_circle(cx + 2, cy, 1, C_DEPTH)
+  op_rect(cx - 9, cy - 8, 5, 4, C_ROCKET, 1)
+  op_rect(cx - 9, cy + 4, 5, 4, C_ROCKET, 1)
+  op_rect(cx - 10, cy - 3, 3, 6, C_ROCKET, 1)
+  op_rect(cx - 8, cy - 4, 13, 8, C_ROCKET, 4)
+  op_rect(cx + 5, cy - 3, 3, 6, C_ROCKET, 0)
+  op_rect(cx + 8, cy - 1, 3, 3, C_ROCKET, 0)
+  op_circle(cx + 3, cy, 2, C_TITLEBAR)
   cx = ctl_cx(x, w, 1)
+  // Maximize and restore are both the double ring;
+  // maximized swaps which ring sits front.
   if maxed {
-    op_ring(cx + 3, cy - 3, 5, C_PURPLE, 2)
-    op_ring(cx - 3, cy + 3, 5, C_ROCKET, 2)
+    op_ring(cx - 3, cy - 3, 6, C_PURPLE, 2)
+    op_ring(cx + 3, cy + 3, 6, C_ROCKET, 2)
   } else {
-    op_rect(cx - 6, cy - 6, 12, 12, C_PURPLE, 2)
+    op_ring(cx + 3, cy - 3, 6, C_PURPLE, 2)
+    op_ring(cx - 3, cy + 3, 6, C_ROCKET, 2)
   }
   cx = ctl_cx(x, w, 2)
-  op_rect(cx - 7, cy - 6, 2, 2, C_DANGER, 0)
-  op_rect(cx - 4, cy - 3, 2, 2, C_DANGER, 0)
-  op_rect(cx - 1, cy, 2, 2, C_DANGER, 0)
-  op_rect(cx + 3, cy - 6, 2, 2, C_DANGER, 0)
-  op_rect(cx + 3, cy + 3, 2, 2, C_DANGER, 0)
-  op_rect(cx - 7, cy + 4, 2, 2, C_DANGER, 0)
-  op_rect(cx + 6, cy + 1, 2, 2, C_DANGER, 0)
+  // Square disintegrating: 3px pixel blocks form the
+  // square (top and left edges intact), bottom-right
+  // corner breaks into drifting pixels.
+  op_rect(cx - 9, cy - 9, 3, 3, C_DANGER, 0)
+  op_rect(cx - 5, cy - 9, 3, 3, C_DANGER, 0)
+  op_rect(cx - 1, cy - 9, 3, 3, C_DANGER, 0)
+  op_rect(cx + 3, cy - 9, 3, 3, C_DANGER, 0)
+  op_rect(cx - 9, cy - 5, 3, 3, C_DANGER, 0)
+  op_rect(cx - 9, cy - 1, 3, 3, C_DANGER, 0)
+  op_rect(cx - 9, cy + 3, 3, 3, C_DANGER, 0)
+  op_rect(cx - 9, cy + 7, 3, 3, C_DANGER, 0)
+  op_rect(cx - 5, cy + 7, 3, 3, C_DANGER, 0)
+  op_rect(cx + 7, cy - 9, 3, 3, C_DANGER, 0)
+  op_rect(cx + 7, cy - 4, 3, 3, C_DANGER, 0)
+  op_rect(cx + 1, cy + 7, 3, 3, C_DANGER, 0)
+  op_rect(cx + 6, cy + 3, 3, 3, C_DANGER, 0)
+  op_rect(cx + 10, cy + 8, 2, 2, C_DANGER, 0)
+  op_rect(cx + 11, cy - 1, 2, 2, C_DANGER, 0)
 }
 fn state_of(node:i64) -> i64 {
   if has_flag(node, F_DISABLED) { ret 0 }
@@ -14040,19 +14055,19 @@ fn emit_node(node:i64) {
     }
     arm_grad(node, true)
     op_border(bx, by, bw, bh, bg_or(node, C_BG), wr)
-    op_rect(bx + 1, by + 1, bw - 2, g_titlebar_h - 1, C_DEPTH,
-      imax(wr - 1, 0))
-    op_rect(bx + 1, by + g_titlebar_h - 12, bw - 2, 12, C_DEPTH, 0)
-    // Title controls right, Windows order, settled
-    // 2026-12-22 evening: blue rocket minimize, Violet
-    // square maximize / double-ring restore, red
-    // pixel-delete B close (emit_window_controls).
-    // Centres x+w-60/-40/-20, y+20; title text left,
+    op_rect(bx + 1, by + 1, bw - 2, g_titlebar_h - 1,
+      C_TITLEBAR, imax(wr - 1, 0))
+    op_rect(bx + 1, by + g_titlebar_h - 12, bw - 2, 12,
+      C_TITLEBAR, 0)
+    // Title controls right, Windows order: blue rocket
+    // minimize, double-ring maximize/restore, red square
+    // disintegrating close (emit_window_controls).
+    // Centres x+w-84/-52/-20, y+20; title text left,
     // ellipsized before the controls.
     emit_window_controls(x, y, w,
       window_maximized(x, y, w, h))
-    emit_text(node, x + 14 + g_ctl_side * 60, y + (g_titlebar_h - 20) / 2, text_avail(node, w),
-      fg_or(node, C_TEXT), 0)
+    emit_text(node, x + 14 + g_ctl_side * 104, y + (g_titlebar_h - 20) / 2, text_avail(node, w),
+      fg_or(node, C_TITLEBAR_TEXT), 0)
   } else if k == K_BUTTON {
     bg := C_HOVER
     fg := C_TEXT
@@ -18694,9 +18709,9 @@ fn html_node(node:i64, is_root:bool) {
     if g_ctl_style == 1 { out_s(" ctl-plain") }
     out_s("\"><span class=\"t-title\">")
     html_text(node)
-    // Settled controls (2026-12-22 evening), CSS glyphs
-    // in html_page: rocket / square-or-double-ring /
-    // pixel-delete B. Maximized windows say restore.
+    // Controls, CSS glyphs in html_page: rocket /
+    // double-ring / square disintegrating. Maximized
+    // windows say restore.
     out_s("</span><button type=\"button\" class=\"t-ctl min\" title=\"minimize\" aria-label=\"minimize\"></button>")
     if window_maximized(n_x[node], n_y[node], n_rw[node],
          n_rh[node]) {
@@ -19045,8 +19060,12 @@ fn html_node(node:i64, is_root:bool) {
     out_icon_node(node)
     html_lines(node, text_avail(node, n_rw[node]))
     out_s("</span>")
-    if tnode_open(node) && n_first[node] >= 0 {
-      out_s("<ul role=\"group\">")
+    if n_first[node] >= 0 {
+      if tnode_open(node) {
+        out_s("<ul role=\"group\">")
+      } else {
+        out_s("<ul role=\"group\" hidden>")
+      }
       html_children(node)
       out_s("</ul>")
     }
@@ -19260,6 +19279,8 @@ fn html_page() {
   out_s(";--secondary:"); out_col(C_SECOND)
   out_s(";--purple:"); out_col(C_PURPLE)
   out_s(";--depth:"); out_col(C_DEPTH)
+  out_s(";--titlebar:"); out_col(C_TITLEBAR)
+  out_s(";--titlebar-text:"); out_col(C_TITLEBAR_TEXT)
   out_s(";--highlight:"); out_col(C_HIGHLIGHT)
   out_s(";--link:"); out_col(C_HIGHLIGHT)
   out_s(";--danger:"); out_col(C_DANGER)
@@ -19278,8 +19299,8 @@ fn html_page() {
   out_s(";--titlebar-height:"); out_i(g_titlebar_h); out_s("px")
   out_s(";--spacing:"); out_i(g_spacing); out_s("px")
   out_s("}\n")
-  out_s(":root[data-mode=light]{--bg:#F4F4F8;--surface:#E8E8EE;--hover:#D6D6DE;--border:#737382;--divider:#D6D6DE;--text:#23232C;--dim:#555562;--deep:#FFFFFF;--outline:#737382;--on-hover:#FFFFFF;--on-light:#101014}\n")
-  if g_mode == 0 { out_s("@media (prefers-color-scheme:light){:root:not([data-mode=dark]){--bg:#F4F4F8;--surface:#E8E8EE;--hover:#D6D6DE;--border:#737382;--divider:#D6D6DE;--text:#23232C;--dim:#555562;--deep:#FFFFFF;--outline:#737382;--on-hover:#FFFFFF;--on-light:#101014}}\n") }
+  out_s(":root[data-mode=light]{--bg:#F4F4F8;--surface:#E8E8EE;--hover:#D6D6DE;--border:#737382;--divider:#D6D6DE;--text:#23232C;--dim:#555562;--deep:#FFFFFF;--outline:#737382;--on-hover:#FFFFFF;--on-light:#101014;--titlebar:#E8E8EE;--titlebar-text:#23232C;--depth:#E8E8EE}\n")
+  if g_mode == 0 { out_s("@media (prefers-color-scheme:light){:root:not([data-mode=dark]){--bg:#F4F4F8;--surface:#E8E8EE;--hover:#D6D6DE;--border:#737382;--divider:#D6D6DE;--text:#23232C;--dim:#555562;--deep:#FFFFFF;--outline:#737382;--on-hover:#FFFFFF;--on-light:#101014;--titlebar:#E8E8EE;--titlebar-text:#23232C;--depth:#E8E8EE}}\n") }
   out_s("[hidden]{display:none!important}*{box-sizing:border-box}html,body{margin:0;height:100%}body{background:var(--bg);color:var(--text);font:14px/1.4 \"Tok Mono\",\"Sightline\",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}\n")
   out_s(".t-row,.t-dock,.t-tabs{display:flex;flex-direction:row}.t-col,.t-panel,.t-card,.t-menu,.t-list,.t-scroll,.t-toast,.t-winbody{display:flex;flex-direction:column}\n")
   out_s(".t-grid{display:grid}.t-stack{position:relative;overflow:hidden}.t-stack>*{position:absolute;inset:0}.t-scroll{overflow-y:auto;overflow-x:hidden}\n")
@@ -19292,14 +19313,13 @@ fn html_page() {
   out_s(".t-dock{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-dock);min-height:56px}\n")
   out_s(".t-menu,.t-list{list-style:none;margin:0}.t-menu{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-panel);min-width:180px}\n")
   out_s(".t-window,.t-dialog{background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-window);box-shadow:inset 0 0 0 1px var(--border);display:flex;flex-direction:column;overflow:hidden}.t-window.max,.t-dialog.max{border-radius:var(--radius-window);margin:2px}\n")
-  out_s(".t-titlebar{height:var(--titlebar-height);background:var(--depth);color:#fff;display:flex;align-items:center;padding:0 10px 0 14px;flex:none}\n")
-  // Settled window controls (2026-12-22 evening), 20px
-  // cells matching native centres: solid blue rocket
-  // (clip-path silhouette + porthole), Violet square,
-  // restore double-ring (Violet back, blue front), red
-  // pixel-delete B (box-shadow pixels, same offsets as
-  // native). Static in HTML; rustos animates.
-  out_s(".t-title{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-right:8px}.t-ctl{width:20px;height:20px;flex:none;position:relative;border:0;padding:0;background:transparent;cursor:pointer}.t-window.minimized>.t-winbody,.t-dialog.minimized>.t-winbody{display:none}.t-reopen{position:fixed;left:12px;bottom:12px;z-index:60}.t-ctl.min{margin-left:auto;background:var(--accent);clip-path:polygon(8% 12%,28% 34%,58% 30%,95% 50%,58% 70%,28% 66%,8% 88%,15% 50%)}.t-ctl.min::after{content:'';position:absolute;left:12px;top:9px;width:3px;height:3px;border-radius:50%;background:var(--depth)}.t-ctl.max::before{content:'';position:absolute;inset:4px;background:var(--purple);border-radius:2px}.t-ctl.max.restore::before{inset:auto;left:9px;top:2px;width:9px;height:9px;background:transparent;border:2px solid var(--purple);border-radius:50%}.t-ctl.max.restore::after{content:'';position:absolute;left:2px;top:9px;width:9px;height:9px;border:2px solid var(--accent);border-radius:50%}.t-ctl.close::before{content:'';position:absolute;left:3px;top:4px;width:2px;height:2px;background:var(--danger);box-shadow:3px 3px var(--danger),6px 6px var(--danger),10px 0 var(--danger),10px 9px var(--danger),0 10px var(--danger),13px 7px var(--danger)}\n")
+  out_s(".t-titlebar{height:var(--titlebar-height);background:var(--titlebar);color:var(--titlebar-text);display:flex;align-items:center;padding:0 4px 0 14px;flex:none}\n")
+  // Window controls, 32px cells matching native pitch:
+  // solid blue rocket (clip-path + porthole),
+  // maximize/restore double-ring (Violet back, blue
+  // front), red square disintegrating (box-shadow pixel
+  // blocks, same offsets as native). Static in HTML.
+  out_s(".t-title{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-right:8px}.t-ctl{width:32px;height:32px;flex:none;position:relative;border:0;padding:0;background:transparent;cursor:pointer}.t-window.minimized>.t-winbody,.t-dialog.minimized>.t-winbody{display:none}.t-reopen{position:fixed;left:12px;bottom:12px;z-index:60}.t-ctl.min{margin-left:auto;background:var(--accent);clip-path:polygon(22% 32%,38% 42%,62% 40%,82% 50%,62% 60%,38% 58%,22% 68%,30% 50%)}.t-ctl.min::after{content:'';position:absolute;left:19px;top:14px;width:3px;height:3px;border-radius:50%;background:var(--titlebar)}.t-ctl.max::before{content:'';position:absolute;left:15px;top:5px;width:11px;height:11px;background:transparent;border:2px solid var(--purple);border-radius:50%}.t-ctl.max::after{content:'';position:absolute;left:5px;top:15px;width:11px;height:11px;border:2px solid var(--accent);border-radius:50%}.t-ctl.max.restore::before{left:5px;top:5px}.t-ctl.max.restore::after{left:15px;top:15px}.t-ctl.close::before{content:'';position:absolute;left:7px;top:7px;width:3px;height:3px;background:var(--danger);box-shadow:4px 0 var(--danger),8px 0 var(--danger),12px 0 var(--danger),0 4px var(--danger),0 8px var(--danger),0 12px var(--danger),0 16px var(--danger),4px 16px var(--danger),16px 0 var(--danger),16px 5px var(--danger),10px 16px var(--danger),15px 12px var(--danger),20px 18px var(--danger),21px 9px var(--danger)}\n")
   out_s(".t-titlebar.ctl-left .t-title{order:4;margin-left:8px}.t-titlebar.ctl-left .t-ctl.close{order:1}.t-titlebar.ctl-left .t-ctl.min{order:2;margin-left:0}.t-titlebar.ctl-left .t-ctl.max{order:3}\n")
   out_s(".t-titlebar.ctl-plain .t-ctl.min{background:var(--on-hover);clip-path:none;height:2px}.t-titlebar.ctl-plain .t-ctl.min::after{display:none}.t-titlebar.ctl-plain .t-ctl.max::before{background:transparent;border:2px solid var(--on-hover);border-radius:0}.t-titlebar.ctl-plain .t-ctl.close::before{background:var(--on-hover);box-shadow:3px 3px var(--on-hover),6px 6px var(--on-hover),10px 0 var(--on-hover),7px 3px var(--on-hover),4px 6px var(--on-hover),0 10px var(--on-hover),13px 7px var(--on-hover)}\n")
   out_s(".t-winbody{flex:1;min-height:0}\n")
@@ -19346,9 +19366,9 @@ fn html_page() {
   out_s(".t-toggle.disabled .t-track{background:var(--surface)}.t-toggle.disabled .t-knob{background:var(--dim)}\n")
   out_s(".t-table{border-collapse:collapse;width:100%;max-width:100%;table-layout:fixed;background:var(--surface);border:1px solid var(--border);border-radius:10px;overflow:hidden}\n")
   out_s(".t-table th,.t-table td{padding:8px 12px;height:36px;text-align:left;vertical-align:middle;border-bottom:1px solid var(--divider);border-right:1px solid var(--divider);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\n")
-  out_s(".t-table thead th{background:var(--depth);color:#fff}\n")
+  out_s(".t-table thead th{background:var(--titlebar);color:var(--titlebar-text)}\n")
   out_s(".t-table tbody tr:nth-child(even) td{background:var(--bg)}\n")
-  out_s(".t-table tbody tr:hover td{background:var(--purple);color:#fff}\n")
+  out_s(".t-table tbody tr:hover td{background:var(--purple);color:#fff}.t-table td.sel{background:var(--accent)!important;color:#fff}.t-slider{cursor:pointer;touch-action:none}\n")
   out_s(".t-tree,.t-tree ul{list-style:none;margin:0;padding:0}.t-tnode>ul{margin-left:20px}\n")
   out_s(".t-tlabel{display:flex;align-items:center;gap:6px;height:32px;padding:0 8px;border-radius:8px;cursor:pointer;white-space:nowrap;overflow:hidden}\n")
   out_s(".t-tlabel:hover{background:var(--purple);color:#fff}.t-tnode.sel>.t-tlabel{background:var(--accent);color:#fff}\n")
@@ -19446,6 +19466,10 @@ fn html_page() {
        n_kind[i] == K_ACCORDION || n_kind[i] == K_SECTION ||
        n_kind[i] == K_TABS || n_kind[i] == K_DOCK ||
        n_kind[i] == K_STEPPER || n_kind[i] == K_RICHTEXT ||
+       n_kind[i] == K_SLIDER || n_kind[i] == K_CHECKBOX ||
+       n_kind[i] == K_RADIO || n_kind[i] == K_TOGGLE ||
+       n_kind[i] == K_ITEM || n_kind[i] == K_TNODE ||
+       n_kind[i] == K_TABLE || n_kind[i] == K_WINDOW ||
        n_caret[i] >= 0 || n_sel0[i] >= 0 ||
        has_flag(i, F_DRAGGABLE) ||
        has_flag(i, F_DROPZONE) { r3_any = true }
@@ -19503,6 +19527,11 @@ fn html_page() {
     // dock buttons: select one, announce via toast
     out_s("document.querySelectorAll('.t-dock').forEach(function(dk){var btns=Array.prototype.slice.call(dk.querySelectorAll(':scope>.t-button'));btns.forEach(function(b){b.addEventListener('click',function(){if(b.classList.contains('disabled'))return;btns.forEach(function(o){o.classList.toggle('primary',o===b);o.classList.toggle('ghost',o!==b);o.setAttribute('aria-pressed',o===b?'true':'false')});var name=(b.textContent||'').trim();var toast=document.querySelector('.t-toast');if(toast){toast.hidden=false;var lb=toast.querySelector('.t-label');if(lb)lb.textContent=name+' selected'}b.dispatchEvent(new CustomEvent('tokui-dock',{bubbles:true,detail:{id:b.id,name:name}}))})})});")
     out_s("document.querySelectorAll('.t-select').forEach(function(sel){sel.addEventListener('change',function(){var v=sel.value;if(v==='dark'||v==='light'){document.documentElement.dataset.mode=v}else if(v==='auto'){delete document.documentElement.dataset.mode}else{return}document.dispatchEvent(new CustomEvent('tokui-mode',{detail:{mode:v}}))})});")
+    out_s("document.querySelectorAll('.t-checkbox input,.t-radio input,.t-toggle input').forEach(function(inp){inp.addEventListener('change',function(){var lb=inp.closest('label');if(lb)lb.classList.toggle('on',inp.checked);inp.setAttribute('aria-checked',inp.checked?'true':'false');inp.dispatchEvent(new CustomEvent('tokui-change',{bubbles:true,detail:{id:inp.id,checked:inp.checked,value:inp.value}}))})});")
+    out_s("document.querySelectorAll('.t-slider').forEach(function(sl){var fill=sl.querySelector('.t-fill');sl.tabIndex=0;sl.setAttribute('role','slider');sl.setAttribute('aria-valuemin','0');sl.setAttribute('aria-valuemax','100');function set(v){v=Math.max(0,Math.min(100,Math.round(v)));if(fill)fill.style.width=v+'%';sl.dataset.value=v;sl.setAttribute('aria-valuenow',v);sl.dispatchEvent(new CustomEvent('tokui-change',{bubbles:true,detail:{id:sl.id,value:v}}))}function at(ev){var r=sl.getBoundingClientRect();set((ev.clientX-r.left)/r.width*100)}sl.addEventListener('pointerdown',function(ev){ev.preventDefault();sl.setPointerCapture(ev.pointerId);at(ev);function mv(e){at(e)}function up(){sl.removeEventListener('pointermove',mv);sl.removeEventListener('pointerup',up)}sl.addEventListener('pointermove',mv);sl.addEventListener('pointerup',up)});sl.addEventListener('keydown',function(ev){var v=+(sl.dataset.value||0);if(ev.key==='ArrowRight'||ev.key==='ArrowUp'){set(v+5);ev.preventDefault()}if(ev.key==='ArrowLeft'||ev.key==='ArrowDown'){set(v-5);ev.preventDefault()}});set(parseFloat(fill?fill.style.width:0)||0)});")
+    out_s("document.querySelectorAll('.t-list>.t-item,.t-menu>.t-item,.t-contextmenu>.t-item').forEach(function(it){it.addEventListener('click',function(){if(it.classList.contains('disabled'))return;Array.prototype.forEach.call(it.parentElement.children,function(o){o.classList.toggle('sel',o===it)});it.dispatchEvent(new CustomEvent('tokui-select',{bubbles:true,detail:{id:it.id,name:(it.textContent||'').trim()}}))})});")
+    out_s("document.querySelectorAll('.t-tnode').forEach(function(tn){var lb=tn.querySelector(':scope>.t-tlabel');if(!lb)return;lb.addEventListener('click',function(ev){var ul=tn.querySelector(':scope>ul');var chev=tn.querySelector(':scope>.t-tlabel>.t-chev');if(ul&&ev.target===chev){ul.hidden=!ul.hidden;tn.setAttribute('aria-expanded',ul.hidden?'false':'true');chev.textContent=ul.hidden?'▸':'▾';ev.stopPropagation();return}document.querySelectorAll('.t-tnode.sel').forEach(function(o){o.classList.remove('sel');o.setAttribute('aria-selected','false')});tn.classList.add('sel');tn.setAttribute('aria-selected','true');tn.dispatchEvent(new CustomEvent('tokui-select',{bubbles:true,detail:{id:tn.id,name:(lb.textContent||'').trim()}}))})});")
+    out_s("document.querySelectorAll('.t-table').forEach(function(tb){var ths=tb.querySelectorAll('thead th');ths.forEach(function(th,i){th.style.cursor='pointer';th.addEventListener('click',function(){var desc=th.dataset.desc==='1';ths.forEach(function(o){delete o.dataset.desc});th.dataset.desc=desc?'0':'1';var body=tb.querySelector('tbody');if(!body)return;var rows=Array.prototype.slice.call(body.querySelectorAll('tr'));rows.sort(function(a,b){var x=a.children[i]?a.children[i].textContent.trim():'',y=b.children[i]?b.children[i].textContent.trim():'';var nx=parseFloat(x),ny=parseFloat(y);var c=(!isNaN(nx)&&!isNaN(ny))?nx-ny:(x<y?-1:x>y?1:0);return desc?-c:c});rows.forEach(function(r){body.appendChild(r)});tb.dispatchEvent(new CustomEvent('tokui-sort',{bubbles:true,detail:{id:tb.id,col:i,desc:desc}}))})});tb.querySelectorAll('tbody td').forEach(function(td){td.addEventListener('click',function(){tb.querySelectorAll('td.sel').forEach(function(o){o.classList.remove('sel')});td.classList.add('sel')})})});")
     out_s("document.querySelectorAll('.t-titlebar').forEach(function(tb){var win=tb.parentElement;function ctl(c){return tb.querySelector('.t-ctl.'+c)}var mn=ctl('min'),mx=ctl('max'),cl=ctl('close');if(mn)mn.addEventListener('click',function(){win.classList.toggle('minimized')});if(mx)mx.addEventListener('click',function(){var on=win.classList.toggle('max');mx.classList.toggle('restore',on);mx.title=on?'restore':'maximize';mx.setAttribute('aria-label',mx.title)});if(cl)cl.addEventListener('click',function(){win.hidden=true;var b=document.createElement('button');b.className='t-button primary t-reopen';b.textContent='Reopen '+(tb.querySelector('.t-title')?tb.querySelector('.t-title').textContent:'window');b.addEventListener('click',function(){win.hidden=false;b.remove()});document.body.appendChild(b)})});")
     out_s("</script>")
   }
@@ -20635,6 +20664,7 @@ fn tu_mode(id:i64) -> i64 {
     C_BG = 0xF4F4F8; C_SURFACE = 0xE8E8EE; C_HOVER = 0xD6D6DE
     C_DIVIDER = 0xD6D6DE; C_TEXT = 0x23232C; C_DIM = 0x555562
     C_DEEP = 0xFFFFFF
+    C_TITLEBAR = 0xE8E8EE; C_TITLEBAR_TEXT = 0x23232C
     live_rebuild()
     ret 1
   }
@@ -20643,6 +20673,7 @@ fn tu_mode(id:i64) -> i64 {
     C_BG = 0x23232C; C_SURFACE = 0x2E2E38; C_HOVER = 0x3D3D4A
     C_DIVIDER = 0x3D3D4A; C_TEXT = 0xFFFFFF; C_DIM = 0xBEBEC9
     C_DEEP = 0x101014
+    C_TITLEBAR = C_DEPTH; C_TITLEBAR_TEXT = 0xFFFFFF
     live_rebuild()
     ret 1
   }
@@ -22149,7 +22180,7 @@ fn tu_rgba_rows(y0:i64, rows:i64) -> []u8 {
 // Window/dialog title controls are synthetic candidates at
 // their window's place in paint order (before its children,
 // which start below the 40px title bar): centres
-// x+w-60/-40/-20, y+20, hit box |dx| <= 10, |dy| <= 11 --
+// x+w-84/-52/-20, y+20, hit box |dx| <= 15, |dy| <= 16 --
 // the same geometry the runtime host hit-tests. A control
 // hit reports the window node (its id, possibly empty),
 // kind "window"/"dialog", tu_hit_control() 1 minimize /
@@ -22223,10 +22254,10 @@ fn hit_walk(node:i64, cx:i64, cy:i64, cw:i64, ch:i64) {
        n_kind[node] == K_DIALOG {
       for d in 0..3 {
         ccx := ctl_cx(x, w, d)
-        if iabs(px - ccx) <= 10 &&
-           iabs(py - (y + g_titlebar_h / 2)) <= 11 {
-          hit_record(node, d + 1, ccx - 10, y + 9,
-                     21, 23)
+        if iabs(px - ccx) <= 15 &&
+           iabs(py - (y + g_titlebar_h / 2)) <= 16 {
+          hit_record(node, d + 1, ccx - 15, y + 4,
+                     31, 33)
         }
       }
     }
@@ -22924,7 +22955,237 @@ fn rich_set_sel(node:i64, anchor:i64, caret:i64) {
     n_sel1[node] = anchor
   }
 }
+
+// ---- direct manipulation: checkbox/radio/toggle/slider/
+// item/tnode/cell activation + slider & scrollbar drag ----
+// Geometry-based (rows need no id=), smallest containing
+// box wins; hidden subtrees and closed section/tnode
+// descendants never activate.
+g_slider_drag := -1
+g_scroll_drag := -1
+g_scroll_grab := 0
+fn geom_visible(node:i64) -> bool {
+  n := node
+  for n >= 0 {
+    if node_hidden(n) && n_kind[n] != K_POPOVER {
+      ret false
+    }
+    n = n_parent[n]
+  }
+  n = n_parent[node]
+  for n >= 0 {
+    if (n_flags[n] / F_OPEN) % 2 == 0 &&
+       (n_kind[n] == K_SECTION || n_kind[n] == K_TNODE) {
+      ret false
+    }
+    n = n_parent[n]
+  }
+  ret true
+}
+fn geom_node_at(x:i64, y:i64) -> i64 {
+  best := -1
+  best_area := 0
+  for i in 0..g_nnodes {
+    k := n_kind[i]
+    if k != K_CHECKBOX && k != K_RADIO && k != K_TOGGLE &&
+       k != K_SLIDER && k != K_ITEM && k != K_TNODE &&
+       k != K_CELL {
+      continue
+    }
+    if has_flag(i, F_DISABLED) || !geom_visible(i) {
+      continue
+    }
+    if k == K_ITEM && item_is_sep(i) { continue }
+    hh := n_rh[i]
+    if k == K_TNODE && hh > 32 { hh = 32 }
+    if n_rw[i] <= 0 || hh <= 0 { continue }
+    if x < n_x[i] || x >= n_x[i] + n_rw[i] ||
+       y < n_y[i] || y >= n_y[i] + hh {
+      continue
+    }
+    area := n_rw[i] * hh
+    if best < 0 || area <= best_area {
+      best = i
+      best_area = area
+    }
+  }
+  ret best
+}
+fn slider_set_at(node:i64, x:i64) -> bool {
+  if n_rw[node] <= 0 { ret false }
+  v := (x - n_x[node]) * 100 / n_rw[node]
+  if v < 0 { v = 0 }
+  if v > 100 { v = 100 }
+  if v == n_val[node] { ret false }
+  n_val[node] = v
+  ev_node(9, node, -1)
+  ret true
+}
+fn activate_at(x:i64, y:i64) -> bool {
+  node := geom_node_at(x, y)
+  if node < 0 { ret false }
+  k := n_kind[node]
+  if k == K_CHECKBOX || k == K_TOGGLE {
+    on := !checked(node)
+    a11y_set_flag(node, F_ON, on)
+    a11y_set_flag(node, F_SEL, false)
+    ev_node(9, node, -1)
+    relayout()
+    ret true
+  }
+  if k == K_RADIO {
+    a11y_select_node(node)
+    ev_node(9, node, -1)
+    relayout()
+    ret true
+  }
+  if k == K_SLIDER {
+    g_slider_drag = node
+    slider_set_at(node, x)
+    live_rebuild()
+    ret true
+  }
+  if k == K_ITEM {
+    a11y_select_node(node)
+    ev_node(8, node, -1)
+    relayout()
+    ret true
+  }
+  if k == K_TNODE {
+    if n_first[node] >= 0 && x < n_x[node] + 20 {
+      set_open(node, !tnode_open(node))
+    } else {
+      for i in 0..g_nnodes {
+        if n_kind[i] == K_TNODE && i != node {
+          a11y_set_flag(i, F_SEL, false)
+        }
+      }
+      a11y_set_flag(node, F_SEL, true)
+    }
+    ev_node(9, node, -1)
+    relayout()
+    ret true
+  }
+  if k == K_CELL {
+    row := n_parent[node]
+    tbl := n_parent[row]
+    if tbl < 0 || n_kind[tbl] != K_TABLE { ret false }
+    if has_flag(row, F_HEAD) {
+      col := 0
+      c := n_first[row]
+      for c >= 0 && c != node { col += 1; c = n_next[c] }
+      desc := 0
+      if n_val[tbl] == col + 1 { desc = 1 }
+      if desc == 1 { n_val[tbl] = 0 - (col + 1) }
+      else { n_val[tbl] = col + 1 }
+      ret sort_table_node(tbl, col, desc)
+    }
+    for i in 0..g_nnodes {
+      if n_kind[i] == K_CELL && i != node {
+        a11y_set_flag(i, F_SEL, false)
+      }
+    }
+    a11y_set_flag(node, F_SEL, true)
+    ev_node(8, node, -1)
+    relayout()
+    ret true
+  }
+  ret false
+}
+// Scrollbar thumb grab / track page, geometry as painted
+// (8px gutter at x+w-10, track y+2..y+h-2).
+fn scrollbar_at(x:i64, y:i64) -> i64 {
+  best := -1
+  for i in 0..g_nnodes {
+    if !is_scrollable(i) || n_smax[i] <= 0 { continue }
+    if !geom_visible(i) { continue }
+    if x >= n_x[i] + n_rw[i] - 12 &&
+       x < n_x[i] + n_rw[i] &&
+       y >= n_y[i] && y < n_y[i] + n_rh[i] {
+      best = i
+    }
+  }
+  ret best
+}
+fn scroll_thumb_top(node:i64) -> i64 {
+  track := n_rh[node] - 4
+  th := scroll_thumb_h(node)
+  ret n_y[node] + 2 + (track - th) * n_sy_eff[node] /
+    n_smax[node]
+}
+fn scrollbar_down(x:i64, y:i64) -> bool {
+  node := scrollbar_at(x, y)
+  if node < 0 { ret false }
+  th := scroll_thumb_h(node)
+  top := scroll_thumb_top(node)
+  if y >= top && y < top + th {
+    g_scroll_drag = node
+    g_scroll_grab = y - top
+    ret true
+  }
+  // track click: page toward the click
+  dir := 1
+  if y < top { dir = -1 }
+  step := n_rh[node] - def_pad(node) * 2 - 18
+  if step < 18 { step = 18 }
+  n_sy[node] = n_sy_eff[node] + dir * step
+  n_vel[node] = 0
+  n_over[node] = 0
+  relayout()
+  ret true
+}
+// Wheel/trackpad over a scrollable: innermost containing
+// scroll node wins. dy is pixels (host scales notches).
+fn tu_pointer_scroll(x:i64, y:i64, dy:i64) -> bool {
+  best := -1
+  best_area := 0
+  for i in 0..g_nnodes {
+    if !is_scrollable(i) || n_smax[i] <= 0 { continue }
+    if !geom_visible(i) { continue }
+    if x < n_x[i] || x >= n_x[i] + n_rw[i] ||
+       y < n_y[i] || y >= n_y[i] + n_rh[i] {
+      continue
+    }
+    area := n_rw[i] * n_rh[i]
+    if best < 0 || area <= best_area {
+      best = i
+      best_area = area
+    }
+  }
+  if best < 0 || dy == 0 { ret false }
+  before := n_sy_eff[best]
+  n_sy[best] = before + dy
+  n_vel[best] = 0
+  n_over[best] = 0
+  relayout()
+  ret n_sy_eff[best] != before
+}
 fn tu_pointer_move(x:i64, y:i64) -> bool {
+  if g_ptr_down == 1 && g_slider_drag >= 0 {
+    if slider_set_at(g_slider_drag, x) {
+      live_rebuild()
+      ret true
+    }
+    ret false
+  }
+  if g_ptr_down == 1 && g_scroll_drag >= 0 {
+    node := g_scroll_drag
+    track := n_rh[node] - 4
+    th := scroll_thumb_h(node)
+    span := track - th
+    if span > 0 {
+      off := (y - g_scroll_grab - (n_y[node] + 2)) *
+        n_smax[node] / span
+      if off != n_sy_eff[node] {
+        n_sy[node] = off
+        n_vel[node] = 0
+        n_over[node] = 0
+        relayout()
+        ret true
+      }
+    }
+    ret false
+  }
   if g_ptr_down == 1 && g_split_drag >= 0 {
     node := g_split_drag
     ratio := split_ratio(node)
@@ -23078,6 +23339,8 @@ fn tu_pointer_down(x:i64, y:i64) -> bool {
      tab_select_node(hit) {
     changed = true
   }
+  if scrollbar_down(x, y) { changed = true }
+  else if activate_at(x, y) { changed = true }
   // per-field focus: down on a field focuses it, down
   // anywhere else blurs
   if focusable_node(hit) {
@@ -23158,6 +23421,8 @@ fn tu_pointer_down(x:i64, y:i64) -> bool {
 fn tu_pointer_up(x:i64, y:i64) -> bool {
   g_rich_drag = -1
   g_split_drag = -1
+  g_slider_drag = -1
+  g_scroll_drag = -1
   changed := false
   if g_ptr_down == 1 || g_live_pressed >= 0 {
     changed = true
@@ -23171,6 +23436,8 @@ fn tu_pointer_up(x:i64, y:i64) -> bool {
 fn tu_pointer_leave() -> bool {
   g_rich_drag = -1
   g_split_drag = -1
+  g_slider_drag = -1
+  g_scroll_drag = -1
   changed := hover_to(-1)
   if g_live_pressed >= 0 || g_ptr_down == 1 {
     changed = true
@@ -24045,6 +24312,19 @@ fn tu_set_text(id:[]u8, text:[]u8) -> bool {
 // Widget promotions host APIs. Accordion ids name a
 // section; stepper/richtext ids name the widget.
 // Unknown/wrong-kind ids are values, never errors.
+// Checked/selected state by id: 1 on, 0 off, -1 unknown.
+fn tu_checked(id:[]u8) -> i64 {
+  node := find_id(id)
+  if node < 0 { ret -1 }
+  if checked(node) { ret 1 }
+  ret 0
+}
+// Slider value 0..100 by id, -1 unknown/not a slider.
+fn tu_slider_value(id:[]u8) -> i64 {
+  node := find_id(id)
+  if node < 0 || n_kind[node] != K_SLIDER { ret -1 }
+  ret n_val[node]
+}
 fn tu_accordion_open(id:[]u8) -> i64 {
   node := find_id(id)
   if node < 0 || n_kind[node] != K_SECTION { ret -1 }
@@ -24369,7 +24649,11 @@ g_grp_start := alloc(i64, 8192)
 g_grp_len := alloc(i64, 8192)
 fn tu_table_sort(id:[]u8, col:i64, desc:i64) -> bool {
   node := find_id(id)
-  if node < 0 || n_kind[node] != K_TABLE || col < 0 {
+  if node < 0 { ret false }
+  ret sort_table_node(node, col, desc)
+}
+fn sort_table_node(node:i64, col:i64, desc:i64) -> bool {
+  if n_kind[node] != K_TABLE || col < 0 {
     ret false
   }
   table_place(node)

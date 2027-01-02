@@ -2214,9 +2214,9 @@ fn rt_drain_render() -> bool !io {
 // 2 title, 3 close, 4 minimize, 5 maximize (title-bar
 // controls), 6 resize edge (handle bits 1 L, 2 R, 4 T,
 // 8 B), 7 taskbar. Controls sit on the RIGHT in Windows
-// order minimize/maximize/close (settled 2026-12-22
-// evening: blue rocket, Violet square / double-ring
-// restore, red pixel-delete B), centres x+w-60/-40/-20, y+20 in
+// order minimize/maximize/close (blue rocket,
+// double-ring maximize/restore, red square
+// disintegrating close), centres x+w-84/-52/-20, y+20 in
 // the 40px title bar -- the window primitive paints them,
 // the host hit-tests the same centres.
 fn rt_abs(v:i64) -> i64 {
@@ -2304,9 +2304,9 @@ fn rt_hit(x:i64, y:i64) {
       ctl := 0
       for d in 0..3 {
         // d 0 minimize, 1 maximize, 2 close (right side)
-        cx := c_x[i] + c_w[i] - 60 + d * 20
-        if rt_abs(x - cx) <= 10 &&
-           rt_abs(y - (c_y[i] + 20)) <= 11 {
+        cx := c_x[i] + c_w[i] - 84 + d * 32
+        if rt_abs(x - cx) <= 15 &&
+           rt_abs(y - (c_y[i] + 20)) <= 16 {
           if d == 0 { ctl = 4 }
           else if d == 1 { ctl = 5 }
           else { ctl = 3 }

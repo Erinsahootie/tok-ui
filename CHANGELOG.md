@@ -35,6 +35,26 @@ the packed version encoding cannot represent
 0.99.1-0.99.99 are patch releases addressing the
 remaining 1.0 readiness items.
 
+## Unreleased — window controls (2027-01-01)
+
+- Close is a red square disintegrating: a pixel square
+  whose bottom-right corner breaks into drifting pixels
+  (not an X), native + HTML + wm-model + wgpu examples.
+- Maximize and restore are both the blue-front /
+  Violet-back double ring.
+- Titlebar controls use a comfortable 32px pitch
+  (centres x+w-84/-52/-20) with matching hit targets,
+  replacing the cramped 20px cells.
+- Titlebar follows dark/light mode (native + HTML).
+- Direct manipulation: checkbox/radio/toggle/slider
+  (click + drag), list/menu item select, tree node
+  select/expand, table header sort + cell select, in
+  native pointer handling and HTML script alike.
+- Native scrolling: wheel/trackpad over a scrollable
+  (`tu_pointer_scroll`), scrollbar thumb drag and track
+  paging; the Wayland host scales axis values to pixels
+  and accumulates fractions instead of truncating.
+
 ## Unreleased — native all-elements app (2027-01-01)
 
 - `examples/all-elements.tok`: the all-elements test

@@ -8,7 +8,7 @@
 // (never mixed in one area -- a violating style
 // request is coerced and named, not honoured).
 // Window controls carry Erin's settled glyphs
-// (blue rocket minimize, Violet square maximize,
+// (blue rocket minimize, double-ring maximize,
 // double-ring restore, pixel-delete close).
 // Capped catalog + host-added icons (relative
 // .svg/.png paths only, no traversal or schemes),

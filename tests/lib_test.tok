@@ -236,10 +236,10 @@ fn main() -> i64 !io {
            tu_hit_test(300, 20) && tu_hit_control() == 3 &&
            eq(tu_hit_id(), "win") &&
            eq(tu_hit_kind(), "window") &&
-           tu_hit_x() == 290 && tu_hit_y() == 9 &&
-           tu_hit_w() == 21 && tu_hit_h() == 23)
-  lt_check("hit-control-min-max", tu_hit_test(260, 20) &&
-           tu_hit_control() == 1 && tu_hit_test(280, 20) &&
+           tu_hit_x() == 285 && tu_hit_y() == 4 &&
+           tu_hit_w() == 31 && tu_hit_h() == 33)
+  lt_check("hit-control-min-max", tu_hit_test(236, 20) &&
+           tu_hit_control() == 1 && tu_hit_test(268, 20) &&
            tu_hit_control() == 2)
   lt_check("hit-titlebar-plain", tu_hit_test(160, 20) &&
            tu_hit_control() == 0 && eq(tu_hit_id(), "win"))
@@ -418,6 +418,55 @@ fn main() -> i64 !io {
            tu_scroll_to_thumb("feed", 98) == 108 &&
            tu_scroll_to_thumb("feed", 2) == 0 &&
            tu_scroll_thumb_y("nope") == -1)
+  // pointer wheel + scrollbar thumb drag (native scroll)
+  st = tu_compile(scroll_src, "scroll.tui", 400, 300)
+  tu_scroll_to("feed", 0)
+  lt_check("pointer-scroll-wheel",
+           tu_pointer_scroll(50, 50, 54) &&
+           tu_scroll_y("feed") == 54 &&
+           tu_pointer_scroll(50, 50, 0 - 54) &&
+           tu_scroll_y("feed") == 0 &&
+           !tu_pointer_scroll(50, 250, 54))
+  // thumb at top: track x 390..398, thumb y 2..48
+  tu_pointer_down(394, 10)
+  tu_pointer_move(394, 60)
+  tu_pointer_up(394, 60)
+  lt_check("pointer-scrollbar-drag",
+           tu_scroll_y("feed") > 0)
+  tu_scroll_to("feed", 0)
+  // direct manipulation: checkbox/radio/toggle/slider/
+  // item/tnode/cell activate on pointer down
+  act_src := "col pad=0 gap=0 { checkbox \"Enabled\" on id=cb radio \"A\" sel name=g value=a id=ra radio \"B\" name=g value=b id=rb toggle \"N\" on id=tg slider 65 id=sl w=200 list id=ls { item \"One\" sel item \"Two\" } tree id=tr { tnode \"src\" open { tnode \"main.tok\" id=mn } } table id=tb { row head { cell \"Name\" cell \"Score\" } row { cell \"Beta\" cell \"7\" } row { cell \"Alpha\" cell \"42\" } } }"
+  st = tu_compile(act_src, "act.tui", 400, 600)
+  lt_check("activate-compile", st == 0 &&
+           tu_checked("cb") == 1)
+  tu_pointer_down(10, 14)
+  tu_pointer_up(10, 14)
+  lt_check("activate-checkbox-off",
+           tu_checked("cb") == 0)
+  tu_pointer_down(10, 14)
+  tu_pointer_up(10, 14)
+  lt_check("activate-checkbox-on",
+           tu_checked("cb") == 1)
+  // radio B row (third 28px row), A clears
+  tu_pointer_down(10, 28 * 2 + 14)
+  tu_pointer_up(10, 28 * 2 + 14)
+  lt_check("activate-radio-b",
+           tu_checked("rb") == 1 &&
+           tu_checked("ra") == 0)
+  // toggle row flips off
+  tu_pointer_down(10, 28 * 3 + 14)
+  tu_pointer_up(10, 28 * 3 + 14)
+  lt_check("activate-toggle-off",
+           tu_checked("tg") == 0)
+  // slider click at 25% then drag to 75%
+  tu_pointer_down(50, 28 * 4 + 14)
+  lt_check("activate-slider-click",
+           tu_slider_value("sl") == 25)
+  tu_pointer_move(150, 28 * 4 + 14)
+  tu_pointer_up(150, 28 * 4 + 14)
+  lt_check("activate-slider-drag",
+           tu_slider_value("sl") == 75)
   // caret/selection set/read/click
   caret_src := "col pad=0 gap=0 { input value=\"hello world\" id=who textarea value=\"one\\ntwo three\" rows=3 id=notes }"
   st = tu_compile(caret_src, "caret.tui", 400, 300)

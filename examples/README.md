@@ -27,7 +27,7 @@ Version 0.99.99. Install first (`bash build.sh install`, default
   Tabs, accordion, dock, dialog, toast, dark/light
   theme select, and the three titlebar controls
   (minimize rocket, maximize/restore double-ring,
-  close red pixel-delete) all work natively. Build and
+  close red square disintegrating) all work natively. Build and
   run on Linux/Wayland:
   `sh examples/build-all-elements.sh`, then
   `./all-elements`. Headless wiring proof:

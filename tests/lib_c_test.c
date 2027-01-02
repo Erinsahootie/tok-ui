@@ -112,10 +112,10 @@ int main(void) {
           memcmp((const char *)tokui_hit_id_addr(), "win", 3) == 0 &&
           tokui_hit_kind_len() == 6 &&
           memcmp((const char *)tokui_hit_kind_addr(), "window", 6) == 0 &&
-          tokui_hit_x() == 290 && tokui_hit_y() == 9 &&
-          tokui_hit_w() == 21 && tokui_hit_h() == 23);
+          tokui_hit_x() == 285 && tokui_hit_y() == 4 &&
+          tokui_hit_w() == 31 && tokui_hit_h() == 33);
     check("hit-control-min",
-          tokui_hit_test(260, 20) == 1 &&
+          tokui_hit_test(236, 20) == 1 &&
           tokui_hit_control() == 1);
     check("hit-button",
           tokui_hit_test(20, 70) == 1 &&

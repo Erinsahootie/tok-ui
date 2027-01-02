@@ -129,7 +129,7 @@ cancels. Double-click title toggles maximize.
 
 Chrome rendering contract (`controlRects(win)`, `TOKENS`):
 40px titlebar `#4B0082` white text, controls right in
-Windows order, centres `x+w-60/-40/-20`, `y+20`. Glyphs
+Windows order, centres `x+w-84/-52/-20`, `y+20`. Glyphs
 are the specified R5 set below (superseding this
 section's original blue-line/square-outline/red-O set). Focus ring / snap ghost muted
 turquoise `#2EB8A8`.
@@ -212,11 +212,10 @@ animated):
 
 - minimize: horizontal **solid blue rocket** `#3366FF`,
   nose right, fins top/bottom, porthole.
-- maximize: **Violet square** `#8F00FF` (solid).
-- restore (maximized): **double ring**, blue `#3366FF`
+- maximize AND restore: **double ring**, blue `#3366FF`
   front lower-left, Violet back upper-right.
-- close: **red pixel-delete B** — sparse, with most pixels removed,
-  7 pixels of 2×2; `WmModel.PIXEL_DELETE_B` is the single
+- close: **red square disintegrating** — pixel square,
+  bottom-right corner breaking into drifting 3×3 pixels; `WmModel.PIXEL_DELETE_B` is the single
   offset list used by all rendering surfaces.
 
 Surfaces: `wm-model.js` `controlRects(win[, opts])`
@@ -226,19 +225,18 @@ restore when maximized; `wm.controlRects(id)` reads the
 window's own state), core `tokui.tok` native
 (`emit_window_controls`, existing rect/circle/ring ops
 only, no new draw op) + HTML CSS (clip-path rocket,
-square/double-ring pseudo-elements, box-shadow pixels, restore
+double-ring pseudo-elements, box-shadow pixels, restore
 title when maximized), and both wgpu examples
 (`rustos_shell.rs`, `drag_window.rs`, scaled ×1.5 for
 their 36px cells, restore rings orbiting from frame
-time). The runtime host comment has been updated; its
-hit-test centres are unchanged.
+time). Runtime hit-test centres match (32px pitch).
 
 Animation: `WmModel.controlAnimation(kind, elapsedMs,
 opts)` — pure deterministic frames. Rocket launch 360ms
 (up-right, shrink/fade, exhaust grows), planet orbit
 1600ms loop (front starts 135°, back opposite, radius
 3.5px), pixel dissolve 320ms (per-pixel outward scatter,
-staggered removal), square static. `reducedMotion`:
+staggered removal). `reducedMotion`:
 one-shot animations report completion immediately; the
 orbit rests at 135°.
 

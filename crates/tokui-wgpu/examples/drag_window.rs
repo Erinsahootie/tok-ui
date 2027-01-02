@@ -411,13 +411,12 @@ fn ring(ops: &mut Vec<Op>, cx: f32, cy: f32, r: u16, col: [u8; 3], width: i16) {
 
 /// Settled window controls:
 /// minimize = horizontal solid blue rocket #3366FF,
-/// maximize = Violet square, restore (maximized) =
-/// double ring (blue front / Violet back) orbiting like
-/// two planets (period 1.6s, from frame time `t` seconds,
-/// matching wm-model.js controlAnimation), close = red
-/// pixel-delete B (sparse/almost-gone, same 7 pixel
-/// offsets as wm-model PIXEL_DELETE_B, scaled x1.5 for
-/// these 36px cells). Rocket-launch / pixel-dissolve
+/// maximize AND restore = double ring (blue front /
+/// Violet back) orbiting like two planets (period 1.6s,
+/// from frame time `t` seconds, matching wm-model.js
+/// controlAnimation), close = red square disintegrating
+/// (same pixel offsets as wm-model PIXEL_DELETE_B,
+/// scaled x1.5 for these cells). Rocket-launch / pixel-dissolve
 /// action animation is NOT wired here (no per-control
 /// action clock in this demo) -- the JS model carries
 /// those frames; this paints resting glyphs + orbit.
@@ -443,31 +442,25 @@ fn window_controls(
         fill(ops, Rect { x: cx + dx, y: cy + dy, w, h }, ROCKET, 255, rad);
     }
     circle(ops, cx + 3.0, cy, 2, INDIGO_DEEP, 255); // porthole
-    // square / orbiting double-ring
+    // orbiting double-ring, maximize and restore alike
     let (cx, cy) = max_c;
-    if maximized {
-        let ang = (135.0 + t / 1.6 * 360.0).to_radians();
-        let (ox, oy) = (5.5 * ang.cos(), 5.5 * ang.sin());
-        ring(ops, cx - ox, cy - oy, 8, VIOLET, 3); // back
-        ring(ops, cx + ox, cy + oy, 8, ROCKET, 3); // front
-    } else {
-        fill(
-            ops,
-            Rect { x: cx - 9.0, y: cy - 9.0, w: 18.0, h: 18.0 },
-            VIOLET,
-            255,
-            3,
-        );
-    }
-    // pixel-delete B
+    let _ = maximized;
+    let ang = (135.0 + t / 1.6 * 360.0).to_radians();
+    let (ox, oy) = (5.5 * ang.cos(), 5.5 * ang.sin());
+    ring(ops, cx - ox, cy - oy, 8, VIOLET, 3); // back
+    ring(ops, cx + ox, cy + oy, 8, ROCKET, 3); // front
+    // square disintegrating
     let (cx, cy) = close_c;
     for (dx, dy) in [
-        (-10.5, -9.0), (-6.0, -4.5), (-1.5, 0.0),
-        (4.5, -9.0), (4.5, 4.5), (-10.5, 6.0), (9.0, 1.5),
+        (-13.5, -13.5), (-7.5, -13.5), (-1.5, -13.5),
+        (4.5, -13.5), (-13.5, -7.5), (-13.5, -1.5),
+        (-13.5, 4.5), (-13.5, 10.5), (-7.5, 10.5),
+        (10.5, -13.5), (10.5, -6.0), (1.5, 10.5),
+        (9.0, 4.5), (15.0, 12.0), (16.5, -1.5),
     ] {
         fill(
             ops,
-            Rect { x: cx + dx, y: cy + dy, w: 3.0, h: 3.0 },
+            Rect { x: cx + dx, y: cy + dy, w: 4.5, h: 4.5 },
             RED,
             255,
             0,
@@ -670,7 +663,7 @@ fn build_ops(st: &State, dw: f32, dh: f32, t: f32, info: &FrameInfo) -> DrawList
     );
     text(&mut ops, f.x + 16.0, f.y + 13.0, "TOK-UI GPU 3D - DRAG ME", WHITE, 2.4);
     // Settled controls (2026-12-22 evening): rocket /
-    // square-or-orbiting double-ring / pixel-delete B.
+    // orbiting double-ring / square disintegrating.
     window_controls(
         &mut ops,
         st.control(0).centre(),
@@ -1712,7 +1705,7 @@ fn selftest() -> i32 {
             plain.ops.iter().any(|o| o.kind == kind),
         );
     }
-    // settled glyphs: rocket-blue + Violet square fills,
+    // settled glyphs: rocket-blue + Violet ring,
     // exactly 7 red pixel-delete pixels; maximized build
     // swaps square for orbiting blue/Violet double-ring
     check(

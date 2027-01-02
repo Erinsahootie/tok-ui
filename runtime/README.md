@@ -127,10 +127,9 @@ violet (#8F00FF) agent flash/approval-card ring. The
 title bar
 itself is the component's own `window` primitive. Title text
 is left-aligned and controls are right-aligned in Windows
-order: solid blue rocket #3366FF for minimize, Violet square
-for maximize, double-ring (blue front/Violet back) for
-restore, and red pixel-delete B for close (centres
-x+w-60/-40/-20, y+20 in a 40px bar; activation occurs on
+order: solid blue rocket #3366FF for minimize, double-ring
+(blue front/Violet back) for maximize/restore, and red square disintegrating for close (centres
+x+w-84/-52/-20, y+20 in a 40px bar; activation occurs on
 release over the same control). The colour identity uses the
 project vibrant palette: base #23232C, raised #2E2E38,
 titlebar

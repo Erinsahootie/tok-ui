@@ -178,10 +178,10 @@ Default behaviours (all overridable):
   overlaps children full-box, paint order = source order).
 - `window`/`dialog` get a 40px title bar (title text left,
   controls on the right in Windows order: horizontal solid blue rocket #3366FF =
-  minimize, Violet square = maximize, double-ring
-  (blue front/Violet back) = restore when maximized,
-  red pixel-delete B (sparse/almost-gone, 7 pixels) =
-  close; centres x+w-60/-40/-20, y+20. Native + HTML
+  minimize, double-ring (blue front/Violet back) =
+  maximize and restore, red square disintegrating
+  (pixel square, corner breaking away) =
+  close; centres x+w-84/-52/-20, y+20. Native + HTML
   paint the resting glyph; rustos animates launch /
   orbit / pixel-dissolve from wm-model
   controlAnimation() frames)
@@ -1080,7 +1080,7 @@ ptr+len, outputs as length + `tokui_out_addr()`):
   opened on top); a portal nested inside another portal
   follows its container. Nodes without `id=` never block. Window/dialog
   title controls are synthetic candidates at their window's
-  place in paint order: centres `x+w-60/-40/-20`, `y+20`,
+  place in paint order: centres `x+w-84/-52/-20`, `y+20`,
   hit box `|dx| ≤ 10`, `|dy| ≤ 11` (the runtime host's
   geometry); `tu_hit_control()` is 1 minimize / 2 maximize
   / 3 close (0 = not a control), reporting the window node
@@ -2843,7 +2843,7 @@ and signing/aarch64 blockers reported by name. Example
 ## rustos UI R5-R60 additions (0.45.0-0.99.99)
 
 - **R5 controls**: specified glyphs (rocket/square/
-  double-ring/pixel-delete B) in wm-model descriptors,
+  double-ring/square-disintegrating) in wm-model descriptors,
   core native + HTML, both wgpu examples;
   `controlAnimation()` deterministic launch (360ms) /
   planet-orbit (1600ms loop) / pixel-dissolve (320ms)

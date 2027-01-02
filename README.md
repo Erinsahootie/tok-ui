@@ -20,9 +20,9 @@ Turquoise #40E0D0, Vibrant Blue #0339F8, Vibrant Indigo
 #3C40C6 over neutral greys (#101014..#FFFFFF); active =
 Vibrant Indigo fill, hover = Violet, focus/secondary =
 muted turquoise #2EB8A8, titlebar depth = Indigo. Window title controls
-are positioned on the right in Windows order: horizontal solid blue rocket #3366FF = minimize, Violet square = maximize, blue-front/
-Violet-back double-ring = restore, red pixel-delete B
-(sparse/almost-gone) = close. In rustos they animate
+are positioned on the right in Windows order: horizontal solid blue rocket #3366FF = minimize, blue-front/Violet-back double-ring =
+maximize and restore, red square disintegrating
+(pixel square, corner breaking away) = close. In rustos they animate
 (rocket launch, ring orbit, and pixel dissolution); static hosts paint the resting glyph.
 
 One source file compiles at build time to:
@@ -120,7 +120,7 @@ shells model (`apps-model.js`: launcher/terminal/files/
 settings), R4 GPU shell demo
 (`crates/tokui-wgpu/examples/rustos_shell.rs`, FPS + adapter
 shown, explicit software-rendering labelling), R5 specified window controls
-(rocket/square/double-ring/pixel-delete B native + HTML +
+(rocket/double-ring/square-disintegrating native + HTML +
 both wgpu examples; `controlAnimation()` launch/orbit/
 dissolve frames), R6 dock auto-hide + Alt-Tab MRU models,
 R7 notifications + clipboard-history models, R8 workspaces

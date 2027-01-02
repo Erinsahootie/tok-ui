@@ -10,16 +10,15 @@
 // events in a demo. It paints nothing; the host paints chrome
 // from controlRects()/snapshot() using TOKENS.
 //
-// Settled chrome (Erin, revised 2026-12-22 evening): 40px
-// titlebar, controls right in Windows order, centres
-// x+w-60/-40/-20, y+20 --
+// Settled chrome: 40px titlebar, controls right in
+// Windows order, centres x+w-84/-52/-20, y+20 (32px
+// pitch) --
 //   minimize: horizontal solid blue rocket #3366FF
-//   maximize: Violet #8F00FF square
-//   restore (maximized): double ring, blue front /
+//   maximize AND restore: double ring, blue front /
 //     Violet back
-//   close:    red pixel-delete, B variant (sparse /
-//     almost-gone; PIXEL_DELETE_B below is the pixel list
-//     every surface paints)
+//   close:    red square disintegrating (pixel square,
+//     bottom-right corner breaking away; PIXEL_DELETE_B
+//     below is the pixel list every surface paints)
 // In rustos these animate (rocket launches on minimize,
 // double-ring = two planets orbiting on restore,
 // pixel-delete dissolves on close); KDE/static hosts paint
@@ -58,21 +57,23 @@ var WmModel = (function () {
     restoreFront: "#3366FF", restoreBack: "#8F00FF",
     close: "#E5484D"
   };
-  // Pixel-delete B (sparse/almost-gone): 2x2 red pixels,
-  // top-left offsets from the control centre. A broken X
-  // remnant plus one stray pixel already drifting away.
-  // tokui.tok, the HTML CSS and both wgpu examples paint
-  // exactly these offsets (scaled in the examples).
+  // Square disintegrating: 3x3 red pixel blocks, top-left
+  // offsets from the control centre. Top and left edges
+  // of the square intact, bottom-right corner breaking
+  // into drifting pixels. Not an X. tokui.tok and the
+  // HTML CSS paint exactly these offsets.
   var PIXEL_DELETE_B = [
-    { x: -7, y: -6 }, { x: -4, y: -3 }, { x: -1, y: 0 },
-    { x: 3, y: -6 }, { x: 3, y: 3 }, { x: -7, y: 4 },
-    { x: 6, y: 1 }
+    { x: -9, y: -9 }, { x: -5, y: -9 }, { x: -1, y: -9 },
+    { x: 3, y: -9 }, { x: -9, y: -5 }, { x: -9, y: -1 },
+    { x: -9, y: 3 }, { x: -9, y: 7 }, { x: -5, y: 7 },
+    { x: 7, y: -9 }, { x: 7, y: -4 }, { x: 1, y: 7 },
+    { x: 6, y: 3 }, { x: 10, y: 8 }, { x: 11, y: -1 }
   ];
   var CONTROL_ANIM = {
     minimize: { name: "rocket-launch", durationMs: 360,
       trigger: "minimize", loop: false },
-    maximize: { name: "static-square", durationMs: 0,
-      trigger: "none", loop: false },
+    maximize: { name: "planet-orbit", durationMs: 1600,
+      trigger: "maximize-or-hover", loop: true },
     restore: { name: "planet-orbit", durationMs: 1600,
       trigger: "restore-or-hover", loop: true },
     close: { name: "pixel-dissolve", durationMs: 320,
@@ -151,7 +152,7 @@ var WmModel = (function () {
       frame.scale = round3(1 - 0.45 * p);
       frame.opacity = round3(1 - p);
       frame.exhaust = round3(4 + 10 * p);
-    } else if (kind === "restore") {
+    } else if (kind === "restore" || kind === "maximize") {
       // Two planets orbiting: blue front starts lower-left
       // (135deg, y-down), Violet back opposite; radius
       // 3.5px around the control centre, 1600ms a turn.
@@ -177,7 +178,7 @@ var WmModel = (function () {
         frame.pixels.push({ x: px.x, y: px.y,
           dx: round3(cx / len * 8 * p),
           dy: round3(cy / len * 8 * p),
-          size: round3(2 * (1 - 0.6 * local)),
+          size: round3(3 * (1 - 0.6 * local)),
           opacity: round3(1 - local) });
       }
       frame.opacity = round3(1 - p);
@@ -185,7 +186,7 @@ var WmModel = (function () {
     return frame;
   }
 
-  // Control cells: 20px wide, full titlebar height, centred
+  // Control cells: 32px wide, full titlebar height, centred
   // on the settled centres. Shape/fill/glyph/animation
   // describe the paint; a host that draws the old blue
   // line / square outline / red O is off-spec (2026-12-22
@@ -212,29 +213,34 @@ var WmModel = (function () {
         glyph: { w: 16, h: 12, nose: "right",
           porthole: true },
         animation: anim("minimize"),
-        cx: win.x + win.w - 60 },
+        cx: win.x + win.w - 84 },
       maximized
         ? { kind: "maximize", action: "restore",
             shape: "double-ring",
             color: TOKENS.restoreFront,
             fill: null,
-            glyph: { ringR: 5, ringWidth: 2,
+            glyph: { ringR: 6, ringWidth: 2,
               front: { dx: -3, dy: 3,
                 color: TOKENS.restoreFront },
               back: { dx: 3, dy: -3,
                 color: TOKENS.restoreBack } },
             animation: anim("restore"),
-            cx: win.x + win.w - 40 }
+            cx: win.x + win.w - 52 }
         : { kind: "maximize", action: "maximize",
-            shape: "square",
-            color: TOKENS.maximize, fill: TOKENS.maximize,
-            glyph: { w: 12, h: 12, radius: 2 },
+            shape: "double-ring",
+            color: TOKENS.restoreFront,
+            fill: null,
+            glyph: { ringR: 6, ringWidth: 2,
+              front: { dx: -3, dy: 3,
+                color: TOKENS.restoreFront },
+              back: { dx: 3, dy: -3,
+                color: TOKENS.restoreBack } },
             animation: anim("maximize"),
-            cx: win.x + win.w - 40 },
+            cx: win.x + win.w - 52 },
       { kind: "close", action: "close",
         shape: "pixel-delete", variant: "B",
         color: TOKENS.close, fill: TOKENS.close,
-        glyph: { pixel: 2,
+        glyph: { pixel: 3,
           pixels: PIXEL_DELETE_B.map(function (p) {
             return { x: p.x, y: p.y };
           }) },
@@ -242,9 +248,9 @@ var WmModel = (function () {
         cx: win.x + win.w - 20 }
     ];
     for (var i = 0; i < kinds.length; i++) {
-      kinds[i].x = kinds[i].cx - 10;
+      kinds[i].x = kinds[i].cx - 16;
       kinds[i].y = win.y;
-      kinds[i].w = 20;
+      kinds[i].w = 32;
       kinds[i].h = th;
       kinds[i].cy = win.y + th / 2;
     }

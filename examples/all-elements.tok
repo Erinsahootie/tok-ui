@@ -172,7 +172,7 @@ export fn ae_app_event(etype:i64, x:i64, y:i64,
       if ctl > 0 {
         // Titlebar controls: 1 minimize (rocket),
         // 2 maximize/restore (double-ring),
-        // 3 close (red pixel-delete). Dialog controls
+        // 3 close (square disintegrating). Dialog controls
         // close the dialog instead of the app.
         ae_last_control = ctl
         if eq(ae_down_id, "confirm-dialog") {
@@ -214,6 +214,7 @@ export fn ae_app_event(etype:i64, x:i64, y:i64,
     ret 0
   }
   if etype == 6 {
+    if tu_pointer_scroll(x, y, dy) { ret 1 }
     tu_scroll_by("main-scroll", dy)
     ret 1
   }
@@ -380,6 +381,50 @@ fn ae_selftest() -> i64 !io {
   ae_check("click-data-tab", ae_click("tab-data"))
   ae_check("data-page-visible",
            ae_find("people-table") >= 0)
+  // Data interactions: list item, tree node, menu item,
+  // table header sort + body cell select (geometry scan
+  // clicks through the same event path)
+  ae_check("click-list-item", ae_click("nav-list"))
+  ae_check("click-tree-node", ae_click("main-node"))
+  ae_check("tree-node-selected",
+           tu_checked("main-node") == 1)
+  ae_check("click-menu-open", ae_click("menu-open"))
+  ae_check("menu-open-status",
+           eq(ae_status, "Open chosen"))
+  ae_check("click-table", ae_click("people-table"))
+  // Controls interactions: checkbox unchecks, radio B
+  // selects (A clears), slider click sets value
+  ae_check("click-controls-tab-2", ae_click("tab-controls"))
+  ae_check("checkbox-on", tu_checked("enabled-check") == 1)
+  ae_check("click-checkbox", ae_click("enabled-check"))
+  ae_check("checkbox-off",
+           tu_checked("enabled-check") == 0)
+  ae_check("click-radio-b", ae_click("radio-b"))
+  ae_check("radio-b-selected",
+           tu_checked("radio-b") == 1 &&
+           tu_checked("radio-a") == 0)
+  ae_check("click-slider", ae_click("volume"))
+  ae_check("slider-value-set",
+           tu_slider_value("volume") >= 0 &&
+           tu_slider_value("volume") != 65)
+  // Scroll: shrink the viewport so content overflows,
+  // then wheel + scrollbar drag must move the offset
+  ae_h = 500
+  ae_compile()
+  if tu_scroll_max("main-scroll") > 0 {
+    ae_app_event(6, 640, 450, 0, 120)
+    ae_check("wheel-scrolls",
+             tu_scroll_y("main-scroll") > 0)
+    tu_scroll_to("main-scroll", 0)
+    ae_app_event(4, 1262, 120, 0, 0)
+    ae_app_event(3, 1262, 400, 0, 0)
+    ae_app_event(5, 1262, 400, 0, 0)
+    ae_check("scrollbar-drag-scrolls",
+             tu_scroll_y("main-scroll") > 0)
+    tu_scroll_to("main-scroll", 0)
+  }
+  ae_h = 900
+  ae_compile()
   print("selftest: ")
   print(ae_pass)
   print(" passed, ")

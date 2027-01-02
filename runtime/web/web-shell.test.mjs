@@ -72,8 +72,8 @@ function freshShell() {
   sh.pointerMove(win().x + win().w + 60, win().y + win().h + 40);
   sh.pointerUp(win().x + win().w + 60, win().y + win().h + 40);
   ok(win().w > w0 && win().h > h0, "SE resize grows window");
-  /* control press: minimize centre is x+w-60, y+20 */
-  const cx = win().x + win().w - 60, cy = win().y + 20;
+  /* control press: minimize centre is x+w-84, y+20 */
+  const cx = win().x + win().w - 84, cy = win().y + 20;
   sh.pointerDown(cx, cy); sh.pointerUp(cx, cy);
   eq(win().minimized, true, "rocket control minimizes");
   eq(sh.state().dock.app, "launcher",
@@ -83,7 +83,7 @@ function freshShell() {
   eq(sh.state().focused, "files", "restore focuses");
   /* maximize -> restore (double-ring) via control() */
   sh.control("files", "maximize");
-  eq(win().maximized, true, "violet square maximizes");
+  eq(win().maximized, true, "double-ring maximizes");
   eq(win().x, WebShell.DOCK_W, "maximized clears the dock");
   sh.control("files", "restore");
   eq(win().maximized, false, "double-ring restores");
@@ -100,7 +100,7 @@ function freshShell() {
   sh.pointerUp(WebShell.DOCK_W + 2, 200);
   eq(win().snapped, "left", "release snaps left");
   sh.control("files", "close");
-  eq(win().open, false, "pixel-delete closes");
+  eq(win().open, false, "square-disintegrating closes");
   sh.openApp("files"); await tick();
   eq(win().open, true, "reopen after close");
   /* taskbar toggle focused -> minimize */
