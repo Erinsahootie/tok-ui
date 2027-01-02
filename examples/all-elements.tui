@@ -64,7 +64,9 @@ window "All Elements" {
           panel gradient-h=#7C3AED-#2563EB shadow=8 {
             label "Horizontal gradient panel"
           }
-          image "round21-art.png" h=64 fit=cover
+          // Bare image: placeholder box, no external asset needed,
+          // so this example compiles from a clean checkout.
+          image h=64
         }
       }
       split ratio=38 id=main-split {
