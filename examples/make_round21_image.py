@@ -15,6 +15,7 @@ TURQ = (0x40, 0xE0, 0xD0)
 INDIGO = (0x4B, 0x00, 0x82)
 
 def lerp(a, b, t):
+    """Linearly interpolates between two values."""
     return tuple(round(a[i] + (b[i] - a[i]) * t) for i in range(3))
 
 rows = []
@@ -34,6 +35,7 @@ for y in range(H):
     rows.append(bytes(row))
 
 def chunk(kind, data):
+    """Builds one PNG chunk with its CRC."""
     return (struct.pack(">I", len(data)) + kind + data
             + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF))
 

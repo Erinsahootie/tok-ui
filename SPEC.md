@@ -333,7 +333,48 @@ the default), metric tokens (`tu_metric`/`--metric`:
 radius-small/control/panel/window/dock, titlebar-height, spacing density
 unit), and window-control side/style (`tu_controls`/`--controls
 left,plain`; right side and the default style are the defaults). The
-palette values and state rules below describe the alternate theme. Three
+palette values and state rules below describe the alternate theme.
+
+Depth (neutral default, native and HTML alike): view
+areas are inset wells -- `--well-top` `#0B0E13` to
+`--well-bottom` `#12161E` dark, `#D3DBE7` to `#DFE6EF`
+light, darker than the window background at both stops,
+darkest at the top with an inner-shadow edge
+(`--inset-edge`) and a bottom lip (`--lip`). `panel`
+is the chrome/sidebar surface (lighter than the
+background, easing down to `--depth`); `panel inset`
+and `card inset` are wells, as are standalone
+`list`/`tree`/`scroll`/`table` views and fields
+(`input`/`select`/`textarea`/`stepper`, toggle and
+slider tracks, unchecked checkbox/radio). Raised
+surfaces -- `card`, `menu`, `contextmenu`, `popover`,
+`dialog`, `toast`, `dock`, resting buttons, section
+heads -- use `--raised-top` `#2E3644` to
+`--raised-bottom` `#222936` dark (`#FFFFFF` to
+`#EDF1F7` light) over a soft shadow, so overlays pop
+out over the wells beneath them. Pressed buttons drop
+the shadow and sink. A user `bg=`/`gradient=` always
+wins over the depth default. All six depth tokens are
+overridable (`well-top`, `well-bottom`, `raised-top`,
+`raised-bottom`, `inset-edge`, `lip`).
+
+Every main `window` carries its app icon in the
+top-left corner (`icon=` on the window, otherwise the
+generic app icon), with the title after it. A
+`row titlebar` child sits in the titlebar band after
+the app icon -- folder tabs live there -- clear of the
+window controls on the right; the remaining band is
+the drag region. Native hosts start the compositor
+move only when the application returns 2 for a press
+on empty titlebar, so tabs and controls keep their
+clicks. Right-clicking the app icon hit-tests as
+window control 4; applications offer Focus / Move /
+Bring forward / Push back there, wired to
+`tokui_host_window_op` (1-4). Move is a real
+interactive request where the platform allows it;
+focus and stacking return -1 (unsupported) where the
+compositor owns them, and the application says so
+instead of pretending. Three
 layers: primitives -> semantics ->
 components. Values are consistent between native output and CSS
 variables. The shell uses dark mode by default; light mode is defined
@@ -728,10 +769,25 @@ bilinear weights are its own).
 shelf is as tall as its tallest glyph, 1px padding between
 glyphs. The atlas travels with the draw list (base64 in JSON,
 raw bytes in binary), so hosts never need the font. Today glyph
-sizes are 10×20 (scale 2) and 15×30 (scale 3) Tok Mono
-bitmaps; the packing mechanism is size-general. Tests assert
+sizes are 10×20 (scale 2) and 15×30 (scale 3); the packing
+mechanism is size-general. Atlas alpha is analytic coverage,
+not a 1-bit bitmap: each house font ships one packed 4-bit
+signed-distance field per glyph (15x30; Tok Mono from exact
+stroke distance, Sightline from a distance transform of the
+supersampled outline), with stem darkening so thin stems do
+not wash out. Every size -- fixed scales and `size=1/4` or
+future zoom -- samples the field bilinearly and thresholds
+it at the target scale into the atlas; because the atlas
+re-rasterizes per size, single-channel SDF stays sharp at
+every size and per-frame blitting cost is unchanged.
+Multi-channel distance fields are only needed when a GPU
+magnifies one atlas without re-rasterizing, which this
+pipeline never does. Composed glyphs take the maximum of base
+coverage and mark ink; script/symbol shape definitions get
+partial edge coverage from neighbouring ink. Tests assert
 all 95 printable glyphs rasterize pairwise-distinct at both
-scales, plus the dotted-zero / broken-pipe features.
+scales, plus the dotted-zero / broken-pipe features and
+real intermediate alpha levels.
 
 **Binary encoding (`.tdl`)** — the RustV/bare-metal artifact.
 Version 2 header, 20 bytes: magic `TDL`, version `u8` (=2),
@@ -874,9 +930,9 @@ snap ghost, so chrome needs no extra component compiles.
 - Theming uses configurable tokens: neutral default theme, alternate
 theme by explicit opt-in, and per-token overrides
   (above); per-node `fg=`/`bg=` colour props also exist.
-- No responsive breakpoints: the native scene is resolved for
-  one viewport; the web page uses the same flex/grid rules and
-  reflows, but there is no breakpoint syntax.
+- Responsive breakpoints (below) resolve natively at the
+  compiled viewport width and as media queries in HTML, so
+  one description serves phone, tablet and desktop widths.
 - Accessibility support is incomplete: semantic tags + form/ARIA
   attributes on the web side (above), and since Round 24
   a native accessibility tree export (`tu_a11y_json`,
@@ -1282,6 +1338,8 @@ operation, or device run. Full detail: `hosts/README.md`.
   focused 16384.
 - Props: aria=/role= (HTML semantics override),
   hide-under=/hide-over= (px breakpoints), fg=/bg=#RRGGBB,
+  size=1..4 (text glyph scale; 0/unset = kind default,
+  label 2, heading 3; measure/wrap/paint/HTML follow),
   phase= (spinner degrees), y= (scroll offset px),
   row-h= (vlist row height 8..256).
 - Animation is a pure function of host ms: tu_set_time(ms)
@@ -1297,6 +1355,57 @@ operation, or device run. Full detail: `hosts/README.md`.
   tu_scroll_to re-runs layout+scene+draw without re-parse.
 - CPU raster remains the reference painter (documented fallback); a GPU
 host paints the same draw ops.
+
+## Responsive breakpoints
+
+One description adapts to viewport width; the interface is
+the same at every size, only layout changes. Breakpoint `N`
+means viewport width below `N` px. Native layout resolves
+at the compiled width; HTML emits one deduplicated media
+rule per distinct breakpoint, so a browser window resizing
+across a breakpoint reflows without recompiling.
+
+- `row stack-under=N` / `split stack-under=N`: side-by-side
+  becomes stacked vertically below `N`. Flag shorthand
+  `stack-sm` is `stack-under=600`.
+- `panel|card|col drawer-under=N`: in flow at or over `N`;
+  below `N` it reserves no layout space and becomes a
+  left-edge overlay drawer (width capped at 300px / 85% of
+  viewport, scrim behind, Escape or outside click closes).
+  Flag shorthand `drawer-sm` is `drawer-under=600`. The
+  `open` flag starts it open. A `button drawer-for=<id>`
+  toggles it in HTML (firing a bubbling `tokui-drawer`
+  event) and names the target for native hosts.
+  `tu_drawer_open(id)` / `tu_drawer_toggle(id)` (Tok) and
+  `tokui_drawer_open` / `tokui_drawer_toggle` (C) read and
+  toggle state; the generic overlay open/close/escape APIs
+  also apply. Closed-drawer children are not focusable or
+  hittable; open-drawer children are, in the top layer.
+- `grid cols=K cols-md=M cols-sm=S`: `S` columns below
+  600px, `M` below 900px, otherwise `K`.
+- `row wrap-under=N`: flex-wrap only below `N` (one
+  shrinking line at desktop widths, wrapped lines on
+  narrow screens).
+- `hide-under=N` / `hide-over=N`: omit below/over `N`
+  (existing mechanism, unchanged).
+- Touch targets: below 600px, buttons, tabs, items,
+  inputs, selects, steppers and cells are at least 44px
+  high and checkbox/radio/toggle/slider rows at least
+  36px, natively and in HTML; explicit `h=` still wins.
+  Tab bars scroll horizontally instead of compressing.
+- Validation: breakpoint props on the wrong kind, or a
+  breakpoint outside 200..4000, are compile errors.
+- Truncated labels: a `tab` or `button` label that
+  ellipsises at its arranged width (folder tabs in a
+  titlebar included) shows the full text in a tooltip
+  bubble on hover/focus, natively in the top layer
+  (above the control, below it when there is no room,
+  clamped to the viewport; Escape dismisses until the
+  pointer leaves and returns). HTML carries the full
+  text in `data-full`, sets `title` when truncated at
+  the compiled width, and re-checks on hover/focus so a
+  browser resize is honoured. Labels that fit get no
+  tooltip. There is no marquee scrolling.
 
 ## Round 3 additions (0.6.0)
 

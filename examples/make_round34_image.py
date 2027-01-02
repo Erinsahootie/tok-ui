@@ -18,11 +18,13 @@ INDIGO = (0x4B, 0x00, 0x82)
 
 
 def lerp(a, b, t):
+    """Linearly interpolates between two values."""
     return tuple(round(a[i] + (b[i] - a[i]) * t)
                  for i in range(3))
 
 
 def pixel(x, y, frame):
+    """Returns the pixel colour at a position."""
     t = (x / (W - 1) + y / (H - 1)) / 2
     c = lerp(VIOLET, BLUE, t * 2) if t < 0.5 \
         else lerp(BLUE, TURQ, (t - 0.5) * 2)
@@ -39,11 +41,13 @@ def pixel(x, y, frame):
 
 class BitWriter:
     def __init__(self):
+        """Initialises the object."""
         self.bytes = bytearray()
         self.acc = 0
         self.nbits = 0
 
     def bits(self, value, n):
+        """Writes bits to the encoder stream."""
         self.acc |= (value & ((1 << n) - 1)) << self.nbits
         self.nbits += n
         while self.nbits >= 8:
@@ -52,10 +56,12 @@ class BitWriter:
             self.nbits -= 8
 
     def code(self, value, n):
+        """Writes a Huffman code to the encoder stream."""
         for i in range(n - 1, -1, -1):
             self.bits((value >> i) & 1, 1)
 
     def finish(self):
+        """Finishes encoding and returns the bytes."""
         if self.nbits:
             self.bytes.append(self.acc & 0xFF)
             self.acc = 0
@@ -64,6 +70,7 @@ class BitWriter:
 
 
 def fixed_literal_code(bw, alphabet, entries):
+    """Returns the fixed Huffman literal code for a symbol."""
     bw.bits(0, 1)
     bw.bits(12 - 4, 4)
     for ln in (0, 2, 0, 0, 0, 0, 0, 0, 1, 0, 0, 2):
@@ -109,12 +116,15 @@ def vp8l_stream(w, h, pixels):
 
 
 def chunk(tag, payload):
+    """Builds one PNG chunk with its CRC."""
     return tag + struct.pack("<I", len(payload)) + payload \
         + (b"\0" if len(payload) % 2 else b"")
 
 
 def anim_webp(canvas_w, canvas_h, frames, bg=(0, 0, 0, 0),
               loop=0):
+    """Builds an animated WebP file."""
+
     """frames: dicts x,y,w,h,dur,flags,pixels (or
     lossy=True for an honest-error fixture). flags:
     bit0 dispose-to-bg, bit1 no-blend. bg is (r,g,b,a);
@@ -143,6 +153,7 @@ def anim_webp(canvas_w, canvas_h, frames, bg=(0, 0, 0, 0),
 
 
 def encode():
+    """Encodes the image data."""
     frames = []
     for fr in range(4):
         frames.append({
@@ -156,6 +167,7 @@ def encode():
 
 
 def main():
+    """Program entry point."""
     out = os.path.join(os.path.dirname(
         os.path.abspath(__file__)), "round34-art.webp")
     data = encode()

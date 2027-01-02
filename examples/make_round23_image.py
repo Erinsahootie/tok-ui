@@ -25,6 +25,7 @@ BALL = [(48, 22), (74, 48), (48, 74), (22, 48)]
 
 
 def frame_indices(f):
+    """Returns the frame indices for the animation."""
     bx, by = BALL[f]
     idx = []
     for y in range(H):
@@ -46,10 +47,12 @@ def frame_indices(f):
 
 
 def lzw_encode(indices, min_code):
+    """LZW-encodes image data for a GIF."""
     clear, eoi = 1 << min_code, (1 << min_code) + 1
     bits = []
 
     def emit(code, size):
+        """Emits encoded bytes to the output."""
         for i in range(size):
             bits.append((code >> i) & 1)
 
@@ -91,6 +94,7 @@ def lzw_encode(indices, min_code):
 
 
 def gif():
+    """Builds the GIF file bytes."""
     pal = PALETTE + [(0, 0, 0)]
     out = bytearray(b"GIF89a")
     out += struct.pack("<HHBBB", W, H, 0x82, 0, 0)

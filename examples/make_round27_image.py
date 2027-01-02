@@ -29,6 +29,7 @@ P3_XYZ = [(0.51507496, 0.24117019, -0.00104865),
 
 
 def s15(v):
+    """Encodes an s15Fixed16 value."""
     return struct.pack(">i", round(v * 65536))
 
 
@@ -70,6 +71,7 @@ def icc_profile(xyz_cols, trc, intent=0):
 def para_srgb_trc():
     # IEC sRGB curve as parametric type 3:
     # Y=(aX+b)^g for X>=d else cX
+    """Builds a parametric sRGB tone-response curve."""
     return (b"para" + b"\0" * 4 + struct.pack(">I", 3)
             + b"".join(s15(v) for v in
                        (2.4, 1 / 1.055, 0.055 / 1.055,
@@ -77,15 +79,18 @@ def para_srgb_trc():
 
 
 def curv_gamma_trc(gamma):
+    """Builds a gamma tone-response curve."""
     return (b"curv" + b"\0" * 4 + struct.pack(">I", 1)
             + struct.pack(">H", round(gamma * 256)))
 
 
 def curv_identity_trc():
+    """Builds an identity tone-response curve."""
     return b"curv" + b"\0" * 4 + struct.pack(">I", 0)
 
 
 def chunk(kind, data):
+    """Builds one PNG chunk with its CRC."""
     return (struct.pack(">I", len(data)) + kind + data
             + struct.pack(">I",
                           zlib.crc32(kind + data)
@@ -93,12 +98,14 @@ def chunk(kind, data):
 
 
 def srgb_decode(v):
+    """Decodes an sRGB channel to linear."""
     v /= 255
     return v / 12.92 if v <= 0.04045 else (
         (v + 0.055) / 1.055) ** 2.4
 
 
 def srgb_encode(lin):
+    """Encodes a linear channel to sRGB."""
     lin = max(0.0, min(1.0, lin))
     v = 12.92 * lin if lin <= 0.0031308 else (
         1.055 * lin ** (1 / 2.4) - 0.055)
@@ -114,6 +121,7 @@ XYZ_TO_P3 = [[2.4934969, -0.9313836, -0.4027108],
 
 
 def to_p3(rgb):
+    """Converts a colour to Display P3."""
     lin = [srgb_decode(v) for v in rgb]
     xyz = [sum(SRGB_TO_XYZ[r][c] * lin[c]
                for c in range(3)) for r in range(3)]
@@ -123,10 +131,12 @@ def to_p3(rgb):
 
 
 def to_linear(rgb):
+    """Converts a colour to linear RGB."""
     return tuple(round(srgb_decode(v) * 255) for v in rgb)
 
 
 def png_bytes(extra, encode):
+    """Builds the PNG file bytes."""
     rows = []
     for y in range(H):
         row = bytearray(b"\x00")
@@ -146,11 +156,13 @@ def png_bytes(extra, encode):
 
 
 def iccp(profile):
+    """Builds a PNG ICC-profile chunk."""
     return chunk(b"iCCP", b"tok-icc\x00\x00"
                  + zlib.compress(profile))
 
 
 def main():
+    """Program entry point."""
     here = os.path.dirname(os.path.abspath(__file__))
     files = {
         "round27-srgb.png": png_bytes(

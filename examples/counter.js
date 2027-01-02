@@ -2,6 +2,8 @@
 // needed, so it runs under any capability token. Run with
 // the component runtime (see examples/README.md).
 var n = 0;
+// render: renders the interface source for the current state.
+// UI: links to count, dec, inc, reset.
 function render() {
   return 'window "Counter" {\n' +
     '  col gap=3 pad=4 grow=1 {\n' +

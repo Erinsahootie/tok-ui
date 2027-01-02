@@ -33,6 +33,7 @@ ae_selftest_mode := false
 ae_last_control := 0
 ae_mode := "dark"
 
+// ae_compile: all-elements application — compiles.
 fn ae_compile() -> bool !io {
   if tu_compile(ae_src, "all-elements.tui", ae_w, ae_h) != 0 {
     eprint("all-elements: compile error line ")
@@ -50,6 +51,7 @@ fn ae_compile() -> bool !io {
   ret true
 }
 
+// ae_set_status: all-elements application — sets the status.
 fn ae_set_status(text:[]u8) {
   ae_status = text
   // Toast lives on the Overlays page; set_text works
@@ -59,6 +61,7 @@ fn ae_set_status(text:[]u8) {
 
 // C host asks for a frame: paint the compiled scene and
 // copy RGBA rows into the host buffer.
+// UI: host seam — window events and frame rendering.
 export fn ae_app_render(w:i64, h:i64, rgba:i64,
                         stride:i64) -> i64 !io {
   if w != ae_w || h != ae_h || !ae_compiled {
@@ -87,6 +90,7 @@ export fn ae_app_render(w:i64, h:i64, rgba:i64,
 // id the pointer went down on). Tabs/accordion/select/
 // stepper/popover are handled inside tokui.tok itself;
 // this is the application layer on top.
+// UI: links to dock-files, dock-terminal, confirm-btn, dialog-cancel, dialog-apply, pop-apply.
 fn ae_activate(id:[]u8) -> bool {
   if eq(id, "dock-files") {
     ae_set_status("Files selected")
@@ -135,12 +139,16 @@ fn ae_activate(id:[]u8) -> bool {
 // a = button + mods*256 + key*65536
 // b = dy for scroll, codepoint for text, else 0
 // Resize arrives as ae_app_resize below.
+// UI: host seam — window events and frame rendering.
 export fn ae_app_resize(w:i64, h:i64) -> i64 !io {
   ae_w = w
   ae_h = h
   ae_compiled = false
   ret 1
 }
+// ae_app_event: all-elements application — host seam: handles one host
+// event and reports whether a repaint is needed.
+// UI: host seam — window events and frame rendering.
 export fn ae_app_event(etype:i64, x:i64, y:i64,
                        a:i64, b:i64) -> i64 !io {
   button := a % 256
@@ -260,6 +268,7 @@ export fn ae_app_event(etype:i64, x:i64, y:i64,
 
 ae_pass := 0
 ae_fail := 0
+// ae_check: all-elements application — checks.
 fn ae_check(name:[]u8, ok:bool) !io {
   if ok {
     ae_pass += 1
@@ -288,6 +297,9 @@ fn ae_find(id:[]u8) -> i64 {
   ret -1
 }
 
+// ae_click: all-elements application — routes a click on an element id
+// to its action.
+// UI: routes element-id clicks to application actions.
 fn ae_click(id:[]u8) -> bool !io {
   p := ae_find(id)
   if p < 0 { ret false }
@@ -298,6 +310,9 @@ fn ae_click(id:[]u8) -> bool !io {
   ret true
 }
 
+// ae_click_control: all-elements application — routes a click on a
+// window control to its action.
+// UI: routes element-id clicks to application actions.
 fn ae_click_control(ctl:i64) -> bool !io {
   y := 2
   for y < 44 {
@@ -316,6 +331,7 @@ fn ae_click_control(ctl:i64) -> bool !io {
 }
 
 // Open the theme select and pick Light (second row).
+// UI: host seam — ae_app_event.
 fn ae_pick_theme() -> bool !io {
   if !ae_click("theme-sel") { ret false }
   p := ae_find("theme-sel")
@@ -328,6 +344,9 @@ fn ae_pick_theme() -> bool !io {
   ret eq(tu_select_value("theme-sel"), "light")
 }
 
+// ae_selftest: all-elements application — runs the built-in self-test
+// and returns the failure count.
+// UI: host seam — ae_app_event.
 fn ae_selftest() -> i64 !io {
   ae_selftest_mode = true
   ae_w = 1280
@@ -434,6 +453,7 @@ fn ae_selftest() -> i64 !io {
   ret 0
 }
 
+// main: program entry point.
 fn main() -> i64 !io {
   tu_init()
   path := "examples/all-elements.tui"

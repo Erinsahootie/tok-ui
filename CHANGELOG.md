@@ -35,6 +35,287 @@ the packed version encoding cannot represent
 0.99.1-0.99.99 are patch releases addressing the
 remaining 1.0 readiness items.
 
+## Unreleased — glyph coverage anti-aliasing (2027-01-02)
+
+- Text no longer paints from 1-bit centre-sampled bitmaps.
+  Both house fonts ship one packed 4-bit signed-distance
+  field per glyph (exact stroke distance for Tok Mono,
+  distance transform of the supersampled outline for
+  Sightline) with stem darkening; every size samples it
+  bilinearly into the glyph atlas, so per-frame blitting
+  is unchanged and total font tables are smaller than the
+  old bitmaps. Composed and script glyphs get matching
+  edge coverage. Non-fixed sizes (`size=1/4`) render
+  whole, sharp glyphs; previously they cropped the
+  scale-2 bitmap. Explicit-size line height now fits
+  the glyph cell, descenders included.
+
+## Unreleased — style and comment audit (2027-01-02)
+
+- Shared code/design style guide (`docs/STYLE.md`):
+  corporate documentation, no personal names, every
+  function commented, UI-link comments naming the
+  `.tui` element a function drives. Core sources and
+  example applications are at 100 percent function
+  comment coverage; `tools/style_audit.py` checks it.
+
+## Unreleased — truncated-label tooltips (2027-01-02)
+
+- Tab and button labels that ellipsise show the full
+  text in a hover/focus tooltip bubble natively and via
+  `title`/`data-full` in HTML (re-checked on hover after
+  a browser resize). Fitting labels get no tooltip.
+
+## Unreleased — responsive breakpoints (2027-01-02)
+
+- `stack-under=N` on row/split, `drawer-under=N` on
+  panel/card/col (overlay drawer with scrim, Escape and
+  outside-click close, `button drawer-for=<id>` toggle,
+  `tu_drawer_open/toggle` + C ABI), `cols-sm=`/`cols-md=`
+  on grid, `stack-sm`/`drawer-sm` shorthands for 600px.
+  Native layout resolves at compiled width; HTML emits
+  deduplicated media rules. Below 600px interactive
+  controls are at least 44px high and tab bars scroll.
+- File manager sidebar is a drawer below 600px with a
+  hamburger toggle; split panes stack. All-elements grid
+  and split reflow at phone/tablet widths.
+
+## Unreleased — depth: inset wells, raised overlays (2027-01-01)
+
+- Neutral contrast pass completed with a depth model:
+  view panes are inset wells with a darker-than-background
+  gradient (darkest at the top, inner-shadow edge, bottom
+  lip); `panel` is the lighter chrome/sidebar surface and
+  the new `panel inset` / `card inset` flag marks a well
+  (file-manager view pane and breadcrumb track). Lists,
+  trees, scroll views, tables and fields are wells;
+  cards, menus, context menus, popovers, dialogs, toasts,
+  the dock and resting buttons are raised over soft
+  shadows. Same gradient direction in dark and light,
+  native and HTML; six new overridable depth tokens.
+- File-manager toolbar is icon-only: every action is a
+  40px icon button with a tooltip and an accessible name,
+  no visible text labels. View > Toolbar labels turns
+  the text back on (default off).
+- Every main window shows its app icon in the top-left
+  corner (`icon=` on `window`, generic fallback). A
+  `row titlebar` places its children in the titlebar
+  band after the app icon; the file manager's folder
+  tabs live there, window controls stay right, and the
+  empty band remains the drag region (the application
+  returns 2 for an empty-band press and the host starts
+  the compositor move, so tabs keep their clicks).
+  Right-clicking the app icon (hit control 4) opens
+  Focus / Move / Bring forward / Push back, wired to
+  `tokui_host_window_op`; Move is a real interactive
+  request, focus/stacking report unsupported where the
+  compositor owns them.
+
+## Unreleased — file manager layout, split and details panes (2027-01-01)
+
+- `examples/file-manager.tok` / `examples/file-manager.tui`:
+  the file manager is redesigned around folder tabs at
+  the top, a breadcrumb bar with filter and search, a
+  sectioned sidebar (Home, Pinned, Drives with folder
+  tree, bookmarks, Cloud Drives, Network, Tags,
+  Settings pinned at the bottom), and one toolbar (New
+  menu, cut/copy/paste/rename/share/open-with/trash/
+  delete/undo, Extract, sort menu, view switch, Split
+  and Info toggles). The default is a single pane with
+  a details list (Name / Tag / Date modified, the Tag
+  cell carrying type and size) over its status bar.
+  The Split menu adds a second independent pane
+  (thumbnails, list or details) behind a draggable
+  divider, each pane with its own folder, history,
+  tabs, view, sort, filter, search, selection and
+  status bar, with copy/move between panes by
+  clipboard and drag and drop. The Info toggle adds a
+  details pane with a thumbnail preview and metadata
+  for the selection. Share copies selected paths to
+  the system clipboard; Extract, Cloud Drives, Network
+  and Tags report honestly that they are not supported
+  yet. Settings (theme, hidden files, reverse sort,
+  thumbnails) moves into a dialog from the sidebar.
+  Preview renders accept `--size`, `--view`, `--split`,
+  `--info` and `--select`; `examples/file-manager.png`
+  shows the single-pane layout and
+  `examples/file-manager-split.png` the split layout
+  with thumbnails and the details pane.
+
+## Unreleased — file manager stage 2 (2027-01-01)
+
+- `examples/file-manager.tok`: the file manager grows
+  from read-only browsing to real filesystem operations
+  through the host shim: breadcrumbs and path entry
+  (Ctrl+L), folder tabs with per-tab history, sidebar
+  places (including Trash) and persistent bookmarks,
+  multi-selection, recursive name search, sorting by
+  name/size/date/type with reverse, cut/copy/paste
+  with a name-conflict dialog, rename, new folder/file,
+  move-to-trash (freedesktop layout) with undo,
+  permanent delete with confirmation, properties
+  (permissions, owner, inode, folder contents),
+  open with `xdg-open` or a chosen installed/custom
+  application, drag and drop inside the window, a
+  status bar with selection size and free space, and
+  the standard keyboard shortcuts. Picture files show
+  real thumbnails in the icon view and properties
+  sheet, decoded by runtime-detected system tools
+  (ffmpeg, ImageMagick, gdk-pixbuf-thumbnailer, djxl,
+  dwebp, rsvg-convert, heif-convert, avifdec,
+  dcraw/exiftool for RAW embedded previews) covering
+  JPEG, PNG, GIF, BMP, TIFF, WebP (lossy, lossless,
+  animated first frame), SVG, AVIF, HEIC/HEIF, ICO,
+  PPM/PNM, TGA, QOI and JPEG XL (`.jxl`/`.jpegplus`),
+  cached in the XDG thumbnail cache with an honest
+  icon fallback. Destructive actions
+  ask first; the root and home directory are refused
+  as targets. `examples/file-manager.tui` mirrors the
+  layout; `docs/file-manager.md` documents features,
+  limits and known gaps. The build now uses
+  `--arena-mib 128`. Headless proof:
+  `./file-manager --selftest <fixture>` (real file
+  operations inside the fixture, isolated trash and
+  config via `FM_TRASH_DIR` / `FM_CONFIG_DIR`).
+
+## Unreleased — clubhouse client stage 4 (2027-01-01)
+
+- `examples/clubhouse.tok`: a native clubhouse client
+  over the Wayland host (no browser/HTML), following
+  the file-manager, settings and terminal host pattern.
+  It talks to the clubhouse HTTP JSON API (`GET
+  /whoami`, `GET /rooms`, `GET/POST
+  /rooms/:id/messages`, `GET /tasks`, `GET /locks`)
+  and generates the `examples/clubhouse.tui` layout
+  from the responses: rooms list, messages view, send
+  message (posting, then re-fetching the room), task
+  board grouped open / claimed / done, and gate / lane
+  lock status. Configuration is `TOK_CLUBHOUSE_URL`
+  and `TOK_CLUBHOUSE_TOKEN` from the environment, or
+  `url=` / `token=` lines in
+  `~/.config/tok-ui/clubhouse.conf` (environment wins
+  per value; a file-held token requires mode 0600).
+  The token stays inside the host shim and is never
+  compiled in, displayed, or logged; redirects are not
+  followed. `https://` servers need a libcurl build.
+  With no token or server configured, with an
+  unsupported configuration, with `--offline`, or when
+  a live fetch fails, the application shows a clearly
+  labelled offline demo fixture with sending disabled;
+  demo data is never mixed with live data or presented
+  as live. Headless proofs: `--selftest` (offline
+  demo, forced offline), `--selftest-live` (live event
+  path; posts one message to the first room, for
+  fixture servers), `--show`, `--send`, and `--ppm`.
+  Build: `examples/build-clubhouse.sh`.
+
+## Unreleased — terminal stage 4 (2027-01-01)
+
+- `examples/terminal.tok` / `terminal_host.c` /
+  `terminal.tui`: tabbed terminal (up to eight
+  independent shell sessions, each with its own
+  scrollback, history, directory, title and exit
+  status), scrollback search with highlighting and
+  prev/next navigation, line selection by mouse drag or
+  keyboard with copy/paste (paste inserted, never run;
+  multi-line paste cut to its first line), font family
+  (Tok Mono / Sightline) and size, six colour schemes,
+  visual and audible bell toggles, resize reflow with
+  pseudo-terminal size reporting, shell integration
+  (OSC 0/2 title, OSC 7 directory, BEL, per-command
+  exit status), persisted preferences
+  (`$XDG_CONFIG_HOME/tok-ui/terminal.conf`, atomic,
+  mode 0600), Ctrl+Shift+T/W/C/V/F/A and
+  Ctrl+PageUp/PageDown shortcuts, right-click menu, and
+  http/https/mailto link detection with Ctrl+click
+  opening. Transparency is explicitly not offered (the
+  host buffer is opaque) and the preferences panel says
+  so. The assistant and its confirm-before-run gate are
+  unchanged. New `size=` text prop in `tokui.tok`
+  (glyph scale 1..4; measure, wrap, line step, paint
+  and HTML font-size follow it; defaults unchanged).
+  Build now uses `--arena-mib 96`. Documentation and
+  the feature comparison with xfce4-terminal, including
+  honest gaps (no VT cell grid, no SGR rendering, no
+  full-screen programs), are in `docs/terminal.md`.
+  Self-test: 145 checks through the real event path.
+
+## Unreleased — terminal stage 3 (2027-01-01)
+
+- `examples/terminal.tok`: a native terminal application
+  over the Wayland host (no browser/HTML), following the
+  file-manager and settings host pattern. It runs a real
+  shell session (`$SHELL`, otherwise `/bin/sh`) on a
+  pseudo-terminal via `forkpty` when available, with a
+  labelled plain-pipe fallback, and generates the
+  `examples/terminal.tui` layout from the session:
+  scrollback, command input with history recall,
+  shell-reported working directory, last exit status,
+  clear, copy scrollback, restart, and dark/light
+  select. It is a command-at-a-time terminal, not a full
+  terminal emulator: ANSI sequences are stripped,
+  full-screen programs are unsupported, and commands
+  time out after 20 seconds with interruption and
+  labelled session restart. The assistant panel is
+  local-first: explain-last-error, suggest-command,
+  summarize-output, and plain-language drafting run on
+  deterministic local heuristics, labelled as such, with
+  nothing sent anywhere. An optional endpoint
+  (`TOK_UI_AI_URL`, optional `TOK_UI_AI_KEY` bearer key
+  from the environment only) is contacted only on an
+  explicit assistant request; `https://` needs a libcurl
+  build, and any endpoint failure falls back to the
+  labelled local result. Suggestions never run
+  automatically: a confirmation dialog shows the exact
+  command, with a destructive-command warning, and only
+  its Run button executes it. Headless proofs:
+  `--selftest` (real shell, local heuristics forced),
+  `--run`, `--draft`, `--explain`, `--show`, and
+  `--ppm`. Build: `examples/build-terminal.sh`.
+
+## Unreleased — settings stage 2 (2027-01-01)
+
+- `examples/settings.tok`: a native settings
+  application over the Wayland host (no browser/HTML),
+  following the all-elements host pattern. It loads a
+  persisted `key=value` configuration file
+  (`$XDG_CONFIG_HOME/tok-ui/settings.conf`, otherwise
+  `~/.config/tok-ui/settings.conf`), generates the
+  `examples/settings.tui` layout from it (appearance
+  dark/light/auto and theme selects, font radio group,
+  font-size slider, notifications and reduced-motion
+  toggles, text fields), applies every committed
+  change live, and writes each commit back atomically
+  through `examples/settings_host.c`. Reset defaults
+  is confirmed in a modal dialog; unknown keys are
+  ignored and invalid values are counted, not fatal.
+  Headless proofs: `--selftest` (event-path checks and
+  persistence round trips against a seeded fixture;
+  the real configuration file is never touched),
+  `--show`, and `--ppm`. Build:
+  `examples/build-settings.sh`.
+
+## Unreleased — file manager stage 1 (2027-01-01)
+
+- `examples/file-manager.tok`: a native file manager
+  over the Wayland host (no browser/HTML), following
+  the all-elements host pattern. It reads a real
+  directory (home folder by default) through two
+  read-only host queries in
+  `examples/file_manager_host.c`, generates the
+  `examples/file-manager.tui` layout from the listing
+  (places + folder tree, Details table / List / Icons
+  view tabs, context menu, properties/error dialogs,
+  dark/light and sort selects, filter, hidden-files
+  toggle, back/forward/up/home/refresh), and maps
+  extensions to icons with the file-manager model's
+  mapping. Stage 1 is read-only: opening a folder
+  navigates, opening a file shows properties; nothing
+  is written or launched. Headless proofs:
+  `--selftest` (event-path checks; a fixture folder
+  argument runs the full navigation suite), `--list`,
+  and `--ppm`. Build: `examples/build-file-manager.sh`.
+
 ## Unreleased — window controls (2027-01-01)
 
 - Close is a red square disintegrating: a pixel square

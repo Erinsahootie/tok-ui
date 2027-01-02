@@ -1,0 +1,17 @@
+// Auto-UI demo program: plain functions, no UI code.
+// Generate: python3 tools/autoui.py examples/autoui-demo.tok
+//   --tui examples/autoui-demo.tui --app /tmp/autoui-app.tok
+//   --html /tmp/autoui.html
+// add: returns the sum of two integers.
+fn add(a:i64, b:i64) -> i64 { ret a + b }
+// area: returns the area of a circle from its radius.
+fn area(r:f64) -> f64 { ret 3.14159265 * r * r }
+// greet: returns the greeting name, honouring the loud flag.
+fn greet(name:[]u8, loud:bool) -> []u8 {
+  if loud { ret name }
+  ret name
+}
+// is_even: reports whether an integer is even.
+fn is_even(n:i64) -> bool { ret n % 2 == 0 }
+// main: program entry point; prints a sample sum.
+fn main() !io { print(add(2, 3)); print("\n") }

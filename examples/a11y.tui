@@ -29,7 +29,7 @@ window "Settings" {
       label "Indigo panel, white text" fg=#FFFFFF
     }
     row gap=2 {
-      avatar "EJ" aria="Erin"
+      avatar "EJ" aria="Alpha"
       spinner aria="Loading settings"
       icon bell aria="Notifications"
     }

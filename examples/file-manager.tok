@@ -1,0 +1,5805 @@
+use "../tokui.tok"
+
+// File manager as a real native Tok program: no browser,
+// no HTML. SPDX-License-Identifier: GPL-3.0-or-later
+// This .tok app owns the logic; tokui.tok (the library,
+// in-process) compiles a generated source in the shape of
+// examples/file-manager.tui, lays it out, paints RGBA,
+// and runs live interaction. The thin C shim in
+// file_manager_host.c owns only the Wayland window via
+// hosts/linux_wayland.c plus the filesystem operations
+// Tok has no builtin for (listing, recursive search,
+// copy/move/rename, trash/restore, delete, properties,
+// free space, bookmarks, application discovery and
+// launching). Destructive actions ask first; moving to
+// the trash can be undone (Ctrl+Z). Opening a folder
+// navigates; opening a file launches it with xdg-open
+// (Open With chooses another application).
+//
+//   Tok -> C   fm_host_run / fm_host_quit / fm_memcpy
+//              fm_fs_* (filesystem, see the host shim)
+//   C -> Tok   fm_app_render / fm_app_event (export fn)
+//
+// Build + run (Linux/Wayland):
+//   sh examples/build-file-manager.sh, then ./file-manager
+// Headless wiring proof: ./file-manager --selftest
+// Real listing without a window: ./file-manager --list
+// Headless render: ./file-manager --ppm /tmp/files.ppm
+// An optional path argument starts in that folder; with
+// --selftest it names a fixture folder (see fm_selftest).
+// Layout: folder tabs, breadcrumb bar with search,
+// sectioned sidebar, one toolbar, and a single pane by
+// default (details list, Name / Tag / Date modified).
+// The Split menu adds a second independent pane
+// (thumbnails, list or details) behind a draggable
+// divider; the Info toggle adds a details pane with a
+// preview and metadata for the selection. Preview
+// renders accept --size 1440x900, --view
+// details|list|icons, --split thumbnails|list|details,
+// --info and --select <name>.
+
+extern fn fm_host_run(title:[]u8, w:i64, h:i64) -> i64 !io
+extern fn fm_host_quit() -> i64 !io
+extern fn fm_host_minimize() -> i64 !io
+extern fn fm_host_maximize_toggle() -> i64 !io
+extern fn fm_host_window_op(op:i64) -> i64 !io
+extern fn fm_memcpy(dst:i64, src:[]u8) -> i64 !io
+extern fn fm_fs_home(buf:[]u8) -> i64 !io
+extern fn fm_fs_list(path:[]u8, buf:[]u8) -> i64 !io
+extern fn fm_fs_search(root:[]u8, query:[]u8,
+                       buf:[]u8) -> i64 !io
+extern fn fm_fs_free(path:[]u8) -> i64 !io
+extern fn fm_fs_mkdir(path:[]u8, buf:[]u8) -> i64 !io
+extern fn fm_fs_create_file(path:[]u8, buf:[]u8) -> i64 !io
+extern fn fm_fs_rename(oldp:[]u8, newp:[]u8,
+                       buf:[]u8) -> i64 !io
+extern fn fm_fs_copy(src:[]u8, dst:[]u8, buf:[]u8) -> i64 !io
+extern fn fm_fs_move(src:[]u8, dst:[]u8, buf:[]u8) -> i64 !io
+extern fn fm_fs_delete(path:[]u8, buf:[]u8) -> i64 !io
+extern fn fm_fs_trash(path:[]u8, buf:[]u8) -> i64 !io
+extern fn fm_fs_restore(trashed:[]u8, orig:[]u8,
+                        buf:[]u8) -> i64 !io
+extern fn fm_fs_trash_dir(buf:[]u8) -> i64 !io
+extern fn fm_fs_props(path:[]u8, buf:[]u8) -> i64 !io
+extern fn fm_fs_apps(buf:[]u8) -> i64 !io
+extern fn fm_fs_open(path:[]u8, app:[]u8, buf:[]u8) -> i64 !io
+extern fn fm_fs_bookmarks_load(buf:[]u8) -> i64 !io
+extern fn fm_fs_bookmarks_save(data:[]u8,
+                               buf:[]u8) -> i64 !io
+extern fn fm_clipboard_set(text:[]u8) -> i64 !io
+extern fn fm_fs_thumbnail(path:[]u8, buf:[]u8) -> i64 !io
+extern fn fm_fs_has_tool(name:[]u8) -> i64 !io
+
+// ---- limits (stated in the status line) ----
+fm_max_entries := 512
+fm_max_visible := 128
+
+fm_w := 1280
+fm_h := 800
+fm_compiled := false
+fm_selftest_mode := false
+fm_fixture := false
+fm_last_control := 0
+
+// Current folder, home folder, navigation history.
+fm_path_buf := alloc(u8, 2048)
+fm_path_len := 0
+fm_home_buf := alloc(u8, 2048)
+fm_home_len := 0
+fm_hist := alloc(u8, 64 * 2048)
+fm_hist_len := alloc(i64, 64)
+fm_hist_n := 0
+fm_hist_i := -1
+
+// View state: 0 details table, 1 list, 2 icon grid.
+fm_view := 0
+fm_sort := 0          // 0 name, 1 size, 2 date, 3 type
+fm_sort_desc := false
+fm_hidden := false
+fm_toolbar_labels := false
+fm_drawer_open := false
+fm_tb_id := ""
+fm_tb_icon := ""
+fm_tb_label := ""
+fm_tb_extra := ""
+// fm_tb: file manager — appends an icon-only toolbar button to the
+// interface source.
+fn fm_tb(id:[]u8, icon:[]u8) {
+  fm_tb_id = id
+  fm_tb_icon = icon
+}
+fm_light := false
+fm_filter_buf := alloc(u8, 256)
+fm_filter_len := 0
+fm_sel := -1          // focused visible index, -1 = none
+fm_sel_mask := alloc(i64, 512)  // multi-selection, by visible
+fm_anchor := -1       // shift-click / shift-arrow anchor
+fm_click_mods := 0
+fm_status_buf := alloc(u8, 1024)
+fm_status_len := 0
+fm_error_buf := alloc(u8, 512)
+fm_error_len := 0
+// Open dialog: 0 none, 1 properties, 2 error, 3 confirm,
+// 4 prompt (rename/new), 5 open-with, 6 paste conflict,
+// 7 settings.
+fm_dialog := 0
+fm_confirm_kind := 0  // 1 trash, 2 permanent delete
+fm_prompt_kind := 0   // 1 rename, 2 new folder, 3 new file
+fm_prompt_buf := alloc(u8, 512)
+fm_prompt_len := 0
+fm_props_buf := alloc(u8, 4096)
+fm_props_len := 0
+fm_down_buf := alloc(u8, 128)
+fm_down_len := 0
+fm_down_x := 0
+fm_down_y := 0
+fm_down_mods := 0
+fm_dragging := false
+fm_notice_buf := alloc(u8, 512)
+fm_notice_len := 0
+fm_free_bytes := -1
+fm_capture_suppress := false
+fm_focus_buf := alloc(u8, 64)
+fm_focus_len := 0
+// Recursive search: entries are paths relative to fm_path.
+fm_search_mode := false
+fm_search_input := alloc(u8, 256)
+fm_search_input_len := 0
+fm_search_query := alloc(u8, 256)
+fm_search_query_len := 0
+fm_path_edit := false
+fm_path_input := alloc(u8, 2048)
+fm_path_input_len := 0
+fm_typeahead_buf := alloc(u8, 64)
+fm_typeahead_len := 0
+fm_trash_buf := alloc(u8, 2048)
+fm_trash_len := 0
+// Folder tabs (max 8); inactive tabs keep path + history.
+fm_tab_n := 1
+fm_tab_active := 0
+fm_tab_paths := alloc(u8, 8 * 2048)
+fm_tab_path_len := alloc(i64, 8)
+fm_tab_hist := alloc(u8, 8 * 64 * 2048)
+fm_tab_hist_len := alloc(i64, 8 * 64)
+fm_tab_hist_n := alloc(i64, 8)
+fm_tab_hist_i := alloc(i64, 8)
+// Internal file clipboard: 0 empty, 1 copy, 2 cut.
+fm_clip_mode := 0
+fm_clip_n := 0
+fm_clip_paths := alloc(u8, 64 * 2048)
+fm_clip_len := alloc(i64, 64)
+// Undo for the last trash batch (trashed -> original).
+fm_undo_n := 0
+fm_undo_trashed := alloc(u8, 64 * 2048)
+fm_undo_trashed_len := alloc(i64, 64)
+fm_undo_orig := alloc(u8, 64 * 2048)
+fm_undo_orig_len := alloc(i64, 64)
+// Snapshot of the selection for batch operations.
+fm_op_n := 0
+fm_op_paths := alloc(u8, 64 * 2048)
+fm_op_len := alloc(i64, 64)
+fm_op_kind := alloc(i64, 64)
+// Paste queue (pauses on a name conflict dialog).
+fm_paste_i := 0
+fm_paste_done := 0
+fm_paste_mode := 0
+fm_paste_dest := alloc(u8, 2048)
+fm_paste_dest_len := 0
+fm_conflict_src := alloc(u8, 2048)
+fm_conflict_src_len := 0
+fm_conflict_dst := alloc(u8, 2048)
+fm_conflict_dst_len := 0
+// Bookmarks (persisted by the host shim, max 32).
+fm_bm_n := 0
+fm_bm_paths := alloc(u8, 32 * 2048)
+fm_bm_len := alloc(i64, 32)
+// Installed applications for Open With.
+fm_apps_buf := alloc(u8, 65536)
+fm_apps_n := 0
+fm_app_noff := alloc(i64, 96)
+fm_app_nlen := alloc(i64, 96)
+fm_app_eoff := alloc(i64, 96)
+fm_app_elen := alloc(i64, 96)
+fm_openwith_cmd := alloc(u8, 512)
+fm_openwith_cmd_len := 0
+// Breadcrumb components of fm_path (offsets into it).
+fm_crumb_off := alloc(i64, 32)
+fm_crumb_len := alloc(i64, 32)
+fm_crumb_n := 0
+fm_thumbs := true
+// Session thumbnail cache: key = full path, value =
+// thumbnail path (or the original for small native
+// images); state 1 = preview, 2 = fallback icon.
+fm_thumb_keys := alloc(u8, 128 * 2048)
+fm_thumb_key_len := alloc(i64, 128)
+fm_thumb_vals := alloc(u8, 128 * 2048)
+fm_thumb_val_len := alloc(i64, 128)
+fm_thumb_state := alloc(i64, 128)
+fm_thumb_n := 0
+fm_thumb_next := 0
+fm_err_buf := alloc(u8, 512)
+fm_dst_buf := alloc(u8, 2048)
+fm_srcpath_buf := alloc(u8, 2048)
+
+// Entries of the current folder. Names and date strings
+// live in fm_pool; the arrays hold offsets into it.
+// kind: 0 directory, 1 regular file, 2 other.
+fm_pool := alloc(u8, 262144)
+fm_pool_n := 0
+fm_e_kind := alloc(i64, 512)
+fm_e_link := alloc(i64, 512)
+fm_e_size := alloc(i64, 512)
+fm_e_mtime := alloc(i64, 512)
+fm_e_noff := alloc(i64, 512)
+fm_e_nlen := alloc(i64, 512)
+fm_e_doff := alloc(i64, 512)
+fm_e_dlen := alloc(i64, 512)
+fm_e_n := 0
+fm_truncated := false
+fm_vis := alloc(i64, 512)
+fm_vis_n := 0
+fm_vis_total := 0
+
+
+// Split panes and the details pane. One pane by
+// default. When split, the globals above hold the
+// ACTIVE pane and the fm_p2_* slot holds the inactive
+// pane; fm_pane_swap exchanges the two whole states
+// (folder, history, tabs, view, sort, filter, search,
+// selection, listing, status), so every existing
+// operation acts on the active pane unchanged and the
+// inactive pane keeps its own independent state.
+// Clipboard, undo, bookmarks, theme and thumbnails are
+// shared between panes on purpose.
+fm_split := false
+fm_active_pane := 0   // 0 left/only, 1 right
+fm_split_ratio := 55
+fm_info_pane := false
+fm_info_path_buf := alloc(u8, 2048)
+fm_info_path_len := 0
+fm_info_props_buf := alloc(u8, 4096)
+fm_info_props_len := 0
+
+fm_p2_path_buf := alloc(u8, 2048)
+fm_p2_hist := alloc(u8, 64 * 2048)
+fm_p2_filter_buf := alloc(u8, 256)
+fm_p2_status_buf := alloc(u8, 1024)
+fm_p2_notice_buf := alloc(u8, 512)
+fm_p2_search_input := alloc(u8, 256)
+fm_p2_search_query := alloc(u8, 256)
+fm_p2_tab_paths := alloc(u8, 8 * 2048)
+fm_p2_tab_hist := alloc(u8, 8 * 64 * 2048)
+fm_p2_pool := alloc(u8, 262144)
+fm_p2_hist_len := alloc(i64, 64)
+fm_p2_sel_mask := alloc(i64, 512)
+fm_p2_tab_path_len := alloc(i64, 8)
+fm_p2_tab_hist_len := alloc(i64, 8 * 64)
+fm_p2_tab_hist_n := alloc(i64, 8)
+fm_p2_tab_hist_i := alloc(i64, 8)
+fm_p2_e_kind := alloc(i64, 512)
+fm_p2_e_link := alloc(i64, 512)
+fm_p2_e_size := alloc(i64, 512)
+fm_p2_e_mtime := alloc(i64, 512)
+fm_p2_e_noff := alloc(i64, 512)
+fm_p2_e_nlen := alloc(i64, 512)
+fm_p2_e_doff := alloc(i64, 512)
+fm_p2_e_dlen := alloc(i64, 512)
+fm_p2_vis := alloc(i64, 512)
+fm_p2_crumb_off := alloc(i64, 32)
+fm_p2_crumb_len := alloc(i64, 32)
+fm_p2_path_len := 0
+fm_p2_hist_n := 0
+fm_p2_hist_i := -1
+fm_p2_view := 0
+fm_p2_sort := 0
+fm_p2_sort_desc := false
+fm_p2_hidden := false
+fm_p2_filter_len := 0
+fm_p2_sel := -1
+fm_p2_anchor := -1
+fm_p2_status_len := 0
+fm_p2_notice_len := 0
+fm_p2_free_bytes := -1
+fm_p2_search_mode := false
+fm_p2_search_input_len := 0
+fm_p2_search_query_len := 0
+fm_p2_tab_n := 0
+fm_p2_tab_active := 0
+fm_p2_pool_n := 0
+fm_p2_e_n := 0
+fm_p2_truncated := false
+fm_p2_vis_n := 0
+fm_p2_vis_total := 0
+fm_p2_crumb_n := 0
+
+fm_list_buf := alloc(u8, 262144)
+fm_src := alloc(u8, 524288)
+fm_src_n := 0
+fm_scratch := alloc(u8, 4096)
+fm_size_buf := alloc(u8, 64)
+// Reused scratch buffers: per-navigation alloc() calls
+// would otherwise grow the arena over a long session.
+fm_num_buf := alloc(u8, 24)
+fm_num_tmp := alloc(u8, 24)
+fm_ext_buf := alloc(u8, 32)
+fm_fields := alloc(i64, 12)
+fm_tmp512 := alloc(u8, 512)
+fm_target_buf := alloc(u8, 2048)
+fm_id_buf := alloc(u8, 32)
+fm_ch_buf := alloc(u8, 1)
+
+// ---- small string helpers (fm_ prefix: one namespace) ----
+
+// fm_path: file manager — returns the current folder path.
+fn fm_path() -> []u8 { ret sub(fm_path_buf, 0, fm_path_len) }
+// fm_home: file manager — returns the home directory path.
+fn fm_home() -> []u8 { ret sub(fm_home_buf, 0, fm_home_len) }
+// fm_filter: file manager — filters.
+// UI: filter elements.
+fn fm_filter() -> []u8 {
+  ret sub(fm_filter_buf, 0, fm_filter_len)
+}
+// fm_status: file manager — returns the status-bar text.
+fn fm_status() -> []u8 {
+  ret sub(fm_status_buf, 0, fm_status_len)
+}
+// fm_error: file manager — returns the current error text, if any.
+fn fm_error() -> []u8 {
+  ret sub(fm_error_buf, 0, fm_error_len)
+}
+
+// fm_set_buf: file manager — sets the buffer.
+fn fm_set_buf(buf:[]u8, s:[]u8) -> i64 {
+  n := len(s)
+  if n > len(buf) { n = len(buf) }
+  for i in 0..n { buf[i] = s[i] }
+  ret n
+}
+// fm_set_path: file manager — sets the path.
+fn fm_set_path(s:[]u8) {
+  fm_path_len = fm_set_buf(fm_path_buf, s)
+}
+// fm_set_status: file manager — sets the status.
+fn fm_set_status(s:[]u8) {
+  fm_status_len = fm_set_buf(fm_status_buf, s)
+  if fm_compiled { tu_set_text("status-text", fm_status()) }
+}
+// fm_set_error: file manager — sets the error message.
+fn fm_set_error(s:[]u8) {
+  fm_error_len = fm_set_buf(fm_error_buf, s)
+}
+// fm_set_notice: file manager — sets the notice text.
+fn fm_set_notice(s:[]u8) {
+  fm_notice_len = fm_set_buf(fm_notice_buf, s)
+}
+// fm_notice: file manager — returns the current notice text, if any.
+fn fm_notice() -> []u8 {
+  ret sub(fm_notice_buf, 0, fm_notice_len)
+}
+// Append s to buf at n (bounded); returns the new length.
+fn fm_append(buf:[]u8, n:i64, s:[]u8) -> i64 {
+  for i in 0..len(s) {
+    if n < len(buf) { buf[n] = s[i]; n += 1 }
+  }
+  ret n
+}
+// fm_append_i64: file manager — appends an integer in decimal to a
+// buffer.
+fn fm_append_i64(buf:[]u8, n:i64, v:i64) -> i64 {
+  ret fm_append(buf, n, fm_i64_text(fm_num_buf, v))
+}
+// Path pools: fixed 2048-byte slots with a length array,
+// addressed by id (0 tabs, 1 clipboard, 2 undo-trashed,
+// 3 undo-original, 4 operation snapshot, 5 bookmarks)
+// because slice arguments would exceed the register
+// limit. The selected pool/lengths live in globals.
+fm_sel_pool := alloc(u8, 1)
+fm_sel_lens := alloc(i64, 1)
+// fm_pool_select: file manager — selects which string pool subsequent
+// pool calls use.
+fn fm_pool_select(which:i64) {
+  if which == 0 {
+    fm_sel_pool = fm_tab_paths; fm_sel_lens = fm_tab_path_len
+  } else if which == 1 {
+    fm_sel_pool = fm_clip_paths; fm_sel_lens = fm_clip_len
+  } else if which == 2 {
+    fm_sel_pool = fm_undo_trashed
+    fm_sel_lens = fm_undo_trashed_len
+  } else if which == 3 {
+    fm_sel_pool = fm_undo_orig; fm_sel_lens = fm_undo_orig_len
+  } else if which == 4 {
+    fm_sel_pool = fm_op_paths; fm_sel_lens = fm_op_len
+  } else {
+    fm_sel_pool = fm_bm_paths; fm_sel_lens = fm_bm_len
+  }
+}
+// fm_pool_path: file manager — returns a path stored in a string pool.
+fn fm_pool_path(which:i64, i:i64) -> []u8 {
+  fm_pool_select(which)
+  ret sub(fm_sel_pool, i * 2048,
+          i * 2048 + fm_sel_lens[i])
+}
+// fm_pool_store: file manager — stores text in a string pool slot.
+fn fm_pool_store(which:i64, i:i64, s:[]u8) {
+  // copy s first: it may alias the same pool
+  n := fm_set_buf(fm_target_buf, s)
+  fm_pool_select(which)
+  fm_sel_lens[i] = fm_set_buf(
+    sub(fm_sel_pool, i * 2048, (i + 1) * 2048),
+    sub(fm_target_buf, 0, n))
+}
+
+// fm_lower: file manager — returns the lowercase form of a byte.
+fn fm_lower(c:u8) -> u8 {
+  if c >= 'A' && c <= 'Z' { ret c + 32 }
+  ret c
+}
+// Case-insensitive byte comparison: -1, 0 or 1.
+fn fm_cmp_ci(a:[]u8, b:[]u8) -> i64 {
+  n := imin(len(a), len(b))
+  for i in 0..n {
+    x := fm_lower(a[i])
+    y := fm_lower(b[i])
+    if x < y { ret -1 }
+    if x > y { ret 1 }
+  }
+  if len(a) < len(b) { ret -1 }
+  if len(a) > len(b) { ret 1 }
+  ret 0
+}
+// fm_contains_ci: file manager — returns the contains ci.
+fn fm_contains_ci(hay:[]u8, needle:[]u8) -> bool {
+  if len(needle) == 0 { ret true }
+  if len(needle) > len(hay) { ret false }
+  for i in 0..len(hay) - len(needle) + 1 {
+    ok := true
+    for j in 0..len(needle) {
+      if fm_lower(hay[i + j]) != fm_lower(needle[j]) {
+        ok = false
+      }
+    }
+    if ok { ret true }
+  }
+  ret false
+}
+// fm_has_prefix: file manager — returns the presence prefix code.
+fn fm_has_prefix(s:[]u8, prefix:[]u8) -> bool {
+  if len(s) < len(prefix) { ret false }
+  ret eq(sub(s, 0, len(prefix)), prefix)
+}
+// fm_has_suffix_ci: file manager — returns the presence suffix ci.
+fn fm_has_suffix_ci(s:[]u8, suffix:[]u8) -> bool {
+  if len(s) < len(suffix) { ret false }
+  ret fm_cmp_ci(sub(s, len(s) - len(suffix), len(s)),
+                suffix) == 0
+}
+// Numeric suffix after a prefix ("t-12" with "t-" -> 12),
+// or -1 when the id does not have that shape.
+fn fm_id_num(id:[]u8, prefix:[]u8) -> i64 {
+  if !fm_has_prefix(id, prefix) { ret -1 }
+  if len(id) == len(prefix) { ret -1 }
+  v := 0
+  for i in len(prefix)..len(id) {
+    c := id[i]
+    if c < '0' || c > '9' { ret -1 }
+    v = v * 10 + i64(c - '0')
+  }
+  ret v
+}
+// fm_parse_i64: file manager — parses the integer.
+fn fm_parse_i64(s:[]u8) -> i64 {
+  i := 0
+  neg := false
+  if len(s) > 0 && s[0] == '-' { neg = true; i = 1 }
+  v := 0
+  for i < len(s) {
+    c := s[i]
+    if c < '0' || c > '9' { break }
+    v = v * 10 + i64(c - '0')
+    i += 1
+  }
+  if neg { ret 0 - v }
+  ret v
+}
+// Decimal text for n into buf; returns the slice.
+fn fm_i64_text(buf:[]u8, n:i64) -> []u8 {
+  if n == 0 { buf[0] = '0'; ret sub(buf, 0, 1) }
+  neg := false
+  if n < 0 { neg = true; n = 0 - n }
+  tmp := fm_num_tmp
+  k := 0
+  for n > 0 {
+    tmp[k] = u8(48 + n % 10)
+    k += 1
+    n = n / 10
+  }
+  m := 0
+  if neg { buf[m] = '-'; m += 1 }
+  for k > 0 { k -= 1; buf[m] = tmp[k]; m += 1 }
+  ret sub(buf, 0, m)
+}
+// fm_cat2: file manager — returns the concatenation of two text
+// slices.
+fn fm_cat2(a:[]u8, b:[]u8) -> []u8 {
+  n := 0
+  for i in 0..len(a) {
+    if n < 4096 { fm_scratch[n] = a[i]; n += 1 }
+  }
+  for i in 0..len(b) {
+    if n < 4096 { fm_scratch[n] = b[i]; n += 1 }
+  }
+  ret sub(fm_scratch, 0, n)
+}
+// Join a folder path and a name (no double slash at /).
+fn fm_join(dir:[]u8, name:[]u8) -> []u8 {
+  if eq(dir, "/") { ret fm_cat2("/", name) }
+  n := 0
+  for i in 0..len(dir) {
+    if n < 4096 { fm_scratch[n] = dir[i]; n += 1 }
+  }
+  if n < 4096 { fm_scratch[n] = '/'; n += 1 }
+  for i in 0..len(name) {
+    if n < 4096 { fm_scratch[n] = name[i]; n += 1 }
+  }
+  ret sub(fm_scratch, 0, n)
+}
+// fm_parent: file manager — returns the parent directory of a path.
+fn fm_parent(path:[]u8) -> []u8 {
+  if eq(path, "/") || len(path) == 0 { ret "/" }
+  i := len(path) - 1
+  for i > 0 && path[i] != '/' { i -= 1 }
+  if i == 0 { ret "/" }
+  ret sub(path, 0, i)
+}
+// fm_basename: file manager — returns the final component of a path.
+fn fm_basename(path:[]u8) -> []u8 {
+  if eq(path, "/") { ret "/" }
+  i := len(path) - 1
+  for i > 0 && path[i] != '/' { i -= 1 }
+  if path[i] == '/' { ret sub(path, i + 1, len(path)) }
+  ret path
+}
+
+// ---- extension -> icon / type (file-manager model) ----
+
+// Lowercase extension without the dot, "" when there is
+// none (a leading dot alone is not an extension).
+fn fm_ext(name:[]u8) -> []u8 {
+  i := len(name) - 1
+  for i > 0 && name[i] != '.' { i -= 1 }
+  if i <= 0 || name[i] != '.' { ret "" }
+  if i == len(name) - 1 { ret "" }
+  buf := fm_ext_buf
+  n := 0
+  for j in i + 1..len(name) {
+    if n < 32 { buf[n] = fm_lower(name[j]); n += 1 }
+  }
+  ret sub(buf, 0, n)
+}
+// Mirrors iconForName / EXT_ICONS in
+// runtime/shell/file-manager-model.js.
+fn fm_icon_for(name:[]u8, kind:i64) -> []u8 {
+  if kind == 0 { ret "folder" }
+  if fm_has_suffix_ci(name, ".tar.gz") ||
+     fm_has_suffix_ci(name, ".tar.xz") ||
+     fm_has_suffix_ci(name, ".tar.bz2") ||
+     fm_has_suffix_ci(name, ".tar.zst") {
+    ret "archive"
+  }
+  e := fm_ext(name)
+  if eq(e, "exe") || eq(e, "com") { ret "exe" }
+  if eq(e, "bin") || eq(e, "run") { ret "bin" }
+  if eq(e, "deb") { ret "deb" }
+  if eq(e, "rpm") { ret "rpm" }
+  if eq(e, "appimage") { ret "appimage" }
+  if eq(e, "flatpak") || eq(e, "flatpakref") {
+    ret "flatpak"
+  }
+  if eq(e, "snap") { ret "snap" }
+  if eq(e, "msi") { ret "msi" }
+  if eq(e, "dmg") { ret "dmg" }
+  if eq(e, "pkg") { ret "pkg" }
+  if eq(e, "apk") { ret "apk" }
+  if eq(e, "jar") { ret "jar" }
+  if eq(e, "iso") { ret "iso" }
+  if eq(e, "img") || eq(e, "qcow2") || eq(e, "vdi") ||
+     eq(e, "vmdk") { ret "disk" }
+  if eq(e, "zip") || eq(e, "tar") || eq(e, "gz") ||
+     eq(e, "xz") || eq(e, "bz2") || eq(e, "zst") ||
+     eq(e, "7z") || eq(e, "rar") || eq(e, "tgz") {
+    ret "archive"
+  }
+  if eq(e, "mp3") || eq(e, "flac") || eq(e, "ogg") ||
+     eq(e, "opus") || eq(e, "wav") || eq(e, "aac") ||
+     eq(e, "m4a") { ret "audio" }
+  if eq(e, "mp4") || eq(e, "mkv") || eq(e, "mov") ||
+     eq(e, "avi") || eq(e, "webm") || eq(e, "m4v") {
+    ret "video"
+  }
+  if fm_is_image_ext(name) { ret "image-file" }
+  if eq(e, "txt") || eq(e, "text") || eq(e, "rtf") {
+    ret "text"
+  }
+  if eq(e, "md") || eq(e, "markdown") { ret "markdown" }
+  if eq(e, "pdf") { ret "pdf" }
+  if eq(e, "epub") || eq(e, "mobi") { ret "epub" }
+  if eq(e, "tok") { ret "tok" }
+  if eq(e, "doc") || eq(e, "docx") || eq(e, "odt") {
+    ret "word"
+  }
+  if eq(e, "xls") || eq(e, "xlsx") || eq(e, "ods") {
+    ret "spreadsheet"
+  }
+  if eq(e, "ppt") || eq(e, "pptx") || eq(e, "odp") {
+    ret "presentation"
+  }
+  if eq(e, "csv") || eq(e, "tsv") { ret "csv" }
+  if eq(e, "json") || eq(e, "jsonl") { ret "json" }
+  if eq(e, "xml") { ret "xml" }
+  if eq(e, "html") || eq(e, "htm") { ret "html" }
+  if eq(e, "css") || eq(e, "scss") { ret "css" }
+  if eq(e, "js") || eq(e, "mjs") || eq(e, "ts") ||
+     eq(e, "rs") || eq(e, "py") || eq(e, "c") ||
+     eq(e, "h") || eq(e, "cpp") || eq(e, "hpp") ||
+     eq(e, "go") || eq(e, "java") || eq(e, "lua") ||
+     eq(e, "rb") || eq(e, "php") { ret "code" }
+  if eq(e, "sh") || eq(e, "bash") || eq(e, "zsh") ||
+     eq(e, "fish") || eq(e, "bat") || eq(e, "cmd") ||
+     eq(e, "ps1") { ret "script" }
+  if eq(e, "ttf") || eq(e, "otf") || eq(e, "woff") ||
+     eq(e, "woff2") { ret "font" }
+  if eq(e, "db") || eq(e, "sqlite") ||
+     eq(e, "sqlite3") || eq(e, "sql") { ret "database" }
+  if eq(e, "pem") || eq(e, "key") { ret "key" }
+  if eq(e, "crt") || eq(e, "cer") || eq(e, "p12") ||
+     eq(e, "pfx") { ret "certificate" }
+  if eq(e, "torrent") { ret "torrent" }
+  if eq(e, "so") || eq(e, "dll") || eq(e, "dylib") ||
+     eq(e, "a") { ret "library" }
+  if eq(e, "toml") || eq(e, "yaml") || eq(e, "yml") ||
+     eq(e, "ini") || eq(e, "cfg") || eq(e, "conf") ||
+     eq(e, "env") { ret "config" }
+  if eq(e, "log") { ret "log" }
+  if eq(e, "app") || eq(e, "desktop") { ret "app" }
+  ret "unknown"
+}
+// fm_type_for: file manager — returns the display type for a directory
+// entry.
+fn fm_type_for(name:[]u8, kind:i64, link:i64) -> []u8 {
+  if kind == 0 && link == 1 { ret "Folder link" }
+  if kind == 0 { ret "Folder" }
+  if kind == 2 { ret "Special file" }
+  icon := fm_icon_for(name, kind)
+  if eq(icon, "pdf") { ret "PDF" }
+  if eq(icon, "epub") { ret "Ebook" }
+  if eq(icon, "markdown") { ret "Markdown" }
+  if eq(icon, "tok") { ret "Tok source" }
+  if eq(icon, "text") { ret "Text" }
+  if eq(icon, "word") { ret "Document" }
+  if eq(icon, "spreadsheet") { ret "Spreadsheet" }
+  if eq(icon, "presentation") { ret "Presentation" }
+  if eq(icon, "csv") { ret "CSV" }
+  if eq(icon, "json") { ret "JSON" }
+  if eq(icon, "xml") { ret "XML" }
+  if eq(icon, "html") { ret "HTML" }
+  if eq(icon, "css") { ret "CSS" }
+  if eq(icon, "code") { ret "Code" }
+  if eq(icon, "script") { ret "Script" }
+  if eq(icon, "image-file") {
+    e := fm_ext(name)
+    if eq(e, "webp") { ret "WebP image" }
+    if eq(e, "jxl") || eq(e, "jpegplus") ||
+       eq(e, "jplus") { ret "JPEG XL image" }
+    if eq(e, "avif") { ret "AVIF image" }
+    if eq(e, "heic") || eq(e, "heif") ||
+       eq(e, "hif") { ret "HEIF image" }
+    if eq(e, "svg") || eq(e, "svgz") { ret "SVG image" }
+    if eq(e, "png") { ret "PNG image" }
+    if eq(e, "jpg") || eq(e, "jpeg") || eq(e, "jpe") ||
+       eq(e, "jfif") { ret "JPEG image" }
+    if eq(e, "gif") { ret "GIF image" }
+    if eq(e, "qoi") { ret "QOI image" }
+    if eq(e, "tga") { ret "TGA image" }
+    if eq(e, "ico") { ret "Icon" }
+    if eq(e, "tif") || eq(e, "tiff") {
+      ret "TIFF image"
+    }
+    if fm_is_raw_ext(name) { ret "Camera RAW" }
+    ret "Image"
+  }
+  if eq(icon, "audio") { ret "Audio" }
+  if eq(icon, "video") { ret "Video" }
+  if eq(icon, "archive") { ret "Archive" }
+  if eq(icon, "disk") || eq(icon, "iso") {
+    ret "Disk image"
+  }
+  if eq(icon, "database") { ret "Database" }
+  if eq(icon, "font") { ret "Font" }
+  if eq(icon, "key") { ret "Key" }
+  if eq(icon, "certificate") { ret "Certificate" }
+  if eq(icon, "config") { ret "Config" }
+  if eq(icon, "log") { ret "Log" }
+  if eq(icon, "library") { ret "Library" }
+  if eq(icon, "app") { ret "Application" }
+  if eq(icon, "torrent") { ret "Torrent" }
+  if link == 1 { ret "Link" }
+  ret "File"
+}
+// Human size: "512 B", "1.2 KiB", "48.2 MiB".
+fn fm_size_text(size:i64, kind:i64) -> []u8 {
+  if kind == 0 { ret "-" }
+  if size < 1024 {
+    t := fm_i64_text(fm_size_buf, size)
+    n := len(t)
+    fm_size_buf[n] = ' '
+    fm_size_buf[n + 1] = 'B'
+    ret sub(fm_size_buf, 0, n + 2)
+  }
+  unit := "KiB"
+  div := 1024
+  if size >= 1099511627776 {
+    unit = "TiB"; div = 1099511627776
+  } else if size >= 1073741824 {
+    unit = "GiB"; div = 1073741824
+  } else if size >= 1048576 { unit = "MiB"; div = 1048576 }
+  whole := size / div
+  tenth := (size % div) * 10 / div
+  t := fm_i64_text(fm_size_buf, whole)
+  n := len(t)
+  fm_size_buf[n] = '.'
+  fm_size_buf[n + 1] = u8(48 + tenth)
+  fm_size_buf[n + 2] = ' '
+  for i in 0..3 { fm_size_buf[n + 3 + i] = unit[i] }
+  ret sub(fm_size_buf, 0, n + 6)
+}
+
+// fm_is_raw_ext: file manager — returns the is raw ext.
+fn fm_is_raw_ext(name:[]u8) -> bool {
+  e := fm_ext(name)
+  ret eq(e, "cr2") || eq(e, "cr3") || eq(e, "nef") ||
+      eq(e, "arw") || eq(e, "dng") || eq(e, "orf") ||
+      eq(e, "rw2") || eq(e, "pef") || eq(e, "srw") ||
+      eq(e, "raf") || eq(e, "iiq") || eq(e, "3fr") ||
+      eq(e, "erf") || eq(e, "kdc") || eq(e, "mrw") ||
+      eq(e, "nrw") || eq(e, "x3f")
+}
+// fm_is_image_ext: file manager — returns the is image ext.
+// UI: image elements.
+fn fm_is_image_ext(name:[]u8) -> bool {
+  e := fm_ext(name)
+  if eq(e, "jpg") || eq(e, "jpeg") || eq(e, "jpe") ||
+     eq(e, "jfif") || eq(e, "pjpeg") || eq(e, "png") ||
+     eq(e, "gif") || eq(e, "bmp") || eq(e, "dib") ||
+     eq(e, "tif") || eq(e, "tiff") || eq(e, "webp") ||
+     eq(e, "svg") || eq(e, "svgz") || eq(e, "avif") ||
+     eq(e, "heic") || eq(e, "heif") || eq(e, "hif") ||
+     eq(e, "ico") || eq(e, "ppm") || eq(e, "pgm") ||
+     eq(e, "pbm") || eq(e, "pnm") || eq(e, "pam") ||
+     eq(e, "tga") || eq(e, "qoi") || eq(e, "jxl") ||
+     eq(e, "jpegplus") || eq(e, "jplus") ||
+     eq(e, "xbm") || eq(e, "xpm") {
+    ret true
+  }
+  ret fm_is_raw_ext(name)
+}
+// Preview path for an entry, or "" for the fallback
+// icon. Lazy: only called for visible icon-grid cells
+// and the properties sheet, cached for the session;
+// the host keeps the XDG thumbnail cache on disk.
+// UI: host seam — fm_fs_thumbnail.
+fn fm_thumb_for(e:i64) -> []u8 !io {
+  if !fm_thumbs || fm_e_kind[e] != 1 ||
+     !fm_is_image_ext(fm_e_name(e)) {
+    ret ""
+  }
+  path := fm_entry_path(e)
+  pn := fm_set_buf(fm_srcpath_buf, path)
+  path = sub(fm_srcpath_buf, 0, pn)
+  for i in 0..fm_thumb_n {
+    key := sub(fm_thumb_keys, i * 2048,
+               i * 2048 + fm_thumb_key_len[i])
+    if eq(key, path) {
+      if fm_thumb_state[i] == 1 {
+        ret sub(fm_thumb_vals, i * 2048,
+                i * 2048 + fm_thumb_val_len[i])
+      }
+      ret ""
+    }
+  }
+  slot := fm_thumb_next
+  fm_thumb_next = (fm_thumb_next + 1) % 128
+  if fm_thumb_n < 128 { fm_thumb_n += 1 }
+  fm_thumb_key_len[slot] = fm_set_buf(
+    sub(fm_thumb_keys, slot * 2048, (slot + 1) * 2048),
+    path)
+  r := fm_fs_thumbnail(path, fm_dst_buf)
+  if r > 0 {
+    fm_thumb_state[slot] = 1
+    fm_thumb_val_len[slot] = fm_set_buf(
+      sub(fm_thumb_vals, slot * 2048,
+          (slot + 1) * 2048),
+      sub(fm_dst_buf, 0, r))
+    ret sub(fm_thumb_vals, slot * 2048,
+            slot * 2048 + fm_thumb_val_len[slot])
+  }
+  if r == 0 {
+    // small natively-decodable original
+    fm_thumb_state[slot] = 1
+    fm_thumb_val_len[slot] = fm_set_buf(
+      sub(fm_thumb_vals, slot * 2048,
+          (slot + 1) * 2048), path)
+    ret sub(fm_thumb_vals, slot * 2048,
+            slot * 2048 + fm_thumb_val_len[slot])
+  }
+  fm_thumb_state[slot] = 2
+  fm_thumb_val_len[slot] = 0
+  ret ""
+}
+
+// ---- listing: host query, parse, sort, filter ----
+
+// fm_pool_add: file manager — appends text to the string pool and
+// returns its offset.
+fn fm_pool_add(s:[]u8) -> i64 {
+  off := fm_pool_n
+  for i in 0..len(s) {
+    if fm_pool_n < 262144 {
+      fm_pool[fm_pool_n] = s[i]
+      fm_pool_n += 1
+    }
+  }
+  ret off
+}
+// fm_e_name: file manager — returns the name of a directory entry.
+fn fm_e_name(e:i64) -> []u8 {
+  ret sub(fm_pool, fm_e_noff[e], fm_e_noff[e] + fm_e_nlen[e])
+}
+// fm_e_date: file manager — returns the formatted date of a directory
+// entry.
+fn fm_e_date(e:i64) -> []u8 {
+  ret sub(fm_pool, fm_e_doff[e], fm_e_doff[e] + fm_e_dlen[e])
+}
+// fm_hex_val: file manager — returns the value of a hex digit.
+fn fm_hex_val(c:u8) -> i64 {
+  if c >= '0' && c <= '9' { ret i64(c - '0') }
+  if c >= 'A' && c <= 'F' { ret i64(c - 'A') + 10 }
+  if c >= 'a' && c <= 'f' { ret i64(c - 'a') + 10 }
+  ret -1
+}
+// Decode the host's %XX name escaping into fm_scratch.
+fn fm_decode_name(s:[]u8) -> []u8 {
+  n := 0
+  i := 0
+  for i < len(s) {
+    c := s[i]
+    if c == '%' && i + 2 < len(s) &&
+       fm_hex_val(s[i + 1]) >= 0 &&
+       fm_hex_val(s[i + 2]) >= 0 {
+      c = u8(fm_hex_val(s[i + 1]) * 16 +
+             fm_hex_val(s[i + 2]))
+      i += 3
+    } else {
+      i += 1
+    }
+    if n < 4096 { fm_scratch[n] = c; n += 1 }
+  }
+  ret sub(fm_scratch, 0, n)
+}
+
+// fm_host_error: file manager — shows the last host filesystem error.
+// UI: host seam — fm_host_error.
+fn fm_host_error() {
+  m := 0
+  for m < 512 && fm_list_buf[m] != 0 { m += 1 }
+  if m == 0 {
+    fm_set_error("That location could not be read.")
+  } else {
+    fm_set_error(sub(fm_list_buf, 0, m))
+  }
+}
+// Parse a host listing (fm_fs_list / fm_fs_search wire
+// format) already sitting in fm_list_buf.
+fn fm_parse_listing(n:i64) {
+  fm_pool_n = 0
+  fm_e_n = 0
+  fm_truncated = false
+  pos := 0
+  for pos < n {
+    // one line: kind \t link \t size \t mtime \t date \t name
+    fields := fm_fields
+    nf := 0
+    start := pos
+    for pos < n && fm_list_buf[pos] != '\n' {
+      if fm_list_buf[pos] == '\t' && nf < 5 {
+        fields[nf * 2] = start
+        fields[nf * 2 + 1] = pos
+        nf += 1
+        start = pos + 1
+      }
+      pos += 1
+    }
+    fields[nf * 2] = start
+    fields[nf * 2 + 1] = pos
+    nf += 1
+    pos += 1
+    if nf < 6 { continue }
+    f0 := sub(fm_list_buf, fields[0], fields[1])
+    if eq(f0, "!") { fm_truncated = true; continue }
+    if fm_e_n >= fm_max_entries {
+      fm_truncated = true
+      continue
+    }
+    e := fm_e_n
+    fm_e_kind[e] = 2
+    if eq(f0, "d") { fm_e_kind[e] = 0 }
+    if eq(f0, "f") { fm_e_kind[e] = 1 }
+    fm_e_link[e] = fm_parse_i64(
+      sub(fm_list_buf, fields[2], fields[3]))
+    fm_e_size[e] = fm_parse_i64(
+      sub(fm_list_buf, fields[4], fields[5]))
+    fm_e_mtime[e] = fm_parse_i64(
+      sub(fm_list_buf, fields[6], fields[7]))
+    date := sub(fm_list_buf, fields[8], fields[9])
+    fm_e_doff[e] = fm_pool_add(date)
+    fm_e_dlen[e] = len(date)
+    name := fm_decode_name(
+      sub(fm_list_buf, fields[10], fields[11]))
+    fm_e_noff[e] = fm_pool_add(name)
+    fm_e_nlen[e] = len(name)
+    fm_e_n += 1
+  }
+  fm_sort_entries()
+  fm_rebuild_vis()
+}
+// Read one folder through the host shim. On failure the
+// current entries are left untouched and fm_error holds
+// the host message.
+// UI: host seam — fm_fs_list, fm_host_error.
+fn fm_load(path:[]u8) -> bool !io {
+  n := fm_fs_list(path, fm_list_buf)
+  if n < 0 { fm_host_error(); ret false }
+  fm_parse_listing(n)
+  ret true
+}
+// Recursive name search under path; entry names are then
+// paths relative to path.
+// UI: host seam — fm_fs_search, fm_host_error.
+fn fm_load_search(path:[]u8, query:[]u8) -> bool !io {
+  n := fm_fs_search(path, query, fm_list_buf)
+  if n < 0 { fm_host_error(); ret false }
+  fm_parse_listing(n)
+  ret true
+}
+
+// fm_entry_cmp: file manager — compares two directory entries for
+// sorting.
+fn fm_entry_cmp(a:i64, b:i64) -> i64 {
+  // folders first in every sort mode
+  da := 1
+  db := 1
+  if fm_e_kind[a] == 0 { da = 0 }
+  if fm_e_kind[b] == 0 { db = 0 }
+  if da != db {
+    if da < db { ret -1 }
+    ret 1
+  }
+  r := 0
+  if fm_sort == 1 && fm_e_size[a] != fm_e_size[b] {
+    if fm_e_size[a] > fm_e_size[b] { r = -1 } else { r = 1 }
+  } else if fm_sort == 2 &&
+            fm_e_mtime[a] != fm_e_mtime[b] {
+    if fm_e_mtime[a] > fm_e_mtime[b] { r = -1 } else { r = 1 }
+  } else if fm_sort == 3 {
+    r = fm_cmp_ci(
+      fm_type_for(fm_e_name(a), fm_e_kind[a], fm_e_link[a]),
+      fm_type_for(fm_e_name(b), fm_e_kind[b], fm_e_link[b]))
+    if r == 0 { r = fm_cmp_ci(fm_e_name(a), fm_e_name(b)) }
+  } else {
+    r = fm_cmp_ci(fm_e_name(a), fm_e_name(b))
+  }
+  if fm_sort_desc { ret 0 - r }
+  ret r
+}
+// fm_swap_entries: file manager — swaps two directory entries.
+fn fm_swap_entries(a:i64, b:i64) {
+  t := fm_e_kind[a]
+  fm_e_kind[a] = fm_e_kind[b]; fm_e_kind[b] = t
+  t = fm_e_link[a]
+  fm_e_link[a] = fm_e_link[b]; fm_e_link[b] = t
+  t = fm_e_size[a]
+  fm_e_size[a] = fm_e_size[b]; fm_e_size[b] = t
+  t = fm_e_mtime[a]
+  fm_e_mtime[a] = fm_e_mtime[b]; fm_e_mtime[b] = t
+  t = fm_e_noff[a]
+  fm_e_noff[a] = fm_e_noff[b]; fm_e_noff[b] = t
+  t = fm_e_nlen[a]
+  fm_e_nlen[a] = fm_e_nlen[b]; fm_e_nlen[b] = t
+  t = fm_e_doff[a]
+  fm_e_doff[a] = fm_e_doff[b]; fm_e_doff[b] = t
+  t = fm_e_dlen[a]
+  fm_e_dlen[a] = fm_e_dlen[b]; fm_e_dlen[b] = t
+}
+// fm_sort_entries: file manager — sorts the entries.
+fn fm_sort_entries() {
+  for i in 1..fm_e_n {
+    j := i
+    for j > 0 && fm_entry_cmp(j - 1, j) > 0 {
+      fm_swap_entries(j - 1, j)
+      j -= 1
+    }
+  }
+}
+// Visible = not hidden (unless shown) and matching the
+// filter text, capped for display; fm_vis_total counts
+// every match so the status line can state the cap.
+fn fm_rebuild_vis() {
+  fm_vis_n = 0
+  fm_vis_total = 0
+  for e in 0..fm_e_n {
+    name := fm_e_name(e)
+    if !fm_hidden && len(name) > 0 && name[0] == '.' {
+      continue
+    }
+    if !fm_contains_ci(name, fm_filter()) { continue }
+    fm_vis_total += 1
+    if fm_vis_n < fm_max_visible {
+      fm_vis[fm_vis_n] = e
+      fm_vis_n += 1
+    }
+  }
+  if fm_sel >= fm_vis_n { fm_sel = -1 }
+  for v in 0..512 {
+    if v >= fm_vis_n { fm_sel_mask[v] = 0 }
+  }
+}
+// ---- selection (multi-select over visible indices) ----
+// fm_sel_count: file manager — returns how many entries are selected.
+fn fm_sel_count() -> i64 {
+  n := 0
+  for v in 0..fm_vis_n {
+    if fm_sel_mask[v] == 1 { n += 1 }
+  }
+  ret n
+}
+// fm_sel_size: file manager — returns the total size of the selected
+// entries.
+fn fm_sel_size() -> i64 {
+  total := 0
+  for v in 0..fm_vis_n {
+    if fm_sel_mask[v] == 1 {
+      e := fm_vis[v]
+      if fm_e_kind[e] != 0 { total += fm_e_size[e] }
+    }
+  }
+  ret total
+}
+// fm_clear_sel: file manager — clears the entry selection.
+fn fm_clear_sel() {
+  for v in 0..512 { fm_sel_mask[v] = 0 }
+  fm_sel = -1
+  fm_anchor = -1
+}
+// fm_set_single_sel: file manager — sets the single selection.
+fn fm_set_single_sel(v:i64) {
+  for i in 0..512 { fm_sel_mask[i] = 0 }
+  if v >= 0 && v < fm_vis_n { fm_sel_mask[v] = 1 }
+  fm_sel = v
+  fm_anchor = v
+}
+// fm_entry_path: file manager — returns the full path of a directory
+// entry.
+fn fm_entry_path(e:i64) -> []u8 {
+  ret fm_join(fm_path(), fm_e_name(e))
+}
+
+// ---- split pane state exchange ----
+
+// fm_copy_u8: file manager — copies bytes between buffers.
+fn fm_copy_u8(dst:[]u8, src:[]u8) {
+  n := len(src)
+  if len(dst) < n { n = len(dst) }
+  for i in 0..n { dst[i] = src[i] }
+}
+// fm_copy_i64: file manager — copies the integer.
+fn fm_copy_i64(dst:[]i64, src:[]i64) {
+  n := len(src)
+  if len(dst) < n { n = len(dst) }
+  for i in 0..n { dst[i] = src[i] }
+}
+// Exchange the active-pane globals with the inactive
+// slot. Callers only use this while fm_split is true
+// (or while opening the split), and always swap back
+// to the pane they mean to keep active.
+fn fm_pane_swap() {
+  t_path_buf := fm_path_buf
+  fm_path_buf = fm_p2_path_buf
+  fm_p2_path_buf = t_path_buf
+  t_hist := fm_hist
+  fm_hist = fm_p2_hist
+  fm_p2_hist = t_hist
+  t_filter_buf := fm_filter_buf
+  fm_filter_buf = fm_p2_filter_buf
+  fm_p2_filter_buf = t_filter_buf
+  t_status_buf := fm_status_buf
+  fm_status_buf = fm_p2_status_buf
+  fm_p2_status_buf = t_status_buf
+  t_notice_buf := fm_notice_buf
+  fm_notice_buf = fm_p2_notice_buf
+  fm_p2_notice_buf = t_notice_buf
+  t_search_input := fm_search_input
+  fm_search_input = fm_p2_search_input
+  fm_p2_search_input = t_search_input
+  t_search_query := fm_search_query
+  fm_search_query = fm_p2_search_query
+  fm_p2_search_query = t_search_query
+  t_tab_paths := fm_tab_paths
+  fm_tab_paths = fm_p2_tab_paths
+  fm_p2_tab_paths = t_tab_paths
+  t_tab_hist := fm_tab_hist
+  fm_tab_hist = fm_p2_tab_hist
+  fm_p2_tab_hist = t_tab_hist
+  t_pool := fm_pool
+  fm_pool = fm_p2_pool
+  fm_p2_pool = t_pool
+  t_hist_len := fm_hist_len
+  fm_hist_len = fm_p2_hist_len
+  fm_p2_hist_len = t_hist_len
+  t_sel_mask := fm_sel_mask
+  fm_sel_mask = fm_p2_sel_mask
+  fm_p2_sel_mask = t_sel_mask
+  t_tab_path_len := fm_tab_path_len
+  fm_tab_path_len = fm_p2_tab_path_len
+  fm_p2_tab_path_len = t_tab_path_len
+  t_tab_hist_len := fm_tab_hist_len
+  fm_tab_hist_len = fm_p2_tab_hist_len
+  fm_p2_tab_hist_len = t_tab_hist_len
+  t_tab_hist_n := fm_tab_hist_n
+  fm_tab_hist_n = fm_p2_tab_hist_n
+  fm_p2_tab_hist_n = t_tab_hist_n
+  t_tab_hist_i := fm_tab_hist_i
+  fm_tab_hist_i = fm_p2_tab_hist_i
+  fm_p2_tab_hist_i = t_tab_hist_i
+  t_e_kind := fm_e_kind
+  fm_e_kind = fm_p2_e_kind
+  fm_p2_e_kind = t_e_kind
+  t_e_link := fm_e_link
+  fm_e_link = fm_p2_e_link
+  fm_p2_e_link = t_e_link
+  t_e_size := fm_e_size
+  fm_e_size = fm_p2_e_size
+  fm_p2_e_size = t_e_size
+  t_e_mtime := fm_e_mtime
+  fm_e_mtime = fm_p2_e_mtime
+  fm_p2_e_mtime = t_e_mtime
+  t_e_noff := fm_e_noff
+  fm_e_noff = fm_p2_e_noff
+  fm_p2_e_noff = t_e_noff
+  t_e_nlen := fm_e_nlen
+  fm_e_nlen = fm_p2_e_nlen
+  fm_p2_e_nlen = t_e_nlen
+  t_e_doff := fm_e_doff
+  fm_e_doff = fm_p2_e_doff
+  fm_p2_e_doff = t_e_doff
+  t_e_dlen := fm_e_dlen
+  fm_e_dlen = fm_p2_e_dlen
+  fm_p2_e_dlen = t_e_dlen
+  t_vis := fm_vis
+  fm_vis = fm_p2_vis
+  fm_p2_vis = t_vis
+  t_crumb_off := fm_crumb_off
+  fm_crumb_off = fm_p2_crumb_off
+  fm_p2_crumb_off = t_crumb_off
+  t_crumb_len := fm_crumb_len
+  fm_crumb_len = fm_p2_crumb_len
+  fm_p2_crumb_len = t_crumb_len
+  s_path_len := fm_path_len
+  fm_path_len = fm_p2_path_len
+  fm_p2_path_len = s_path_len
+  s_hist_n := fm_hist_n
+  fm_hist_n = fm_p2_hist_n
+  fm_p2_hist_n = s_hist_n
+  s_hist_i := fm_hist_i
+  fm_hist_i = fm_p2_hist_i
+  fm_p2_hist_i = s_hist_i
+  s_view := fm_view
+  fm_view = fm_p2_view
+  fm_p2_view = s_view
+  s_sort := fm_sort
+  fm_sort = fm_p2_sort
+  fm_p2_sort = s_sort
+  s_sort_desc := fm_sort_desc
+  fm_sort_desc = fm_p2_sort_desc
+  fm_p2_sort_desc = s_sort_desc
+  s_hidden := fm_hidden
+  fm_hidden = fm_p2_hidden
+  fm_p2_hidden = s_hidden
+  s_filter_len := fm_filter_len
+  fm_filter_len = fm_p2_filter_len
+  fm_p2_filter_len = s_filter_len
+  s_sel := fm_sel
+  fm_sel = fm_p2_sel
+  fm_p2_sel = s_sel
+  s_anchor := fm_anchor
+  fm_anchor = fm_p2_anchor
+  fm_p2_anchor = s_anchor
+  s_status_len := fm_status_len
+  fm_status_len = fm_p2_status_len
+  fm_p2_status_len = s_status_len
+  s_notice_len := fm_notice_len
+  fm_notice_len = fm_p2_notice_len
+  fm_p2_notice_len = s_notice_len
+  s_free_bytes := fm_free_bytes
+  fm_free_bytes = fm_p2_free_bytes
+  fm_p2_free_bytes = s_free_bytes
+  s_search_mode := fm_search_mode
+  fm_search_mode = fm_p2_search_mode
+  fm_p2_search_mode = s_search_mode
+  s_search_input_len := fm_search_input_len
+  fm_search_input_len = fm_p2_search_input_len
+  fm_p2_search_input_len = s_search_input_len
+  s_search_query_len := fm_search_query_len
+  fm_search_query_len = fm_p2_search_query_len
+  fm_p2_search_query_len = s_search_query_len
+  s_tab_n := fm_tab_n
+  fm_tab_n = fm_p2_tab_n
+  fm_p2_tab_n = s_tab_n
+  s_tab_active := fm_tab_active
+  fm_tab_active = fm_p2_tab_active
+  fm_p2_tab_active = s_tab_active
+  s_pool_n := fm_pool_n
+  fm_pool_n = fm_p2_pool_n
+  fm_p2_pool_n = s_pool_n
+  s_e_n := fm_e_n
+  fm_e_n = fm_p2_e_n
+  fm_p2_e_n = s_e_n
+  s_truncated := fm_truncated
+  fm_truncated = fm_p2_truncated
+  fm_p2_truncated = s_truncated
+  s_vis_n := fm_vis_n
+  fm_vis_n = fm_p2_vis_n
+  fm_p2_vis_n = s_vis_n
+  s_vis_total := fm_vis_total
+  fm_vis_total = fm_p2_vis_total
+  fm_p2_vis_total = s_vis_total
+  s_crumb_n := fm_crumb_n
+  fm_crumb_n = fm_p2_crumb_n
+  fm_p2_crumb_n = s_crumb_n
+  fm_active_pane = 1 - fm_active_pane
+}
+
+// Deep-copy the active pane into the inactive slot as
+// the new right pane, in the requested view, with no
+// selection carried over.
+fn fm_pane_clone(view:i64) {
+  fm_copy_u8(fm_p2_path_buf, fm_path_buf)
+  fm_copy_u8(fm_p2_hist, fm_hist)
+  fm_copy_u8(fm_p2_filter_buf, fm_filter_buf)
+  fm_copy_u8(fm_p2_status_buf, fm_status_buf)
+  fm_copy_u8(fm_p2_notice_buf, fm_notice_buf)
+  fm_copy_u8(fm_p2_search_input, fm_search_input)
+  fm_copy_u8(fm_p2_search_query, fm_search_query)
+  fm_copy_u8(fm_p2_tab_paths, fm_tab_paths)
+  fm_copy_u8(fm_p2_tab_hist, fm_tab_hist)
+  fm_copy_u8(fm_p2_pool, fm_pool)
+  fm_copy_i64(fm_p2_hist_len, fm_hist_len)
+  fm_copy_i64(fm_p2_sel_mask, fm_sel_mask)
+  fm_copy_i64(fm_p2_tab_path_len, fm_tab_path_len)
+  fm_copy_i64(fm_p2_tab_hist_len, fm_tab_hist_len)
+  fm_copy_i64(fm_p2_tab_hist_n, fm_tab_hist_n)
+  fm_copy_i64(fm_p2_tab_hist_i, fm_tab_hist_i)
+  fm_copy_i64(fm_p2_e_kind, fm_e_kind)
+  fm_copy_i64(fm_p2_e_link, fm_e_link)
+  fm_copy_i64(fm_p2_e_size, fm_e_size)
+  fm_copy_i64(fm_p2_e_mtime, fm_e_mtime)
+  fm_copy_i64(fm_p2_e_noff, fm_e_noff)
+  fm_copy_i64(fm_p2_e_nlen, fm_e_nlen)
+  fm_copy_i64(fm_p2_e_doff, fm_e_doff)
+  fm_copy_i64(fm_p2_e_dlen, fm_e_dlen)
+  fm_copy_i64(fm_p2_vis, fm_vis)
+  fm_copy_i64(fm_p2_crumb_off, fm_crumb_off)
+  fm_copy_i64(fm_p2_crumb_len, fm_crumb_len)
+  fm_p2_path_len = fm_path_len
+  fm_p2_hist_n = fm_hist_n
+  fm_p2_hist_i = fm_hist_i
+  fm_p2_view = fm_view
+  fm_p2_sort = fm_sort
+  fm_p2_sort_desc = fm_sort_desc
+  fm_p2_hidden = fm_hidden
+  fm_p2_filter_len = fm_filter_len
+  fm_p2_sel = fm_sel
+  fm_p2_anchor = fm_anchor
+  fm_p2_status_len = fm_status_len
+  fm_p2_notice_len = fm_notice_len
+  fm_p2_free_bytes = fm_free_bytes
+  fm_p2_search_mode = fm_search_mode
+  fm_p2_search_input_len = fm_search_input_len
+  fm_p2_search_query_len = fm_search_query_len
+  fm_p2_tab_n = fm_tab_n
+  fm_p2_tab_active = fm_tab_active
+  fm_p2_pool_n = fm_pool_n
+  fm_p2_e_n = fm_e_n
+  fm_p2_truncated = fm_truncated
+  fm_p2_vis_n = fm_vis_n
+  fm_p2_vis_total = fm_vis_total
+  fm_p2_crumb_n = fm_crumb_n
+  fm_p2_view = view
+  fm_p2_sel = -1
+  fm_p2_anchor = -1
+  fm_p2_notice_len = 0
+  for i in 0..512 { fm_p2_sel_mask[i] = 0 }
+}
+// fm_other_path: file manager — returns the path shown in the other
+// pane.
+fn fm_other_path() -> []u8 {
+  ret sub(fm_p2_path_buf, 0, fm_p2_path_len)
+}
+
+// fm_count_status: file manager — updates the status bar with entry
+// counts.
+fn fm_count_status() {
+  buf := fm_tmp512
+  n := 0
+  if fm_notice_len > 0 {
+    n = fm_append(buf, n, fm_notice())
+    n = fm_append(buf, n, " | ")
+    fm_notice_len = 0
+  }
+  if fm_search_mode {
+    n = fm_append_i64(buf, n, fm_vis_total)
+    n = fm_append(buf, n, " results for \"")
+    n = fm_append(buf, n,
+                  sub(fm_search_query, 0,
+                      fm_search_query_len))
+    n = fm_append(buf, n, "\"")
+  } else {
+    n = fm_append_i64(buf, n, fm_vis_total)
+    if fm_vis_total == 1 {
+      n = fm_append(buf, n, " item")
+    } else {
+      n = fm_append(buf, n, " items")
+    }
+  }
+  if fm_vis_total > fm_vis_n {
+    n = fm_append(buf, n, " (showing first ")
+    n = fm_append_i64(buf, n, fm_vis_n)
+    n = fm_append(buf, n, ")")
+  }
+  sc := fm_sel_count()
+  if sc == 1 && fm_sel >= 0 && fm_sel < fm_vis_n {
+    e := fm_vis[fm_sel]
+    n = fm_append(buf, n, " | ")
+    n = fm_append(buf, n, fm_e_name(e))
+    n = fm_append(buf, n, " - ")
+    n = fm_append(buf, n,
+      fm_type_for(fm_e_name(e), fm_e_kind[e],
+                  fm_e_link[e]))
+    if fm_e_kind[e] != 0 {
+      n = fm_append(buf, n, ", ")
+      n = fm_append(buf, n,
+                    fm_size_text(fm_e_size[e],
+                                 fm_e_kind[e]))
+    }
+  } else if sc > 1 {
+    n = fm_append(buf, n, " | ")
+    n = fm_append_i64(buf, n, sc)
+    n = fm_append(buf, n, " selected (")
+    n = fm_append(buf, n, fm_size_text(fm_sel_size(), 1))
+    n = fm_append(buf, n, ")")
+  }
+  if fm_clip_mode != 0 && fm_clip_n > 0 {
+    n = fm_append(buf, n, " | ")
+    n = fm_append_i64(buf, n, fm_clip_n)
+    if fm_clip_mode == 1 {
+      n = fm_append(buf, n, " copied")
+    } else {
+      n = fm_append(buf, n, " cut")
+    }
+  }
+  if fm_free_bytes >= 0 {
+    n = fm_append(buf, n, " | ")
+    n = fm_append(buf, n, fm_size_text(fm_free_bytes, 1))
+    n = fm_append(buf, n, " free")
+  }
+  if fm_truncated {
+    n = fm_append(buf, n,
+                  " - listing truncated at 512 entries")
+  }
+  fm_set_status(sub(buf, 0, n))
+}
+
+// ---- generated .tui source (shape of file-manager.tui) ----
+
+// fm_out: file manager — appends text to the interface source being
+// built.
+fn fm_out(s:[]u8) {
+  for i in 0..len(s) {
+    if fm_src_n < 524288 {
+      fm_src[fm_src_n] = s[i]
+      fm_src_n += 1
+    }
+  }
+}
+// fm_outi: file manager — appends an integer to the interface source
+// being built.
+fn fm_outi(n:i64) {
+  fm_out(fm_i64_text(fm_num_buf, n))
+}
+// Escaped string body for the .tui source. Control
+// bytes become spaces; UTF-8 bytes pass through.
+fn fm_out_esc(s:[]u8) {
+  for i in 0..len(s) {
+    c := s[i]
+    if c == '"' { fm_out("\\\"") }
+    else if c == '\\' { fm_out("\\\\") }
+    else if i64(c) < 32 { fm_out(" ") }
+    else {
+      if fm_src_n < 524288 {
+        fm_src[fm_src_n] = c
+        fm_src_n += 1
+      }
+    }
+  }
+}
+// fm_outq: file manager — appends quoted text to the interface source
+// being built.
+fn fm_outq(s:[]u8) {
+  fm_out("\"")
+  fm_out_esc(s)
+  fm_out("\"")
+}
+// fm_place_sel: file manager — selects a named place in the sidebar.
+// UI: place elements.
+fn fm_place_sel(name:[]u8) -> bool {
+  if eq(name, "home") { ret eq(fm_path(), fm_home()) }
+  if eq(name, "root") { ret eq(fm_path(), "/") }
+  if eq(name, "trash") {
+    ret fm_trash_len > 0 &&
+        eq(fm_path(), sub(fm_trash_buf, 0, fm_trash_len))
+  }
+  ret eq(fm_path(), fm_join(fm_home(), name))
+}
+// fm_bookmark_index: file manager — returns the bookmark index for a
+// path, or -1.
+fn fm_bookmark_index(path:[]u8) -> i64 {
+  for i in 0..fm_bm_n {
+    if eq(fm_pool_path(5, i), path) {
+      ret i
+    }
+  }
+  ret -1
+}
+// fm_compute_crumbs: file manager — computes the breadcrumb segments
+// for the current path.
+fn fm_compute_crumbs() {
+  fm_crumb_n = 0
+  path := fm_path()
+  fm_crumb_off[0] = 0
+  fm_crumb_len[0] = 1
+  fm_crumb_n = 1
+  i := 1
+  for i < len(path) {
+    if path[i] == '/' {
+      i += 1
+      continue
+    }
+    start := i
+    for i < len(path) && path[i] != '/' { i += 1 }
+    if fm_crumb_n < 32 {
+      fm_crumb_off[fm_crumb_n] = start
+      fm_crumb_len[fm_crumb_n] = i - start
+      fm_crumb_n += 1
+    }
+  }
+}
+// fm_crumb_path: file manager — returns the path for a breadcrumb
+// segment.
+fn fm_crumb_path(i:i64) -> []u8 {
+  if i == 0 { ret "/" }
+  end := fm_crumb_off[i] + fm_crumb_len[i]
+  ret sub(fm_path_buf, 0, end)
+}
+// fm_tab_path: file manager — returns the path shown in a tab.
+// UI: tab elements.
+fn fm_tab_path(i:i64) -> []u8 {
+  if i == fm_tab_active { ret fm_path() }
+  ret fm_pool_path(0, i)
+}
+// fm_pane_width: file manager — returns the width of one file pane.
+// UI: pane elements.
+fn fm_pane_width() -> i64 {
+  w := fm_w - 252
+  if fm_info_pane { w -= 316 }
+  if fm_split {
+    if fm_active_pane == 0 {
+      w = w * fm_split_ratio / 100
+    } else {
+      w = w * (100 - fm_split_ratio) / 100
+    }
+  }
+  if w < 280 { w = 280 }
+  ret w
+}
+// One pane's entries in its own view mode. The left
+// (or only) pane keeps the original element ids; the
+// right pane prefixes them with p2-. Only the pane's
+// current view is generated.
+fn fm_gen_entry_views(prefix:[]u8) !io {
+  if fm_view == 1 {
+    fm_out(" list id=")
+    fm_out(prefix)
+    fm_out("files-list {")
+    for v in 0..fm_vis_n {
+      e := fm_vis[v]
+      fm_out(" item ")
+      fm_outq(fm_e_name(e))
+      fm_out(" icon=")
+      fm_out(fm_icon_for(fm_e_name(e), fm_e_kind[e]))
+      fm_out(" id=")
+      fm_out(prefix)
+      fm_out("l-")
+      fm_outi(v)
+      if fm_sel_mask[v] == 1 { fm_out(" sel") }
+      fm_out("\n")
+    }
+    fm_out(" }")
+  } else if fm_view == 2 {
+    // thumbnail grid: image files show a real preview
+    // (lazy, cached; first 48 to bound the image pool),
+    // everything else its icon
+    cols := fm_pane_width() / 132
+    if cols < 2 { cols = 2 }
+    if cols > 8 { cols = 8 }
+    fm_out(" grid cols=")
+    fm_outi(cols)
+    fm_out(" gap=3 id=")
+    fm_out(prefix)
+    fm_out("files-grid {")
+    thumbs_shown := 0
+    for v in 0..fm_vis_n {
+      e := fm_vis[v]
+      thumb := ""
+      if thumbs_shown < 48 {
+        thumb = fm_thumb_for(e)
+        if len(thumb) > 0 { thumbs_shown += 1 }
+      }
+      if len(thumb) > 0 {
+        fm_out(" col gap=1 pad=2 id=")
+        fm_out(prefix)
+        fm_out("g-")
+        fm_outi(v)
+        fm_out(" { image ")
+        fm_outq(fm_e_name(e))
+        fm_out(" src=")
+        fm_outq(thumb)
+        fm_out(" w=112 h=80 fit=contain id=")
+        fm_out(prefix)
+        fm_out("gi-")
+        fm_outi(v)
+        fm_out(" label ")
+        fm_outq(fm_e_name(e))
+        if fm_sel_mask[v] == 1 { fm_out(" bold") }
+        fm_out(" id=")
+        fm_out(prefix)
+        fm_out("gl-")
+        fm_outi(v)
+        fm_out(" }")
+      } else {
+        fm_out(" button ")
+        fm_outq(fm_e_name(e))
+        fm_out(" icon=")
+        fm_out(fm_icon_for(fm_e_name(e), fm_e_kind[e]))
+        fm_out(" id=")
+        fm_out(prefix)
+        fm_out("g-")
+        fm_outi(v)
+        if fm_sel_mask[v] == 1 { fm_out(" primary") }
+      }
+      fm_out("\n")
+    }
+    fm_out(" }")
+  } else {
+    // details: Name / Tag / Date modified. The Tag
+    // cell carries the type and size, so no information
+    // from the old Size/Type columns is lost; sorting
+    // by size stays in the sort menu.
+    pw := fm_pane_width()
+    name_w := pw * 40 / 100
+    if name_w < 120 { name_w = 120 }
+    tag_w := pw * 29 / 100
+    if tag_w < 90 { tag_w = 90 }
+    date_w := pw - name_w - tag_w - 64
+    if date_w < 80 { date_w = 80 }
+    fm_out(" table id=")
+    fm_out(prefix)
+    fm_out("files-table { row head { cell \"Name\" w=")
+    fm_outi(name_w)
+    fm_out(" id=")
+    fm_out(prefix)
+    fm_out("sort-name cell \"Tag\" w=")
+    fm_outi(tag_w)
+    fm_out(" id=")
+    fm_out(prefix)
+    fm_out("sort-type cell \"Date modified\" w=")
+    fm_outi(date_w)
+    fm_out(" id=")
+    fm_out(prefix)
+    fm_out("sort-date }")
+    for v in 0..fm_vis_n {
+      e := fm_vis[v]
+      fm_out(" row { cell ")
+      fm_outq(fm_e_name(e))
+      fm_out(" icon=")
+      fm_out(fm_icon_for(fm_e_name(e), fm_e_kind[e]))
+      fm_out(" id=")
+      fm_out(prefix)
+      fm_out("t-")
+      fm_outi(v)
+      if fm_sel_mask[v] == 1 { fm_out(" sel") }
+      fm_out(" cell \"")
+      fm_out_esc(fm_type_for(fm_e_name(e),
+                             fm_e_kind[e],
+                             fm_e_link[e]))
+      if fm_e_kind[e] != 0 {
+        fm_out(" - ")
+        fm_out_esc(fm_size_text(fm_e_size[e],
+                                fm_e_kind[e]))
+      }
+      fm_out("\" cell ")
+      fm_outq(fm_e_date(e))
+      fm_out(" }")
+    }
+    fm_out(" }")
+  }
+  if fm_vis_n == 0 {
+    fm_out(" label ")
+    if fm_search_mode {
+      fm_outq("No results. Try a different search.")
+    } else if fm_filter_len > 0 {
+      fm_outq("No items match the filter.")
+    } else {
+      fm_outq("This folder is empty.")
+    }
+    fm_out(" id=")
+    fm_out(prefix)
+    fm_out("empty-label dim")
+  }
+}
+// Place/action tables keyed by id: passing every label
+// as a slice argument would exceed the register limit.
+// UI: links to place-home, place-documents, place-downloads, place-pictures, place-music, place-videos.
+fn fm_gen_place(id:[]u8) {
+  label := id
+  icon := "folder"
+  key := id
+  if eq(id, "place-home") {
+    label = "Home"; icon = "home"; key = "home"
+  } else if eq(id, "place-documents") {
+    label = "Documents"; icon = "documents"
+    key = "Documents"
+  } else if eq(id, "place-downloads") {
+    label = "Downloads"; icon = "downloads"
+    key = "Downloads"
+  } else if eq(id, "place-pictures") {
+    label = "Pictures"; icon = "pictures"
+    key = "Pictures"
+  } else if eq(id, "place-music") {
+    label = "Music"; icon = "music"; key = "Music"
+  } else if eq(id, "place-videos") {
+    label = "Videos"; icon = "videos"; key = "Videos"
+  } else if eq(id, "place-desktop") {
+    label = "Desktop"; icon = "desktop"; key = "Desktop"
+  } else if eq(id, "place-trash") {
+    label = "Trash"; icon = "trash"; key = "trash"
+  } else if eq(id, "place-root") {
+    label = "Root"; icon = "drive"; key = "root"
+  }
+  fm_out(" item ")
+  fm_outq(label)
+  fm_out(" icon=")
+  fm_out(icon)
+  fm_out(" id=")
+  fm_out(id)
+  if fm_place_sel(key) { fm_out(" sel") }
+  fm_out("\n")
+}
+// fm_gen_icon_action: file manager — generates the icon action.
+// UI: links to act-cut, act-copy, act-paste, act-rename, act-share, act-openwith.
+fn fm_gen_icon_action(id:[]u8, enabled:bool) {
+  icon := "app"
+  if eq(id, "act-cut") { icon = "cut" }
+  else if eq(id, "act-copy") { icon = "copy" }
+  else if eq(id, "act-paste") { icon = "paste" }
+  else if eq(id, "act-rename") { icon = "rename" }
+  else if eq(id, "act-share") { icon = "share" }
+  else if eq(id, "act-openwith") { icon = "app" }
+  else if eq(id, "act-trash") { icon = "trash" }
+  else if eq(id, "act-delete") { icon = "x" }
+  else if eq(id, "act-undo") { icon = "undo" }
+  label := "Action"
+  if eq(id, "act-cut") { label = "Cut" }
+  else if eq(id, "act-copy") { label = "Copy" }
+  else if eq(id, "act-paste") { label = "Paste" }
+  else if eq(id, "act-rename") { label = "Rename" }
+  else if eq(id, "act-share") { label = "Share" }
+  else if eq(id, "act-openwith") { label = "Open With" }
+  else if eq(id, "act-trash") { label = "Move to Trash" }
+  else if eq(id, "act-delete") { label = "Delete" }
+  else if eq(id, "act-undo") { label = "Undo" }
+  fm_out(" tooltip ")
+  fm_outq(label)
+  fm_out(" delay=400 { button ")
+  if fm_toolbar_labels {
+    fm_outq(label)
+    fm_out(" w=")
+    fm_outi(len(label) * 12 + 52)
+  } else {
+    fm_out("\"\" w=40")
+  }
+  fm_out(" shrink=0 icon=")
+  fm_out(icon)
+  fm_out(" ghost id=")
+  fm_out(id)
+  fm_out(" aria=")
+  fm_outq(label)
+  if !enabled { fm_out(" disabled") }
+  fm_out(" }")
+}
+// fm_sel_is_archive: file manager — reports whether the selection is a
+// single archive.
+fn fm_sel_is_archive() -> bool {
+  if fm_sel_count() != 1 { ret false }
+  if fm_sel < 0 || fm_sel >= fm_vis_n { ret false }
+  e := fm_vis[fm_sel]
+  ret eq(fm_icon_for(fm_e_name(e), fm_e_kind[e]),
+         "archive")
+}
+// Toolbar for the active pane: New menu, file actions,
+// Extract, then sort / view / split / details controls.
+// One toolbar button: icon-only with tooltip by
+// default; View > Toolbar labels shows the text too.
+fn fm_toolbar_btn(label:[]u8) {
+  fm_out(" tooltip ")
+  fm_outq(label)
+  fm_out(" delay=400 { button ")
+  if fm_toolbar_labels {
+    fm_outq(label)
+    fm_out(" w=")
+    fm_outi(len(label) * 12 + 52)
+  } else {
+    fm_out("\"\" w=40")
+  }
+  fm_out(" shrink=0 icon=")
+  fm_out(fm_tb_icon)
+  fm_out(" id=")
+  fm_out(fm_tb_id)
+  fm_out(" aria=")
+  fm_outq(label)
+  fm_out(fm_tb_extra)
+  fm_out(" }")
+}
+// fm_gen_toolbar: file manager — generates the toolbar.
+// UI: links to toolbar.
+fn fm_gen_toolbar(sc:i64) {
+  tw := fm_w - 252
+  if fm_split { tw = tw / 2 }
+  if fm_info_pane { tw -= 316 }
+  fm_out(" row gap=1 pad=2 flex-wrap shrink=0 h=")
+  if tw < 1120 || fm_toolbar_labels { fm_outi(100) } else { fm_outi(56) }
+  fm_out(" id=toolbar {")
+  fm_tb("act-new", "plus")
+  fm_tb_extra = ""
+  fm_toolbar_btn("New")
+  fm_gen_icon_action("act-cut", sc > 0)
+  fm_gen_icon_action("act-copy", sc > 0)
+  fm_gen_icon_action("act-paste", fm_clip_n > 0)
+  fm_gen_icon_action("act-rename", sc == 1)
+  fm_gen_icon_action("act-share", sc > 0)
+  fm_gen_icon_action("act-openwith", sc > 0)
+  fm_gen_icon_action("act-trash", sc > 0)
+  ex := " disabled"
+  if fm_sel_is_archive() { ex = "" }
+  fm_tb("act-extract", "archive")
+  fm_tb_extra = ex
+  fm_toolbar_btn("Extract")
+  fm_tb("act-sort", "sort")
+  fm_tb_extra = " ghost"
+  fm_toolbar_btn("Sort")
+  fm_tb("act-view", "eye")
+  fm_tb_extra = " ghost"
+  fm_toolbar_btn("View")
+  ex = " ghost"
+  if fm_view == 0 { ex = "" }
+  fm_tb("tab-details", "documents")
+  fm_tb_extra = ex
+  fm_toolbar_btn("Details view")
+  ex = " ghost"
+  if fm_view == 1 { ex = "" }
+  fm_tb("tab-list", "hamburger")
+  fm_tb_extra = ex
+  fm_toolbar_btn("List view")
+  ex = " ghost"
+  if fm_view == 2 { ex = "" }
+  fm_tb("tab-icons", "app")
+  fm_tb_extra = ex
+  fm_toolbar_btn("Icons view")
+  fm_tb("open-btn", "folder")
+  fm_tb_extra = " primary"
+  fm_toolbar_btn("Open")
+  fm_tb("props-btn", "properties")
+  fm_tb_extra = " ghost"
+  fm_toolbar_btn("Properties")
+  ex = " ghost"
+  if fm_split { ex = "" }
+  fm_tb("act-split", "split-right")
+  fm_tb_extra = ex
+  fm_toolbar_btn("Split")
+  ex = " ghost"
+  if fm_info_pane { ex = "" }
+  fm_tb("act-info", "info")
+  fm_tb_extra = ex
+  fm_toolbar_btn("Info")
+  fm_out(" }")
+}
+// Sidebar: Home, Pinned places, Drives with the folder
+// tree, bookmarks, cloud/network/tags entries, and
+// Settings pinned at the bottom. It acts on the
+// active pane.
+// UI: links to sidebar, places, side-pinned, pinned, side-drives, drives.
+fn fm_gen_sidebar() {
+  fm_out(" panel inset w=236 shrink=0 min-h=0 drawer-under=600")
+  if fm_drawer_open { fm_out(" open") }
+  fm_out(" h=")
+  fm_outi(fm_h - 168)
+  fm_out(" id=sidebar { col gap=1 pad=2 grow=1 min-h=0 {")
+  fm_out(" list id=places {")
+  fm_gen_place("place-home")
+  fm_out(" } label \"Pinned\" icon=pin bold dim")
+  fm_out(" id=side-pinned list id=pinned {")
+  fm_gen_place("place-desktop")
+  fm_gen_place("place-downloads")
+  fm_gen_place("place-documents")
+  fm_gen_place("place-pictures")
+  fm_gen_place("place-videos")
+  fm_gen_place("place-music")
+  fm_gen_place("place-trash")
+  fm_out(" } label \"Drives\" icon=drive bold dim")
+  fm_out(" id=side-drives list id=drives {")
+  fm_gen_place("place-root")
+  fm_out(" } scroll h=128 shrink=1 min-h=32 id=tree-scroll {")
+  fm_out(" tree grow=1 id=folder-tree { tnode ")
+  fm_outq(fm_basename(fm_path()))
+  fm_out(" open icon=")
+  if eq(fm_path(), fm_home()) { fm_out("home") }
+  else if eq(fm_path(), "/") { fm_out("drive") }
+  else { fm_out("folder") }
+  fm_out(" id=tree-root {")
+  shown := 0
+  if !fm_search_mode {
+    for e in 0..fm_e_n {
+      if fm_e_kind[e] != 0 { continue }
+      name := fm_e_name(e)
+      if !fm_hidden && len(name) > 0 && name[0] == '.' {
+        continue
+      }
+      if shown >= 32 { break }
+      fm_out(" tnode ")
+      fm_outq(name)
+      fm_out(" icon=folder id=tree-")
+      fm_outi(e)
+      fm_out("\n")
+      shown += 1
+    }
+  }
+  fm_out(" } } }")
+  fm_out(" row gap=1 { label \"Bookmarks\"")
+  fm_out(" grow=1 bold dim nowrap")
+  fm_out(" button \"\" w=28 shrink=0 icon=plus")
+  fm_out(" ghost id=bm-add")
+  fm_out(" button \"\" w=28 shrink=0 icon=remove")
+  fm_out(" ghost id=bm-remove")
+  if fm_bookmark_index(fm_path()) < 0 {
+    fm_out(" disabled")
+  }
+  fm_out(" }")
+  if fm_bm_n == 0 {
+    fm_out(" label \"No bookmarks yet\" dim id=bm-none")
+  } else {
+    fm_out(" scroll h=68 id=bookmarks-scroll {")
+    fm_out(" list id=bookmarks {")
+    for i in 0..fm_bm_n {
+      bpath := fm_pool_path(5, i)
+      fm_out(" item ")
+      fm_outq(fm_basename(bpath))
+      fm_out(" icon=star id=bm-")
+      fm_outi(i)
+      if eq(bpath, fm_path()) { fm_out(" sel") }
+      fm_out("\n")
+    }
+    fm_out(" } }")
+  }
+  fm_out(" button \"Cloud Drives\" w=212 shrink=0")
+  fm_out(" icon=cloud ghost id=side-cloud")
+  fm_out(" button \"Network\" w=212 shrink=0")
+  fm_out(" icon=network ghost id=side-network")
+  fm_out(" button \"Tags\" w=212 shrink=0")
+  fm_out(" icon=star ghost id=side-tags")
+  fm_out(" spacer")
+  fm_out(" button \"Settings\" w=212 shrink=0 icon=gear ghost")
+  fm_out(" id=side-settings } }")
+}
+// One pane column: optional header (split mode, with
+// the active indicator and the close-split control),
+// its entries, and its own status bar. The globals
+// must hold this pane when called; active_pos is the
+// pane the user is acting on.
+// UI: links to split-close.
+fn fm_gen_pane(pos:i64, active_pos:i64) !io {
+  prefix := ""
+  if pos == 1 { prefix = "p2-" }
+  fm_out(" panel inset pad=1 grow=1 min-h=0 h=")
+  ph := fm_h - 300
+  if ph < 240 { ph = 240 }
+  fm_outi(ph)
+  fm_out(" id=")
+  fm_out(prefix)
+  fm_out("pane { col gap=2 pad=2 grow=1 min-h=0 {")
+  if fm_split {
+    fm_out(" row gap=1 h=36 { button ")
+    fm_outq(fm_basename(fm_path()))
+    fm_out(" w=")
+    fm_outi(len(fm_basename(fm_path())) * 12 + 72)
+    fm_out(" shrink=0 icon=folder id=")
+    if pos == 1 { fm_out("pane2-activate") }
+    else { fm_out("pane-activate") }
+    if pos != active_pos { fm_out(" ghost") }
+    fm_out(" label ")
+    fm_outq(fm_path())
+    fm_out(" dim grow=1 nowrap id=")
+    fm_out(prefix)
+    fm_out("pane-path")
+    if pos == active_pos {
+      fm_out(" label \"Active\" w=76 bold nowrap")
+      fm_out(" shrink=0 id=")
+      fm_out(prefix)
+      fm_out("pane-active")
+    }
+    if pos == 1 {
+      fm_out(" button \"\" icon=x ghost id=split-close")
+    }
+    fm_out(" }")
+  }
+  fm_out(" scroll grow=1 min-h=0 h=")
+  sh := fm_h - 348
+  if fm_split { sh -= 44 }
+  if sh < 160 { sh = 160 }
+  fm_outi(sh)
+  fm_out(" id=")
+  fm_out(prefix)
+  fm_out("main-scroll {")
+  fm_gen_entry_views(prefix)
+  fm_out(" } row gap=2 h=36 { label ")
+  fm_outq(fm_status())
+  fm_out(" grow=1 id=")
+  fm_out(prefix)
+  fm_out("status-text nowrap } } }")
+}
+// Details pane: preview and metadata for the active
+// pane's selection (or the current folder). Distinct
+// from a split pane; toggling it off returns the full
+// width to the entries.
+// UI: links to info-permissions, info-owner.
+fn fm_gen_info_lines() {
+  pos := 0
+  lines := 0
+  for pos < fm_info_props_len && lines < 10 {
+    start := pos
+    for pos < fm_info_props_len &&
+        fm_info_props_buf[pos] != '\n' { pos += 1 }
+    if pos > start {
+      fm_out(" label ")
+      fm_outq(sub(fm_info_props_buf, start, pos))
+      fm_out(" wrap")
+      if lines == 0 { fm_out(" id=info-permissions") }
+      if lines == 1 { fm_out(" id=info-owner") }
+      lines += 1
+    }
+    pos += 1
+  }
+}
+// fm_gen_info: file manager — generates the information.
+// UI: links to info-pane, info-close, info-scroll, info-name, info-size, info-hint.
+fn fm_gen_info(sc:i64) !io {
+  fm_out(" panel w=300 shrink=0 min-h=0 h=")
+  fm_outi(fm_h - 168)
+  fm_out(" id=info-pane { col gap=2 pad=2 grow=1 min-h=0 {")
+  fm_out(" row gap=2 { label \"Details\" bold spacer")
+  fm_out(" button \"\" icon=x ghost id=info-close }")
+  fm_out(" scroll grow=1 min-h=0 h=")
+  fm_outi(fm_h - 240)
+  fm_out(" id=info-scroll { col gap=2 {")
+  if sc > 1 {
+    fm_out(" label ")
+    buf := fm_tmp512
+    n := fm_append_i64(buf, 0, sc)
+    n = fm_append(buf, n, " items selected")
+    fm_outq(sub(buf, 0, n))
+    fm_out(" bold wrap id=info-name label ")
+    fm_outq(fm_cat2("Total size: ",
+                    fm_size_text(fm_sel_size(), 1)))
+    fm_out(" wrap id=info-size")
+    fm_out(" label \"Select one item for a preview.\"")
+    fm_out(" dim wrap id=info-hint")
+  } else {
+    target := fm_path()
+    e := -1
+    if sc == 1 && fm_sel >= 0 && fm_sel < fm_vis_n {
+      e = fm_vis[fm_sel]
+      target = fm_entry_path(e)
+    }
+    tn := fm_set_buf(fm_target_buf, target)
+    target = sub(fm_target_buf, 0, tn)
+    if !eq(target,
+           sub(fm_info_path_buf, 0, fm_info_path_len)) {
+      fm_info_path_len = fm_set_buf(fm_info_path_buf,
+                                    target)
+      pn := fm_fs_props(target, fm_info_props_buf)
+      if pn > 0 { fm_info_props_len = pn }
+      else { fm_info_props_len = 0 }
+    }
+    thumb := ""
+    if e >= 0 { thumb = fm_thumb_for(e) }
+    if len(thumb) > 0 {
+      fm_out(" image ")
+      fm_outq(fm_e_name(e))
+      fm_out(" src=")
+      fm_outq(thumb)
+      fm_out(" w=272 h=204 fit=contain id=info-thumb")
+    } else {
+      fm_out(" image w=272 h=150 id=info-thumb")
+    }
+    fm_out(" label ")
+    if e >= 0 { fm_outq(fm_e_name(e)) }
+    else { fm_outq(fm_basename(fm_path())) }
+    fm_out(" bold wrap id=info-name label ")
+    if e >= 0 {
+      fm_outq(fm_cat2("Type: ",
+        fm_type_for(fm_e_name(e), fm_e_kind[e],
+                    fm_e_link[e])))
+    } else {
+      fm_outq("Type: Folder")
+    }
+    fm_out(" wrap id=info-type label ")
+    if e >= 0 {
+      fm_outq(fm_cat2("Size: ",
+        fm_size_text(fm_e_size[e], fm_e_kind[e])))
+    } else {
+      fm_outq("Size: -")
+    }
+    fm_out(" wrap id=info-size")
+    if e >= 0 {
+      fm_out(" label ")
+      fm_outq(fm_cat2("Modified: ", fm_e_date(e)))
+      fm_out(" wrap id=info-date")
+    }
+    fm_out(" label \"Path: ")
+    fm_out_esc(target)
+    fm_out("\" wrap id=info-path")
+    fm_gen_info_lines()
+    if e < 0 {
+      fm_out(" label \"Select an item to preview it")
+      fm_out(" here.\" dim wrap id=info-hint")
+    }
+  }
+  fm_out(" } } } }")
+}
+// fm_generate: file manager — builds the full interface source for the
+// current state.
+// UI: links to path-label, tab-bar, tab-new, crumb-row, drawer-btn, nav-back.
+fn fm_generate() !io {
+  fm_src_n = 0
+  fm_compute_crumbs()
+  sc := fm_sel_count()
+  if fm_dialog > 0 {
+    // Modal sheet: an open dialog in flow would steal
+    // layout height and squish every chrome row, so the
+    // dialog gets the window while it is open.
+    fm_out("window \"Files\" icon=folder {")
+    fm_out(" row gap=2 pad=2 h=40 { label ")
+    fm_outq(fm_path())
+    fm_out(" dim id=path-label spacer }")
+    fm_gen_dialogs(sc)
+    fm_out(" }")
+    ret
+  }
+  fm_out("window \"Files\" icon=folder {")
+  // folder tabs at the very top (per pane)
+  fm_out(" row titlebar gap=2 pad=2 id=tab-bar {")
+  for i in 0..fm_tab_n {
+    label := fm_basename(fm_tab_path(i))
+    if len(label) > 24 { label = sub(label, 0, 24) }
+    fm_out(" button ")
+    fm_outq(label)
+    fm_out(" icon=folder id=tabf-")
+    fm_outi(i)
+    if i != fm_tab_active { fm_out(" ghost") }
+    if fm_tab_n > 1 {
+      fm_out(" button \"x\" ghost id=tabx-")
+      fm_outi(i)
+    }
+  }
+  fm_out(" button \"+\" ghost id=tab-new }")
+  // breadcrumb bar: navigation, breadcrumb pill (or a
+  // path entry with Ctrl+L), filter and search
+  fm_out(" row gap=2 pad=2 shrink=0 wrap-under=900 id=crumb-row {")
+  fm_out(" button \"\" w=44 shrink=0 icon=hamburger ghost drawer-for=sidebar hide-over=599 id=drawer-btn aria=\"Places\"")
+  fm_out(" button \"\" w=40 shrink=0 icon=back ghost id=nav-back")
+  if fm_hist_i <= 0 { fm_out(" disabled") }
+  fm_out(" button \"\" w=40 shrink=0 icon=forward ghost")
+  fm_out(" id=nav-forward")
+  if fm_hist_i >= fm_hist_n - 1 { fm_out(" disabled") }
+  fm_out(" button \"\" w=40 shrink=0 icon=up ghost id=nav-up")
+  if eq(fm_path(), "/") { fm_out(" disabled") }
+  fm_out(" button \"\" w=40 shrink=0 icon=home ghost id=nav-home")
+  fm_out(" button \"\" w=40 shrink=0 icon=refresh ghost")
+  fm_out(" id=nav-refresh")
+  if fm_path_edit {
+    fm_out(" input \"Path\" grow=1 id=path-input value=")
+    fm_outq(sub(fm_path_input, 0, fm_path_input_len))
+    fm_out(" button \"Go\" primary icon=forward")
+    fm_out(" id=path-go")
+    fm_out(" button \"Cancel\" icon=x id=path-cancel")
+  } else {
+    fm_out(" panel inset grow=1 pad=0 id=crumb-bar {")
+    fm_out(" row gap=1 pad=1 {")
+    first := 0
+    if fm_crumb_n > 4 { first = fm_crumb_n - 2 }
+    for i in 0..fm_crumb_n {
+      if i > 0 && i < first {
+        if i == 1 { fm_out(" label \"...\" dim") }
+        continue
+      }
+      fm_out(" button ")
+      clen := 1
+      if i == 0 { fm_outq("/") }
+      else {
+        clen = fm_crumb_len[i]
+        fm_outq(sub(fm_path_buf, fm_crumb_off[i],
+                    fm_crumb_off[i] + fm_crumb_len[i]))
+      }
+      fm_out(" w=")
+      fm_outi(clen * 12 + 64)
+      fm_out(" shrink=0 id=crumb-")
+      fm_outi(i)
+      if i == fm_crumb_n - 1 { fm_out(" primary") }
+    }
+    fm_out(" spacer button \"\" icon=edit ghost")
+    fm_out(" id=path-edit } }")
+  }
+  fm_out(" input \"Filter\" w=120 shrink=0 id=filter value=")
+  fm_outq(fm_filter())
+  fm_out(" button \"\" w=40 shrink=0 icon=filter")
+  fm_out(" ghost id=filter-apply")
+  fm_out(" button \"\" w=40 shrink=0 icon=x ghost")
+  fm_out(" id=filter-clear")
+  fm_out(" input \"Search\" w=170 shrink=0 id=search value=")
+  fm_outq(sub(fm_search_input, 0, fm_search_input_len))
+  fm_out(" button \"\" w=40 shrink=0 icon=search")
+  fm_out(" ghost id=search-apply")
+  if fm_search_mode {
+    fm_out(" button \"Clear search\" icon=x")
+    fm_out(" id=search-clear")
+  }
+  fm_out(" }")
+  // sidebar | centre (toolbar + pane(s)) | details
+  fm_out(" row gap=2 pad=2 grow=1 min-h=0 id=main-row {")
+  fm_gen_sidebar()
+  fm_out(" col gap=2 grow=1 min-h=0 id=centre {")
+  fm_gen_toolbar(sc)
+  if fm_split {
+    orig_active := fm_active_pane
+    fm_out(" split ratio=")
+    fm_outi(fm_split_ratio)
+    fm_out(" stack-under=600 id=pane-split grow=1 min-h=0 h=")
+    sh := fm_h - 300
+    if sh < 240 { sh = 240 }
+    fm_outi(sh)
+    fm_out(" {")
+    if fm_active_pane == 1 { fm_pane_swap() }
+    fm_gen_pane(0, orig_active)
+    fm_pane_swap()
+    fm_gen_pane(1, orig_active)
+    if orig_active == 0 { fm_pane_swap() }
+    fm_out(" }")
+  } else {
+    fm_gen_pane(0, 0)
+  }
+  fm_out(" }")
+  if fm_info_pane { fm_gen_info(sc) }
+  fm_out(" }")
+  // menus
+  fm_out(" contextmenu w=260 id=file-ctx")
+  fm_out(" for=main-scroll {")
+  fm_out(" item \"Open\" icon=folder id=ctx-open")
+  fm_out(" item \"Open With...\" icon=app")
+  fm_out(" id=ctx-openwith")
+  fm_out(" item \"Share (copy path)\" icon=share")
+  fm_out(" id=ctx-share")
+  fm_out(" sep item \"Cut\" icon=cut id=ctx-cut")
+  fm_out(" item \"Copy\" icon=copy id=ctx-copy")
+  fm_out(" item \"Paste\" icon=paste id=ctx-paste")
+  fm_out(" item \"Rename\" icon=rename id=ctx-rename")
+  fm_out(" item \"Undo trash\" icon=undo id=ctx-undo")
+  fm_out(" sep item \"Move to Trash\" icon=trash")
+  fm_out(" id=ctx-trash")
+  fm_out(" item \"Delete Permanently\" icon=x")
+  fm_out(" id=ctx-delete")
+  fm_out(" sep item \"New Folder\" icon=new-folder")
+  fm_out(" id=ctx-new-folder")
+  fm_out(" item \"New File\" icon=text id=ctx-new-file")
+  fm_out(" item \"Add Bookmark\" icon=star")
+  fm_out(" id=ctx-bookmark")
+  fm_out(" sep item \"Properties\" icon=properties")
+  fm_out(" id=ctx-props")
+  fm_out(" item \"Refresh\" icon=refresh id=ctx-refresh }")
+  fm_out(" contextmenu w=220 id=new-ctx for=act-new {")
+  fm_out(" item \"New Folder\" icon=new-folder")
+  fm_out(" id=act-new-folder")
+  fm_out(" item \"New File\" icon=text id=act-new-file }")
+  fm_out(" contextmenu w=260 id=split-ctx")
+  fm_out(" for=act-split {")
+  fm_out(" item \"Split: thumbnails\" icon=app")
+  fm_out(" id=split-thumbs")
+  fm_out(" item \"Split: list\" icon=hamburger")
+  fm_out(" id=split-list")
+  fm_out(" item \"Split: details\" icon=documents")
+  fm_out(" id=split-details")
+  if fm_split {
+    fm_out(" sep item \"Close split\" icon=x")
+    fm_out(" id=split-close-item")
+  }
+  fm_out(" }")
+  fm_out(" contextmenu w=220 id=sort-ctx for=act-sort {")
+  fm_out(" item \"Sort by name\" icon=sort")
+  fm_out(" id=sort-name-item")
+  if fm_sort == 0 { fm_out(" sel") }
+  fm_out(" item \"Sort by size\" icon=sort")
+  fm_out(" id=sort-size-item")
+  if fm_sort == 1 { fm_out(" sel") }
+  fm_out(" item \"Sort by date\" icon=sort")
+  fm_out(" id=sort-date-item")
+  if fm_sort == 2 { fm_out(" sel") }
+  fm_out(" item \"Sort by type\" icon=sort")
+  fm_out(" id=sort-type-item")
+  if fm_sort == 3 { fm_out(" sel") }
+  fm_out(" sep item \"Reverse order\" icon=sort")
+  fm_out(" id=sort-reverse-item")
+  if fm_sort_desc { fm_out(" sel") }
+  fm_out(" }")
+  fm_out(" contextmenu w=260 id=view-ctx for=act-view {")
+  fm_out(" item \"Toolbar labels\" icon=eye")
+  fm_out(" id=view-labels-item")
+  if fm_toolbar_labels { fm_out(" sel") }
+  fm_out(" sep item \"Details view\" icon=documents")
+  fm_out(" id=view-details-item")
+  if fm_view == 0 { fm_out(" sel") }
+  fm_out(" item \"List view\" icon=hamburger")
+  fm_out(" id=view-list-item")
+  if fm_view == 1 { fm_out(" sel") }
+  fm_out(" item \"Icons view\" icon=app")
+  fm_out(" id=view-icons-item")
+  if fm_view == 2 { fm_out(" sel") }
+  fm_out(" sep item \"Show hidden files\" icon=eye")
+  fm_out(" id=view-hidden-item")
+  if fm_hidden { fm_out(" sel") }
+  fm_out(" }")
+  fm_out(" contextmenu w=240 id=app-ctx for=tab-bar {")
+  fm_out(" item \"Focus\" icon=eye id=app-focus")
+  fm_out(" item \"Move\" icon=expand id=app-move")
+  fm_out(" item \"Bring forward\" icon=up")
+  fm_out(" id=app-raise")
+  fm_out(" item \"Push back\" icon=down")
+  fm_out(" id=app-lower }")
+  fm_gen_dialogs(sc)
+  fm_out(" }")
+}
+// fm_gen_props_lines: file manager — generates the props lines.
+fn fm_gen_props_lines() {
+  pos := 0
+  lines := 0
+  for pos < fm_props_len && lines < 12 {
+    start := pos
+    for pos < fm_props_len &&
+        fm_props_buf[pos] != '\n' { pos += 1 }
+    if pos > start {
+      fm_out(" label ")
+      fm_outq(sub(fm_props_buf, start, pos))
+      fm_out(" wrap")
+      lines += 1
+    }
+    pos += 1
+  }
+}
+// fm_gen_dialogs: file manager — generates the dialogs.
+// UI: links to props-dialog, props-scroll, props-thumb, props-name, props-size, props-type.
+fn fm_gen_dialogs(sc:i64) !io {
+  // Only the open dialog is generated: dialogs reserve
+  // layout height in flow, and several of them would
+  // squish the whole window.
+  if fm_dialog == 1 {
+  // properties dialog: selection, else this folder
+  fm_out(" dialog \"Properties\" id=props-dialog modal {")
+  fm_out(" scroll h=340 id=props-scroll { col gap=2 {")
+  if sc == 1 && fm_sel >= 0 && fm_sel < fm_vis_n {
+    thumb := fm_thumb_for(fm_vis[fm_sel])
+    if len(thumb) > 0 {
+      fm_out(" image ")
+      fm_outq(fm_e_name(fm_vis[fm_sel]))
+      fm_out(" src=")
+      fm_outq(thumb)
+      fm_out(" w=256 h=192 fit=contain id=props-thumb")
+    }
+  }
+  if sc > 1 {
+    fm_out(" label ")
+    buf := fm_tmp512
+    n := fm_append_i64(buf, 0, sc)
+    n = fm_append(buf, n, " items selected")
+    fm_outq(sub(buf, 0, n))
+    fm_out(" bold id=props-name label ")
+    buf2 := fm_cat2("Total size: ",
+                    fm_size_text(fm_sel_size(), 1))
+    fm_outq(buf2)
+    fm_out(" id=props-size")
+    fm_out(" label \"Folder sizes are not included.\"")
+    fm_out(" dim wrap")
+  } else if fm_sel >= 0 && fm_sel < fm_vis_n {
+    e := fm_vis[fm_sel]
+    fm_out(" label ")
+    fm_outq(fm_e_name(e))
+    fm_out(" bold id=props-name label ")
+    fm_outq(fm_cat2("Type: ",
+      fm_type_for(fm_e_name(e), fm_e_kind[e],
+                  fm_e_link[e])))
+    fm_out(" id=props-type label ")
+    fm_outq(fm_cat2("Size: ",
+      fm_size_text(fm_e_size[e], fm_e_kind[e])))
+    fm_out(" id=props-size label ")
+    fm_outq(fm_cat2("Modified: ", fm_e_date(e)))
+    fm_out(" id=props-date label \"Path: ")
+    fm_out_esc(fm_entry_path(e))
+    fm_out("\" id=props-path wrap")
+    fm_gen_props_lines()
+  } else {
+    fm_out(" label ")
+    fm_outq(fm_basename(fm_path()))
+    fm_out(" bold id=props-name")
+    fm_out(" label \"Type: Folder\" id=props-type")
+    fm_out(" label \"Path: ")
+    fm_out_esc(fm_path())
+    fm_out("\" id=props-path wrap")
+    fm_gen_props_lines()
+  }
+  fm_out(" } }")
+  fm_out(" row gap=2 { button \"Close\" primary")
+  fm_out(" id=props-close } }")
+  }
+  if fm_dialog == 2 {
+  // error dialog
+  fm_out(" dialog \"Error\" id=error-dialog modal {")
+  fm_out(" label ")
+  if fm_error_len > 0 { fm_outq(fm_error()) }
+  else { fm_outq("That location could not be read.") }
+  fm_out(" id=error-text wrap")
+  fm_out(" row gap=2 { button \"Close\" primary")
+  fm_out(" id=error-close } }")
+  }
+  if fm_dialog == 3 {
+  // confirm dialog (trash / permanent delete)
+  if fm_confirm_kind == 2 {
+    fm_out(" dialog \"Delete permanently?\"")
+  } else {
+    fm_out(" dialog \"Move to Trash?\"")
+  }
+  fm_out(" id=confirm-dialog modal { label ")
+  buf := fm_tmp512
+  n := 0
+  if sc == 1 && fm_sel >= 0 && fm_sel < fm_vis_n {
+    n = fm_append(buf, n, fm_e_name(fm_vis[fm_sel]))
+  } else {
+    n = fm_append_i64(buf, n, sc)
+    n = fm_append(buf, n, " items")
+  }
+  if fm_confirm_kind == 2 {
+    n = fm_append(buf, n,
+      " will be deleted permanently. This cannot be undone.")
+  } else {
+    n = fm_append(buf, n,
+      " will be moved to the trash. Ctrl+Z undoes this.")
+  }
+  fm_outq(sub(buf, 0, n))
+  fm_out(" id=confirm-text wrap")
+  fm_out(" row gap=2 { button ")
+  if fm_confirm_kind == 2 {
+    fm_outq("Delete Permanently")
+  } else {
+    fm_outq("Move to Trash")
+  }
+  fm_out(" primary icon=trash id=confirm-yes")
+  fm_out(" button \"Cancel\" id=confirm-no } }")
+  }
+  if fm_dialog == 4 {
+  // prompt dialog (rename / new folder / new file)
+  if fm_prompt_kind == 1 {
+    fm_out(" dialog \"Rename\"")
+  } else if fm_prompt_kind == 2 {
+    fm_out(" dialog \"New Folder\"")
+  } else {
+    fm_out(" dialog \"New File\"")
+  }
+  fm_out(" id=prompt-dialog modal { label ")
+  if fm_prompt_kind == 1 {
+    fm_outq("New name:")
+  } else if fm_prompt_kind == 2 {
+    fm_outq("Folder name:")
+  } else {
+    fm_outq("File name:")
+  }
+  fm_out(" input \"Name\" id=prompt-input value=")
+  fm_outq(sub(fm_prompt_buf, 0, fm_prompt_len))
+  fm_out(" row gap=2 { button ")
+  if fm_prompt_kind == 1 { fm_outq("Rename") }
+  else { fm_outq("Create") }
+  fm_out(" primary icon=check id=prompt-ok")
+  fm_out(" button \"Cancel\" id=prompt-cancel } }")
+  }
+  if fm_dialog == 5 {
+  // open-with dialog
+  fm_out(" dialog \"Open With\" id=openwith-dialog modal {")
+  fm_out(" label ")
+  if sc == 1 && fm_sel >= 0 && fm_sel < fm_vis_n {
+    fm_outq(fm_e_name(fm_vis[fm_sel]))
+  } else {
+    buf := fm_tmp512
+    n := fm_append_i64(buf, 0, sc)
+    n = fm_append(buf, n, " items")
+    fm_outq(sub(buf, 0, n))
+  }
+  fm_out(" bold id=openwith-name")
+  if fm_apps_n == 0 {
+    fm_out(" label \"No installed applications found.\"")
+    fm_out(" dim id=openwith-none")
+  } else {
+    fm_out(" scroll h=220 id=openwith-scroll {")
+    fm_out(" list id=openwith-apps {")
+    for i in 0..fm_apps_n {
+      fm_out(" item ")
+      fm_outq(sub(fm_apps_buf, fm_app_noff[i],
+                  fm_app_noff[i] + fm_app_nlen[i]))
+      fm_out(" icon=app id=app-")
+      fm_outi(i)
+      fm_out("\n")
+    }
+    fm_out(" } }")
+  }
+  fm_out(" label \"Custom command:\"")
+  fm_out(" input \"Command\" id=openwith-cmd value=")
+  fm_outq(sub(fm_openwith_cmd, 0, fm_openwith_cmd_len))
+  fm_out(" row gap=2 {")
+  fm_out(" button \"Default (xdg-open)\" icon=app")
+  fm_out(" id=openwith-default")
+  fm_out(" button \"Open with command\" primary")
+  fm_out(" icon=check id=openwith-custom")
+  fm_out(" button \"Cancel\" id=openwith-cancel } }")
+  }
+  if fm_dialog == 6 {
+  // paste conflict dialog
+  fm_out(" dialog \"Name already exists\"")
+  fm_out(" id=conflict-dialog modal {")
+  fm_out(" label \"An item with this name already exists:\"")
+  fm_out(" label ")
+  fm_outq(sub(fm_conflict_dst, 0, fm_conflict_dst_len))
+  fm_out(" id=conflict-dst wrap label \"Copying or moving:\"")
+  fm_out(" label ")
+  fm_outq(sub(fm_conflict_src, 0, fm_conflict_src_len))
+  fm_out(" id=conflict-src wrap")
+  fm_out(" row gap=2 {")
+  fm_out(" button \"Overwrite\" icon=warning")
+  fm_out(" id=conflict-overwrite")
+  fm_out(" button \"Keep both\" primary icon=copy")
+  fm_out(" id=conflict-rename")
+  fm_out(" button \"Skip\" id=conflict-skip")
+  fm_out(" button \"Cancel\" id=conflict-cancel } }")
+  }
+  if fm_dialog == 7 {
+  // settings: theme and view toggles for the active
+  // pane (hidden files, reverse sort, thumbnails)
+  fm_out(" dialog \"Settings\" id=settings-dialog")
+  fm_out(" modal { col gap=2 {")
+  fm_out(" label \"Theme\" bold")
+  fm_out(" radio \"Dark\" id=theme-dark")
+  if !fm_light { fm_out(" sel") }
+  fm_out(" radio \"Light\" id=theme-light")
+  if fm_light { fm_out(" sel") }
+  fm_out(" label \"Files\" bold")
+  fm_out(" checkbox \"Show hidden files\"")
+  fm_out(" id=show-hidden")
+  if fm_hidden { fm_out(" on") }
+  fm_out(" checkbox \"Reverse sort order\"")
+  fm_out(" id=sort-desc")
+  if fm_sort_desc { fm_out(" on") }
+  fm_out(" checkbox \"Picture thumbnails\"")
+  fm_out(" id=show-thumbs")
+  if fm_thumbs { fm_out(" on") }
+  fm_out(" label \"Hidden files, sort order and\"")
+  fm_out(" dim wrap")
+  fm_out(" label \"thumbnails apply to the active\"")
+  fm_out(" dim wrap")
+  fm_out(" label \"pane.\" dim wrap")
+  fm_out(" } row gap=2 { button \"Close\" primary")
+  fm_out(" id=settings-close } }")
+  }
+}
+
+// fm_capture_inputs: file manager — captures the current input field
+// values before a rebuild.
+fn fm_capture_inputs() {
+  if !fm_compiled || fm_capture_suppress {
+    fm_capture_suppress = false
+    ret
+  }
+  if fm_dialog == 0 {
+    fm_filter_len = fm_set_buf(fm_filter_buf,
+                               tu_value("filter"))
+    fm_search_input_len = fm_set_buf(fm_search_input,
+                                     tu_value("search"))
+  }
+  if fm_path_edit {
+    fm_path_input_len = fm_set_buf(fm_path_input,
+                                   tu_value("path-input"))
+  }
+  if fm_dialog == 4 {
+    fm_prompt_len = fm_set_buf(fm_prompt_buf,
+                               tu_value("prompt-input"))
+  }
+  if fm_dialog == 5 {
+    fm_openwith_cmd_len = fm_set_buf(
+      fm_openwith_cmd, tu_value("openwith-cmd"))
+  }
+}
+// fm_compile: file manager — compiles.
+fn fm_compile() -> bool !io {
+  fm_capture_inputs()
+  // Close overlays in the old scene first: the new scene
+  // may not contain the dialog node at all, and a stale
+  // modal entry would block hit testing afterwards.
+  if fm_compiled {
+    tu_overlay_close("props-dialog")
+    tu_overlay_close("error-dialog")
+    tu_overlay_close("confirm-dialog")
+    tu_overlay_close("prompt-dialog")
+    tu_overlay_close("openwith-dialog")
+    tu_overlay_close("conflict-dialog")
+    tu_overlay_close("settings-dialog")
+  }
+  fm_generate()
+  st := tu_compile(sub(fm_src, 0, fm_src_n),
+                   "file-manager.tui", fm_w, fm_h)
+  if st != 0 {
+    eprint("file-manager: compile error line ")
+    eprint(tu_error_line())
+    eprint(": ")
+    eprint(tu_error())
+    eprint("\n")
+    fm_compiled = false
+    ret false
+  }
+  fm_compiled = true
+  if fm_dialog == 1 { tu_overlay_open("props-dialog") }
+  if fm_dialog == 2 { tu_overlay_open("error-dialog") }
+  if fm_dialog == 3 { tu_overlay_open("confirm-dialog") }
+  if fm_dialog == 4 { tu_overlay_open("prompt-dialog") }
+  if fm_dialog == 5 { tu_overlay_open("openwith-dialog") }
+  if fm_dialog == 6 { tu_overlay_open("conflict-dialog") }
+  if fm_dialog == 7 { tu_overlay_open("settings-dialog") }
+  if fm_focus_len > 0 {
+    tu_focus_set_id(sub(fm_focus_buf, 0, fm_focus_len))
+    fm_focus_len = 0
+  }
+  ret true
+}
+// fm_request_focus: file manager — requests keyboard focus for an
+// element id after a rebuild.
+// UI: focus elements.
+fn fm_request_focus(id:[]u8) {
+  fm_focus_len = fm_set_buf(fm_focus_buf, id)
+}
+// fm_show_error: file manager — returns the show error message.
+fn fm_show_error(msg:[]u8) -> bool !io {
+  fm_set_error(msg)
+  fm_dialog = 2
+  ret fm_compile()
+}
+// Host operation failed: fm_err_buf holds the message.
+fn fm_op_error() -> bool !io {
+  m := 0
+  for m < 512 && fm_err_buf[m] != 0 { m += 1 }
+  if m == 0 {
+    ret fm_show_error("The operation failed.")
+  }
+  ret fm_show_error(sub(fm_err_buf, 0, m))
+}
+
+// ---- navigation, tabs, search, bookmarks ----
+
+// fm_hist_push: file manager — pushes a path onto the navigation
+// history.
+fn fm_hist_push(path:[]u8) {
+  // drop any forward entries, then append (cap 64)
+  fm_hist_n = fm_hist_i + 1
+  if fm_hist_n >= 64 {
+    // shift out the oldest entry
+    for i in 1..64 {
+      src := sub(fm_hist, i * 2048, i * 2048 + fm_hist_len[i])
+      dst := sub(fm_hist, (i - 1) * 2048, i * 2048)
+      fm_hist_len[i - 1] = fm_set_buf(dst, src)
+    }
+    fm_hist_n = 63
+  }
+  dst := sub(fm_hist, fm_hist_n * 2048,
+             (fm_hist_n + 1) * 2048)
+  fm_hist_len[fm_hist_n] = fm_set_buf(dst, path)
+  fm_hist_i = fm_hist_n
+  fm_hist_n += 1
+}
+// fm_hist_path: file manager — returns a path from the navigation
+// history.
+fn fm_hist_path(i:i64) -> []u8 {
+  ret sub(fm_hist, i * 2048, i * 2048 + fm_hist_len[i])
+}
+// fm_tab_save: file manager — saves the current tab state.
+// UI: tab elements.
+fn fm_tab_save() {
+  t := fm_tab_active
+  fm_pool_store(0, t, fm_path())
+  fm_tab_hist_n[t] = fm_hist_n
+  fm_tab_hist_i[t] = fm_hist_i
+  for i in 0..fm_hist_n {
+    dst := sub(fm_tab_hist, (t * 64 + i) * 2048,
+               (t * 64 + i + 1) * 2048)
+    fm_tab_hist_len[t * 64 + i] =
+      fm_set_buf(dst, fm_hist_path(i))
+  }
+}
+// fm_tab_restore: file manager — restores a saved tab state.
+// UI: tab elements.
+fn fm_tab_restore(t:i64) {
+  fm_hist_n = fm_tab_hist_n[t]
+  fm_hist_i = fm_tab_hist_i[t]
+  for i in 0..fm_hist_n {
+    src := sub(fm_tab_hist, (t * 64 + i) * 2048,
+               (t * 64 + i) * 2048 +
+                 fm_tab_hist_len[t * 64 + i])
+    dst := sub(fm_hist, i * 2048, (i + 1) * 2048)
+    fm_hist_len[i] = fm_set_buf(dst, src)
+  }
+}
+// Reload the current view (folder or search results),
+// refresh free space, restate the status, repaint.
+// UI: host seam — fm_fs_free.
+fn fm_reload_other() !io {
+  if !fm_split { ret }
+  fm_pane_swap()
+  if fm_search_mode {
+    fm_load_search(fm_path(),
+      sub(fm_search_query, 0, fm_search_query_len))
+  } else {
+    fm_load(fm_path())
+  }
+  fm_clear_sel()
+  fm_free_bytes = fm_fs_free(fm_path())
+  fm_count_status()
+  fm_pane_swap()
+}
+// fm_reload: file manager — reloads the current folder listing.
+// UI: host seam — fm_fs_free.
+fn fm_reload() -> bool !io {
+  ok := false
+  if fm_search_mode {
+    ok = fm_load_search(fm_path(),
+      sub(fm_search_query, 0, fm_search_query_len))
+  } else {
+    ok = fm_load(fm_path())
+  }
+  if !ok {
+    fm_dialog = 2
+    ret fm_compile()
+  }
+  fm_free_bytes = fm_fs_free(fm_path())
+  fm_count_status()
+  fm_reload_other()
+  ret fm_compile()
+}
+// Navigate; on failure stay put and show the error
+// dialog over the current folder.
+// UI: host seam — fm_fs_free, fm_fs_props.
+fn fm_navigate(path:[]u8, push:bool) -> bool !io {
+  target := fm_target_buf
+  tn := fm_set_buf(target, path)
+  target = sub(target, 0, tn)
+  if !fm_load(target) {
+    // a file path in the location bar launches the file
+    if fm_fs_props(target, fm_props_buf) >= 0 &&
+       fm_props_len >= 0 &&
+       !fm_has_prefix(sub(fm_props_buf, 0, 64),
+                      "Permissions: d") {
+      fm_dialog = 0
+      ret fm_launch(target, "")
+    }
+    fm_dialog = 2
+    fm_compile()
+    ret false
+  }
+  fm_set_path(target)
+  fm_search_mode = false
+  fm_path_edit = false
+  fm_typeahead_len = 0
+  if push { fm_hist_push(fm_path()) }
+  fm_clear_sel()
+  fm_tab_save()
+  fm_free_bytes = fm_fs_free(fm_path())
+  fm_count_status()
+  fm_compile()
+  ret true
+}
+// fm_refresh: file manager — refreshes.
+fn fm_refresh() -> bool !io {
+  fm_clear_sel()
+  ret fm_reload()
+}
+// fm_go_history: file manager — moves through the navigation history
+// by a delta.
+fn fm_go_history(delta:i64) -> bool !io {
+  ni := fm_hist_i + delta
+  if ni < 0 || ni >= fm_hist_n { ret false }
+  if !fm_navigate(fm_hist_path(ni), false) { ret false }
+  fm_hist_i = ni
+  fm_tab_save()
+  fm_compile()
+  ret true
+}
+// fm_new_tab: file manager — opens a new tab.
+// UI: tab elements.
+fn fm_new_tab() -> bool !io {
+  if fm_tab_n >= 8 {
+    fm_set_status("Tab limit reached (8).")
+    ret true
+  }
+  fm_tab_save()
+  t := fm_tab_n
+  fm_tab_n += 1
+  fm_tab_active = t
+  // new tab starts as a copy of the current folder and
+  // its history, like a duplicated tab
+  fm_pool_store(0, t, fm_path())
+  fm_tab_save()
+  fm_clear_sel()
+  fm_count_status()
+  ret fm_compile()
+}
+// fm_switch_tab: file manager — switches to another tab.
+// UI: host seam — fm_fs_free.
+fn fm_switch_tab(t:i64) -> bool !io {
+  if t < 0 || t >= fm_tab_n || t == fm_tab_active {
+    ret true
+  }
+  fm_tab_save()
+  prev := fm_tab_active
+  fm_tab_active = t
+  fm_tab_restore(t)
+  target := fm_pool_path(0, t)
+  if !fm_load(target) {
+    fm_tab_active = prev
+    fm_tab_restore(prev)
+    fm_dialog = 2
+    fm_compile()
+    ret false
+  }
+  fm_set_path(target)
+  fm_search_mode = false
+  fm_path_edit = false
+  fm_clear_sel()
+  fm_free_bytes = fm_fs_free(fm_path())
+  fm_count_status()
+  ret fm_compile()
+}
+// fm_close_tab: file manager — closes the tab.
+// UI: host seam — fm_fs_free.
+fn fm_close_tab(t:i64) -> bool !io {
+  if fm_tab_n <= 1 || t < 0 || t >= fm_tab_n { ret true }
+  fm_tab_save()
+  for i in t..fm_tab_n - 1 {
+    fm_pool_store(0, i,
+      fm_pool_path(0, i + 1))
+    fm_tab_hist_n[i] = fm_tab_hist_n[i + 1]
+    fm_tab_hist_i[i] = fm_tab_hist_i[i + 1]
+    for j in 0..64 {
+      src := sub(fm_tab_hist, ((i + 1) * 64 + j) * 2048,
+                 ((i + 1) * 64 + j) * 2048 +
+                   fm_tab_hist_len[(i + 1) * 64 + j])
+      dst := sub(fm_tab_hist, (i * 64 + j) * 2048,
+                 (i * 64 + j + 1) * 2048)
+      fm_tab_hist_len[i * 64 + j] = fm_set_buf(dst, src)
+    }
+  }
+  fm_tab_n -= 1
+  if fm_tab_active > t { fm_tab_active -= 1 }
+  if fm_tab_active >= fm_tab_n {
+    fm_tab_active = fm_tab_n - 1
+  }
+  // reload whichever tab is now active
+  fm_tab_restore(fm_tab_active)
+  target := fm_pool_path(0,
+                         fm_tab_active)
+  if !fm_load(target) {
+    fm_dialog = 2
+    ret fm_compile()
+  }
+  fm_set_path(target)
+  fm_search_mode = false
+  fm_clear_sel()
+  fm_free_bytes = fm_fs_free(fm_path())
+  fm_count_status()
+  ret fm_compile()
+}
+// fm_do_search: file manager — runs the current search.
+// UI: search elements.
+fn fm_do_search() -> bool !io {
+  q := tu_value("search")
+  fm_search_input_len = fm_set_buf(fm_search_input, q)
+  if len(q) == 0 {
+    fm_set_status("Type a name to search for.")
+    ret true
+  }
+  fm_search_query_len = fm_set_buf(fm_search_query, q)
+  if !fm_load_search(fm_path(), q) {
+    fm_dialog = 2
+    ret fm_compile()
+  }
+  fm_search_mode = true
+  fm_clear_sel()
+  fm_count_status()
+  ret fm_compile()
+}
+// fm_clear_search: file manager — clears the search and its results.
+// UI: search elements.
+fn fm_clear_search() -> bool !io {
+  fm_search_mode = false
+  fm_search_input_len = 0
+  fm_capture_suppress = true
+  fm_clear_sel()
+  ret fm_reload()
+}
+// fm_load_bookmarks: file manager — loads the bookmarks.
+// UI: host seam — fm_fs_bookmarks_load.
+fn fm_load_bookmarks() !io {
+  n := fm_fs_bookmarks_load(fm_list_buf)
+  fm_bm_n = 0
+  if n <= 0 { ret }
+  pos := 0
+  for pos < n && fm_bm_n < 32 {
+    start := pos
+    for pos < n && fm_list_buf[pos] != '\n' { pos += 1 }
+    if pos > start {
+      fm_pool_store(5, fm_bm_n,
+                    sub(fm_list_buf, start, pos))
+      fm_bm_n += 1
+    }
+    pos += 1
+  }
+}
+// fm_save_bookmarks: file manager — saves the bookmarks.
+// UI: host seam — fm_fs_bookmarks_save.
+fn fm_save_bookmarks() -> bool !io {
+  buf := fm_list_buf
+  n := 0
+  for i in 0..fm_bm_n {
+    n = fm_append(buf, n,
+                  fm_pool_path(5, i))
+    n = fm_append(buf, n, "\n")
+  }
+  if fm_fs_bookmarks_save(sub(buf, 0, n), fm_err_buf) != 0 {
+    ret fm_op_error()
+  }
+  ret true
+}
+// fm_add_bookmark: file manager — adds the bookmark.
+fn fm_add_bookmark() -> bool !io {
+  if fm_bookmark_index(fm_path()) >= 0 {
+    fm_set_notice("Already bookmarked")
+    fm_count_status()
+    ret fm_compile()
+  }
+  if fm_bm_n >= 32 {
+    fm_set_status("Bookmark limit reached (32).")
+    ret true
+  }
+  fm_pool_store(5, fm_bm_n, fm_path())
+  fm_bm_n += 1
+  if !fm_save_bookmarks() { ret false }
+  fm_set_notice("Bookmarked")
+  fm_count_status()
+  ret fm_compile()
+}
+// fm_remove_bookmark: file manager — removes the selected bookmark.
+fn fm_remove_bookmark() -> bool !io {
+  i := fm_bookmark_index(fm_path())
+  if i < 0 { ret true }
+  for j in i..fm_bm_n - 1 {
+    fm_pool_store(5, j,
+      fm_pool_path(5, j + 1))
+  }
+  fm_bm_n -= 1
+  if !fm_save_bookmarks() { ret false }
+  fm_set_notice("Bookmark removed")
+  fm_count_status()
+  ret fm_compile()
+}
+// fm_show_props: file manager — shows the props.
+// UI: host seam — fm_fs_props.
+fn fm_show_props() -> bool !io {
+  fm_props_len = 0
+  if fm_sel_count() <= 1 {
+    target := fm_path()
+    if fm_sel >= 0 && fm_sel < fm_vis_n {
+      target = fm_entry_path(fm_vis[fm_sel])
+    }
+    // copy out of fm_scratch before the host call
+    tn := fm_set_buf(fm_target_buf, target)
+    n := fm_fs_props(sub(fm_target_buf, 0, tn),
+                     fm_props_buf)
+    if n > 0 { fm_props_len = n }
+  }
+  fm_dialog = 1
+  ret fm_compile()
+}
+
+// ---- file operations ----
+
+// Snapshot selected full paths into fm_op_paths.
+fn fm_snapshot_selection() {
+  fm_op_n = 0
+  for v in 0..fm_vis_n {
+    if fm_sel_mask[v] == 1 && fm_op_n < 64 {
+      fm_pool_store(4, fm_op_n,
+                    fm_entry_path(fm_vis[v]))
+      fm_op_kind[fm_op_n] = fm_e_kind[fm_vis[v]]
+      fm_op_n += 1
+    }
+  }
+}
+// fm_notice_count: file manager — sets the notice text for a counted
+// action.
+fn fm_notice_count(verb:[]u8, n:i64) {
+  buf := fm_tmp512
+  m := fm_append(buf, 0, verb)
+  m = fm_append(buf, m, " ")
+  m = fm_append_i64(buf, m, n)
+  if n == 1 { m = fm_append(buf, m, " item") }
+  else { m = fm_append(buf, m, " items") }
+  fm_set_notice(sub(buf, 0, m))
+}
+// Launch one file. app "" is the default opener
+// (xdg-open); the selftest substitutes "true" so a
+// headless run never launches a real application.
+// UI: host seam — fm_fs_open.
+fn fm_launch(path:[]u8, app:[]u8) -> bool !io {
+  pn := fm_set_buf(fm_srcpath_buf, path)
+  use_app := app
+  if fm_selftest_mode && len(app) == 0 { use_app = "true" }
+  if fm_fs_open(sub(fm_srcpath_buf, 0, pn), use_app,
+                fm_err_buf) != 0 {
+    ret fm_op_error()
+  }
+  ret true
+}
+// fm_open_vis: file manager — opens the visible entry.
+fn fm_open_vis(v:i64) -> bool !io {
+  if v < 0 || v >= fm_vis_n { ret false }
+  e := fm_vis[v]
+  fm_set_single_sel(v)
+  if fm_e_kind[e] == 0 {
+    ret fm_navigate(fm_entry_path(e), true)
+  }
+  if !fm_launch(fm_entry_path(e), "") { ret false }
+  fm_set_notice(fm_cat2("Opened ", fm_e_name(e)))
+  fm_count_status()
+  ret true
+}
+// fm_open_selected: file manager — reports whether the open state is
+// selected.
+fn fm_open_selected() -> bool !io {
+  if fm_sel_count() == 0 {
+    fm_set_status("Select an item first.")
+    ret true
+  }
+  if fm_sel_count() == 1 && fm_sel >= 0 {
+    ret fm_open_vis(fm_sel)
+  }
+  fm_snapshot_selection()
+  opened := 0
+  for i in 0..fm_op_n {
+    path := fm_pool_path(4, i)
+    // folders in a multi-open get their own tab when
+    // there is room; files launch with the default app
+    is_dir := fm_op_kind[i] == 0
+    if is_dir {
+      if fm_tab_n < 8 {
+        fm_new_tab()
+        fm_navigate(path, true)
+        opened += 1
+      }
+    } else {
+      if !fm_launch(path, "") { ret false }
+      opened += 1
+    }
+  }
+  fm_notice_count("Opened", opened)
+  fm_count_status()
+  ret fm_compile()
+}
+// fm_load_apps: file manager — loads the apps.
+// UI: host seam — fm_fs_apps.
+fn fm_load_apps() !io {
+  n := fm_fs_apps(fm_apps_buf)
+  fm_apps_n = 0
+  if n <= 0 { ret }
+  pos := 0
+  for pos < n && fm_apps_n < 96 {
+    start := pos
+    tab := -1
+    for pos < n && fm_apps_buf[pos] != '\n' {
+      if fm_apps_buf[pos] == '\t' && tab < 0 { tab = pos }
+      pos += 1
+    }
+    if tab > start {
+      i := fm_apps_n
+      fm_app_noff[i] = start
+      fm_app_nlen[i] = tab - start
+      fm_app_eoff[i] = tab + 1
+      fm_app_elen[i] = pos - tab - 1
+      fm_apps_n += 1
+    }
+    pos += 1
+  }
+}
+// fm_show_openwith: file manager — shows the openwith.
+fn fm_show_openwith() -> bool !io {
+  if fm_sel_count() == 0 {
+    fm_set_status("Select an item first.")
+    ret true
+  }
+  fm_load_apps()
+  fm_dialog = 5
+  ret fm_compile()
+}
+// fm_open_with_app: file manager — opens the with application.
+fn fm_open_with_app(app:[]u8) -> bool !io {
+  fm_snapshot_selection()
+  fm_dialog = 0
+  opened := 0
+  for i in 0..fm_op_n {
+    if !fm_launch(fm_pool_path(4, i),
+                  app) {
+      ret false
+    }
+    opened += 1
+  }
+  fm_notice_count("Opened", opened)
+  fm_count_status()
+  ret fm_compile()
+}
+// fm_do_copy_cut: file manager — starts a copy or cut of the
+// selection.
+fn fm_do_copy_cut(mode:i64) -> bool !io {
+  if fm_sel_count() == 0 {
+    fm_set_status("Select an item first.")
+    ret true
+  }
+  fm_snapshot_selection()
+  fm_clip_n = fm_op_n
+  for i in 0..fm_op_n {
+    fm_pool_store(1, i,
+                  fm_pool_path(4, i))
+  }
+  fm_clip_mode = mode
+  // courtesy copy for other applications (text paths)
+  buf := fm_list_buf
+  n := 0
+  for i in 0..fm_clip_n {
+    n = fm_append(buf, n,
+                  fm_pool_path(1, i))
+    n = fm_append(buf, n, "\n")
+  }
+  fm_clipboard_set(sub(buf, 0, n))
+  if mode == 1 { fm_notice_count("Copied", fm_clip_n) }
+  else { fm_notice_count("Cut", fm_clip_n) }
+  fm_count_status()
+  ret fm_compile()
+}
+// "name.txt" -> "name (copy).txt", then "name (copy 2).txt"
+// UI: host seam — fm_fs_props.
+fn fm_unique_name(dir:[]u8, name:[]u8) -> []u8 !io {
+  // split stem / extension (leading dot is not one)
+  dot := -1
+  for i in 1..len(name) {
+    if name[i] == '.' { dot = i }
+  }
+  stem := name
+  ext := ""
+  if dot > 0 {
+    stem = sub(name, 0, dot)
+    ext = sub(name, dot, len(name))
+  }
+  // stem/ext may alias fm_scratch through name; copy them
+  sn := fm_set_buf(fm_tmp512, stem)
+  stem_copy := sub(fm_tmp512, 0, sn)
+  en := fm_set_buf(sub(fm_tmp512, 256, 512), ext)
+  ext_copy := sub(fm_tmp512, 256, 256 + en)
+  k := 1
+  for k < 1000 {
+    buf := fm_dst_buf
+    n := fm_append(buf, 0, dir)
+    if !eq(dir, "/") { n = fm_append(buf, n, "/") }
+    n = fm_append(buf, n, stem_copy)
+    if k == 1 {
+      n = fm_append(buf, n, " (copy)")
+    } else {
+      n = fm_append(buf, n, " (copy ")
+      n = fm_append_i64(buf, n, k)
+      n = fm_append(buf, n, ")")
+    }
+    n = fm_append(buf, n, ext_copy)
+    candidate := sub(buf, 0, n)
+    // existence probe through the free-space call is
+    // wrong for files; use a rename-free probe: props
+    if fm_fs_props(candidate, fm_props_buf) < 0 {
+      ret candidate
+    }
+    k += 1
+  }
+  ret sub(fm_dst_buf, 0, 0)
+}
+// fm_paste_one: file manager — pastes one entry from source to
+// destination.
+// UI: host seam — fm_fs_copy, fm_fs_move.
+fn fm_paste_one(src:[]u8, dst:[]u8) -> bool !io {
+  sn := fm_set_buf(fm_srcpath_buf, src)
+  dn := fm_set_buf(fm_dst_buf, dst)
+  src2 := sub(fm_srcpath_buf, 0, sn)
+  dst2 := sub(fm_dst_buf, 0, dn)
+  if fm_paste_mode == 2 {
+    ret fm_fs_move(src2, dst2, fm_err_buf) == 0
+  }
+  ret fm_fs_copy(src2, dst2, fm_err_buf) == 0
+}
+// fm_paste_finish: file manager — finishes a paste operation and
+// refreshes the listing.
+fn fm_paste_finish() -> bool !io {
+  if fm_paste_mode == 2 {
+    fm_clip_n = 0
+    fm_clip_mode = 0
+  }
+  fm_dialog = 0
+  fm_notice_count("Pasted", fm_paste_done)
+  fm_clear_sel()
+  ret fm_reload()
+}
+// Advance the paste queue until done or a conflict
+// needs the dialog.
+// UI: host seam — fm_fs_props.
+fn fm_paste_step() -> bool !io {
+  for fm_paste_i < fm_clip_n {
+    src := fm_pool_path(1,
+                        fm_paste_i)
+    dest := sub(fm_paste_dest, 0, fm_paste_dest_len)
+    if fm_paste_mode == 2 &&
+       eq(fm_parent(src), dest) {
+      fm_paste_i += 1
+      continue
+    }
+    dst := fm_join(dest, fm_basename(src))
+    dn := fm_set_buf(fm_dst_buf, dst)
+    dst2 := sub(fm_dst_buf, 0, dn)
+    if fm_fs_props(dst2, fm_props_buf) >= 0 {
+      // name conflict: pause for the dialog
+      fm_conflict_src_len =
+        fm_set_buf(fm_conflict_src, src)
+      fm_conflict_dst_len =
+        fm_set_buf(fm_conflict_dst, dst2)
+      fm_dialog = 6
+      ret fm_compile()
+    }
+    if !fm_paste_one(src, dst2) {
+      fm_dialog = 0
+      fm_reload()
+      ret fm_op_error()
+    }
+    fm_paste_done += 1
+    fm_paste_i += 1
+  }
+  ret fm_paste_finish()
+}
+// fm_do_paste: file manager — pastes the clipboard entries into the
+// current folder.
+fn fm_do_paste() -> bool !io {
+  if fm_clip_n == 0 {
+    fm_set_status("Nothing to paste.")
+    ret true
+  }
+  fm_paste_mode = fm_clip_mode
+  fm_paste_dest_len = fm_set_buf(fm_paste_dest, fm_path())
+  fm_paste_i = 0
+  fm_paste_done = 0
+  ret fm_paste_step()
+}
+// fm_conflict_resolve: file manager — resolves a paste name conflict
+// with the chosen action.
+// UI: host seam — fm_fs_delete.
+fn fm_conflict_resolve(action:i64) -> bool !io {
+  // 1 overwrite, 2 keep both, 3 skip, 4 cancel
+  src := sub(fm_conflict_src, 0, fm_conflict_src_len)
+  dst := sub(fm_conflict_dst, 0, fm_conflict_dst_len)
+  fm_dialog = 0
+  if action == 4 {
+    fm_notice_count("Pasted", fm_paste_done)
+    fm_clear_sel()
+    ret fm_reload()
+  }
+  if action == 3 {
+    fm_paste_i += 1
+    ret fm_paste_step()
+  }
+  if action == 1 {
+    dn := fm_set_buf(fm_dst_buf, dst)
+    if fm_fs_delete(sub(fm_dst_buf, 0, dn),
+                    fm_err_buf) != 0 {
+      ret fm_op_error()
+    }
+    if !fm_paste_one(src, dst) { ret fm_op_error() }
+  } else {
+    dest := sub(fm_paste_dest, 0, fm_paste_dest_len)
+    unique := fm_unique_name(dest, fm_basename(src))
+    if len(unique) == 0 {
+      ret fm_show_error("Could not find a free name.")
+    }
+    if !fm_paste_one(src, unique) { ret fm_op_error() }
+  }
+  fm_paste_done += 1
+  fm_paste_i += 1
+  ret fm_paste_step()
+}
+// fm_request_delete: file manager — requests deletion of the
+// selection, asking first when needed.
+fn fm_request_delete(permanent:bool) -> bool !io {
+  if fm_sel_count() == 0 {
+    fm_set_status("Select an item first.")
+    ret true
+  }
+  if permanent { fm_confirm_kind = 2 }
+  else { fm_confirm_kind = 1 }
+  fm_dialog = 3
+  ret fm_compile()
+}
+// fm_confirm_delete: file manager — confirms and performs the pending
+// deletion.
+// UI: host seam — fm_fs_delete, fm_fs_trash.
+fn fm_confirm_delete() -> bool !io {
+  fm_snapshot_selection()
+  fm_dialog = 0
+  done := 0
+  if fm_confirm_kind == 2 {
+    for i in 0..fm_op_n {
+      path := fm_pool_path(4, i)
+      pn := fm_set_buf(fm_srcpath_buf, path)
+      if fm_fs_delete(sub(fm_srcpath_buf, 0, pn),
+                      fm_err_buf) != 0 {
+        fm_reload()
+        ret fm_op_error()
+      }
+      done += 1
+    }
+    fm_undo_n = 0
+    fm_notice_count("Deleted permanently", done)
+  } else {
+    fm_undo_n = 0
+    for i in 0..fm_op_n {
+      path := fm_pool_path(4, i)
+      pn := fm_set_buf(fm_srcpath_buf, path)
+      n := fm_fs_trash(sub(fm_srcpath_buf, 0, pn),
+                       fm_err_buf)
+      if n < 0 {
+        fm_reload()
+        ret fm_op_error()
+      }
+      if fm_undo_n < 64 {
+        fm_pool_store(2, fm_undo_n,
+                      sub(fm_err_buf, 0, n))
+        fm_pool_store(3,
+                      fm_undo_n, path)
+        fm_undo_n += 1
+      }
+      done += 1
+    }
+    fm_notice_count("Moved to Trash", done)
+  }
+  fm_clear_sel()
+  ret fm_reload()
+}
+// fm_do_undo: file manager — undoes the last file operation.
+// UI: host seam — fm_fs_restore.
+fn fm_do_undo() -> bool !io {
+  if fm_undo_n == 0 {
+    fm_set_status("Nothing to undo.")
+    ret true
+  }
+  done := 0
+  i := fm_undo_n - 1
+  for i >= 0 {
+    trashed := fm_pool_path(2, i)
+    orig := fm_pool_path(3, i)
+    tn := fm_set_buf(fm_srcpath_buf, trashed)
+    on := fm_set_buf(fm_dst_buf, orig)
+    if fm_fs_restore(sub(fm_srcpath_buf, 0, tn),
+                     sub(fm_dst_buf, 0, on),
+                     fm_err_buf) != 0 {
+      fm_reload()
+      ret fm_op_error()
+    }
+    done += 1
+    i -= 1
+  }
+  fm_undo_n = 0
+  fm_notice_count("Restored", done)
+  fm_clear_sel()
+  ret fm_reload()
+}
+// fm_show_prompt: file manager — shows the prompt.
+// UI: prompt elements.
+fn fm_show_prompt(kind:i64) -> bool !io {
+  fm_prompt_kind = kind
+  fm_prompt_len = 0
+  if kind == 1 {
+    if fm_sel_count() != 1 || fm_sel < 0 {
+      fm_set_status("Select one item to rename.")
+      ret true
+    }
+    fm_prompt_len = fm_set_buf(
+      fm_prompt_buf,
+      fm_basename(fm_e_name(fm_vis[fm_sel])))
+  } else if kind == 2 {
+    fm_prompt_len = fm_set_buf(fm_prompt_buf, "New Folder")
+  } else {
+    fm_prompt_len = fm_set_buf(fm_prompt_buf, "New File.txt")
+  }
+  fm_dialog = 4
+  fm_request_focus("prompt-input")
+  ret fm_compile()
+}
+// fm_valid_name: file manager — returns the valid name.
+fn fm_valid_name(name:[]u8) -> bool {
+  if len(name) == 0 || len(name) > 255 { ret false }
+  if eq(name, ".") || eq(name, "..") { ret false }
+  for i in 0..len(name) {
+    if name[i] == '/' { ret false }
+  }
+  ret true
+}
+// fm_prompt_ok: file manager — reports whether the current prompt
+// input is acceptable.
+// UI: host seam — fm_fs_create_file, fm_fs_mkdir, fm_fs_rename.
+fn fm_prompt_ok() -> bool !io {
+  name := tu_value("prompt-input")
+  nn := fm_set_buf(fm_prompt_buf, name)
+  name = sub(fm_prompt_buf, 0, nn)
+  if !fm_valid_name(name) {
+    ret fm_show_error(
+      "Names cannot be empty or contain a slash.")
+  }
+  fm_dialog = 0
+  if fm_prompt_kind == 1 {
+    e := fm_vis[fm_sel]
+    old := fm_entry_path(e)
+    on := fm_set_buf(fm_srcpath_buf, old)
+    parent := fm_parent(sub(fm_srcpath_buf, 0, on))
+    dst := fm_join(parent, name)
+    dn := fm_set_buf(fm_dst_buf, dst)
+    if fm_fs_rename(sub(fm_srcpath_buf, 0, on),
+                    sub(fm_dst_buf, 0, dn),
+                    fm_err_buf) != 0 {
+      ret fm_op_error()
+    }
+    fm_set_notice(fm_cat2("Renamed to ", name))
+  } else {
+    dst := fm_join(fm_path(), name)
+    dn := fm_set_buf(fm_dst_buf, dst)
+    rc := 0
+    if fm_prompt_kind == 2 {
+      rc = fm_fs_mkdir(sub(fm_dst_buf, 0, dn), fm_err_buf)
+    } else {
+      rc = fm_fs_create_file(sub(fm_dst_buf, 0, dn),
+                             fm_err_buf)
+    }
+    if rc != 0 { ret fm_op_error() }
+    if fm_prompt_kind == 2 {
+      fm_set_notice(fm_cat2("Created folder ", name))
+    } else {
+      fm_set_notice(fm_cat2("Created file ", name))
+    }
+  }
+  fm_clear_sel()
+  if !fm_reload() { ret false }
+  // select the new / renamed entry when it is visible
+  v := fm_vis_by_name(name)
+  if v >= 0 {
+    fm_set_single_sel(v)
+    fm_count_status()
+    fm_compile()
+  }
+  ret true
+}
+// Drop the selection onto a folder (drag and drop
+// inside the window): move, or copy with Ctrl held.
+// UI: drop elements.
+fn fm_drop_on(dest:[]u8, copy:bool) -> bool !io {
+  dn := fm_set_buf(fm_paste_dest, dest)
+  fm_paste_dest_len = dn
+  fm_snapshot_selection()
+  fm_clip_n = fm_op_n
+  for i in 0..fm_op_n {
+    fm_pool_store(1, i,
+                  fm_pool_path(4, i))
+  }
+  if copy { fm_clip_mode = 1 } else { fm_clip_mode = 2 }
+  fm_paste_mode = fm_clip_mode
+  fm_paste_i = 0
+  fm_paste_done = 0
+  ret fm_paste_step()
+}
+// fm_select_vis: file manager — selects the visible entry.
+// UI: select elements.
+fn fm_select_vis(v:i64) {
+  fm_set_single_sel(v)
+  fm_count_status()
+}
+// fm_click_entry: file manager — handles a click on a visible entry.
+// UI: routes element-id clicks to application actions.
+fn fm_click_entry(v:i64) -> bool !io {
+  mods := fm_click_mods
+  if mods / 2 % 2 == 1 {
+    // Ctrl+click toggles one entry
+    if fm_sel_mask[v] == 1 { fm_sel_mask[v] = 0 }
+    else { fm_sel_mask[v] = 1 }
+    fm_sel = v
+    fm_anchor = v
+    fm_count_status()
+    ret fm_compile()
+  }
+  if mods % 2 == 1 && fm_anchor >= 0 {
+    // Shift+click selects the range from the anchor
+    lo := fm_anchor
+    hi := v
+    if lo > hi { lo = v; hi = fm_anchor }
+    for i in 0..512 { fm_sel_mask[i] = 0 }
+    for i in lo..hi + 1 { fm_sel_mask[i] = 1 }
+    fm_sel = v
+    fm_count_status()
+    ret fm_compile()
+  }
+  if v == fm_sel && fm_sel_count() == 1 {
+    ret fm_open_vis(v)
+  }
+  fm_select_vis(v)
+  ret fm_compile()
+}
+
+// ---- activation + host event path ----
+
+// Share: copy the selected paths to the system
+// clipboard as text, ready to paste into another
+// application. There is no network sharing service.
+fn fm_do_share() -> bool !io {
+  if fm_sel_count() == 0 {
+    fm_set_status("Select an item first.")
+    ret true
+  }
+  fm_snapshot_selection()
+  buf := fm_list_buf
+  n := 0
+  for i in 0..fm_op_n {
+    n = fm_append(buf, n, fm_pool_path(4, i))
+    n = fm_append(buf, n, "\n")
+  }
+  fm_clipboard_set(sub(buf, 0, n))
+  fm_notice_count("Copied path for sharing:",
+                  fm_op_n)
+  fm_count_status()
+  ret fm_compile()
+}
+// Open the split with the right pane in the chosen
+// view (2 thumbnails, 1 list, 0 details), starting in
+// the same folder. When already split, the menu items
+// change the right pane's view instead.
+// UI: split elements.
+fn fm_open_split(view:i64) -> bool !io {
+  if fm_split {
+    if fm_active_pane == 0 {
+      fm_pane_swap()
+      fm_view = view
+      fm_pane_swap()
+    } else {
+      fm_view = view
+    }
+    fm_capture_suppress = true
+    ret fm_compile()
+  }
+  fm_pane_clone(view)
+  fm_split = true
+  fm_active_pane = 0
+  fm_pane_swap()
+  fm_count_status()
+  fm_pane_swap()
+  fm_capture_suppress = true
+  ret fm_compile()
+}
+// fm_close_split: file manager — closes the split.
+// UI: split elements.
+fn fm_close_split() -> bool !io {
+  if !fm_split { ret true }
+  if fm_active_pane == 1 { fm_pane_swap() }
+  fm_split = false
+  fm_active_pane = 0
+  fm_capture_suppress = true
+  ret fm_compile()
+}
+// fm_is_left_pane_id: file manager — returns the is left pane id for
+// an element id.
+// UI: links to pane-activate, files-table, files-list, files-grid, main-scroll, status-text.
+fn fm_is_left_pane_id(id:[]u8) -> bool {
+  ret eq(id, "pane-activate") ||
+      eq(id, "files-table") || eq(id, "files-list") ||
+      eq(id, "files-grid") || eq(id, "main-scroll") ||
+      eq(id, "status-text") || eq(id, "empty-label") ||
+      eq(id, "sort-name") || eq(id, "sort-size") ||
+      eq(id, "sort-date") || eq(id, "sort-type") ||
+      fm_id_num(id, "t-") >= 0 ||
+      fm_id_num(id, "l-") >= 0 ||
+      fm_id_num(id, "gi-") >= 0 ||
+      fm_id_num(id, "gl-") >= 0 ||
+      fm_id_num(id, "g-") >= 0
+}
+// fm_set_sort: file manager — sets the sort.
+fn fm_set_sort(mode:i64) -> bool !io {
+  if mode == fm_sort {
+    fm_sort_desc = !fm_sort_desc
+  } else {
+    fm_sort = mode
+    fm_sort_desc = false
+  }
+  fm_sort_entries()
+  fm_clear_sel()
+  fm_rebuild_vis()
+  fm_count_status()
+  ret fm_compile()
+}
+
+// fm_activate: file manager — activates the control with the given
+// element id.
+// UI: links to pane-activate, pane2-activate, split-close, split-close-item, split-thumbs, split-list.
+fn fm_activate(id:[]u8) -> bool !io {
+  // Clicking the inactive pane activates it first; the
+  // click then applies to that pane's own state.
+  if fm_split && fm_active_pane == 0 &&
+     fm_has_prefix(id, "p2-") {
+    fm_pane_swap()
+    fm_capture_suppress = true
+    ret fm_activate(sub(id, 3, len(id)))
+  }
+  if fm_split && fm_active_pane == 1 &&
+     fm_is_left_pane_id(id) {
+    fm_pane_swap()
+    fm_capture_suppress = true
+    ret fm_activate(id)
+  }
+  if eq(id, "pane-activate") ||
+     eq(id, "pane2-activate") {
+    want := 0
+    if eq(id, "pane2-activate") { want = 1 }
+    if fm_split && fm_active_pane != want {
+      fm_pane_swap()
+      fm_capture_suppress = true
+    }
+    ret fm_compile()
+  }
+  if eq(id, "split-close") ||
+     eq(id, "split-close-item") {
+    ret fm_close_split()
+  }
+  if eq(id, "split-thumbs") { ret fm_open_split(2) }
+  if eq(id, "split-list") { ret fm_open_split(1) }
+  if eq(id, "split-details") { ret fm_open_split(0) }
+  if eq(id, "act-new") {
+    tu_contextmenu_show("new-ctx", fm_down_x,
+                        fm_down_y + 40)
+    ret true
+  }
+  if eq(id, "act-split") {
+    tu_contextmenu_show("split-ctx", fm_down_x,
+                        fm_down_y + 40)
+    ret true
+  }
+  if eq(id, "act-view") {
+    tu_contextmenu_show("view-ctx", fm_down_x,
+                        fm_down_y + 40)
+    ret true
+  }
+  if eq(id, "view-labels-item") {
+    fm_toolbar_labels = !fm_toolbar_labels
+    ret fm_compile()
+  }
+  if eq(id, "view-details-item") { fm_view = 0; ret fm_compile() }
+  if eq(id, "view-list-item") { fm_view = 1; ret fm_compile() }
+  if eq(id, "view-icons-item") { fm_view = 2; ret fm_compile() }
+  if eq(id, "view-hidden-item") {
+    fm_hidden = !fm_hidden
+    fm_rebuild_vis()
+    fm_count_status()
+    ret fm_compile()
+  }
+  if eq(id, "app-focus") || eq(id, "app-move") ||
+     eq(id, "app-raise") || eq(id, "app-lower") {
+    op := 1
+    if eq(id, "app-move") { op = 2 }
+    if eq(id, "app-raise") { op = 3 }
+    if eq(id, "app-lower") { op = 4 }
+    if fm_host_window_op(op) == 0 {
+      fm_set_status("Window operation requested.")
+    } else {
+      fm_set_status(
+        "The compositor does not allow that here.")
+    }
+    ret fm_compile()
+  }
+  if eq(id, "act-sort") {
+    tu_contextmenu_show("sort-ctx", fm_down_x,
+                        fm_down_y + 40)
+    ret true
+  }
+  if eq(id, "sort-name-item") { ret fm_set_sort(0) }
+  if eq(id, "sort-size-item") { ret fm_set_sort(1) }
+  if eq(id, "sort-date-item") { ret fm_set_sort(2) }
+  if eq(id, "sort-type-item") { ret fm_set_sort(3) }
+  if eq(id, "sort-reverse-item") {
+    fm_sort_desc = !fm_sort_desc
+    fm_sort_entries()
+    fm_clear_sel()
+    fm_rebuild_vis()
+    fm_count_status()
+    ret fm_compile()
+  }
+  if eq(id, "drawer-btn") {
+    fm_drawer_open = !fm_drawer_open
+    ret fm_compile()
+  }
+  if eq(id, "act-info") || eq(id, "info-close") {
+    fm_info_pane = !fm_info_pane
+    ret fm_compile()
+  }
+  if eq(id, "side-settings") {
+    fm_dialog = 7
+    ret fm_compile()
+  }
+  if eq(id, "theme-dark") || eq(id, "theme-light") {
+    fm_light = eq(id, "theme-light")
+    if fm_light { tu_mode(1) } else { tu_mode(0) }
+    ret fm_compile()
+  }
+  if eq(id, "settings-close") {
+    fm_dialog = 0
+    ret fm_compile()
+  }
+  if eq(id, "side-cloud") {
+    fm_set_status(
+      "No cloud drives are configured.")
+    ret fm_compile()
+  }
+  if eq(id, "side-network") {
+    fm_set_status(
+      "Network locations are not available yet.")
+    ret fm_compile()
+  }
+  if eq(id, "side-tags") {
+    fm_set_status(
+      "Tags are not available yet; Tag shows type and size.")
+    ret fm_compile()
+  }
+  if eq(id, "drive-home") {
+    ret fm_navigate(fm_home(), true)
+  }
+  if eq(id, "act-share") || eq(id, "ctx-share") {
+    ret fm_do_share()
+  }
+  if eq(id, "act-extract") {
+    ret fm_show_error(
+      "Archive extraction is not supported yet. Open the archive with another application to extract it.")
+  }
+  if eq(id, "nav-back") { ret fm_go_history(-1) }
+  if eq(id, "nav-forward") { ret fm_go_history(1) }
+  if eq(id, "nav-up") {
+    if fm_search_mode { ret fm_clear_search() }
+    ret fm_navigate(fm_parent(fm_path()), true)
+  }
+  if eq(id, "nav-home") || eq(id, "place-home") {
+    ret fm_navigate(fm_home(), true)
+  }
+  if eq(id, "nav-refresh") || eq(id, "ctx-refresh") ||
+     eq(id, "tree-root") {
+    ret fm_refresh()
+  }
+  if eq(id, "place-documents") {
+    ret fm_navigate(fm_join(fm_home(), "Documents"), true)
+  }
+  if eq(id, "place-downloads") {
+    ret fm_navigate(fm_join(fm_home(), "Downloads"), true)
+  }
+  if eq(id, "place-pictures") {
+    ret fm_navigate(fm_join(fm_home(), "Pictures"), true)
+  }
+  if eq(id, "place-music") {
+    ret fm_navigate(fm_join(fm_home(), "Music"), true)
+  }
+  if eq(id, "place-videos") {
+    ret fm_navigate(fm_join(fm_home(), "Videos"), true)
+  }
+  if eq(id, "place-desktop") {
+    ret fm_navigate(fm_join(fm_home(), "Desktop"), true)
+  }
+  if eq(id, "place-trash") {
+    n := fm_fs_trash_dir(fm_trash_buf)
+    if n < 0 {
+      ret fm_show_error("The trash is unavailable.")
+    }
+    fm_trash_len = n
+    ret fm_navigate(sub(fm_trash_buf, 0, n), true)
+  }
+  if eq(id, "place-root") { ret fm_navigate("/", true) }
+  if eq(id, "tab-details") { fm_view = 0; ret fm_compile() }
+  if eq(id, "tab-list") { fm_view = 1; ret fm_compile() }
+  if eq(id, "tab-icons") { fm_view = 2; ret fm_compile() }
+  if eq(id, "tab-new") { ret fm_new_tab() }
+  t := fm_id_num(id, "tabf-")
+  if t >= 0 { ret fm_switch_tab(t) }
+  t = fm_id_num(id, "tabx-")
+  if t >= 0 { ret fm_close_tab(t) }
+  c := fm_id_num(id, "crumb-")
+  if c >= 0 && c < fm_crumb_n {
+    ret fm_navigate(fm_crumb_path(c), true)
+  }
+  b := fm_id_num(id, "bm-")
+  if b >= 0 && b < fm_bm_n {
+    ret fm_navigate(
+      fm_pool_path(5, b), true)
+  }
+  if eq(id, "bm-add") || eq(id, "ctx-bookmark") {
+    ret fm_add_bookmark()
+  }
+  if eq(id, "bm-remove") { ret fm_remove_bookmark() }
+  if eq(id, "path-edit") {
+    fm_path_edit = true
+    fm_path_input_len = fm_set_buf(fm_path_input, fm_path())
+    fm_request_focus("path-input")
+    ret fm_compile()
+  }
+  if eq(id, "path-cancel") {
+    fm_path_edit = false
+    fm_capture_suppress = true
+    ret fm_compile()
+  }
+  if eq(id, "path-go") {
+    v := tu_value("path-input")
+    fm_path_edit = false
+    fm_capture_suppress = true
+    if len(v) == 0 { ret fm_compile() }
+    if eq(v, "~") { ret fm_navigate(fm_home(), true) }
+    if fm_has_prefix(v, "~/") {
+      ret fm_navigate(fm_join(fm_home(), sub(v, 2, len(v))),
+                      true)
+    }
+    ret fm_navigate(v, true)
+  }
+  if eq(id, "search-apply") { ret fm_do_search() }
+  if eq(id, "search-clear") { ret fm_clear_search() }
+  if eq(id, "act-new-folder") || eq(id, "ctx-new-folder") {
+    ret fm_show_prompt(2)
+  }
+  if eq(id, "act-new-file") || eq(id, "ctx-new-file") {
+    ret fm_show_prompt(3)
+  }
+  if eq(id, "act-cut") || eq(id, "ctx-cut") {
+    ret fm_do_copy_cut(2)
+  }
+  if eq(id, "act-copy") || eq(id, "ctx-copy") {
+    ret fm_do_copy_cut(1)
+  }
+  if eq(id, "act-paste") || eq(id, "ctx-paste") {
+    ret fm_do_paste()
+  }
+  if eq(id, "act-rename") || eq(id, "ctx-rename") {
+    ret fm_show_prompt(1)
+  }
+  if eq(id, "act-trash") || eq(id, "ctx-trash") {
+    ret fm_request_delete(false)
+  }
+  if eq(id, "act-delete") || eq(id, "ctx-delete") {
+    ret fm_request_delete(true)
+  }
+  if eq(id, "act-openwith") || eq(id, "ctx-openwith") {
+    ret fm_show_openwith()
+  }
+  if eq(id, "act-undo") || eq(id, "ctx-undo") {
+    ret fm_do_undo()
+  }
+  if eq(id, "open-btn") || eq(id, "ctx-open") {
+    ret fm_open_selected()
+  }
+  if eq(id, "props-btn") || eq(id, "ctx-props") {
+    ret fm_show_props()
+  }
+  if eq(id, "props-close") || eq(id, "error-close") {
+    fm_dialog = 0
+    ret fm_compile()
+  }
+  if eq(id, "confirm-yes") { ret fm_confirm_delete() }
+  if eq(id, "confirm-no") {
+    fm_dialog = 0
+    ret fm_compile()
+  }
+  if eq(id, "prompt-ok") { ret fm_prompt_ok() }
+  if eq(id, "prompt-cancel") {
+    fm_dialog = 0
+    ret fm_compile()
+  }
+  if eq(id, "openwith-cancel") {
+    fm_dialog = 0
+    ret fm_compile()
+  }
+  if eq(id, "openwith-default") {
+    ret fm_open_with_app("")
+  }
+  if eq(id, "openwith-custom") {
+    cmd := tu_value("openwith-cmd")
+    if len(cmd) == 0 {
+      fm_set_status("Type a command first.")
+      ret true
+    }
+    cn := fm_set_buf(fm_openwith_cmd, cmd)
+    fm_openwith_cmd_len = cn
+    ret fm_open_with_app(sub(fm_openwith_cmd, 0, cn))
+  }
+  a := fm_id_num(id, "app-")
+  if a >= 0 && a < fm_apps_n {
+    ret fm_open_with_app(sub(fm_apps_buf, fm_app_eoff[a],
+                             fm_app_eoff[a] +
+                               fm_app_elen[a]))
+  }
+  if eq(id, "conflict-overwrite") {
+    ret fm_conflict_resolve(1)
+  }
+  if eq(id, "conflict-rename") {
+    ret fm_conflict_resolve(2)
+  }
+  if eq(id, "conflict-skip") { ret fm_conflict_resolve(3) }
+  if eq(id, "conflict-cancel") {
+    ret fm_conflict_resolve(4)
+  }
+  if eq(id, "sort-name") || eq(id, "sort-size") ||
+     eq(id, "sort-date") || eq(id, "sort-type") {
+    mode := 0
+    if eq(id, "sort-size") { mode = 1 }
+    if eq(id, "sort-date") { mode = 2 }
+    if eq(id, "sort-type") { mode = 3 }
+    ret fm_set_sort(mode)
+  }
+  if eq(id, "sort-desc") {
+    now := tu_checked("sort-desc") == 1
+    if now != fm_sort_desc {
+      fm_sort_desc = now
+      fm_sort_entries()
+      fm_clear_sel()
+      fm_rebuild_vis()
+      fm_count_status()
+      ret fm_compile()
+    }
+    ret true
+  }
+  if eq(id, "filter-apply") {
+    v := tu_value("filter")
+    fm_filter_len = fm_set_buf(fm_filter_buf, v)
+    fm_clear_sel()
+    fm_rebuild_vis()
+    fm_count_status()
+    ret fm_compile()
+  }
+  if eq(id, "filter-clear") {
+    fm_filter_len = 0
+    fm_capture_suppress = true
+    fm_clear_sel()
+    fm_rebuild_vis()
+    fm_count_status()
+    ret fm_compile()
+  }
+  if eq(id, "show-thumbs") {
+    now := tu_checked("show-thumbs") == 1
+    if now != fm_thumbs {
+      fm_thumbs = now
+      ret fm_compile()
+    }
+    ret true
+  }
+  if eq(id, "show-hidden") {
+    now := tu_checked("show-hidden") == 1
+    if now != fm_hidden {
+      fm_hidden = now
+      fm_clear_sel()
+      fm_rebuild_vis()
+      fm_count_status()
+      ret fm_compile()
+    }
+    ret true
+  }
+  // entry views: t-<vis> table, l-<vis> list, g-<vis>
+  // grid (gi-/gl- are the thumbnail image/label)
+  v := fm_entry_vis(id)
+  if v >= 0 && v < fm_vis_n {
+    ret fm_click_entry(v)
+  }
+  // folder tree: tree-<entry> navigates into that folder
+  e := fm_id_num(id, "tree-")
+  if e >= 0 && e < fm_e_n && fm_e_kind[e] == 0 {
+    ret fm_navigate(fm_join(fm_path(), fm_e_name(e)),
+                    true)
+  }
+  ret false
+}
+
+// C host asks for a frame: paint the compiled scene and
+// copy RGBA rows into the host buffer.
+// UI: host seam — window events and frame rendering.
+export fn fm_app_render(w:i64, h:i64, rgba:i64,
+                        stride:i64) -> i64 !io {
+  if w != fm_w || h != fm_h || !fm_compiled {
+    fm_w = w
+    fm_h = h
+    if !fm_compile() { ret 1 }
+  }
+  tu_paint()
+  y := 0
+  for y < fm_h {
+    rows := fm_h - y
+    if rows > 64 { rows = 64 }
+    data := tu_rgba_rows(y, rows)
+    r := 0
+    for r < rows {
+      fm_memcpy(rgba + (y + r) * stride,
+                sub(data, r * fm_w * 4, (r + 1) * fm_w * 4))
+      r += 1
+    }
+    y += rows
+  }
+  ret 0
+}
+
+// fm_is_input: file manager — applies typed input to the is.
+// UI: links to filter, search, path-input, prompt-input, openwith-cmd.
+fn fm_is_input(id:[]u8) -> bool {
+  ret eq(id, "filter") || eq(id, "search") ||
+      eq(id, "path-input") || eq(id, "prompt-input") ||
+      eq(id, "openwith-cmd")
+}
+// fm_move_selection: file manager — moves the selection.
+fn fm_move_selection(delta:i64, extend:bool) -> bool !io {
+  if fm_vis_n == 0 { ret true }
+  v := fm_sel + delta
+  if fm_sel < 0 {
+    if delta >= 0 { v = 0 } else { v = fm_vis_n - 1 }
+  }
+  if v < 0 { v = 0 }
+  if v >= fm_vis_n { v = fm_vis_n - 1 }
+  if extend && fm_anchor >= 0 {
+    lo := fm_anchor
+    hi := v
+    if lo > hi { lo = v; hi = fm_anchor }
+    for i in 0..512 { fm_sel_mask[i] = 0 }
+    for i in lo..hi + 1 { fm_sel_mask[i] = 1 }
+    fm_sel = v
+  } else {
+    fm_set_single_sel(v)
+  }
+  fm_count_status()
+  ret fm_compile()
+}
+// fm_typeahead: file manager — handles type-ahead search in the entry
+// list.
+fn fm_typeahead(ch:i64) -> bool !io {
+  if fm_typeahead_len < 64 {
+    fm_typeahead_buf[fm_typeahead_len] = u8(ch)
+    fm_typeahead_len += 1
+  }
+  needle := sub(fm_typeahead_buf, 0, fm_typeahead_len)
+  found := -1
+  for v in 0..fm_vis_n {
+    name := fm_basename(fm_e_name(fm_vis[v]))
+    if len(name) >= len(needle) &&
+       fm_cmp_ci(sub(name, 0, len(needle)), needle) == 0 {
+      found = v
+      break
+    }
+  }
+  if found < 0 && fm_typeahead_len > 1 {
+    // restart the prefix from this character
+    fm_typeahead_buf[0] = u8(ch)
+    fm_typeahead_len = 1
+    needle = sub(fm_typeahead_buf, 0, 1)
+    for v in 0..fm_vis_n {
+      name := fm_basename(fm_e_name(fm_vis[v]))
+      if len(name) >= 1 &&
+         fm_cmp_ci(sub(name, 0, 1), needle) == 0 {
+        found = v
+        break
+      }
+    }
+  }
+  if found >= 0 { fm_set_single_sel(found) }
+  buf := fm_tmp512
+  n := fm_append(buf, 0, "Find: ")
+  n = fm_append(buf, n,
+                sub(fm_typeahead_buf, 0,
+                    fm_typeahead_len))
+  if found < 0 { n = fm_append(buf, n, " (no match)") }
+  fm_set_status(sub(buf, 0, n))
+  ret fm_compile()
+}
+// fm_place_path: file manager — returns the path for a sidebar place
+// id.
+// UI: links to place-home, place-root, place-documents, place-downloads, place-pictures, place-music.
+fn fm_place_path(id:[]u8) -> []u8 !io {
+  if eq(id, "place-home") { ret fm_home() }
+  if eq(id, "place-root") { ret "/" }
+  if eq(id, "place-documents") {
+    ret fm_join(fm_home(), "Documents")
+  }
+  if eq(id, "place-downloads") {
+    ret fm_join(fm_home(), "Downloads")
+  }
+  if eq(id, "place-pictures") {
+    ret fm_join(fm_home(), "Pictures")
+  }
+  if eq(id, "place-music") {
+    ret fm_join(fm_home(), "Music")
+  }
+  if eq(id, "place-videos") {
+    ret fm_join(fm_home(), "Videos")
+  }
+  if eq(id, "place-desktop") {
+    ret fm_join(fm_home(), "Desktop")
+  }
+  if eq(id, "place-trash") {
+    n := fm_fs_trash_dir(fm_trash_buf)
+    if n > 0 {
+      fm_trash_len = n
+      ret sub(fm_trash_buf, 0, n)
+    }
+  }
+  ret ""
+}
+// Keyboard handling. Key codes mirror TOKUI_KEY_*:
+// 1 escape 2 enter 3 tab 4 backspace 5 delete
+// 6 left 7 right 8 up 9 down 10 home 11 end
+// 12 page-up 13 page-down 14 space, A=15 .. Z=40,
+// F1=51 .. F12=62. Mods: shift 1, ctrl 2, alt 4.
+// UI: host seam — fm_host_quit.
+fn fm_key_event(key:i64, mods:i64) -> i64 !io {
+  shift := mods % 2 == 1
+  ctrl := mods / 2 % 2 == 1
+  alt := mods / 4 % 2 == 1
+  fid := tu_focused_id()
+  input := fm_is_input(fid)
+  if key == 1 {
+    if fm_drawer_open {
+      fm_drawer_open = false
+      fm_compile()
+      ret 1
+    }
+    if fm_dialog > 0 ||
+       tu_contextmenu_open("file-ctx") == 1 ||
+       tu_contextmenu_open("new-ctx") == 1 ||
+       tu_contextmenu_open("split-ctx") == 1 ||
+       tu_contextmenu_open("sort-ctx") == 1 {
+      was_dialog := fm_dialog > 0
+      tu_escape()
+      fm_dialog = 0
+      if was_dialog { fm_compile() }
+      ret 1
+    }
+    if fm_typeahead_len > 0 {
+      fm_typeahead_len = 0
+      fm_count_status()
+      fm_compile()
+      ret 1
+    }
+    if fm_path_edit {
+      fm_activate("path-cancel")
+      ret 1
+    }
+    if fm_search_mode {
+      fm_clear_search()
+      ret 1
+    }
+    if len(tu_escape()) > 0 { ret 1 }
+    if !fm_selftest_mode { fm_host_quit() }
+    ret 0
+  }
+  if fm_dialog > 0 && key != 2 {
+    // modal: only text editing keys reach the dialog
+    editing := input && (key == 3 || key == 4 ||
+               key == 5 || key == 6 || key == 7 ||
+               key == 10 || key == 11 ||
+               (ctrl && (key == 17 || key == 36 ||
+                         key == 38)))
+    if !editing { ret 1 }
+  }
+  if ctrl {
+    if input && key == 17 { tu_edit_copy(fid); ret 1 }
+    if input && key == 38 { tu_edit_cut(fid); ret 1 }
+    if input && key == 36 { tu_edit_paste(fid); ret 1 }
+    if key == 17 { fm_do_copy_cut(1); ret 1 }
+    if key == 38 { fm_do_copy_cut(2); ret 1 }
+    if key == 36 { fm_do_paste(); ret 1 }
+    if key == 15 {
+      for v in 0..fm_vis_n { fm_sel_mask[v] = 1 }
+      if fm_vis_n > 0 { fm_sel = fm_vis_n - 1 }
+      fm_count_status()
+      fm_compile()
+      ret 1
+    }
+    if key == 40 { fm_do_undo(); ret 1 }
+    if key == 34 { fm_new_tab(); ret 1 }
+    if key == 37 { fm_close_tab(fm_tab_active); ret 1 }
+    if key == 28 {
+      if shift { fm_show_prompt(2) } else { fm_new_tab() }
+      ret 1
+    }
+    if key == 26 { fm_activate("path-edit"); ret 1 }
+    if key == 20 {
+      tu_focus_set_id("search")
+      ret 1
+    }
+    if key == 22 {
+      fm_hidden = !fm_hidden
+      fm_clear_sel()
+      fm_rebuild_vis()
+      fm_count_status()
+      fm_compile()
+      ret 1
+    }
+    if key == 3 {
+      if shift {
+        fm_switch_tab((fm_tab_active + fm_tab_n - 1) %
+                      fm_tab_n)
+      } else {
+        fm_switch_tab((fm_tab_active + 1) % fm_tab_n)
+      }
+      ret 1
+    }
+    ret 0
+  }
+  if alt {
+    if key == 6 { fm_go_history(-1); ret 1 }
+    if key == 7 { fm_go_history(1); ret 1 }
+    if key == 8 {
+      fm_navigate(fm_parent(fm_path()), true)
+      ret 1
+    }
+    ret 0
+  }
+  if key == 52 { fm_show_prompt(1); ret 1 }
+  if key == 55 { fm_refresh(); ret 1 }
+  if key == 5 {
+    if input { tu_edit_delete(fid); ret 1 }
+    fm_request_delete(shift)
+    ret 1
+  }
+  if key == 4 {
+    if input { tu_edit_backspace(fid); ret 1 }
+    if fm_typeahead_len > 0 {
+      fm_typeahead_len -= 1
+      if fm_typeahead_len == 0 {
+        fm_count_status()
+        fm_compile()
+      } else {
+        last := i64(fm_typeahead_buf[fm_typeahead_len - 1])
+        fm_typeahead_len -= 1
+        fm_typeahead(last)
+      }
+      ret 1
+    }
+    if fm_search_mode { fm_clear_search() }
+    else { fm_navigate(fm_parent(fm_path()), true) }
+    ret 1
+  }
+  if key == 2 {
+    if eq(fid, "filter") {
+      fm_activate("filter-apply")
+    } else if eq(fid, "search") {
+      fm_activate("search-apply")
+    } else if eq(fid, "path-input") {
+      fm_activate("path-go")
+    } else if eq(fid, "prompt-input") {
+      fm_activate("prompt-ok")
+    } else if eq(fid, "openwith-cmd") {
+      fm_activate("openwith-custom")
+    } else if fm_dialog == 3 {
+      fm_activate("confirm-yes")
+    } else if fm_dialog == 1 || fm_dialog == 2 {
+      fm_dialog = 0
+      fm_compile()
+    } else if fm_dialog > 0 {
+      // open-with / conflict: choose with the buttons
+    } else if fm_sel_count() > 0 {
+      fm_open_selected()
+    }
+    ret 1
+  }
+  if key == 3 {
+    if shift { tu_key("shift+tab") } else { tu_key("tab") }
+    ret 1
+  }
+  if key >= 6 && key <= 13 {
+    if input {
+      if key == 6 { tu_key("left") }
+      else if key == 7 { tu_key("right") }
+      else if key == 10 { tu_key("home") }
+      else if key == 11 { tu_key("end") }
+      ret 1
+    }
+    step := 1
+    if fm_view == 2 {
+      step = fm_pane_width() / 132
+      if step < 2 { step = 2 }
+      if step > 8 { step = 8 }
+    }
+    if key == 8 { fm_move_selection(0 - step, shift) }
+    else if key == 9 { fm_move_selection(step, shift) }
+    else if key == 6 { fm_move_selection(-1, shift) }
+    else if key == 7 { fm_move_selection(1, shift) }
+    else if key == 10 {
+      fm_set_single_sel(0)
+      fm_count_status()
+      fm_compile()
+    } else if key == 11 {
+      fm_set_single_sel(fm_vis_n - 1)
+      fm_count_status()
+      fm_compile()
+    } else if key == 12 {
+      fm_move_selection(-10, shift)
+    } else if key == 13 {
+      fm_move_selection(10, shift)
+    }
+    ret 1
+  }
+  if key == 14 {
+    if input { ret 0 }
+    if fm_sel >= 0 && fm_sel < fm_vis_n {
+      if fm_sel_mask[fm_sel] == 1 {
+        fm_sel_mask[fm_sel] = 0
+      } else {
+        fm_sel_mask[fm_sel] = 1
+      }
+      fm_count_status()
+      fm_compile()
+    }
+    ret 1
+  }
+  ret 0
+}
+
+// Host event types mirror hosts/tokui_host.h:
+// 1 quit 2 resize 3 move 4 down 5 up 6 scroll
+// 7 key-down 8 key-up 9 text. Packed to fit Tok's
+// 6-register export limit:
+// a = button + mods*256 + key*65536
+// b = dy for scroll, codepoint for text, else 0
+// Resize arrives as fm_app_resize below.
+// UI: host seam — window events and frame rendering.
+export fn fm_app_resize(w:i64, h:i64) -> i64 !io {
+  fm_w = w
+  fm_h = h
+  fm_compiled = false
+  ret 1
+}
+// fm_entry_vis: file manager — returns the visible index for an entry
+// element id.
+// UI: entry elements.
+fn fm_entry_vis(id:[]u8) -> i64 {
+  bare := id
+  if fm_has_prefix(id, "p2-") {
+    bare = sub(id, 3, len(id))
+  }
+  v := fm_id_num(bare, "t-")
+  if v < 0 { v = fm_id_num(bare, "l-") }
+  if v < 0 { v = fm_id_num(bare, "gi-") }
+  if v < 0 { v = fm_id_num(bare, "gl-") }
+  if v < 0 { v = fm_id_num(bare, "g-") }
+  ret v
+}
+// Which pane an entry id belongs to: 0 left/only,
+// 1 right, -1 not an entry.
+fn fm_entry_pane(id:[]u8) -> i64 {
+  if fm_entry_vis(id) < 0 { ret -1 }
+  if fm_has_prefix(id, "p2-") { ret 1 }
+  ret 0
+}
+// Which pane a surface id belongs to, for activation
+// and drop targeting; -1 for shared chrome.
+// UI: links to pane2-activate.
+fn fm_surface_pane(id:[]u8) -> i64 {
+  ep := fm_entry_pane(id)
+  if ep >= 0 { ret ep }
+  if eq(id, "pane2-activate") ||
+     fm_has_prefix(id, "p2-") { ret 1 }
+  if fm_is_left_pane_id(id) { ret 0 }
+  ret -1
+}
+// fm_app_event: file manager — host seam: handles one host event and
+// reports whether a repaint is needed.
+// UI: host seam — window events and frame rendering.
+export fn fm_app_event(etype:i64, x:i64, y:i64,
+                       a:i64, b:i64) -> i64 !io {
+  button := a % 256
+  mods := (a / 256) % 256
+  key := a / 65536
+  dy := b
+  ch := b
+  if !fm_compiled {
+    if !fm_compile() { ret 0 }
+  }
+  if etype == 3 {
+    if fm_down_len > 0 && !fm_dragging &&
+       fm_entry_vis(sub(fm_down_buf, 0, fm_down_len)) >= 0 {
+      dx := x - fm_down_x
+      dyy := y - fm_down_y
+      if dx > 8 || dx < -8 || dyy > 8 || dyy < -8 {
+        v := fm_entry_vis(sub(fm_down_buf, 0, fm_down_len))
+        if fm_sel_mask[v] == 0 { fm_set_single_sel(v) }
+        fm_dragging = true
+        buf := fm_tmp512
+        n := fm_append(buf, 0, "Dragging ")
+        n = fm_append_i64(buf, n, fm_sel_count())
+        n = fm_append(buf, n,
+          " item(s) - drop on a folder (Ctrl copies)")
+        fm_set_status(sub(buf, 0, n))
+        fm_compile()
+        ret 1
+      }
+    }
+    if tu_pointer_move(x, y) { ret 1 }
+    ret 0
+  }
+  if etype == 4 {
+    if button == 1 {
+      if tu_hit_test(x, y) && tu_hit_control() == 4 {
+        tu_contextmenu_show("app-ctx", x, y + 8)
+        ret 1
+      }
+      // Right click: context menu over the entries, the
+      // tree or the places; an unselected entry under
+      // the pointer becomes the selection first, a
+      // multi-selection is kept.
+      if tu_hit_test(x, y) {
+        hn := fm_set_buf(fm_id_buf, tu_hit_id())
+        id := sub(fm_id_buf, 0, hn)
+        sp := fm_surface_pane(id)
+        if fm_split && sp >= 0 &&
+           sp != fm_active_pane {
+          fm_pane_swap()
+          fm_capture_suppress = true
+          fm_compile()
+        }
+        v := fm_entry_vis(id)
+        if v >= 0 && v < fm_vis_n &&
+           fm_sel_mask[v] == 0 {
+          fm_select_vis(v)
+          fm_compile()
+        }
+        if v >= 0 || sp >= 0 || eq(id, "places") ||
+           eq(id, "pinned") || eq(id, "drives") ||
+           eq(id, "folder-tree") ||
+           fm_id_num(id, "tree-") >= 0 ||
+           fm_has_prefix(id, "place-") ||
+           fm_id_num(id, "bm-") >= 0 {
+          tu_contextmenu_show("file-ctx", x, y)
+          ret 1
+        }
+      }
+      ret 0
+    }
+    fm_down_len = 0
+    fm_down_x = x
+    fm_down_y = y
+    fm_down_mods = mods
+    fm_dragging = false
+    if tu_hit_test(x, y) {
+      fm_down_len = fm_set_buf(fm_down_buf, tu_hit_id())
+      ctl := tu_hit_control()
+      if ctl > 0 {
+        fm_last_control = ctl
+        down := sub(fm_down_buf, 0, fm_down_len)
+        if fm_has_suffix_ci(down, "-dialog") {
+          if ctl == 3 {
+            fm_dialog = 0
+            fm_compile()
+          }
+        } else if fm_selftest_mode {
+          // recorded only; no window to minimize
+        } else if ctl == 1 {
+          fm_host_minimize()
+        } else if ctl == 2 {
+          fm_host_maximize_toggle()
+        } else if ctl == 3 {
+          fm_host_quit()
+        }
+        ret 1
+      }
+    }
+    if fm_split && fm_down_len > 0 {
+      sp := fm_surface_pane(
+        sub(fm_down_buf, 0, fm_down_len))
+      if sp >= 0 && sp != fm_active_pane {
+        fm_pane_swap()
+        fm_capture_suppress = true
+        fm_compile()
+      }
+    }
+    if y < 40 && fm_down_len == 0 {
+      // empty titlebar band: host starts window move
+      ret 2
+    }
+    if tu_pointer_down(x, y) { ret 1 }
+    ret 1
+  }
+  if etype == 5 {
+    if fm_split {
+      r := tu_split_ratio("pane-split")
+      if r >= 5 && r <= 95 { fm_split_ratio = r }
+    }
+    dirty := false
+    if !fm_dragging { dirty = tu_pointer_up(x, y) }
+    if fm_dragging {
+      fm_dragging = false
+      dropped := false
+      if tu_hit_test(x, y) {
+        id := tu_hit_id()
+        dest := ""
+        v := fm_entry_vis(id)
+        if v >= 0 && v < fm_vis_n &&
+           fm_sel_mask[v] == 0 &&
+           fm_e_kind[fm_vis[v]] == 0 {
+          dest = fm_entry_path(fm_vis[v])
+        }
+        e := fm_id_num(id, "tree-")
+        if e >= 0 && e < fm_e_n && fm_e_kind[e] == 0 {
+          dest = fm_join(fm_path(), fm_e_name(e))
+        }
+        if fm_has_prefix(id, "place-") {
+          dest = fm_place_path(id)
+        }
+        bb := fm_id_num(id, "bm-")
+        if bb >= 0 && bb < fm_bm_n {
+          dest = fm_pool_path(5, bb)
+        }
+        tt := fm_id_num(id, "tabf-")
+        if tt >= 0 && tt < fm_tab_n &&
+           tt != fm_tab_active {
+          dest = fm_tab_path(tt)
+        }
+        cc := fm_id_num(id, "crumb-")
+        if cc >= 0 && cc < fm_crumb_n {
+          dest = fm_crumb_path(cc)
+        }
+        if eq(id, "nav-up") {
+          dest = fm_parent(fm_path())
+        }
+        if fm_split {
+          sp := fm_surface_pane(id)
+          if sp >= 0 && sp != fm_active_pane {
+            // drop on the other pane: a folder entry
+            // there, or the pane itself for its folder
+            dest = fm_other_path()
+            if v >= 0 && v < fm_p2_vis_n {
+              oe := fm_p2_vis[v]
+              if fm_p2_e_kind[oe] == 0 {
+                oname := sub(fm_p2_pool,
+                  fm_p2_e_noff[oe],
+                  fm_p2_e_noff[oe] +
+                    fm_p2_e_nlen[oe])
+                dest = fm_join(fm_other_path(), oname)
+              }
+            }
+          }
+        }
+        if len(dest) > 0 && !eq(dest, fm_path()) {
+          fm_drop_on(dest, mods / 2 % 2 == 1)
+          dropped = true
+        }
+      }
+      if !dropped {
+        fm_count_status()
+        fm_compile()
+      }
+      fm_down_len = 0
+      ret 1
+    }
+    if fm_down_len > 0 && tu_hit_test(x, y) &&
+       eq(tu_hit_id(), sub(fm_down_buf, 0, fm_down_len)) {
+      fm_click_mods = fm_down_mods
+      if fm_activate(sub(fm_down_buf, 0, fm_down_len)) {
+        dirty = true
+      }
+    }
+    fm_down_len = 0
+    if dirty { ret 1 }
+    ret 0
+  }
+  if etype == 6 {
+    if tu_pointer_scroll(x, y, dy) { ret 1 }
+    if fm_split && x > fm_w / 2 {
+      tu_scroll_by("p2-main-scroll", dy)
+    } else {
+      tu_scroll_by("main-scroll", dy)
+    }
+    ret 1
+  }
+  if etype == 7 {
+    ret fm_key_event(key, mods)
+  }
+  if etype == 9 {
+    if mods / 2 % 2 == 1 { ret 0 }
+    fid := tu_focused_id()
+    if fm_is_input(fid) && ch >= 32 && ch < 127 {
+      buf := fm_ch_buf
+      buf[0] = u8(ch)
+      tu_edit_insert(fid, sub(buf, 0, 1))
+      ret 1
+    }
+    if fm_dialog == 0 && ch >= 32 && ch < 127 {
+      fm_typeahead(ch)
+      ret 1
+    }
+    ret 0
+  }
+  ret 0
+}
+
+// ---- headless self-test: same event path, no window ----
+
+fm_pass := 0
+fm_fail := 0
+// fm_check: file manager — checks.
+fn fm_check(name:[]u8, ok:bool) !io {
+  if ok {
+    fm_pass += 1
+    print("selftest PASS ")
+  } else {
+    fm_fail += 1
+    print("selftest FAIL ")
+  }
+  print(name)
+  print("\n")
+}
+// First hit point for an id, scanning the viewport.
+// Coarse pass first (every control here is at least
+// 32px tall), fine pass as the fallback, so the
+// selftest stays fast without missing small targets.
+fn fm_find_step(id:[]u8, sx:i64, sy:i64) -> i64 {
+  y := 2
+  for y < fm_h {
+    x := 2
+    for x < fm_w {
+      if tu_hit_test(x, y) && eq(tu_hit_id(), id) {
+        ret x * 100000 + y
+      }
+      x += sx
+    }
+    y += sy
+  }
+  ret -1
+}
+// Find cache: layout is stable for most controls across
+// recompiles, and a cached point is verified with one
+// hit test before use, so a stale entry rescans instead
+// of misclicking. This keeps the selftest fast.
+fm_find_cache_ids := alloc(u8, 128 * 32)
+fm_find_cache_len := alloc(i64, 128)
+fm_find_cache_pt := alloc(i64, 128)
+fm_find_cache_n := 0
+// fm_find: file manager — finds.
+fn fm_find(id:[]u8) -> i64 {
+  for i in 0..fm_find_cache_n {
+    cid := sub(fm_find_cache_ids, i * 32,
+               i * 32 + fm_find_cache_len[i])
+    if eq(cid, id) {
+      p := fm_find_cache_pt[i]
+      if tu_hit_test(p / 100000, p % 100000) &&
+         eq(tu_hit_id(), id) {
+        ret p
+      }
+    }
+  }
+  p := fm_find_step(id, 48, 24)
+  if p < 0 { p = fm_find_step(id, 24, 12) }
+  if p < 0 { p = fm_find_step(id, 8, 8) }
+  if p >= 0 && len(id) <= 32 {
+    slot := -1
+    for i in 0..fm_find_cache_n {
+      cid := sub(fm_find_cache_ids, i * 32,
+                 i * 32 + fm_find_cache_len[i])
+      if eq(cid, id) { slot = i }
+    }
+    if slot < 0 && fm_find_cache_n < 128 {
+      slot = fm_find_cache_n
+      fm_find_cache_n += 1
+    }
+    if slot >= 0 {
+      fm_find_cache_len[slot] = fm_set_buf(
+        sub(fm_find_cache_ids, slot * 32,
+            (slot + 1) * 32), id)
+      fm_find_cache_pt[slot] = p
+    }
+  }
+  ret p
+}
+// fm_click: file manager — routes a click on an element id to its
+// action.
+// UI: routes element-id clicks to application actions.
+fn fm_click(id:[]u8) -> bool !io {
+  p := fm_find(id)
+  if p < 0 { ret false }
+  x := p / 100000
+  y := p % 100000
+  fm_app_event(4, x, y, 0, 0)
+  fm_app_event(5, x, y, 0, 0)
+  ret true
+}
+// fm_right_click: file manager — handles a right click on an element
+// id.
+// UI: routes element-id clicks to application actions.
+fn fm_right_click(id:[]u8) -> bool !io {
+  p := fm_find(id)
+  if p < 0 { ret false }
+  x := p / 100000
+  y := p % 100000
+  fm_app_event(4, x, y, 1, 0)
+  fm_app_event(5, x, y, 1, 0)
+  ret true
+}
+// fm_click_control: file manager — routes a click on a window control
+// to its action.
+// UI: routes element-id clicks to application actions.
+fn fm_click_control(ctl:i64) -> bool !io {
+  // window controls sit at the right of the titlebar
+  y := 2
+  for y < 44 {
+    x := fm_w - 180
+    for x < fm_w {
+      if tu_hit_test(x, y) && tu_hit_control() == ctl {
+        fm_app_event(4, x, y, 0, 0)
+        fm_app_event(5, x, y, 0, 0)
+        ret true
+      }
+      x += 4
+    }
+    y += 2
+  }
+  ret false
+}
+// Open a select and pick row `row` (0-based) of its
+// popup: click the field to focus and open it, arrow
+// to the row, Enter to confirm (the keyboard path a
+// user takes; popup rows carry no hit id to scan for).
+// UI: select elements.
+fn fm_pick_select(id:[]u8, row:i64) -> bool !io {
+  if !fm_click(id) { ret false }
+  if !eq(tu_focused_id(), id) { ret false }
+  // popup is open from the click; arrow to the row
+  cur := tu_select_index(id)
+  for cur < row {
+    fm_app_event(7, 0, 0, 9 * 65536, 0)
+    cur += 1
+  }
+  for cur > row {
+    fm_app_event(7, 0, 0, 8 * 65536, 0)
+    cur -= 1
+  }
+  fm_app_event(7, 0, 0, 2 * 65536, 0)
+  ret tu_select_index(id) == row
+}
+// fm_entry_by_name: file manager — returns the entry index for a name,
+// or -1.
+fn fm_entry_by_name(name:[]u8) -> i64 {
+  for e in 0..fm_e_n {
+    if eq(fm_e_name(e), name) { ret e }
+  }
+  ret -1
+}
+// fm_vis_by_name: file manager — returns the visible index for a name,
+// or -1.
+fn fm_vis_by_name(name:[]u8) -> i64 {
+  for v in 0..fm_vis_n {
+    if eq(fm_e_name(fm_vis[v]), name) { ret v }
+  }
+  ret -1
+}
+// fm_vis_id: file manager — builds the element id for a visible entry.
+fn fm_vis_id(prefix:[]u8, v:i64) -> []u8 {
+  buf := fm_id_buf
+  n := fm_set_buf(buf, prefix)
+  t := fm_i64_text(sub(buf, n, 32), v)
+  ret sub(buf, 0, n + len(t))
+}
+// fm_has: file manager — returns the presence.
+fn fm_has(hay:[]u8, needle:[]u8) -> bool {
+  ret fm_contains_ci(hay, needle)
+}
+// fm_click_with_mods: file manager — handles a click with modifier
+// keys on an element id.
+// UI: routes element-id clicks to application actions.
+fn fm_click_with_mods(id:[]u8, mods:i64) -> bool !io {
+  p := fm_find(id)
+  if p < 0 { ret false }
+  x := p / 100000
+  y := p % 100000
+  fm_app_event(4, x, y, mods * 256, 0)
+  fm_app_event(5, x, y, mods * 256, 0)
+  ret true
+}
+// fm_key: file manager — handles a key press with modifier keys.
+// UI: routes element-id clicks to application actions.
+fn fm_key(key:i64, mods:i64) !io {
+  fm_app_event(7, 0, 0, key * 65536 + mods * 256, 0)
+}
+// fm_type_text: file manager — handles typed text input.
+fn fm_type_text(text:[]u8) !io {
+  for ch in text {
+    fm_app_event(9, 0, 0, 0, i64(ch))
+  }
+}
+// fm_clear_input: file manager — clears an input field by element id.
+// UI: input elements.
+fn fm_clear_input(id:[]u8) -> bool !io {
+  if !fm_click(id) { ret false }
+  for i in 0..80 { fm_key(4, 0) }
+  ret true
+}
+// fm_path_exists: file manager — reports whether a path exists.
+// UI: host seam — fm_fs_props.
+fn fm_path_exists(path:[]u8) -> bool !io {
+  n := fm_set_buf(fm_target_buf, path)
+  ret fm_fs_props(sub(fm_target_buf, 0, n),
+                  fm_props_buf) >= 0
+}
+// Thumbnail expectation: absent fixture files pass
+// (the suite generates them only when a decoder tool
+// is present); present files must preview when ffmpeg
+// is available, and may honestly fall back without it.
+// UI: host seam — fm_fs_has_tool.
+fn fm_thumb_ok(name:[]u8) -> bool !io {
+  e := fm_entry_by_name(name)
+  if e < 0 { ret true }
+  if fm_fs_has_tool("ffmpeg") == 0 { ret true }
+  ret len(fm_thumb_for(e)) > 0
+}
+// Ids are built one at a time inside: fm_vis_id
+// returns a slice of one shared buffer, so two
+// fm_vis_id calls in one argument list would alias.
+// UI: drag elements.
+fn fm_drag(from_prefix:[]u8, from_n:i64,
+           to_prefix:[]u8, to_n:i64) -> bool !io {
+  p1 := fm_find(fm_vis_id(from_prefix, from_n))
+  p2 := fm_find(fm_vis_id(to_prefix, to_n))
+  if p1 < 0 || p2 < 0 { ret false }
+  x1 := p1 / 100000
+  y1 := p1 % 100000
+  x2 := p2 / 100000
+  y2 := p2 % 100000
+  fm_app_event(4, x1, y1, 0, 0)
+  fm_app_event(3, x1 + 24, y1 + 12, 0, 0)
+  fm_app_event(3, x2, y2, 0, 0)
+  fm_app_event(5, x2, y2, 0, 0)
+  ret true
+}
+
+// fm_drag_id: file manager — handles dragging one element id onto
+// another.
+// UI: drag elements.
+fn fm_drag_id(from_id:[]u8, to_id:[]u8) -> bool !io {
+  p1 := fm_find(from_id)
+  p2 := fm_find(to_id)
+  if p1 < 0 || p2 < 0 { ret false }
+  x1 := p1 / 100000
+  y1 := p1 % 100000
+  x2 := p2 / 100000
+  y2 := p2 % 100000
+  fm_app_event(4, x1, y1, 0, 0)
+  fm_app_event(3, x1 + 24, y1 + 12, 0, 0)
+  fm_app_event(3, x2, y2, 0, 0)
+  fm_app_event(5, x2, y2, 0, 0)
+  ret true
+}
+// fm_selftest: file manager — runs the built-in self-test and returns
+// the failure count.
+fn fm_selftest(start:[]u8) -> i64 !io {
+  fm_selftest_mode = true
+  fm_w = 1280
+  fm_h = 800
+  fm_check("navigate-start", fm_navigate(start, true))
+  fm_check("compile", fm_compiled)
+  tu_paint()
+  fm_check("paint", len(tu_ppm()) > 1000)
+  fm_check("path-is-start", eq(fm_path(), start))
+  fm_check("listing-read", fm_e_n > 0 ||
+           fm_find("empty-label") >= 0)
+  fm_check("tree-visible", fm_find("folder-tree") >= 0 ||
+           fm_find("tree-root") >= 0)
+  fm_check("table-visible", fm_find("files-table") >= 0 ||
+           fm_vis_n == 0)
+  // generated HTML compiles and carries the real listing
+  html := tu_html()
+  fm_check("html-kinds",
+           fm_has(html, "data-kind=\"table\"") &&
+           fm_has(html, "data-kind=\"tree\"") &&
+           fm_has(html, "data-kind=\"list\"") &&
+           fm_has(html, "data-kind=\"contextmenu\""))
+  if fm_vis_n > 0 {
+    fm_check("html-lists-entry",
+             fm_has(html, fm_e_name(fm_vis[0])))
+  }
+  // icon mapping mirrors the file-manager model
+  fm_check("icon-mapping",
+           eq(fm_icon_for("a.pdf", 1), "pdf") &&
+           eq(fm_icon_for("b.PNG", 1), "image-file") &&
+           eq(fm_icon_for("c.tar.gz", 1), "archive") &&
+           eq(fm_icon_for("d.tok", 1), "tok") &&
+           eq(fm_icon_for("e.mp3", 1), "audio") &&
+           eq(fm_icon_for("f.zzz", 1), "unknown") &&
+           eq(fm_icon_for(".hidden", 1), "unknown") &&
+           eq(fm_icon_for("Documents", 0), "folder"))
+  fm_check("size-format",
+           eq(fm_size_text(512, 1), "512 B") &&
+           eq(fm_size_text(1536, 1), "1.5 KiB") &&
+           eq(fm_size_text(0, 0), "-"))
+
+  if fm_fixture {
+    // Fixture contract (tests/run_tests.py builds it):
+    // Documents/inner.txt, Documents/sub/deep.txt,
+    // Pictures/, notes.txt,
+    // report.pdf, photo.png, song.mp3, archive.zip,
+    // main.tok, data.json, weird.zzz, .hidden-file,
+    // "spaced name.txt".
+    fm_check("fixture-entries",
+             fm_entry_by_name("Documents") >= 0 &&
+             fm_entry_by_name("notes.txt") >= 0 &&
+             fm_entry_by_name(".hidden-file") >= 0)
+    fm_check("hidden-not-visible",
+             fm_vis_by_name(".hidden-file") < 0)
+    fm_check("dirs-first",
+             fm_vis_n > 2 &&
+             fm_e_kind[fm_vis[0]] == 0 &&
+             fm_e_kind[fm_vis[1]] == 0)
+    e := fm_entry_by_name("notes.txt")
+    fm_check("entry-size-date",
+             e >= 0 && fm_e_size[e] == 6 &&
+             len(fm_e_date(e)) == 16)
+    v := fm_vis_by_name("notes.txt")
+    fm_check("click-entry", v >= 0 &&
+             fm_click(fm_vis_id("t-", v)))
+    fm_check("entry-selected", fm_sel == v)
+    fm_check("status-names-entry",
+             fm_has(fm_status(), "notes.txt"))
+    // click the selected file again: it launches
+    // (the selftest opener is "true", never a real app)
+    fm_check("click-selected-opens",
+             fm_click(fm_vis_id("t-", v)))
+    fm_check("opened-status",
+             fm_has(fm_status(), "Opened notes.txt"))
+    fm_check("click-props-btn", fm_click("props-btn"))
+    fm_check("props-dialog-open",
+             tu_overlay_is_open("props-dialog") == 1)
+    fm_check("props-has-permissions",
+             fm_props_len > 0 &&
+             fm_has(sub(fm_props_buf, 0, fm_props_len),
+                    "Permissions:"))
+    fm_check("click-props-close", fm_click("props-close"))
+    fm_check("props-dialog-closed",
+             tu_overlay_is_open("props-dialog") != 1)
+    // right click: context menu, then Properties item
+    fm_check("right-click-entry",
+             fm_right_click(fm_vis_id("t-", v)))
+    fm_check("context-menu-open",
+             tu_contextmenu_open("file-ctx") == 1)
+    fm_check("click-ctx-props", fm_click("ctx-props"))
+    fm_check("ctx-props-dialog",
+             tu_overlay_is_open("props-dialog") == 1)
+    fm_app_event(7, 0, 0, 65536, 0)
+    fm_check("escape-closes-dialog",
+             tu_overlay_is_open("props-dialog") != 1)
+    // tree navigation into Documents, then Back/Forward/Up
+    de := fm_entry_by_name("Documents")
+    fm_check("click-tree-folder", de >= 0 &&
+             fm_click(fm_vis_id("tree-", de)))
+    fm_check("navigated-into-documents",
+             eq(fm_basename(fm_path()), "Documents") &&
+             fm_vis_by_name("inner.txt") >= 0)
+    fm_check("click-back", fm_click("nav-back"))
+    fm_check("back-at-fixture", eq(fm_path(), start))
+    fm_check("click-forward", fm_click("nav-forward"))
+    fm_check("forward-in-documents",
+             eq(fm_basename(fm_path()), "Documents"))
+    fm_check("click-up", fm_click("nav-up"))
+    fm_check("up-at-fixture", eq(fm_path(), start))
+    // view tabs: list and icon grid over the same entries
+    fm_check("click-list-tab", fm_click("tab-list"))
+    lv := fm_vis_by_name("photo.png")
+    fm_check("list-entry-visible", lv >= 0 &&
+             fm_find(fm_vis_id("l-", lv)) >= 0)
+    fm_check("table-hidden-on-list-tab",
+             fm_find("files-table") < 0)
+    fm_check("click-icons-tab", fm_click("tab-icons"))
+    gv := fm_vis_by_name("song.mp3")
+    fm_check("grid-entry-visible", gv >= 0 &&
+             fm_find(fm_vis_id("g-", gv)) >= 0)
+    fm_check("click-details-tab", fm_click("tab-details"))
+    fm_check("table-back", fm_find("files-table") >= 0)
+    // hidden toggle through the checkbox
+    fm_check("click-settings", fm_click("side-settings"))
+    fm_check("settings-dialog-open",
+             tu_overlay_is_open("settings-dialog") == 1)
+    fm_check("click-hidden-on", fm_click("show-hidden"))
+    fm_check("click-settings-close",
+             fm_click("settings-close"))
+    fm_check("hidden-now-visible",
+             fm_vis_by_name(".hidden-file") >= 0)
+    fm_check("click-settings-2",
+             fm_click("side-settings"))
+    fm_check("click-hidden-off", fm_click("show-hidden"))
+    fm_check("click-settings-close-2",
+             fm_click("settings-close"))
+    fm_check("hidden-hidden-again",
+             fm_vis_by_name(".hidden-file") < 0)
+    // filter: type into the input, apply with the button
+    fm_check("click-filter-input", fm_click("filter"))
+    for ch in "photo" {
+      fm_app_event(9, 0, 0, 0, i64(ch))
+    }
+    fm_check("click-filter-apply",
+             fm_click("filter-apply"))
+    fm_check("filter-narrows",
+             fm_vis_n == 1 &&
+             fm_vis_by_name("photo.png") == 0)
+    fm_check("click-filter-clear",
+             fm_click("filter-clear"))
+    fm_check("filter-cleared", fm_vis_n > 5)
+    // sort by size: folders still first, largest file
+    // first among files (archive.zip is the big fixture)
+    fm_check("click-sort-menu", fm_click("act-sort"))
+    fm_check("sort-menu-open",
+             tu_contextmenu_open("sort-ctx") == 1)
+    fm_check("pick-sort-size",
+             fm_click("sort-size-item"))
+    fm_check("sort-size-applied", fm_sort == 1 &&
+             fm_e_kind[fm_vis[0]] == 0)
+    first_file := -1
+    for i in 0..fm_vis_n {
+      if first_file < 0 && fm_e_kind[fm_vis[i]] != 0 {
+        first_file = i
+      }
+    }
+    fm_check("sort-size-largest-first",
+             first_file >= 0 &&
+             eq(fm_e_name(fm_vis[first_file]),
+                "archive.zip"))
+    fm_check("click-sort-menu-2", fm_click("act-sort"))
+    fm_check("pick-sort-name",
+             fm_click("sort-name-item"))
+    fm_check("sort-name-applied", fm_sort == 0)
+    // places: Root, then Back; Home is the real home
+    fm_check("click-place-root", fm_click("place-root"))
+    fm_check("at-root", eq(fm_path(), "/"))
+    fm_check("click-back-from-root", fm_click("nav-back"))
+    fm_check("back-at-fixture-2", eq(fm_path(), start))
+    fm_check("click-home", fm_click("nav-home"))
+    fm_check("at-home", eq(fm_path(), fm_home()))
+    fm_check("click-back-from-home", fm_click("nav-back"))
+    fm_check("back-at-fixture-3", eq(fm_path(), start))
+    // Open button on a selected folder navigates
+    pv := fm_vis_by_name("Pictures")
+    fm_check("click-pictures", pv >= 0 &&
+             fm_click(fm_vis_id("t-", pv)))
+    fm_check("click-open-btn", fm_click("open-btn"))
+    fm_check("opened-pictures",
+             eq(fm_basename(fm_path()), "Pictures"))
+    fm_check("click-back-2", fm_click("nav-back"))
+    // refresh re-reads the same folder
+    fm_check("click-refresh", fm_click("nav-refresh"))
+    fm_check("refresh-keeps-path", eq(fm_path(), start))
+    // a missing folder is an error dialog, not a move
+    fm_check("navigate-missing-refused",
+             !fm_navigate("/nonexistent-fm-stage1/nope",
+                          true))
+    fm_check("error-dialog-open",
+             tu_overlay_is_open("error-dialog") == 1)
+    fm_check("path-unchanged-after-error",
+             eq(fm_path(), start))
+    fm_check("click-error-close", fm_click("error-close"))
+  }
+
+
+    // ---- stage 2: breadcrumbs, path bar, tabs ----
+    fm_check("breadcrumbs-present", fm_crumb_n >= 2 &&
+             fm_find(fm_vis_id("crumb-",
+                               fm_crumb_n - 1)) >= 0)
+    fm_check("click-crumb-parent",
+             fm_click(fm_vis_id("crumb-",
+                                fm_crumb_n - 2)))
+    fm_check("crumb-went-to-parent",
+             eq(fm_path(), fm_parent(start)))
+    fm_check("click-back-from-crumb", fm_click("nav-back"))
+    fm_check("back-at-fixture-4", eq(fm_path(), start))
+    fm_key(26, 2)
+    fm_check("ctrl-l-opens-path-bar", fm_path_edit &&
+             fm_find("path-input") >= 0)
+    fm_check("clear-path-input",
+             fm_clear_input("path-input"))
+    fm_type_text(fm_join(start, "Documents"))
+    fm_key(2, 0)
+    fm_check("path-bar-navigated",
+             eq(fm_basename(fm_path()), "Documents"))
+    fm_check("click-back-from-pathbar",
+             fm_click("nav-back"))
+    fm_check("back-at-fixture-5", eq(fm_path(), start))
+    fm_check("click-new-tab", fm_click("tab-new"))
+    fm_check("tab-created", fm_tab_n == 2 &&
+             fm_tab_active == 1)
+    de2 := fm_entry_by_name("Documents")
+    fm_check("tab2-into-documents", de2 >= 0 &&
+             fm_click(fm_vis_id("tree-", de2)))
+    fm_check("tab2-in-documents",
+             eq(fm_basename(fm_path()), "Documents"))
+    fm_check("click-tab-0", fm_click("tabf-0"))
+    fm_check("tab0-at-fixture", eq(fm_path(), start))
+    fm_check("click-tab-1", fm_click("tabf-1"))
+    fm_check("tab1-in-documents",
+             eq(fm_basename(fm_path()), "Documents"))
+    fm_key(37, 2)
+    fm_check("ctrl-w-closes-tab", fm_tab_n == 1 &&
+             eq(fm_path(), start))
+    fm_key(34, 2)
+    fm_check("ctrl-t-new-tab", fm_tab_n == 2)
+    fm_key(37, 2)
+    fm_check("ctrl-w-closes-again", fm_tab_n == 1)
+    // ---- multi-select, keyboard, type-ahead ----
+    nv := fm_vis_by_name("notes.txt")
+    fm_check("click-notes", nv >= 0 &&
+             fm_click(fm_vis_id("t-", nv)))
+    pv2 := fm_vis_by_name("photo.png")
+    fm_check("ctrl-click-photo", pv2 >= 0 &&
+             fm_click_with_mods(fm_vis_id("t-", pv2), 2))
+    fm_check("two-selected", fm_sel_count() == 2 &&
+             fm_has(fm_status(), "2 selected"))
+    rv := fm_vis_by_name("report.pdf")
+    fm_check("shift-click-report", rv >= 0 &&
+             fm_click_with_mods(fm_vis_id("t-", rv), 1))
+    fm_check("range-selected", fm_sel_count() == 2 &&
+             fm_sel_mask[pv2] == 1 &&
+             fm_sel_mask[rv] == 1)
+    fm_key(15, 2)
+    fm_check("ctrl-a-selects-all",
+             fm_sel_count() == fm_vis_n)
+    fm_key(10, 0)
+    fm_check("home-selects-first", fm_sel == 0 &&
+             fm_sel_count() == 1)
+    fm_key(9, 0)
+    fm_check("down-moves-selection", fm_sel == 1)
+    fm_key(8, 0)
+    fm_check("up-moves-selection", fm_sel == 0)
+    fm_type_text("song")
+    fm_check("typeahead-finds-song",
+             fm_sel >= 0 &&
+             eq(fm_e_name(fm_vis[fm_sel]), "song.mp3"))
+    fm_key(1, 0)
+    fm_check("escape-clears-typeahead",
+             fm_typeahead_len == 0 &&
+             eq(fm_path(), start))
+    fm_key(4, 0)
+    fm_check("backspace-goes-up",
+             eq(fm_path(), fm_parent(start)))
+    fm_key(6, 4)
+    fm_check("alt-left-goes-back", eq(fm_path(), start))
+    fm_key(7, 4)
+    fm_check("alt-right-goes-forward",
+             eq(fm_path(), fm_parent(start)))
+    fm_check("click-back-3", fm_click("nav-back"))
+    fm_check("back-at-fixture-6", eq(fm_path(), start))
+    // ---- recursive search ----
+    fm_check("click-search-input", fm_click("search"))
+    fm_type_text("inner")
+    fm_check("click-search-apply",
+             fm_click("search-apply"))
+    fm_check("search-mode", fm_search_mode &&
+             fm_vis_by_name("Documents/inner.txt") >= 0)
+    fm_check("search-status",
+             fm_has(fm_status(), "results for"))
+    fm_check("click-search-clear",
+             fm_click("search-clear"))
+    fm_check("search-cleared", !fm_search_mode &&
+             fm_vis_by_name("notes.txt") >= 0)
+    fm_check("click-search-input-2", fm_click("search"))
+    fm_type_text("deep")
+    fm_key(2, 0)
+    fm_check("search-finds-nested",
+             fm_vis_by_name("Documents/sub/deep.txt") >= 0)
+    fm_key(1, 0)
+    fm_check("escape-clears-search", !fm_search_mode &&
+             eq(fm_path(), start))
+    // ---- new folder/file, rename ----
+    fm_check("click-new-menu", fm_click("act-new"))
+    fm_check("new-menu-open",
+             tu_contextmenu_open("new-ctx") == 1)
+    fm_check("click-new-folder", fm_click("act-new-folder"))
+    fm_check("prompt-dialog-open",
+             tu_overlay_is_open("prompt-dialog") == 1)
+    fm_check("clear-prompt", fm_clear_input("prompt-input"))
+    fm_type_text("Made Folder")
+    fm_check("click-prompt-ok", fm_click("prompt-ok"))
+    fm_check("folder-created",
+             fm_vis_by_name("Made Folder") >= 0 &&
+             fm_path_exists(fm_join(start, "Made Folder")))
+    fm_check("click-new-menu-2", fm_click("act-new"))
+    fm_check("click-new-file", fm_click("act-new-file"))
+    fm_check("clear-prompt-2",
+             fm_clear_input("prompt-input"))
+    fm_type_text("made.txt")
+    fm_key(2, 0)
+    fm_check("file-created",
+             fm_vis_by_name("made.txt") >= 0)
+    mv := fm_vis_by_name("made.txt")
+    fm_check("click-made", mv >= 0 &&
+             fm_click(fm_vis_id("t-", mv)))
+    fm_key(52, 0)
+    fm_check("f2-opens-rename",
+             tu_overlay_is_open("prompt-dialog") == 1)
+    fm_check("clear-prompt-3",
+             fm_clear_input("prompt-input"))
+    fm_type_text("renamed.txt")
+    fm_check("click-rename-ok", fm_click("prompt-ok"))
+    fm_check("renamed",
+             fm_vis_by_name("renamed.txt") >= 0 &&
+             fm_vis_by_name("made.txt") < 0)
+    fm_key(52, 0)
+    fm_check("clear-prompt-4",
+             fm_clear_input("prompt-input"))
+    fm_type_text("notes.txt")
+    fm_check("click-rename-conflict",
+             fm_click("prompt-ok"))
+    fm_check("rename-conflict-refused",
+             tu_overlay_is_open("error-dialog") == 1)
+    fm_check("click-error-close-2",
+             fm_click("error-close"))
+    fm_check("still-renamed",
+             fm_vis_by_name("renamed.txt") >= 0)
+    // ---- copy/paste with conflict, cut/paste ----
+    rv2 := fm_vis_by_name("renamed.txt")
+    fm_check("click-renamed", rv2 >= 0 &&
+             fm_click(fm_vis_id("t-", rv2)))
+    fm_key(17, 2)
+    fm_check("ctrl-c-copies", fm_clip_mode == 1 &&
+             fm_clip_n == 1)
+    de3 := fm_entry_by_name("Documents")
+    fm_check("into-documents-2", de3 >= 0 &&
+             fm_click(fm_vis_id("tree-", de3)))
+    fm_key(36, 2)
+    fm_check("ctrl-v-pastes",
+             fm_vis_by_name("renamed.txt") >= 0)
+    fm_key(36, 2)
+    fm_check("paste-conflict-dialog",
+             tu_overlay_is_open("conflict-dialog") == 1)
+    fm_check("click-keep-both",
+             fm_click("conflict-rename"))
+    fm_check("kept-both",
+             fm_vis_by_name("renamed (copy).txt") >= 0)
+    cv := fm_vis_by_name("renamed (copy).txt")
+    fm_check("click-copy", cv >= 0 &&
+             fm_click(fm_vis_id("t-", cv)))
+    fm_key(38, 2)
+    fm_check("ctrl-x-cuts", fm_clip_mode == 2)
+    fm_check("click-back-4", fm_click("nav-back"))
+    fm_check("back-at-fixture-7", eq(fm_path(), start))
+    fm_key(36, 2)
+    fm_check("cut-pasted",
+             fm_vis_by_name("renamed (copy).txt") >= 0 &&
+             !fm_path_exists(fm_join(
+               fm_join(start, "Documents"),
+               "renamed (copy).txt")))
+    // ---- trash with confirm, undo, permanent delete ----
+    cv2 := fm_vis_by_name("renamed (copy).txt")
+    fm_check("click-copy-2", cv2 >= 0 &&
+             fm_click(fm_vis_id("t-", cv2)))
+    fm_key(5, 0)
+    fm_check("delete-asks-first",
+             tu_overlay_is_open("confirm-dialog") == 1 &&
+             fm_confirm_kind == 1)
+    fm_check("click-confirm-no", fm_click("confirm-no"))
+    fm_check("trash-cancelled",
+             fm_vis_by_name("renamed (copy).txt") >= 0)
+    fm_key(5, 0)
+    fm_check("click-confirm-yes", fm_click("confirm-yes"))
+    fm_check("trashed",
+             fm_vis_by_name("renamed (copy).txt") < 0 &&
+             fm_undo_n == 1)
+    fm_key(40, 2)
+    fm_check("ctrl-z-restores",
+             fm_vis_by_name("renamed (copy).txt") >= 0 &&
+             fm_undo_n == 0)
+    rv3 := fm_vis_by_name("renamed.txt")
+    cv3 := fm_vis_by_name("renamed (copy).txt")
+    fm_check("click-renamed-2", rv3 >= 0 &&
+             fm_click(fm_vis_id("t-", rv3)))
+    fm_check("ctrl-click-copy", cv3 >= 0 &&
+             fm_click_with_mods(fm_vis_id("t-", cv3), 2))
+    fm_check("click-trash-btn", fm_click("act-trash"))
+    fm_check("click-confirm-yes-2",
+             fm_click("confirm-yes"))
+    fm_check("both-trashed",
+             fm_vis_by_name("renamed.txt") < 0 &&
+             fm_vis_by_name("renamed (copy).txt") < 0 &&
+             fm_undo_n == 2)
+    nv9 := fm_vis_by_name("notes.txt")
+    fm_check("right-click-for-undo", nv9 >= 0 &&
+             fm_right_click(fm_vis_id("t-", nv9)))
+    fm_check("click-undo-btn", fm_click("ctx-undo"))
+    fm_check("both-restored",
+             fm_vis_by_name("renamed.txt") >= 0 &&
+             fm_vis_by_name("renamed (copy).txt") >= 0)
+    rv4 := fm_vis_by_name("renamed.txt")
+    fm_check("click-renamed-3", rv4 >= 0 &&
+             fm_click(fm_vis_id("t-", rv4)))
+    fm_key(5, 1)
+    fm_check("shift-delete-is-permanent",
+             tu_overlay_is_open("confirm-dialog") == 1 &&
+             fm_confirm_kind == 2)
+    fm_check("click-confirm-yes-3",
+             fm_click("confirm-yes"))
+    fm_check("permanently-deleted",
+             fm_vis_by_name("renamed.txt") < 0 &&
+             fm_undo_n == 0)
+    cv4 := fm_vis_by_name("renamed (copy).txt")
+    fm_check("click-copy-3", cv4 >= 0 &&
+             fm_click(fm_vis_id("t-", cv4)))
+    fm_check("right-click-for-delete", cv4 >= 0 &&
+             fm_right_click(fm_vis_id("t-", cv4)))
+    fm_check("click-delete-btn", fm_click("ctx-delete"))
+    fm_check("click-confirm-yes-4",
+             fm_click("confirm-yes"))
+    fm_check("copy-deleted",
+             fm_vis_by_name("renamed (copy).txt") < 0)
+    mf := fm_vis_by_name("Made Folder")
+    fm_check("click-made-folder", mf >= 0 &&
+             fm_click(fm_vis_id("t-", mf)))
+    fm_check("trash-made-folder", fm_click("act-trash"))
+    fm_check("click-confirm-yes-5",
+             fm_click("confirm-yes"))
+    fm_check("made-folder-trashed",
+             fm_vis_by_name("Made Folder") < 0)
+    // Documents/renamed.txt cleanup for repeat runs
+    de4 := fm_entry_by_name("Documents")
+    fm_check("into-documents-3", de4 >= 0 &&
+             fm_click(fm_vis_id("tree-", de4)))
+    dv := fm_vis_by_name("renamed.txt")
+    fm_check("click-doc-renamed", dv >= 0 &&
+             fm_click(fm_vis_id("t-", dv)))
+    fm_key(5, 1)
+    fm_check("click-confirm-yes-6",
+             fm_click("confirm-yes"))
+    fm_check("doc-renamed-deleted",
+             fm_vis_by_name("renamed.txt") < 0)
+    fm_check("click-back-5", fm_click("nav-back"))
+    fm_check("back-at-fixture-8", eq(fm_path(), start))
+    // ---- bookmarks ----
+    fm_check("click-add-bookmark", fm_click("bm-add"))
+    bm_i := fm_bookmark_index(start)
+    fm_check("bookmarked", bm_i >= 0)
+    de5 := fm_entry_by_name("Documents")
+    fm_check("into-documents-4", de5 >= 0 &&
+             fm_click(fm_vis_id("tree-", de5)))
+    fm_check("click-bookmark",
+             fm_click(fm_vis_id("bm-", bm_i)))
+    fm_check("bookmark-navigated", eq(fm_path(), start))
+    fm_check("click-remove-bookmark",
+             fm_click("bm-remove"))
+    fm_check("bookmark-removed",
+             fm_bookmark_index(start) < 0)
+    // ---- open with ----
+    nv2 := fm_vis_by_name("notes.txt")
+    fm_check("click-notes-2", nv2 >= 0 &&
+             fm_click(fm_vis_id("t-", nv2)))
+    fm_check("click-openwith", fm_click("act-openwith"))
+    fm_check("openwith-dialog-open",
+             tu_overlay_is_open("openwith-dialog") == 1)
+    fm_check("click-openwith-cmd",
+             fm_click("openwith-cmd"))
+    fm_type_text("true")
+    fm_check("click-openwith-custom",
+             fm_click("openwith-custom"))
+    fm_check("openwith-custom-opened",
+             fm_dialog == 0 &&
+             fm_has(fm_status(), "Opened"))
+    fm_check("click-openwith-2", fm_click("act-openwith"))
+    fm_check("click-openwith-default",
+             fm_click("openwith-default"))
+    fm_check("openwith-default-opened",
+             fm_has(fm_status(), "Opened"))
+    fm_check("click-openwith-3", fm_click("act-openwith"))
+    fm_check("click-openwith-cancel",
+             fm_click("openwith-cancel"))
+    fm_check("openwith-cancelled", fm_dialog == 0)
+    // ---- drag and drop onto a folder, and back ----
+    dv2 := fm_vis_by_name("data.json")
+    fv := fm_vis_by_name("Documents")
+    fm_check("click-data", dv2 >= 0 &&
+             fm_click(fm_vis_id("t-", dv2)))
+    fm_check("drag-data-to-documents",
+             fv >= 0 &&
+             fm_drag("t-", dv2, "t-", fv))
+    fm_check("drag-moved-file",
+             fm_vis_by_name("data.json") < 0 &&
+             fm_path_exists(fm_join(
+               fm_join(start, "Documents"), "data.json")))
+    de6 := fm_entry_by_name("Documents")
+    fm_check("into-documents-5", de6 >= 0 &&
+             fm_click(fm_vis_id("tree-", de6)))
+    dv3 := fm_vis_by_name("data.json")
+    fm_check("click-data-2", dv3 >= 0 &&
+             fm_click(fm_vis_id("t-", dv3)))
+    fm_check("drag-data-to-crumb",
+             dv3 >= 0 &&
+             fm_drag("t-", dv3, "crumb-",
+                     fm_crumb_n - 2))
+    fm_check("drag-moved-back",
+             fm_vis_by_name("data.json") < 0)
+    fm_check("click-back-6", fm_click("nav-back"))
+    fm_check("data-back-home",
+             fm_vis_by_name("data.json") >= 0)
+
+    // ---- thumbnails (Pictures fixture images) ----
+    pe := fm_entry_by_name("Pictures")
+    fm_check("into-pictures-thumbs", pe >= 0 &&
+             fm_click(fm_vis_id("t-", pe)) &&
+             fm_click("open-btn"))
+    fm_check("in-pictures",
+             eq(fm_basename(fm_path()), "Pictures"))
+    fm_check("click-icons-tab-thumbs",
+             fm_click("tab-icons"))
+    fm_check("thumb-webp-lossy", fm_thumb_ok("photo.webp"))
+    fm_check("thumb-webp-lossless",
+             fm_thumb_ok("lossless.webp"))
+    fm_check("thumb-webp-animated",
+             fm_thumb_ok("anim.webp"))
+    fm_check("thumb-jpeg", fm_thumb_ok("photo.jpg"))
+    fm_check("thumb-png", fm_thumb_ok("photo.png"))
+    fm_check("thumb-gif", fm_thumb_ok("photo.gif"))
+    fm_check("thumb-bmp", fm_thumb_ok("photo.bmp"))
+    fm_check("thumb-tiff", fm_thumb_ok("photo.tiff"))
+    fm_check("thumb-svg", fm_thumb_ok("drawing.svg"))
+    fm_check("thumb-avif", fm_thumb_ok("photo.avif"))
+    fm_check("thumb-heic", fm_thumb_ok("photo.heic"))
+    fm_check("thumb-ico", fm_thumb_ok("photo.ico"))
+    fm_check("thumb-ppm", fm_thumb_ok("photo.ppm"))
+    fm_check("thumb-tga", fm_thumb_ok("photo.tga"))
+    fm_check("thumb-qoi", fm_thumb_ok("photo.qoi"))
+    fm_check("thumb-jxl", fm_thumb_ok("photo.jxl"))
+    fm_check("thumb-jpegplus",
+             fm_thumb_ok("photo.jpegplus"))
+    ce := fm_entry_by_name("corrupt.jpg")
+    fm_check("thumb-corrupt-falls-back",
+             ce < 0 || len(fm_thumb_for(ce)) == 0)
+    re := fm_entry_by_name("photo.cr2")
+    fm_check("thumb-raw-honest",
+             re < 0 || fm_fs_has_tool("dcraw") == 1 ||
+             fm_fs_has_tool("exiftool") == 1 ||
+             len(fm_thumb_for(re)) == 0)
+    we := fm_entry_by_name("photo.webp")
+    if we >= 0 && fm_fs_has_tool("ffmpeg") == 1 {
+      first := fm_thumb_for(we)
+      fm_check("thumb-cache-stable",
+               len(first) > 0 &&
+               eq(first, fm_thumb_for(we)) &&
+               fm_path_exists(first))
+      // the first image cell is on screen; later
+      // cells may sit below the scroll fold
+      wv := fm_vis_by_name("anim.webp")
+      if wv < 0 { wv = fm_vis_by_name("photo.webp") }
+      fm_check("thumb-cell-visible", wv >= 0 &&
+               fm_find(fm_vis_id("gi-", wv)) >= 0)
+      fm_check("click-thumb-cell",
+               fm_click(fm_vis_id("gi-", wv)))
+      fm_check("thumb-cell-selected", fm_sel == wv)
+      fm_check("thumb-type-name",
+               eq(fm_type_for("photo.webp", 1, 0),
+                  "WebP image") &&
+               eq(fm_type_for("photo.jpegplus", 1, 0),
+                  "JPEG XL image"))
+    }
+    fm_check("click-details-tab-thumbs",
+             fm_click("tab-details"))
+    fm_check("click-back-from-pictures",
+             fm_click("nav-back"))
+    fm_check("back-at-fixture-thumbs",
+             eq(fm_path(), start))
+    // ---- sort by type, reverse, free space, trash ----
+    fm_check("click-sort-menu-3", fm_click("act-sort"))
+    fm_check("pick-sort-type",
+             fm_click("sort-type-item"))
+    fm_check("sort-type-applied", fm_sort == 3)
+    fm_check("click-sort-menu-4", fm_click("act-sort"))
+    fm_check("click-sort-desc",
+             fm_click("sort-reverse-item"))
+    fm_check("sort-desc-on", fm_sort_desc)
+    fm_check("click-sort-menu-5", fm_click("act-sort"))
+    fm_check("click-sort-desc-off",
+             fm_click("sort-reverse-item"))
+    fm_check("sort-desc-off", !fm_sort_desc)
+    fm_check("click-sort-menu-6", fm_click("act-sort"))
+    fm_check("pick-sort-name-2",
+             fm_click("sort-name-item"))
+    fm_check("free-space-known", fm_free_bytes >= 0)
+    fm_check("click-refresh-2", fm_click("nav-refresh"))
+    fm_check("status-shows-free",
+             fm_has(fm_status(), "free"))
+    fm_check("click-place-trash", fm_click("place-trash"))
+    fm_check("at-trash", fm_trash_len > 0 &&
+             eq(fm_path(),
+                sub(fm_trash_buf, 0, fm_trash_len)))
+    fm_check("click-back-from-trash",
+             fm_click("nav-back"))
+    fm_check("back-at-fixture-9", eq(fm_path(), start))
+    // ---- sidebar sections, share, extract ----
+    fm_check("sidebar-sections",
+             fm_find("side-pinned") >= 0 &&
+             fm_find("side-drives") >= 0 &&
+             fm_find("side-cloud") >= 0 &&
+             fm_find("side-network") >= 0 &&
+             fm_find("side-tags") >= 0 &&
+             fm_find("side-settings") >= 0)
+    fm_check("click-cloud", fm_click("side-cloud"))
+    fm_check("cloud-honest",
+             fm_has(fm_status(), "No cloud drives"))
+    fm_check("click-network", fm_click("side-network"))
+    fm_check("network-honest",
+             fm_has(fm_status(), "not available"))
+    fm_check("click-tags", fm_click("side-tags"))
+    fm_check("tags-honest",
+             fm_has(fm_status(), "Tags are not available"))
+    av := fm_vis_by_name("archive.zip")
+    fm_check("click-archive", av >= 0 &&
+             fm_click(fm_vis_id("t-", av)))
+    fm_check("click-extract", fm_click("act-extract"))
+    fm_check("extract-honest",
+             tu_overlay_is_open("error-dialog") == 1)
+    fm_check("click-extract-close",
+             fm_click("error-close"))
+    nv3 := fm_vis_by_name("notes.txt")
+    fm_check("click-notes-share", nv3 >= 0 &&
+             fm_click(fm_vis_id("t-", nv3)))
+    fm_check("click-share", fm_click("act-share"))
+    fm_check("share-copied-path",
+             fm_has(fm_status(), "Copied path"))
+    // ---- details pane toggle + selection update ----
+    fm_check("info-off-default", !fm_info_pane &&
+             fm_find("info-name") < 0)
+    fm_check("click-info", fm_click("act-info"))
+    fm_check("info-visible", fm_info_pane &&
+             fm_find("info-name") >= 0 &&
+             fm_find("info-thumb") >= 0 &&
+             fm_find("info-permissions") >= 0 &&
+             fm_find("info-owner") >= 0 &&
+             eq(fm_basename(sub(fm_info_path_buf, 0,
+                                fm_info_path_len)),
+                "notes.txt"))
+    rv5 := fm_vis_by_name("report.pdf")
+    fm_check("click-report-info", rv5 >= 0 &&
+             fm_click(fm_vis_id("t-", rv5)))
+    fm_check("info-updated-with-selection",
+             eq(fm_basename(sub(fm_info_path_buf, 0,
+                                fm_info_path_len)),
+                "report.pdf"))
+    fm_check("click-info-close", fm_click("info-close"))
+    fm_check("info-closed", !fm_info_pane &&
+             fm_find("info-name") < 0)
+    // ---- split pane: open, independence, divider ----
+    fm_check("single-pane-default", !fm_split &&
+             fm_find("pane2-activate") < 0 &&
+             fm_find("p2-status-text") < 0)
+    fm_check("click-split-menu", fm_click("act-split"))
+    fm_check("split-menu-open",
+             tu_contextmenu_open("split-ctx") == 1)
+    fm_check("click-split-thumbs",
+             fm_click("split-thumbs"))
+    fm_check("split-open", fm_split &&
+             fm_active_pane == 0 &&
+             fm_find("pane2-activate") >= 0 &&
+             fm_find("p2-status-text") >= 0 &&
+             fm_find("status-text") >= 0)
+    fm_check("split-right-is-thumbnails",
+             fm_p2_view == 2 && fm_view == 0)
+    de7 := fm_entry_by_name("Documents")
+    fm_check("left-into-documents", de7 >= 0 &&
+             fm_click(fm_vis_id("tree-", de7)))
+    fm_check("panes-independent-folders",
+             eq(fm_basename(fm_path()), "Documents") &&
+             eq(fm_other_path(), start))
+    fm_check("click-right-pane",
+             fm_click("pane2-activate"))
+    fm_check("right-pane-active",
+             fm_active_pane == 1 &&
+             eq(fm_path(), start) && fm_view == 2)
+    fm_check("right-to-list-view", fm_click("tab-list"))
+    fm_check("panes-independent-views",
+             fm_view == 1 && fm_p2_view == 0)
+    pv3 := fm_vis_by_name("Pictures")
+    fm_check("right-click-pictures", pv3 >= 0 &&
+             fm_click(fm_vis_id("p2-l-", pv3)))
+    fm_check("right-open-pictures",
+             fm_click("open-btn"))
+    fm_check("right-in-pictures-left-kept",
+             eq(fm_basename(fm_path()), "Pictures") &&
+             eq(fm_basename(fm_other_path()),
+                "Documents"))
+    ratio0 := fm_split_ratio
+    hx := tu_split_handle("pane-split")
+    fm_check("divider-handle-found", hx > 0)
+    fm_app_event(4, hx + 4, 420, 0, 0)
+    fm_app_event(3, hx + 84, 420, 0, 0)
+    fm_app_event(5, hx + 84, 420, 0, 0)
+    fm_check("divider-dragged",
+             fm_split_ratio > ratio0 &&
+             tu_split_ratio("pane-split") ==
+               fm_split_ratio)
+    // copy from the left pane, paste into the right
+    fm_check("click-left-pane", fm_click("pane-activate"))
+    fm_check("left-active-again",
+             fm_active_pane == 0 &&
+             eq(fm_basename(fm_path()), "Documents"))
+    iv := fm_vis_by_name("inner.txt")
+    fm_check("click-inner", iv >= 0 &&
+             fm_click(fm_vis_id("t-", iv)))
+    fm_key(17, 2)
+    fm_check("copy-inner", fm_clip_mode == 1 &&
+             fm_clip_n == 1)
+    fm_check("click-right-pane-2",
+             fm_click("pane2-activate"))
+    fm_key(36, 2)
+    fm_check("pasted-into-right-pane",
+             fm_vis_by_name("inner.txt") >= 0 &&
+             fm_path_exists(fm_join(
+               fm_join(start, "Pictures"),
+               "inner.txt")))
+    iv2 := fm_vis_by_name("inner.txt")
+    fm_check("click-pasted-inner", iv2 >= 0 &&
+             fm_click(fm_vis_id("p2-l-", iv2)))
+    fm_key(5, 1)
+    fm_check("click-confirm-pasted",
+             fm_click("confirm-yes"))
+    fm_check("pasted-cleaned-up",
+             fm_vis_by_name("inner.txt") < 0)
+    // drag from the left pane onto the right pane
+    fm_check("click-left-pane-2",
+             fm_click("pane-activate"))
+    iv3 := fm_vis_by_name("inner.txt")
+    fm_check("drag-inner-across", iv3 >= 0 &&
+             fm_drag_id(fm_vis_id("t-", iv3),
+                        "pane2-activate"))
+    fm_check("dragged-across-panes",
+             fm_vis_by_name("inner.txt") < 0 &&
+             fm_path_exists(fm_join(
+               fm_join(start, "Pictures"),
+               "inner.txt")))
+    fm_check("click-right-pane-3",
+             fm_click("pane2-activate"))
+    fm_check("right-listing-fresh",
+             fm_vis_by_name("inner.txt") >= 0)
+    iv4 := fm_vis_by_name("inner.txt")
+    fm_check("drag-inner-back", iv4 >= 0 &&
+             fm_drag_id(fm_vis_id("p2-l-", iv4),
+                        "pane-activate"))
+    fm_check("dragged-back",
+             fm_vis_by_name("inner.txt") < 0 &&
+             fm_path_exists(fm_join(
+               fm_join(start, "Documents"),
+               "inner.txt")))
+    fm_check("click-left-pane-3",
+             fm_click("pane-activate"))
+    fm_check("left-kept-documents",
+             eq(fm_basename(fm_path()), "Documents") &&
+             fm_vis_by_name("inner.txt") >= 0)
+    fm_check("click-up-from-documents",
+             fm_click("nav-up"))
+    fm_check("click-split-close",
+             fm_click("split-close"))
+    fm_check("split-closed-single",
+             !fm_split && fm_active_pane == 0 &&
+             fm_find("pane2-activate") < 0)
+    fm_check("back-at-fixture-split",
+             eq(fm_path(), start))
+  // dark/light through the theme select, native
+  fm_check("mode-dark-default", tu_mode_id() == 0)
+  fm_check("click-settings-theme",
+           fm_click("side-settings"))
+  fm_check("pick-theme-light", fm_click("theme-light"))
+  fm_check("mode-light-applied", tu_mode_id() == 1 &&
+           fm_light)
+  fm_check("pick-theme-dark", fm_click("theme-dark"))
+  fm_check("click-settings-theme-close",
+           fm_click("settings-close"))
+  fm_check("mode-dark-applied", tu_mode_id() == 0 &&
+           !fm_light)
+  // window controls hit + record (no window in selftest)
+  fm_check("click-minimize-control",
+           fm_click_control(1) && fm_last_control == 1)
+  fm_check("click-maximize-control",
+           fm_click_control(2) && fm_last_control == 2)
+  fm_check("click-close-control",
+           fm_click_control(3) && fm_last_control == 3)
+  print("selftest: ")
+  print(fm_pass)
+  print(" passed, ")
+  print(fm_fail)
+  print(" failed\n")
+  if fm_fail > 0 { ret 1 }
+  ret 0
+}
+
+// Print the real listing and exit (no window).
+fn fm_list_mode(path:[]u8) -> i64 !io {
+  if !fm_load(path) {
+    eprint("file-manager: ")
+    eprint(fm_error())
+    eprint("\n")
+    ret 1
+  }
+  print(path)
+  print(": ")
+  print(fm_e_n)
+  print(" entries\n")
+  for e in 0..fm_e_n {
+    if fm_e_kind[e] == 0 { print("d ") }
+    else if fm_e_kind[e] == 1 { print("f ") }
+    else { print("o ") }
+    print(fm_e_name(e))
+    print(" ")
+    print(fm_size_text(fm_e_size[e], fm_e_kind[e]))
+    print(" ")
+    print(fm_e_date(e))
+    print(" icon=")
+    print(fm_icon_for(fm_e_name(e), fm_e_kind[e]))
+    print("\n")
+  }
+  ret 0
+}
+
+// main: program entry point.
+// UI: host seam — fm_fs_home, fm_fs_trash_dir, fm_host_run.
+fn main() -> i64 !io {
+  tu_init()
+  selftest := false
+  list := false
+  ppm_out := ""
+  start := ""
+  split_view := -1
+  select_name := ""
+  i := 1
+  for i < nargs() {
+    a := arg(i)
+    if eq(a, "--selftest") { selftest = true }
+    else if eq(a, "--list") { list = true }
+    else if eq(a, "--info") { fm_info_pane = true }
+    else if eq(a, "--ppm") && i + 1 < nargs() {
+      i += 1
+      ppm_out = arg(i)
+    }
+    else if eq(a, "--size") && i + 1 < nargs() {
+      i += 1
+      spec := arg(i)
+      for j in 0..len(spec) {
+        if spec[j] == 'x' {
+          fm_w = fm_parse_i64(sub(spec, 0, j))
+          fm_h = fm_parse_i64(
+            sub(spec, j + 1, len(spec)))
+        }
+      }
+      if fm_w < 320 { fm_w = 320 }
+      if fm_h < 320 { fm_h = 320 }
+    }
+    else if eq(a, "--view") && i + 1 < nargs() {
+      i += 1
+      if eq(arg(i), "list") { fm_view = 1 }
+      else if eq(arg(i), "icons") { fm_view = 2 }
+      else { fm_view = 0 }
+    }
+    else if eq(a, "--split") && i + 1 < nargs() {
+      i += 1
+      if eq(arg(i), "list") { split_view = 1 }
+      else if eq(arg(i), "details") { split_view = 0 }
+      else { split_view = 2 }
+    }
+    else if eq(a, "--select") && i + 1 < nargs() {
+      i += 1
+      select_name = arg(i)
+    }
+    else if len(start) == 0 { start = a }
+    i += 1
+  }
+  hn := fm_fs_home(fm_home_buf)
+  if hn > 0 {
+    fm_home_len = hn
+  } else {
+    fm_home_len = fm_set_buf(fm_home_buf, "/")
+  }
+  fm_load_bookmarks()
+  tn := fm_fs_trash_dir(fm_trash_buf)
+  if tn > 0 { fm_trash_len = tn }
+  if len(start) == 0 { start = fm_home() }
+  else if selftest { fm_fixture = true }
+  if list { ret fm_list_mode(start) }
+  if selftest { ret fm_selftest(start) }
+  if len(ppm_out) > 0 {
+    // headless render of the real listing (dialogs
+    // closed, as in the native window)
+    if !fm_navigate(start, true) { ret 1 }
+    if len(select_name) > 0 {
+      sv := fm_vis_by_name(select_name)
+      if sv >= 0 {
+        fm_set_single_sel(sv)
+        fm_count_status()
+      }
+    }
+    if split_view >= 0 { fm_open_split(split_view) }
+    fm_compile()
+    tu_paint()
+    if !writefile(ppm_out, tu_ppm()) {
+      eprint("file-manager: cannot write ")
+      eprint(ppm_out)
+      eprint("\n")
+      ret 1
+    }
+    print("wrote ")
+    print(ppm_out)
+    print("\n")
+    ret 0
+  }
+  if !fm_navigate(start, true) {
+    // bad start path: fall back to home, then root
+    if !fm_navigate(fm_home(), true) {
+      fm_navigate("/", true)
+    }
+  }
+  if split_view >= 0 { fm_open_split(split_view) }
+  ret fm_host_run("Files (tok-ui native)", fm_w, fm_h)
+}

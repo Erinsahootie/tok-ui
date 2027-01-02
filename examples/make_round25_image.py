@@ -17,12 +17,14 @@ BALL = [(48, 22), (74, 48), (48, 74), (22, 48)]
 
 
 def chunk(kind, data):
+    """Builds one PNG chunk with its CRC."""
     return (struct.pack(">I", len(data)) + kind + data
             + struct.pack(">I",
                           zlib.crc32(kind + data) & 0xFFFFFFFF))
 
 
 def frame_rgba(f):
+    """Returns one animation frame as RGBA pixels."""
     bx, by = BALL[f]
     px, py = BALL[f - 1]
     rows = []
@@ -50,12 +52,14 @@ def frame_rgba(f):
 
 
 def fctl(seq, dispose, blend):
+    """Builds an APNG frame-control chunk."""
     return chunk(b"fcTL", struct.pack(
         ">IIIIIHHBB", seq, W, H, 0, 0, 25, 100,
         dispose, blend))
 
 
 def main():
+    """Program entry point."""
     out = bytearray(b"\x89PNG\r\n\x1a\n")
     out += chunk(b"IHDR", struct.pack(
         ">IIBBBBB", W, H, 8, 6, 0, 0, 0))

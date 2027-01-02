@@ -33,6 +33,315 @@ Version 0.99.99. Install first (`bash build.sh install`, default
   `./all-elements`. Headless wiring proof:
   `./all-elements --selftest`.
 
+## File manager
+
+- `file-manager.tui` — the layout contract for the
+  default single-pane window: folder tabs, breadcrumb
+  bar with filter and search, sectioned sidebar (Home,
+  Pinned, Drives with folder tree, bookmarks, Cloud
+  Drives, Network, Tags, Settings), one toolbar (New
+  menu, file actions, Extract, sort menu, view switch,
+  Split and Info toggles), a details list (Name / Tag /
+  Date modified) over its status bar, context menus,
+  and properties, error, confirm, prompt, open-with,
+  paste-conflict and settings dialogs. It compiles to
+  HTML on its own:
+  `./tokui examples/file-manager.tui --html /tmp/file-manager.html --ppm /tmp/file-manager.ppm --w 1440 --h 900`
+  Previews: `file-manager.png` (native render of a
+  fixture folder, single pane) and
+  `file-manager-split.png` (split pane with a
+  thumbnail grid and the details pane).
+- `file-manager.tok` — the same application as a real
+  native Tok program (no browser, no HTML) performing
+  real filesystem operations: it starts in the home
+  folder (or a path argument), generates the `.tui`
+  shape above from the listing, and supports
+  breadcrumbs and path entry, folder tabs with
+  per-tab history, the sectioned sidebar and
+  persistent bookmarks, multi-selection, recursive
+  name search, cut/copy/paste with a conflict dialog,
+  rename, new folder/file, share (copy paths to the
+  system clipboard), move-to-trash with undo,
+  permanent delete with confirmation, properties,
+  open with `xdg-open` or a chosen application, drag
+  and drop inside the window, an optional split pane
+  (independent folder, history, tabs, view, sort,
+  selection and status per pane, draggable divider,
+  copy/move between panes), an optional details pane
+  (thumbnail preview and metadata for the selection),
+  picture thumbnails in the thumbnail grid, details
+  pane and properties sheet (WebP lossy/lossless/
+  animated, JPEG XL including `.jpegplus`, AVIF, HEIC,
+  SVG and more via runtime-detected system decoders,
+  XDG thumbnail cache, honest icon fallback), and the
+  usual keyboard shortcuts (Ctrl+C/X/V/A/Z/T/W/L/F,
+  Delete, F2, Backspace, Alt+arrows, type-ahead).
+  Destructive actions ask first. Cloud Drives, Network
+  and Tags entries report that they are not available
+  rather than showing placeholder data, and Extract
+  reports that archive extraction is not supported
+  yet. `file_manager_host.c` is the thin Wayland
+  window shim over `hosts/linux_wayland.c` plus the
+  filesystem operations. Entry icons come from the
+  extension mapping shared with the file-manager model
+  (`iconForName`). Listings cap at 512 entries read /
+  128 shown, stated in the status line. Full feature
+  list, limits and known gaps: `../docs/file-manager.md`.
+  Build and run on Linux/Wayland:
+  `sh examples/build-file-manager.sh`, then
+  `./file-manager`. Headless proofs:
+  `./file-manager --selftest` (event-path checks over
+  the home folder; pass a fixture folder for the full
+  suite including real file operations inside it —
+  set `FM_TRASH_DIR` and `FM_CONFIG_DIR` to isolate
+  trash and bookmarks), `./file-manager --list` (real
+  listing, no window), and
+  `./file-manager --ppm /tmp/files.ppm` (headless
+  render; `--size`, `--view`, `--split`, `--info` and
+  `--select` set the rendered state).
+
+## Settings (stage 2)
+
+- `settings.tui` — the layout contract, showing the
+  default values: appearance mode select (dark / light /
+  auto), theme select (neutral / alternate), font radio
+  group, font-size slider with preview line,
+  notifications and reduced-motion toggles, display
+  name / homepage / download folder text fields, Save
+  and Reset defaults buttons, status and configuration
+  path lines, and reset-confirmation / error dialogs.
+  It compiles to HTML on its own (the mode select
+  switches the generated page between dark, light and
+  system-following auto):
+  `./tokui examples/settings.tui --html /tmp/settings.html --ppm /tmp/settings.ppm --w 880 --h 900`
+  Preview: `settings.png` (native render, defaults).
+- `settings.tok` — the same application as a real
+  native Tok program (no browser, no HTML). It loads
+  the persisted configuration, generates the `.tui`
+  shape above from it, applies every committed change
+  live (mode, theme, font and reduced motion through
+  the library settings; font size, notification
+  preference and text fields are application settings,
+  as the library has no global font-size token yet),
+  and writes each commit back immediately. Text fields
+  commit on Enter or Save. Reset defaults asks for
+  confirmation in a modal dialog, then applies and
+  persists the defaults. `settings_host.c` is the thin
+  Wayland window shim over `hosts/linux_wayland.c`
+  plus the configuration-path, atomic file read/write
+  and system-appearance queries.
+- Configuration file: `key=value`, one setting per
+  line, at `$XDG_CONFIG_HOME/tok-ui/settings.conf`
+  when `XDG_CONFIG_HOME` is an absolute path, otherwise
+  `~/.config/tok-ui/settings.conf`. Keys: `appearance`
+  (`dark`/`light`/`auto`), `theme`
+  (`neutral`/`alternate`), `font`
+  (`tok-mono`/`sightline`), `font_size` (px, 10-20,
+  clamped), `notifications` and `reduced_motion`
+  (`on`/`off`), `display_name`, `homepage`,
+  `download_dir`. Unknown keys are ignored and invalid
+  values keep the previous/default value; both are
+  counted in the status line after loading. Writes are
+  atomic (temporary file renamed over the target, mode
+  0600, parent directories created mode 0700), so a
+  failed write leaves the previous file untouched and
+  shows an error dialog. Auto appearance follows the
+  host-reported system preference
+  (`TOK_UI_SYSTEM_APPEARANCE=dark|light` is the host
+  seam a desktop integration can set); when the host
+  cannot report one, auto resolves to dark and the
+  status line says so. In generated HTML, auto follows
+  the browser `prefers-color-scheme` setting instead.
+- Build and run on Linux/Wayland:
+  `sh examples/build-settings.sh`, then `./settings`.
+  Headless proofs: `./settings --selftest` (event-path
+  checks plus persistence round trips against a seeded
+  fixture under `/tmp`; it never touches the real
+  configuration file, and a fixture path may be passed
+  instead), `./settings --show` (effective settings,
+  resolved mode and configuration path, no window), and
+  `./settings --ppm /tmp/settings.ppm` (headless
+  render). An optional path argument names the
+  configuration file to use instead of the default
+  location. Licence: GPL-3.0-or-later (see
+  `../LICENSE`).
+
+## Terminal (stage 4)
+
+- `terminal.tui` — the layout contract: toolbar (new
+  tab, find, copy, paste, clear, restart shell,
+  preferences, colour-scheme select), tab bar, session
+  line (directory, title, session kind, last exit, bell
+  indicator), search bar, scrollback with a command
+  input row, an assistant panel (explain, suggest,
+  summarize, plain-language draft), a history list, a
+  right-click context menu, and the run-confirmation
+  dialog. It compiles to HTML on its own:
+  `./tokui examples/terminal.tui --html /tmp/terminal.html --ppm /tmp/terminal.ppm --w 1280 --h 800`
+  Preview: `terminal.png` (native render). The generated
+  HTML is a layout preview only; it has no shell and no
+  assistant behind it.
+- `terminal.tok` — the same application as a real native
+  Tok program (no browser, no HTML) with up to eight
+  tabs, each a real shell session (`$SHELL` when
+  executable, otherwise `/bin/sh`) on a pseudo-terminal
+  via `forkpty` when available and on plain pipes
+  otherwise, labelled in the window because a pipe
+  session is not a terminal
+  (`TOK_UI_TERM_FORCE_PIPES=1` forces pipes, for
+  testing). Features: scrollback search with
+  highlighting, line selection with copy/paste (paste
+  is inserted, never run), font family and size, six
+  colour schemes, visual/audible bell toggles, resize
+  reflow with pseudo-terminal size reporting, shell
+  integration (working directory, OSC window title,
+  exit status), persisted preferences, Ctrl+Shift+T/W/
+  C/V/F shortcuts, a right-click menu, and link
+  detection with Ctrl+click opening. Transparency is
+  not offered: the host buffer is opaque, and the
+  preferences panel states that. It is a
+  command-at-a-time terminal, not a full terminal
+  emulator: ANSI sequences are stripped, full-screen
+  programs are not supported, and commands time out
+  after 20 seconds with interruption and labelled
+  session restart. `terminal_host.c` is the thin
+  Wayland window shim over `hosts/linux_wayland.c` plus
+  the shell sessions, clipboard, bell, link, preferences
+  and assistant endpoint seams. Full documentation and
+  the feature comparison with xfce4-terminal, including
+  honest gaps, are in `../docs/terminal.md`.
+- Assistant (local-first): Explain describes the last
+  error, Suggest drafts a next command (including typo
+  correction for known commands), Summarize counts and
+  characterizes the last output, and Draft turns a
+  plain-language request (for example "list files",
+  "show file notes.txt", "go to Documents", "delete file
+  notes.txt") into a command. With no endpoint configured
+  these are deterministic local heuristics, labelled as
+  such, and nothing is sent anywhere. Setting
+  `TOK_UI_AI_URL` (and optionally `TOK_UI_AI_KEY`, a
+  bearer token read from the environment only — never
+  compiled in, displayed, or logged) enables an endpoint
+  that receives a JSON POST (`{"kind": ..., "prompt":
+  ...}`) only when the user explicitly asks the assistant
+  for help; the panel states the endpoint host and that
+  rule, and the prompt includes the relevant command and
+  output excerpt. The response may be plain text or a
+  JSON object with a `text`, `content`, `command` or
+  `response` string field. `http://` endpoints use the
+  built-in client; `https://` endpoints need libcurl
+  development files at build time (the build script
+  detects them) and are otherwise reported as
+  unsupported. On any endpoint failure the local
+  heuristic result is shown, labelled with the failure.
+  A suggestion is never run automatically: reviewing or
+  drafting one opens a confirmation dialog showing the
+  exact command, with a warning for destructive-looking
+  commands, and only its Run button executes it. Edit
+  fills the input without running; Cancel does nothing.
+- Build and run on Linux/Wayland:
+  `sh examples/build-terminal.sh`, then `./terminal`.
+  Headless proofs: `./terminal --selftest` (145
+  event-path checks against real shells in a fixture
+  directory, with local heuristics forced, a scratch
+  preferences file, and link opening reduced to
+  validation), `./terminal --run "echo hello"` (one
+  command, with exit status, bell count, title, working
+  directory, and session mode), `./terminal --draft
+  "list files"` (draft only, prints `ran=false`),
+  `./terminal --explain "some-command"`,
+  `./terminal --show` (session, assistant and preference
+  configuration; the key is reported only as configured
+  or absent), and `./terminal --ppm /tmp/terminal.ppm`
+  (headless render). An optional path argument is the
+  starting directory. Licence: GPL-3.0-or-later (see
+  `../LICENSE`).
+
+## Clubhouse client (stage 4)
+
+- `clubhouse.tui` — the layout contract: toolbar
+  (refresh, dark/light select), mode / gate / identity
+  header, rooms list, messages view with a send input,
+  task board grouped open / claimed / done, lane locks
+  panel with gate status, and an error dialog. It
+  compiles to HTML on its own:
+  `./tokui examples/clubhouse.tui --html /tmp/clubhouse.html --ppm /tmp/clubhouse.ppm --w 1280 --h 800`
+  Preview: `clubhouse.png` (native render of the
+  offline demo fixture). The generated HTML is a layout
+  preview only; it has no server and no token behind
+  it, so it shows the labelled offline demo fixture.
+- `clubhouse.tok` — the same application as a real
+  native Tok program (no browser, no HTML) talking to
+  the clubhouse HTTP JSON API: `GET /whoami` (identity
+  and gate state), `GET /rooms`, `GET
+  /rooms/:id/messages`, `POST /rooms/:id/messages`
+  (send), `GET /tasks` (board, grouped open / claimed
+  / done), and `GET /locks` (held lane locks and gate
+  state). Refresh re-fetches everything, selecting a
+  room fetches its messages, and sending posts and then
+  re-fetches the room so the view shows what the server
+  stored. A server refusal (for example HTTP 423 while
+  the gate is paused, or 403 for a spectator) keeps the
+  typed text and explains itself in the status line
+  and error dialog. Display caps, stated in the status
+  line when hit: 32 rooms, the latest 80 messages of
+  the selected room, 30 tasks per board column, 32
+  lane locks, and a 1 MiB cap on any single API
+  response (a larger response is an error, never a
+  silent truncation). `clubhouse_host.c` is the thin
+  Wayland window shim over `hosts/linux_wayland.c` plus
+  the HTTP request seam.
+- Configuration: `TOK_CLUBHOUSE_URL` (server origin,
+  for example `http://127.0.0.1:8766`) and
+  `TOK_CLUBHOUSE_TOKEN` (bearer token) from the
+  environment, or `url=` / `token=` lines in
+  `$XDG_CONFIG_HOME/tok-ui/clubhouse.conf` when
+  `XDG_CONFIG_HOME` is absolute, otherwise
+  `~/.config/tok-ui/clubhouse.conf`
+  (`TOK_CLUBHOUSE_CONFIG` or `--config PATH` names
+  another file). The environment wins per value. A
+  token taken from the configuration file is refused
+  unless the file is mode 0600 or stricter. The token
+  stays inside the host shim: it never enters the Tok
+  program, is never displayed, and is never logged;
+  the application learns only whether a token is
+  configured, where the values came from, and the
+  server origin label (`scheme://host[:port]`).
+  Redirects are not followed, so the token cannot be
+  forwarded to another origin. `http://` servers use
+  the built-in client; `https://` servers need libcurl
+  development files at build time (the build script
+  detects them) and are otherwise reported as
+  unsupported.
+- Offline/demo fixture mode: when no token or server
+  is configured, when the configuration is unsupported,
+  when `--offline` (or `TOK_CLUBHOUSE_OFFLINE=1`) is
+  given, or when a live fetch fails, the application
+  shows a clearly labelled offline demo fixture
+  ("OFFLINE DEMO - fixture data, not live", with demo
+  markers on every line) and sending is disabled. Demo
+  data is never mixed with live data and never
+  presented as live; a failed fetch replaces the whole
+  view with the demo fixture and says why in the status
+  line.
+- Build and run on Linux/Wayland:
+  `sh examples/build-clubhouse.sh`, then `./clubhouse`.
+  Headless proofs: `./clubhouse --selftest` (offline
+  demo event path; forces offline mode, so it never
+  contacts a configured server), `./clubhouse
+  --selftest-live` (live event path against the
+  configured server; it posts one message, "hello from
+  selftest", to the first room, so point it at a
+  fixture server), `./clubhouse --show` (mode, server
+  label, configuration source, gate, identity and
+  counts; the token is reported only as configured or
+  absent), `./clubhouse --send "message text" --room
+  general` (post one message and exit; refuses with
+  exit code 2 in offline demo mode), and
+  `./clubhouse --ppm /tmp/clubhouse.ppm` (headless
+  render). Licence: GPL-3.0-or-later (see
+  `../LICENSE`).
+
 ## Shell models (rustos UI R1-R56)
 
 - `shell-models-demo.mjs` — deterministic walkthrough of

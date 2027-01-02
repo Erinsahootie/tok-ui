@@ -56,9 +56,11 @@ struct Rect {
     h: f32,
 }
 impl Rect {
+    // Reports whether a point lies inside the rectangle.
     fn contains(&self, x: f32, y: f32) -> bool {
         x >= self.x && x < self.x + self.w && y >= self.y && y < self.y + self.h
     }
+    // Returns the centre point of the rectangle.
     fn centre(&self) -> (f32, f32) {
         (self.x + self.w / 2.0, self.y + self.h / 2.0)
     }
@@ -71,6 +73,7 @@ enum Shape {
     Particles,
 }
 impl Shape {
+    // Returns the next shape in the cycle.
     fn next(self) -> Shape {
         match self {
             Shape::Torus => Shape::Cube,
@@ -78,6 +81,7 @@ impl Shape {
             Shape::Particles => Shape::Torus,
         }
     }
+    // Returns the display label.
     fn label(self) -> &'static str {
         match self {
             Shape::Torus => "TORUS",
@@ -132,6 +136,7 @@ struct State {
 }
 
 impl State {
+    // Creates a new State.
     fn new(dw: f32, dh: f32) -> State {
         let w = (dw * 0.72).clamp(420.0, 860.0);
         let h = (dh * 0.78).clamp(360.0, 640.0);
@@ -159,6 +164,8 @@ impl State {
         }
     }
 
+    // Returns the window body height below the title bar.
+    // UI: window frame, title bar, and window controls.
     fn body_h(&self) -> f32 {
         if self.minimized {
             TITLE_H
@@ -166,6 +173,8 @@ impl State {
             self.win.h
         }
     }
+    // Returns the window frame rectangle.
+    // UI: window frame, title bar, and window controls.
     fn frame(&self) -> Rect {
         Rect { h: self.body_h(), ..self.win }
     }
@@ -187,6 +196,8 @@ impl State {
             None
         }
     }
+    // Returns the rectangle of a window control.
+    // UI: window frame, title bar, and window controls.
     fn control(&self, i: usize) -> Rect {
         // 0 minimize, 1 maximize, 2 close (right-aligned)
         Rect {
@@ -196,9 +207,12 @@ impl State {
             h: TITLE_H - 6.0,
         }
     }
+    // Returns the rectangle of the reopen button shown when closed.
+    // UI: window frame, title bar, and window controls.
     fn reopen(&self, dh: f32) -> Rect {
         Rect { x: 18.0, y: dh - 58.0, w: 196.0, h: 40.0 }
     }
+    // Returns the toolbar buttons with their hit targets and labels.
     fn buttons(&self) -> [(Hit, Rect, &'static str); 5] {
         let y = self.win.y + self.win.h - BOTTOM_H + 8.0;
         let x0 = self.win.x + 12.0;
@@ -221,6 +235,8 @@ impl State {
         out
     }
 
+    // Hit-tests a point against the window, dock, and controls.
+    // UI: window, dock, and control hit targets; pointer events.
     fn hit(&self, x: f32, y: f32, dh: f32) -> Hit {
         if self.hidden {
             return if self.reopen(dh).contains(x, y) {
@@ -254,12 +270,16 @@ impl State {
         Hit::Desktop
     }
 
+    // Clamps the window inside the desktop bounds.
+    // UI: window frame, title bar, and window controls.
     fn clamp_win(&mut self, dw: f32, dh: f32) {
         // titlebar always grabbable
         self.win.x = self.win.x.clamp(-self.win.w + 90.0, (dw - 90.0).max(0.0));
         self.win.y = self.win.y.clamp(0.0, (dh - TITLE_H).max(0.0));
     }
 
+    // Toggles the window between maximised and restored.
+    // UI: window frame, title bar, and window controls.
     fn toggle_max(&mut self, dw: f32, dh: f32) {
         if self.maximized {
             self.win = self.saved;
@@ -316,6 +336,8 @@ impl State {
         }
     }
 
+    // Handles a pointer press: drag, resize, or control activation.
+    // UI: window, dock, and control hit targets; pointer events.
     fn pointer_down(&mut self, x: f32, y: f32, dw: f32, dh: f32) {
         let hit = self.hit(x, y, dh);
         self.pressed = Some(hit);
@@ -333,6 +355,8 @@ impl State {
         }
         let _ = dw;
     }
+    // Handles pointer movement during a drag or resize.
+    // UI: window, dock, and control hit targets; pointer events.
     fn pointer_move(&mut self, x: f32, y: f32, dw: f32, dh: f32) {
         match self.drag {
             Drag::Window { dx, dy } => {
@@ -348,6 +372,8 @@ impl State {
             Drag::None => {}
         }
     }
+    // Handles a pointer release, ending any drag or resize.
+    // UI: window, dock, and control hit targets; pointer events.
     fn pointer_up(&mut self, x: f32, y: f32, dw: f32, dh: f32) {
         let was_drag = self.drag;
         self.drag = Drag::None;
@@ -362,6 +388,8 @@ impl State {
         }
         self.pressed = None;
     }
+    // Handles mouse-wheel scrolling over the window body.
+    // UI: window, dock, and control hit targets; pointer events.
     fn wheel(&mut self, delta: f32) {
         self.zoom = (self.zoom - delta * 0.35).clamp(2.2, 8.0);
     }
@@ -369,6 +397,7 @@ impl State {
 
 // ---- draw-list op builders (kinds per lib.rs Op doc) ----
 
+// Builds a draw operation of the given kind.
 fn op(kind: u8, x: f32, y: f32, w: f32, h: f32, col: [u8; 3]) -> Op {
     Op {
         kind,
@@ -383,12 +412,16 @@ fn op(kind: u8, x: f32, y: f32, w: f32, h: f32, col: [u8; 3]) -> Op {
         ..Default::default()
     }
 }
+// Appends a filled-rectangle draw operation.
+// UI: painted window and dock elements.
 fn fill(ops: &mut Vec<Op>, r: Rect, col: [u8; 3], alpha: u8, rad: u16) {
     let mut o = op(2, r.x, r.y, r.w, r.h, col);
     o.alpha = alpha;
     o.r = rad;
     ops.push(o);
 }
+// Appends a bordered-rectangle draw operation.
+// UI: painted window and dock elements.
 fn border(ops: &mut Vec<Op>, r: Rect, fillc: [u8; 3], ring: [u8; 3], width: i16, rad: u16) {
     let mut o = op(3, r.x, r.y, r.w, r.h, fillc);
     o.auxcol = ring;
@@ -396,12 +429,16 @@ fn border(ops: &mut Vec<Op>, r: Rect, fillc: [u8; 3], ring: [u8; 3], width: i16,
     o.r = rad;
     ops.push(o);
 }
+// Appends a circle draw operation.
+// UI: painted window and dock elements.
 fn circle(ops: &mut Vec<Op>, cx: f32, cy: f32, r: u16, col: [u8; 3], alpha: u8) {
     let mut o = op(6, cx, cy, 0.0, 0.0, col);
     o.r = r;
     o.alpha = alpha;
     ops.push(o);
 }
+// Appends a ring draw operation.
+// UI: painted window and dock elements.
 fn ring(ops: &mut Vec<Op>, cx: f32, cy: f32, r: u16, col: [u8; 3], width: i16) {
     let mut o = op(7, cx, cy, 0.0, 0.0, col);
     o.r = r;
@@ -421,6 +458,7 @@ fn ring(ops: &mut Vec<Op>, cx: f32, cy: f32, r: u16, col: [u8; 3], width: i16) {
 /// action clock in this demo) -- the JS model carries
 /// those frames; this paints resting glyphs + orbit.
 const ROCKET: [u8; 3] = [0x33, 0x66, 0xFF];
+// Sets the window controls for the window.
 fn window_controls(
     ops: &mut Vec<Op>,
     min_c: (f32, f32),
@@ -468,6 +506,7 @@ fn window_controls(
     }
 }
 
+// Blends two colours by a fraction.
 fn lerp_col(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {
     let mut o = [0u8; 3];
     for i in 0..3 {
@@ -529,9 +568,13 @@ fn glyph(c: char) -> [u8; 5] {
         _ => [0, 0, 0, 0, 0],
     }
 }
+// Returns the pixel width of a run of monospace cells at a scale.
+// UI: painted window and dock elements.
 fn text_w(s: &str, scale: f32) -> f32 {
     s.chars().count() as f32 * 4.0 * scale - scale
 }
+// Appends text draw operations.
+// UI: painted window and dock elements.
 fn text(ops: &mut Vec<Op>, x: f32, y: f32, s: &str, col: [u8; 3], scale: f32) {
     for (i, c) in s.chars().enumerate() {
         let g = glyph(c);
@@ -758,6 +801,7 @@ fn build_ops(st: &State, dw: f32, dh: f32, t: f32, info: &FrameInfo) -> DrawList
 // ---- tiny mat4 (column-major, wgpu clip space) ----
 
 type Mat4 = [f32; 16];
+// Multiplies two 4x4 matrices.
 fn mat_mul(a: &Mat4, b: &Mat4) -> Mat4 {
     let mut o = [0.0f32; 16];
     for c in 0..4 {
@@ -767,6 +811,7 @@ fn mat_mul(a: &Mat4, b: &Mat4) -> Mat4 {
     }
     o
 }
+// Builds a perspective projection matrix.
 fn perspective(fovy: f32, aspect: f32, near: f32, far: f32) -> Mat4 {
     let f = 1.0 / (fovy / 2.0).tan();
     let mut m = [0.0f32; 16];
@@ -777,6 +822,7 @@ fn perspective(fovy: f32, aspect: f32, near: f32, far: f32) -> Mat4 {
     m[14] = far * near / (near - far);
     m
 }
+// Builds a translation matrix.
 fn translate(x: f32, y: f32, z: f32) -> Mat4 {
     let mut m = [0.0f32; 16];
     m[0] = 1.0;
@@ -788,6 +834,7 @@ fn translate(x: f32, y: f32, z: f32) -> Mat4 {
     m[14] = z;
     m
 }
+// Builds a rotation matrix about the x axis.
 fn rot_x(a: f32) -> Mat4 {
     let (s, c) = a.sin_cos();
     let mut m = translate(0.0, 0.0, 0.0);
@@ -797,6 +844,7 @@ fn rot_x(a: f32) -> Mat4 {
     m[10] = c;
     m
 }
+// Builds a rotation matrix about the y axis.
 fn rot_y(a: f32) -> Mat4 {
     let (s, c) = a.sin_cos();
     let mut m = translate(0.0, 0.0, 0.0);
@@ -884,9 +932,11 @@ fn fs_particle(in: POut) -> @location(0) vec4<f32> {
 }
 "#;
 
+// Converts an RGB byte colour to floats.
 fn rgb(c: [u8; 3]) -> [f32; 3] {
     [c[0] as f32 / 255.0, c[1] as f32 / 255.0, c[2] as f32 / 255.0]
 }
+// Blends two float colours by a fraction.
 fn mix3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
     [
         a[0] + (b[0] - a[0]) * t,
@@ -928,6 +978,7 @@ fn torus_mesh() -> (Vec<f32>, Vec<u32>) {
     (verts, idx)
 }
 
+// Builds the cube mesh vertices and indices.
 fn cube_mesh() -> (Vec<f32>, Vec<u32>) {
     // 6 faces x 4 verts, per-face Bright & Cool colour
     let faces: [([f32; 3], [u8; 3]); 6] = [
@@ -1006,6 +1057,7 @@ struct Scene3d {
     depth: Option<(u32, u32, wgpu::TextureView)>,
 }
 
+// Creates a GPU buffer holding float data.
 fn buf(device: &wgpu::Device, data: &[f32], usage: wgpu::BufferUsages) -> wgpu::Buffer {
     let bytes: Vec<u8> = data.iter().flat_map(|f| f.to_le_bytes()).collect();
     let b = device.create_buffer(&wgpu::BufferDescriptor {
@@ -1016,10 +1068,12 @@ fn buf(device: &wgpu::Device, data: &[f32], usage: wgpu::BufferUsages) -> wgpu::
     });
     b
 }
+// Writes float data into an existing GPU buffer.
 fn buf_write(queue: &wgpu::Queue, b: &wgpu::Buffer, data: &[f32]) {
     let bytes: Vec<u8> = data.iter().flat_map(|f| f.to_le_bytes()).collect();
     queue.write_buffer(b, 0, &bytes);
 }
+// Creates a GPU index buffer.
 fn ibuf(device: &wgpu::Device, queue: &wgpu::Queue, data: &[u32]) -> wgpu::Buffer {
     let bytes: Vec<u8> = data.iter().flat_map(|f| f.to_le_bytes()).collect();
     let b = device.create_buffer(&wgpu::BufferDescriptor {
@@ -1033,6 +1087,7 @@ fn ibuf(device: &wgpu::Device, queue: &wgpu::Queue, data: &[u32]) -> wgpu::Buffe
 }
 
 impl Scene3d {
+    // Creates a new Scene3d.
     fn new(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Scene3d {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("drag_window 3d"),
@@ -1194,6 +1249,7 @@ impl Scene3d {
         }
     }
 
+    // Renders.
     fn render(
         &mut self,
         gpu: &Gpu,
@@ -1323,6 +1379,7 @@ struct App {
 }
 
 impl App {
+    // Creates a new App.
     fn new() -> App {
         App {
             host: None,
@@ -1339,6 +1396,7 @@ impl App {
         }
     }
 
+    // Initialises the window, surface, and renderer.
     fn init(&mut self, event_loop: &ActiveEventLoop) -> Result<(), String> {
         let attrs = Window::default_attributes()
             .with_title("tok-ui GPU 3D - drag the window, orbit the scene")
@@ -1452,6 +1510,8 @@ impl App {
         Ok(())
     }
 
+    // Renders one frame.
+    // UI: painted window and dock elements.
     fn render(&mut self) {
         let (Some(host), Some(st)) = (&mut self.host, &mut self.state) else {
             return;
@@ -1532,6 +1592,7 @@ impl App {
 }
 
 impl ApplicationHandler for App {
+    // Handles the application resuming: creates the window.
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.host.is_none() && !self.failed {
             if let Err(e) = self.init(event_loop) {
@@ -1542,6 +1603,7 @@ impl ApplicationHandler for App {
         }
     }
 
+    // Returns the window event for an element id.
     fn window_event(
         &mut self,
         event_loop: &ActiveEventLoop,
@@ -1622,6 +1684,7 @@ impl ApplicationHandler for App {
         }
     }
 
+    // Handles the event loop about to wait: requests a redraw when needed.
     fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
         if let Some(host) = &self.host {
             host.window.request_redraw();
@@ -1631,6 +1694,7 @@ impl ApplicationHandler for App {
 
 // ---- headless selftest: drag / orbit / buttons / ops ----
 
+// Runs the built-in self-test and returns the failure count.
 fn selftest() -> i32 {
     let (dw, dh) = (1180.0f32, 760.0f32);
     let mut st = State::new(dw, dh);
@@ -1819,6 +1883,7 @@ fn selftest() -> i32 {
     }
 }
 
+// Program entry point.
 fn main() -> std::process::ExitCode {
     if std::env::args().any(|a| a == "--selftest") {
         return std::process::ExitCode::from(selftest() as u8);

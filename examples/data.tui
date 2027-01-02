@@ -31,8 +31,8 @@ window "Data" {
       label "People" bold
       table {
         row head { cell "Name" w=180 cell "Role" cell "Age" w=70 }
-        row { cell "Erin" cell "builder" cell "42" }
-        row { cell "Joel" cell "kernel" cell "43" }
+        row { cell "Alpha" cell "builder" cell "42" }
+        row { cell "Beta" cell "kernel" cell "43" }
         row { cell "Dr Useful" cell "agent" cell "-" dim }
       }
       row gap=3 {

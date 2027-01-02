@@ -1,0 +1,92 @@
+// Clubhouse client (stage 4): rooms, messages, send,
+// task board (open / claimed / done) and gate / lane
+// lock status, over the clubhouse HTTP JSON API
+// (GET /whoami, GET /rooms,
+// GET/POST /rooms/:id/messages, GET /tasks, GET /locks).
+// This static source is the layout contract and compiles
+// to HTML on its own:
+//   ./tokui examples/clubhouse.tui \
+//     --html /tmp/clubhouse.html \
+//     --ppm /tmp/clubhouse.ppm --w 1280 --h 800
+// The native application (clubhouse.tok) generates this
+// same shape from live API responses. The generated HTML
+// is a layout preview only: it has no server and no
+// token behind it, so it shows the labelled offline
+// demo fixture, exactly as the native app does when no
+// token or server is configured. Demo data is never
+// presented as live, and sending is disabled offline.
+window "Clubhouse" icon=bell {
+  row gap=2 pad=2 h=48 {
+    button "Refresh" icon=refresh id=refresh-btn
+    spacer
+    select "Theme" id=theme-sel {
+      item "Dark" sel value=dark
+      item "Light" value=light
+    }
+  }
+  row gap=2 pad=2 h=40 {
+    label "OFFLINE DEMO - fixture data, not live" bold id=mode-label
+    spacer
+    label "Gate: paused (demo)" dim id=gate-label
+    label "Identity: demo (offline)" dim id=identity-label
+  }
+  split ratio=23 id=outer-split grow=1 {
+    col gap=2 pad=2 {
+      label "Rooms" bold
+      list id=room-list {
+        item "#general - General (demo)" icon=app id=room-0 sel
+        item "#standup - Standup (demo)" icon=app id=room-1
+        item "#tok-ui - tok-ui (demo)" icon=app id=room-2
+      }
+      label "Select a room to read its messages." dim wrap
+    }
+    split ratio=56 id=main-split {
+      col gap=2 pad=2 {
+        label "#general" bold id=room-title
+        scroll grow=1 id=msg-scroll {
+          col id=messages {
+            label "demo: Welcome to the offline demo fixture. This is not a live server." wrap id=msg-0
+            label "demo: Configure TOK_CLUBHOUSE_URL and TOK_CLUBHOUSE_TOKEN to connect." wrap id=msg-1
+            label "demo: Sending is disabled while offline." wrap id=msg-2
+          }
+        }
+        row gap=2 align=center {
+          input "Message" id=msg-input value="" grow=1
+          button "Send" primary icon=forward id=send-btn
+        }
+        label "Enter sends. Offline demo: sending is disabled and nothing is posted." dim wrap id=hint-label
+        label "Offline demo fixture. No token or server configured." dim wrap id=status-text
+      }
+      col gap=2 pad=2 {
+        panel gap=3 pad=3 {
+          label "Task board" bold
+          label "Open (1)" bold id=open-label
+          list id=open-list {
+            item "[demo] Example open task (demo)" icon=check id=task-open-0
+          }
+          label "Claimed (1)" bold id=claimed-label
+          list id=claimed-list {
+            item "[demo] Example claimed task - demo (demo)" icon=check id=task-claimed-0
+          }
+          label "Done (1)" bold id=done-label
+          list id=done-list {
+            item "[demo] Example done task (demo)" icon=success id=task-done-0
+          }
+        }
+        panel gap=3 pad=3 {
+          label "Lane locks" bold
+          label "Gate: paused (demo). While paused, agents cannot post, claim or lock." wrap id=gate-text
+          list id=lock-list {
+            item "demo-lane: demo - example lock (demo)" icon=properties id=lock-0
+          }
+        }
+      }
+    }
+  }
+  dialog "Clubhouse error" id=error-dialog modal {
+    label "The clubhouse request failed." id=error-text wrap
+    row gap=2 {
+      button "Close" primary id=error-close
+    }
+  }
+}

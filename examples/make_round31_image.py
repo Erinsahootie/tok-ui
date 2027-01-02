@@ -22,11 +22,13 @@ INDIGO = (0x4B, 0x00, 0x82)
 
 
 def lerp(a, b, t):
+    """Linearly interpolates between two values."""
     return tuple(round(a[i] + (b[i] - a[i]) * t)
                  for i in range(3))
 
 
 def pixel(x, y):
+    """Returns the pixel colour at a position."""
     t = (x / (W - 1) + y / (H - 1)) / 2
     c = lerp(VIOLET, BLUE, t * 2) if t < 0.5 \
         else lerp(BLUE, TURQ, (t - 0.5) * 2)
@@ -45,12 +47,14 @@ def pixel(x, y):
 
 class BitWriter:
     def __init__(self):
+        """Initialises the object."""
         self.bytes = bytearray()
         self.acc = 0
         self.nbits = 0
 
     def bits(self, value, n):
         # LSB-first, as ReadBits expects
+        """Writes bits to the encoder stream."""
         self.acc |= (value & ((1 << n) - 1)) << self.nbits
         self.nbits += n
         while self.nbits >= 8:
@@ -61,10 +65,12 @@ class BitWriter:
     def code(self, value, n):
         # canonical Huffman code: bits MSB-first into
         # the LSB-first stream
+        """Writes a Huffman code to the encoder stream."""
         for i in range(n - 1, -1, -1):
             self.bits((value >> i) & 1, 1)
 
     def finish(self):
+        """Finishes encoding and returns the bytes."""
         if self.nbits:
             self.bytes.append(self.acc & 0xFF)
             self.acc = 0
@@ -105,6 +111,7 @@ def fixed_literal_code(bw, alphabet, entries):
 
 
 def encode():
+    """Encodes the image data."""
     bw = BitWriter()
     bw.bits(W - 1, 14)
     bw.bits(H - 1, 14)
@@ -138,6 +145,7 @@ def encode():
 
 
 def main():
+    """Program entry point."""
     out = os.path.join(os.path.dirname(
         os.path.abspath(__file__)), "round31-art.webp")
     data = encode()

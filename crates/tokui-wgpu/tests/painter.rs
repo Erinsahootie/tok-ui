@@ -1,5 +1,6 @@
 use tokui_wgpu::{inst, lower, parse_tdl, DrawList, Gpu, Image, Op, PaintError, Tex};
 
+// Builds a draw operation of the given kind.
 fn op(kind: u8) -> Op {
     Op {
         kind,
@@ -9,6 +10,7 @@ fn op(kind: u8) -> Op {
     }
 }
 
+// Builds a binary draw list for a test.
 fn tdl(version: u8, ops: &[[u8; 32]], atlas: (u16, u16), images: &[(u16, u16, Vec<u8>)]) -> Vec<u8> {
     let mut d = Vec::new();
     d.extend_from_slice(b"TDL");
@@ -36,6 +38,7 @@ fn tdl(version: u8, ops: &[[u8; 32]], atlas: (u16, u16), images: &[(u16, u16, Ve
     d
 }
 
+// Builds one raw 32-byte draw-list record for a test.
 fn raw_op(kind: u8, x: i16, y: i16, w: i16, h: i16) -> [u8; 32] {
     let mut o = [0u8; 32];
     o[0] = kind;
@@ -51,6 +54,7 @@ fn raw_op(kind: u8, x: i16, y: i16, w: i16, h: i16) -> [u8; 32] {
 }
 
 #[test]
+// Test: parses both draw-list versions.
 fn parse_v2_and_v1() {
     let img = vec![255u8, 0, 0, 255, 0, 255, 0, 128];
     let mut im = raw_op(8, 0, 0, 2, 1);
@@ -75,6 +79,7 @@ fn parse_v2_and_v1() {
 }
 
 #[test]
+// Test: parse rejections mirror the Tok implementation.
 fn parse_rejections_mirror_tok() {
     assert_eq!(
         parse_tdl(b"nope"),
@@ -105,6 +110,7 @@ fn parse_rejections_mirror_tok() {
 }
 
 #[test]
+// Test: lowering handles clip, border, and batching.
 fn lower_clip_border_and_batches() {
     let mut border = op(3);
     border.x = 10;
@@ -149,6 +155,7 @@ fn lower_clip_border_and_batches() {
 }
 
 #[test]
+// Test: lowering handles ring, line, and image operations.
 fn lower_ring_line_image() {
     let mut ring = op(7);
     ring.x = 32;
@@ -198,6 +205,7 @@ fn lower_ring_line_image() {
 }
 
 #[test]
+// Test: the shader validates with Naga.
 fn shader_validates_with_naga() {
     let module = naga::front::wgsl::parse_str(tokui_wgpu::SHADER)
         .expect("WGSL parses");
@@ -250,6 +258,7 @@ fn gpu_render_or_loud_fallback() {
 }
 
 #[test]
+// Test: transform validation and clipping.
 fn transform_validation_and_clip() {
     use tokui_wgpu::{transform_clip, Transform};
     assert_eq!(Transform::IDENTITY.target_size((64, 48)), (64, 48));
@@ -355,6 +364,7 @@ fn gpu_scale_and_composite_or_loud_fallback() {
 }
 
 #[test]
+// Test: dirty-region coalescing and repaint planning.
 fn dirty_coalesce_and_plan() {
     use tokui_wgpu::{coalesce_dirty, plan_dirty, DirtyRect, Transform};
     let r = |x, y, w, h| DirtyRect::new(x, y, w, h).unwrap();
@@ -425,6 +435,7 @@ fn dirty_coalesce_and_plan() {
 }
 
 #[test]
+// Test: texture-cache keys and LRU eviction.
 fn tex_cache_key_and_lru() {
     use tokui_wgpu::{tex_key, TexCache, TEX_CACHE_MAX_BYTES};
     let a = tex_key(2, 1, 1, &[255, 0, 0, 255, 0, 255, 0, 128]);
@@ -568,6 +579,7 @@ fn gpu_dirty_and_cache_or_loud_fallback() {
 }
 
 #[test]
+// Test: automatic dirty tracking from frame diffs.
 fn diff_dirty_auto_tracking() {
     use tokui_wgpu::{coalesce_dirty, diff_dirty, op_bounds, DirtyRect};
     let fill = |x: i16, y: i16, w: i16, h: i16, col: [u8; 3]| {
@@ -685,6 +697,7 @@ fn diff_dirty_auto_tracking() {
 }
 
 #[test]
+// Test: dirty tracking keeps texture identity.
 fn diff_dirty_texture_identity() {
     use tokui_wgpu::diff_dirty;
     // same glyph op, changed atlas bytes -> glyph dirty
@@ -738,6 +751,7 @@ fn diff_dirty_texture_identity() {
 }
 
 #[test]
+// Test: mip-chain downscaling averages pixels.
 fn mip_chain_downscale_averages() {
     use tokui_wgpu::{mip_chain, mip_chain_bytes, mip_levels};
     // 4x4 checkerboard -> 2x2 -> 1x1, all mid grey:

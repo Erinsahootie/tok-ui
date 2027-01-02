@@ -8,6 +8,7 @@
 //! on CPU via the tokui crate — never silent software).
 use std::process::ExitCode;
 
+// Program entry point.
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
     if args.len() != 3 && args.len() != 6 {

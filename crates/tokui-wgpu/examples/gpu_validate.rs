@@ -24,16 +24,20 @@ use std::process::ExitCode;
 use std::time::Instant;
 use tokui_wgpu::{DrawList, Gpu, Image, Op, Transform};
 
+// Builds a draw operation of the given kind.
 fn op(kind: u8) -> Op {
     Op { kind, alpha: 255, auxalpha: 255, ..Default::default() }
 }
 
+// Appends a filled-rectangle draw operation.
+// UI: painted window and dock elements.
 fn fill(x: i16, y: i16, w: i16, h: i16, col: [u8; 3]) -> Op {
     let mut o = op(2);
     o.x = x; o.y = y; o.w = w; o.h = h; o.col = col;
     o
 }
 
+// Builds a draw list from operations for validation.
 fn scene(ops: Vec<Op>) -> DrawList {
     DrawList {
         viewport: (64, 48),
@@ -45,6 +49,7 @@ fn scene(ops: Vec<Op>) -> DrawList {
     }
 }
 
+// Reports whether a pixel is near an expected colour.
 fn near(px: &[u8], w: usize, x: usize, y: usize, want: [u8; 3]) -> bool {
     let at = (y * w + x) * 4;
     (0..3).all(|c| (px[at + c] as i32 - want[c] as i32).abs() <= 1)
@@ -53,6 +58,7 @@ fn near(px: &[u8], w: usize, x: usize, y: usize, want: [u8; 3]) -> bool {
 
 struct Checks { passed: u32, failed: u32 }
 impl Checks {
+    // Records one validation check result.
     fn check(&mut self, name: &str, ok: bool, detail: String) {
         if ok { self.passed += 1; } else { self.failed += 1; }
         println!("GPU-VALIDATE {} {name}: {detail}",
@@ -60,6 +66,7 @@ impl Checks {
     }
 }
 
+// Program entry point.
 fn main() -> ExitCode {
     let mut c = Checks { passed: 0, failed: 0 };
     let gpu = match Gpu::new_blocking(wgpu::TextureFormat::Rgba8Unorm) {

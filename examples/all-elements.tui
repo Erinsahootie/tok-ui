@@ -3,7 +3,7 @@
 // Compile and render:
 //   ./tokui examples/all-elements.tui --html /tmp/all-elements.html \
 //     --ppm /tmp/all-elements.ppm --w 1280 --h 900
-window "All Elements" {
+window "All Elements" icon=app {
   tabs {
     tab "Controls" sel icon=gear id=tab-controls for=page-controls
     tab "Data" icon=database id=tab-data for=page-data
@@ -27,7 +27,7 @@ window "All Elements" {
         button "Wi-Fi" icon=wifi state=warning id=wifi-btn
       }
       divider
-      grid cols=3 gap=3 {
+      grid cols=3 cols-md=2 cols-sm=1 gap=3 {
         card gap=2 {
           label "Buttons and fields" bold
           row gap=2 flex-wrap {
@@ -72,7 +72,7 @@ window "All Elements" {
     }
     col pad=4 gap=4 id=page-data {
       heading "Data"
-      split ratio=38 id=main-split {
+      split ratio=38 stack-under=600 id=main-split {
         panel gap=2 {
           label "Tree and list" bold
           tree id=file-tree {
@@ -102,7 +102,7 @@ window "All Elements" {
             row { cell "Beta" cell "Tester" cell "7" }
             row { cell "Gamma" cell "Reviewer" cell "100" }
           }
-          row gap=3 {
+          row gap=3 stack-under=600 {
             menu w=220 {
               item "Open" icon=folder id=menu-open
               item "Save" icon=save

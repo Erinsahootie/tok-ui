@@ -17,6 +17,7 @@ static const char *SRC =
   "  }\n"
   "}\n";
 
+/* main: program entry point. */
 int main(void) {
   tokui_init();
   printf("tokui %.*s (packed %ld)\n",

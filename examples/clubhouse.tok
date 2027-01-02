@@ -1,0 +1,2507 @@
+use "../tokui.tok"
+
+// Clubhouse client (stage 4) as a real native Tok
+// program: no browser, no HTML. This .tok app owns the
+// logic; tokui.tok (the library, in-process) compiles a
+// generated source in the shape of
+// examples/clubhouse.tui, lays it out, paints RGBA, and
+// runs live interaction. The thin C shim in
+// clubhouse_host.c owns only the Wayland window via
+// hosts/linux_wayland.c plus the clubhouse HTTP JSON
+// request seam.
+//
+// Live data comes from the clubhouse API:
+//   GET  /whoami                  identity + gate state
+//   GET  /rooms                   rooms list
+//   GET  /rooms/:id/messages      messages view
+//   POST /rooms/:id/messages      send message
+//   GET  /tasks                   task board
+//   GET  /locks                   lane locks + gate
+// The task board is grouped open / claimed / done, and
+// the gate (paused / open) is shown in the header and
+// the locks panel. Refresh re-fetches everything;
+// selecting a room fetches its messages; sending posts
+// and then re-fetches the room so the view shows what
+// the server stored, not a local guess.
+//
+// Configuration: TOK_CLUBHOUSE_URL (server origin) and
+// TOK_CLUBHOUSE_TOKEN (bearer token) from the
+// environment, or url= / token= lines in
+// ~/.config/tok-ui/clubhouse.conf (environment wins per
+// value; a token from the file is refused unless the
+// file is mode 0600). The token stays inside the host
+// shim: it never enters this program, is never
+// displayed, and is never logged. This program learns
+// only whether a token is configured and the server
+// origin label.
+//
+// Offline/demo fixture mode: when no token or server is
+// configured, when the configuration is unsupported
+// (for example an https server without a libcurl
+// build), when --offline is given, or when a live fetch
+// fails, the application shows a clearly labelled
+// offline demo fixture ("OFFLINE DEMO - fixture data,
+// not live") with sending disabled. Demo data is never
+// mixed with live data and never presented as live; a
+// failed fetch replaces the whole view with the demo
+// fixture and says why in the status line.
+//
+// Display caps (stated in the status line when hit):
+// 32 rooms, the latest 80 messages of the selected
+// room, 30 tasks per board column, 32 lane locks, and
+// a 1 MiB cap on any single API response (a larger
+// response is an error, never a silent truncation).
+//
+//   Tok -> C   cb_host_run / cb_host_quit / cb_memcpy
+//              cb_host_status / cb_host_reason /
+//              cb_host_label / cb_host_source /
+//              cb_host_token_state / cb_host_url_state /
+//              cb_host_config_path / cb_host_set_config /
+//              cb_host_force_offline / cb_host_request
+//   C -> Tok   cb_app_render / cb_app_event (export fn)
+//
+// Build + run (Linux/Wayland):
+//   sh examples/build-clubhouse.sh, then ./clubhouse
+// Headless proofs:
+//   ./clubhouse --selftest
+//     offline demo event path; forces offline mode, so
+//     it never contacts a configured server
+//   ./clubhouse --selftest-live
+//     live event path against the configured server;
+//     posts one message ("hello from selftest") to the
+//     first room, so point it at a fixture server
+//   ./clubhouse --show
+//     mode, server label, configuration source, gate,
+//     identity and counts; the token is reported only
+//     as configured or absent
+//   ./clubhouse --send "message text" [--room general]
+//     post one message and exit; refuses offline
+//   ./clubhouse --ppm /tmp/clubhouse.ppm
+//     headless render
+// Options: --offline forces the demo fixture;
+// --config PATH names the configuration file.
+
+extern fn cb_host_run(title:[]u8, w:i64, h:i64) -> i64 !io
+extern fn cb_host_quit() -> i64 !io
+extern fn cb_host_minimize() -> i64 !io
+extern fn cb_host_maximize_toggle() -> i64 !io
+extern fn cb_memcpy(dst:i64, src:[]u8) -> i64 !io
+extern fn cb_host_force_offline() -> i64 !io
+extern fn cb_host_set_config(path:[]u8) -> i64 !io
+extern fn cb_host_status() -> i64 !io
+extern fn cb_host_reason(buf:[]u8) -> i64 !io
+extern fn cb_host_label(buf:[]u8) -> i64 !io
+extern fn cb_host_source(buf:[]u8) -> i64 !io
+extern fn cb_host_token_state() -> i64 !io
+extern fn cb_host_url_state() -> i64 !io
+extern fn cb_host_config_path(buf:[]u8) -> i64 !io
+extern fn cb_host_request(method:[]u8, path:[]u8,
+                          body:[]u8,
+                          buf:[]u8) -> i64 !io
+
+cb_w := 1280
+cb_h := 800
+cb_compiled := false
+cb_selftest_mode := false
+cb_last_control := 0
+cb_light := false
+
+// Mode: 0 offline demo fixture, 1 live. Demo data is
+// labelled everywhere it appears and sending is
+// disabled; live data only ever comes from the API.
+cb_mode := 0
+cb_host_st := 0
+cb_gate_paused := true
+cb_gate_known := false
+cb_label_buf := alloc(u8, 600)
+cb_label_len := 0
+cb_source_buf := alloc(u8, 128)
+cb_source_len := 0
+cb_reason_buf := alloc(u8, 512)
+cb_reason_len := 0
+cb_id_buf := alloc(u8, 128)
+cb_id_len := 0
+cb_role_buf := alloc(u8, 64)
+cb_role_len := 0
+
+// Rooms: id and display label pools, selected index.
+cb_room_id_pool := alloc(u8, 4096)
+cb_room_id_pool_n := 0
+cb_room_id_off := alloc(i64, 32)
+cb_room_id_len := alloc(i64, 32)
+cb_room_label_pool := alloc(u8, 8192)
+cb_room_label_pool_n := 0
+cb_room_label_off := alloc(i64, 32)
+cb_room_label_len := alloc(i64, 32)
+cb_room_n := 0
+cb_room_total := 0
+cb_selected := 0
+
+// Messages: preformatted display lines, latest kept.
+cb_msg_pool := alloc(u8, 131072)
+cb_msg_pool_n := 0
+cb_msg_off := alloc(i64, 80)
+cb_msg_len := alloc(i64, 80)
+cb_msg_n := 0
+cb_msg_total := 0
+cb_msg_server_total := -1
+
+// Tasks: display lines with a status code per line
+// (0 open, 1 claimed, 2 done).
+cb_task_pool := alloc(u8, 65536)
+cb_task_pool_n := 0
+cb_task_off := alloc(i64, 90)
+cb_task_len := alloc(i64, 90)
+cb_task_status := alloc(i64, 90)
+cb_task_n := 0
+cb_task_open_total := 0
+cb_task_claimed_total := 0
+cb_task_done_total := 0
+
+// Lane locks: display lines.
+cb_lock_pool := alloc(u8, 32768)
+cb_lock_pool_n := 0
+cb_lock_off := alloc(i64, 32)
+cb_lock_len := alloc(i64, 32)
+cb_lock_n := 0
+cb_lock_total := 0
+cb_lanes_count := 0
+
+// Widget state preserved across recompiles.
+cb_input_buf := alloc(u8, 2048)
+cb_input_len := 0
+cb_focus_buf := alloc(u8, 128)
+cb_focus_len := 0
+cb_status_buf := alloc(u8, 1024)
+cb_status_len := 0
+cb_down_buf := alloc(u8, 128)
+cb_down_len := 0
+cb_error_buf := alloc(u8, 1024)
+cb_error_len := 0
+cb_want_error := false
+
+// API response: "status=<code>\n" + body from the host.
+cb_resp := alloc(u8, 1048576)
+cb_resp_len := 0
+cb_http_status := 0
+cb_body_start := 0
+cb_path_buf := alloc(u8, 2048)
+cb_send_buf := alloc(u8, 8192)
+cb_send_n := 0
+
+cb_src := alloc(u8, 262144)
+cb_src_n := 0
+cb_scratch := alloc(u8, 8192)
+cb_b_n := 0
+cb_num_buf := alloc(u8, 24)
+cb_num_tmp := alloc(u8, 24)
+cb_ch_buf := alloc(u8, 8)
+cb_gen_tmp := alloc(u8, 4096)
+cb_keep_buf := alloc(u8, 512)
+cb_keep_len := 0
+
+// ---- small string helpers (cb_ prefix: one namespace) ----
+
+// cb_label: clubhouse client — returns the identity label shown in the
+// header.
+fn cb_label() -> []u8 {
+  ret sub(cb_label_buf, 0, cb_label_len)
+}
+// cb_source: clubhouse client — returns where the configuration values
+// came from.
+fn cb_source() -> []u8 {
+  ret sub(cb_source_buf, 0, cb_source_len)
+}
+// cb_reason: clubhouse client — returns the reason text for the
+// current state.
+fn cb_reason() -> []u8 {
+  ret sub(cb_reason_buf, 0, cb_reason_len)
+}
+// cb_identity: clubhouse client — returns the configured client
+// identity.
+fn cb_identity() -> []u8 { ret sub(cb_id_buf, 0, cb_id_len) }
+// cb_role: clubhouse client — returns the configured client role.
+fn cb_role() -> []u8 { ret sub(cb_role_buf, 0, cb_role_len) }
+// cb_input: clubhouse client — returns the current message input text.
+// UI: input elements.
+fn cb_input() -> []u8 {
+  ret sub(cb_input_buf, 0, cb_input_len)
+}
+// cb_status: clubhouse client — returns the status-bar text.
+fn cb_status() -> []u8 {
+  ret sub(cb_status_buf, 0, cb_status_len)
+}
+// cb_error: clubhouse client — returns the current error text, if any.
+fn cb_error() -> []u8 {
+  ret sub(cb_error_buf, 0, cb_error_len)
+}
+
+// cb_set_buf: clubhouse client — sets the buffer.
+fn cb_set_buf(buf:[]u8, s:[]u8) -> i64 {
+  n := len(s)
+  if n > len(buf) { n = len(buf) }
+  for i in 0..n { buf[i] = s[i] }
+  ret n
+}
+// cb_set_status: clubhouse client — sets the status.
+fn cb_set_status(s:[]u8) {
+  cb_status_len = cb_set_buf(cb_status_buf, s)
+  if cb_compiled { tu_set_text("status-text", cb_status()) }
+}
+// cb_set_error: clubhouse client — sets the error message.
+fn cb_set_error(s:[]u8) {
+  cb_error_len = cb_set_buf(cb_error_buf, s)
+}
+// cb_set_focus_id: clubhouse client — sets the focus id.
+// UI: focus elements.
+fn cb_set_focus_id(s:[]u8) {
+  cb_focus_len = cb_set_buf(cb_focus_buf, s)
+}
+// cb_focus_id: clubhouse client — focuses the id.
+// UI: focus elements.
+fn cb_focus_id() -> []u8 {
+  if cb_focus_len == 0 { ret "msg-input" }
+  ret sub(cb_focus_buf, 0, cb_focus_len)
+}
+// cb_trim: clubhouse client — returns text with surrounding whitespace
+// trimmed.
+fn cb_trim(s:[]u8) -> []u8 {
+  a := 0
+  b := len(s)
+  for a < b && (s[a] == ' ' || s[a] == '\t' ||
+                s[a] == '\r' || s[a] == '\n') { a += 1 }
+  for b > a && (s[b - 1] == ' ' || s[b - 1] == '\t' ||
+                s[b - 1] == '\r' || s[b - 1] == '\n') {
+    b -= 1
+  }
+  ret sub(s, a, b)
+}
+// cb_contains: clubhouse client — returns the contains.
+fn cb_contains(hay:[]u8, needle:[]u8) -> bool {
+  if len(needle) == 0 { ret true }
+  if len(needle) > len(hay) { ret false }
+  for i in 0..len(hay) - len(needle) + 1 {
+    ok := true
+    for j in 0..len(needle) {
+      if hay[i + j] != needle[j] { ok = false }
+    }
+    if ok { ret true }
+  }
+  ret false
+}
+// cb_starts: clubhouse client — returns the prefix.
+fn cb_starts(s:[]u8, prefix:[]u8) -> bool {
+  if len(prefix) > len(s) { ret false }
+  for i in 0..len(prefix) {
+    if s[i] != prefix[i] { ret false }
+  }
+  ret true
+}
+// cb_i64_text: clubhouse client — formats an integer into a buffer and
+// returns it as text.
+fn cb_i64_text(buf:[]u8, n:i64) -> []u8 {
+  if n == 0 { buf[0] = '0'; ret sub(buf, 0, 1) }
+  neg := false
+  if n < 0 { neg = true; n = 0 - n }
+  tmp := cb_num_tmp
+  k := 0
+  for n > 0 {
+    tmp[k] = u8(48 + n % 10)
+    k += 1
+    n = n / 10
+  }
+  m := 0
+  if neg { buf[m] = '-'; m += 1 }
+  for k > 0 { k -= 1; buf[m] = tmp[k]; m += 1 }
+  ret sub(buf, 0, m)
+}
+// Builder into cb_scratch; copy the result out before
+// building anything else.
+fn cb_b_reset() { cb_b_n = 0 }
+// cb_b_add: clubhouse client — appends text to the byte buffer being
+// built.
+fn cb_b_add(s:[]u8) {
+  for i in 0..len(s) {
+    if cb_b_n < 8192 {
+      cb_scratch[cb_b_n] = s[i]
+      cb_b_n += 1
+    }
+  }
+}
+// Display text: control bytes flatten to spaces so one
+// record stays one line; UTF-8 bytes pass through.
+fn cb_b_add_clean(s:[]u8) {
+  for i in 0..len(s) {
+    c := s[i]
+    if i64(c) < 32 || i64(c) == 127 { c = ' ' }
+    if cb_b_n < 8192 {
+      cb_scratch[cb_b_n] = c
+      cb_b_n += 1
+    }
+  }
+}
+// cb_b_addi: clubhouse client — appends an integer to the byte buffer
+// being built.
+fn cb_b_addi(n:i64) {
+  cb_b_add(cb_i64_text(cb_num_buf, n))
+}
+// cb_b_text: clubhouse client — returns the byte buffer text.
+fn cb_b_text() -> []u8 { ret sub(cb_scratch, 0, cb_b_n) }
+// cb_cat2: clubhouse client — returns the concatenation of two text
+// slices.
+fn cb_cat2(a:[]u8, b:[]u8) -> []u8 {
+  cb_b_reset()
+  cb_b_add(a)
+  cb_b_add(b)
+  ret cb_b_text()
+}
+
+// ---- display-line pools ----
+
+// cb_room_id: clubhouse client — returns the room id.
+fn cb_room_id(i:i64) -> []u8 {
+  ret sub(cb_room_id_pool, cb_room_id_off[i],
+          cb_room_id_off[i] + cb_room_id_len[i])
+}
+// cb_room_label: clubhouse client — returns the room label.
+// UI: room label elements.
+fn cb_room_label(i:i64) -> []u8 {
+  ret sub(cb_room_label_pool, cb_room_label_off[i],
+          cb_room_label_off[i] + cb_room_label_len[i])
+}
+// cb_room_add: clubhouse client — adds a room to the room list.
+fn cb_room_add(id:[]u8, label:[]u8) {
+  if cb_room_n >= 32 { ret }
+  if cb_room_id_pool_n + len(id) > 4096 { ret }
+  if cb_room_label_pool_n + len(label) > 8192 { ret }
+  cb_room_id_off[cb_room_n] = cb_room_id_pool_n
+  cb_room_id_len[cb_room_n] = len(id)
+  for i in 0..len(id) {
+    cb_room_id_pool[cb_room_id_pool_n] = id[i]
+    cb_room_id_pool_n += 1
+  }
+  cb_room_label_off[cb_room_n] = cb_room_label_pool_n
+  cb_room_label_len[cb_room_n] = len(label)
+  for i in 0..len(label) {
+    cb_room_label_pool[cb_room_label_pool_n] = label[i]
+    cb_room_label_pool_n += 1
+  }
+  cb_room_n += 1
+}
+// cb_selected_room: clubhouse client — returns the selected room.
+fn cb_selected_room() -> []u8 {
+  if cb_room_n == 0 { ret "" }
+  if cb_selected < 0 || cb_selected >= cb_room_n {
+    cb_selected = 0
+  }
+  ret cb_room_id(cb_selected)
+}
+
+// cb_msg_line: clubhouse client — returns one stored message line.
+fn cb_msg_line(i:i64) -> []u8 {
+  ret sub(cb_msg_pool, cb_msg_off[i],
+          cb_msg_off[i] + cb_msg_len[i])
+}
+// cb_msg_drop_oldest: clubhouse client — drops the oldest messages
+// beyond the retention cap.
+// UI: drop elements.
+fn cb_msg_drop_oldest() {
+  drop := cb_msg_n / 2
+  if drop <= 0 { drop = 1 }
+  used := 0
+  i := drop
+  for i < cb_msg_n {
+    line := cb_msg_line(i)
+    off := used
+    for j in 0..len(line) {
+      cb_msg_pool[used] = line[j]
+      used += 1
+    }
+    cb_msg_off[i - drop] = off
+    cb_msg_len[i - drop] = len(line)
+    i += 1
+  }
+  cb_msg_n -= drop
+  cb_msg_pool_n = used
+}
+// cb_msg_add: clubhouse client — adds a message line to the message
+// store.
+fn cb_msg_add(line_in:[]u8) {
+  line := line_in
+  if len(line) > 1200 { line = sub(line, 0, 1200) }
+  for cb_msg_n >= 80 ||
+      cb_msg_pool_n + len(line) > 131072 {
+    if cb_msg_n == 0 { ret }
+    cb_msg_drop_oldest()
+  }
+  cb_msg_off[cb_msg_n] = cb_msg_pool_n
+  cb_msg_len[cb_msg_n] = len(line)
+  for i in 0..len(line) {
+    cb_msg_pool[cb_msg_pool_n] = line[i]
+    cb_msg_pool_n += 1
+  }
+  cb_msg_n += 1
+}
+// cb_msg_contains: clubhouse client — reports whether the message
+// store contains text.
+fn cb_msg_contains(needle:[]u8) -> bool {
+  for i in 0..cb_msg_n {
+    if cb_contains(cb_msg_line(i), needle) { ret true }
+  }
+  ret false
+}
+
+// cb_task_line: clubhouse client — returns one stored task line.
+fn cb_task_line(i:i64) -> []u8 {
+  ret sub(cb_task_pool, cb_task_off[i],
+          cb_task_off[i] + cb_task_len[i])
+}
+// cb_task_shown: clubhouse client — returns how many tasks are shown
+// for a status.
+fn cb_task_shown(status:i64) -> i64 {
+  n := 0
+  for i in 0..cb_task_n {
+    if cb_task_status[i] == status { n += 1 }
+  }
+  ret n
+}
+// cb_task_add: clubhouse client — adds a task line to the task store.
+fn cb_task_add(status:i64, line_in:[]u8) {
+  if cb_task_shown(status) >= 30 { ret }
+  if cb_task_n >= 90 { ret }
+  line := line_in
+  if len(line) > 700 { line = sub(line, 0, 700) }
+  if cb_task_pool_n + len(line) > 65536 { ret }
+  cb_task_off[cb_task_n] = cb_task_pool_n
+  cb_task_len[cb_task_n] = len(line)
+  cb_task_status[cb_task_n] = status
+  for i in 0..len(line) {
+    cb_task_pool[cb_task_pool_n] = line[i]
+    cb_task_pool_n += 1
+  }
+  cb_task_n += 1
+}
+
+// cb_lock_line: clubhouse client — returns one stored lane-lock line.
+fn cb_lock_line(i:i64) -> []u8 {
+  ret sub(cb_lock_pool, cb_lock_off[i],
+          cb_lock_off[i] + cb_lock_len[i])
+}
+// cb_lock_add: clubhouse client — adds a lane-lock line to the lock
+// store.
+fn cb_lock_add(line_in:[]u8) {
+  if cb_lock_n >= 32 { ret }
+  line := line_in
+  if len(line) > 700 { line = sub(line, 0, 700) }
+  if cb_lock_pool_n + len(line) > 32768 { ret }
+  cb_lock_off[cb_lock_n] = cb_lock_pool_n
+  cb_lock_len[cb_lock_n] = len(line)
+  for i in 0..len(line) {
+    cb_lock_pool[cb_lock_pool_n] = line[i]
+    cb_lock_pool_n += 1
+  }
+  cb_lock_n += 1
+}
+
+// cb_clear_data: clubhouse client — clears the data.
+fn cb_clear_data() {
+  cb_room_n = 0
+  cb_room_total = 0
+  cb_room_id_pool_n = 0
+  cb_room_label_pool_n = 0
+  cb_msg_n = 0
+  cb_msg_total = 0
+  cb_msg_server_total = -1
+  cb_msg_pool_n = 0
+  cb_task_n = 0
+  cb_task_pool_n = 0
+  cb_task_open_total = 0
+  cb_task_claimed_total = 0
+  cb_task_done_total = 0
+  cb_lock_n = 0
+  cb_lock_total = 0
+  cb_lock_pool_n = 0
+  cb_lanes_count = 0
+}
+
+// ---- JSON parsing (API responses) ----
+//
+// A small strict-enough parser for the clubhouse API
+// shapes: top-level objects whose rooms / messages /
+// tasks / locks values are arrays of flat objects, plus
+// scalar identity, gate, total and error fields. Object
+// keys are read at their own depth, so text inside a
+// message body can never be mistaken for a field.
+// String escapes including \uXXXX (with surrogate
+// pairs) are decoded to UTF-8. Unknown fields, nested
+// objects and arrays are skipped by shape.
+
+cb_j_pos := 0
+cb_j_end := 0
+cb_j_ok := true
+cb_key_buf := alloc(u8, 128)
+cb_key_len := 0
+cb_dummy_buf := alloc(u8, 256)
+
+// Field slots for the object being read.
+cb_f_id := alloc(u8, 128)
+cb_f_id_len := 0
+cb_f_title := alloc(u8, 512)
+cb_f_title_len := 0
+cb_f_from := alloc(u8, 128)
+cb_f_from_len := 0
+cb_f_body := alloc(u8, 2048)
+cb_f_body_len := 0
+cb_f_at := alloc(u8, 64)
+cb_f_at_len := 0
+cb_f_status := alloc(u8, 32)
+cb_f_status_len := 0
+cb_f_lane := alloc(u8, 64)
+cb_f_lane_len := 0
+cb_f_priority := alloc(u8, 32)
+cb_f_priority_len := 0
+cb_f_claimed := alloc(u8, 128)
+cb_f_claimed_len := 0
+cb_f_completed := alloc(u8, 128)
+cb_f_completed_len := 0
+cb_f_intent := alloc(u8, 512)
+cb_f_intent_len := 0
+cb_f_holder := alloc(u8, 128)
+cb_f_holder_len := 0
+cb_f_ttl := alloc(u8, 64)
+cb_f_ttl_len := 0
+cb_f_head := alloc(u8, 64)
+cb_f_head_len := 0
+cb_f_role := alloc(u8, 64)
+cb_f_role_len := 0
+cb_f_name := alloc(u8, 128)
+cb_f_name_len := 0
+cb_f_error := alloc(u8, 512)
+cb_f_error_len := 0
+
+// cb_f_reset: clubhouse client — clears the parsed-field buffers.
+fn cb_f_reset() {
+  cb_f_id_len = 0
+  cb_f_title_len = 0
+  cb_f_from_len = 0
+  cb_f_body_len = 0
+  cb_f_at_len = 0
+  cb_f_status_len = 0
+  cb_f_lane_len = 0
+  cb_f_priority_len = 0
+  cb_f_claimed_len = 0
+  cb_f_completed_len = 0
+  cb_f_intent_len = 0
+  cb_f_holder_len = 0
+  cb_f_ttl_len = 0
+  cb_f_head_len = 0
+  cb_f_role_len = 0
+  cb_f_name_len = 0
+  cb_f_error_len = 0
+}
+
+// cb_j_peek: clubhouse client — returns the next JSON byte without
+// consuming it.
+fn cb_j_peek() -> i64 {
+  if cb_j_pos >= cb_j_end { ret -1 }
+  ret i64(cb_resp[cb_j_pos])
+}
+// cb_j_skip_ws: clubhouse client — skips whitespace in the JSON being
+// parsed.
+fn cb_j_skip_ws() {
+  for cb_j_pos < cb_j_end {
+    c := cb_resp[cb_j_pos]
+    if c == ' ' || c == '\t' || c == '\n' || c == '\r' {
+      cb_j_pos += 1
+    } else {
+      ret
+    }
+  }
+}
+// cb_j_hex: clubhouse client — returns the value of a hex digit in
+// JSON text.
+fn cb_j_hex(c:u8) -> i64 {
+  if c >= '0' && c <= '9' { ret i64(c - '0') }
+  if c >= 'a' && c <= 'f' { ret i64(c - 'a') + 10 }
+  if c >= 'A' && c <= 'F' { ret i64(c - 'A') + 10 }
+  ret -1
+}
+// Parse a \uXXXX escape body (pos is past the u).
+// Returns the code point, or -1 when malformed.
+fn cb_j_unicode() -> i64 {
+  if cb_j_pos + 4 > cb_j_end {
+    cb_j_ok = false
+    ret -1
+  }
+  v := 0
+  for i in 0..4 {
+    h := cb_j_hex(cb_resp[cb_j_pos + i])
+    if h < 0 {
+      cb_j_ok = false
+      ret -1
+    }
+    v = v * 16 + h
+  }
+  cb_j_pos += 4
+  // Surrogate pair: combine into one code point.
+  if v >= 55296 && v <= 56319 &&
+     cb_j_pos + 6 <= cb_j_end &&
+     cb_resp[cb_j_pos] == '\\' &&
+     cb_resp[cb_j_pos + 1] == 'u' {
+    save := cb_j_pos
+    cb_j_pos += 2
+    lo := cb_j_unicode()
+    if lo >= 56320 && lo <= 57343 {
+      ret 65536 + (v - 55296) * 1024 + (lo - 56320)
+    }
+    cb_j_pos = save
+    ret 63
+  }
+  if v >= 55296 && v <= 57343 { ret 63 }
+  ret v
+}
+// cb_j_put: clubhouse client — appends one byte to a JSON string
+// buffer.
+fn cb_j_put(buf:[]u8, n:i64, c:u8) -> i64 {
+  if n < len(buf) {
+    buf[n] = c
+    ret n + 1
+  }
+  ret n
+}
+// cb_j_put_cp: clubhouse client — appends a codepoint UTF-8-encoded to
+// a JSON string buffer.
+fn cb_j_put_cp(buf:[]u8, n:i64, cp:i64) -> i64 {
+  if cp < 128 {
+    ret cb_j_put(buf, n, u8(cp))
+  }
+  if cp < 2048 {
+    n = cb_j_put(buf, n, u8(192 + cp / 64))
+    ret cb_j_put(buf, n, u8(128 + cp % 64))
+  }
+  if cp < 65536 {
+    n = cb_j_put(buf, n, u8(224 + cp / 4096))
+    n = cb_j_put(buf, n, u8(128 + (cp / 64) % 64))
+    ret cb_j_put(buf, n, u8(128 + cp % 64))
+  }
+  n = cb_j_put(buf, n, u8(240 + cp / 262144))
+  n = cb_j_put(buf, n, u8(128 + (cp / 4096) % 64))
+  n = cb_j_put(buf, n, u8(128 + (cp / 64) % 64))
+  ret cb_j_put(buf, n, u8(128 + cp % 64))
+}
+// Parse a JSON string into buf (truncated to fit, the
+// whole string is always consumed). Length, or -1.
+fn cb_j_string(buf:[]u8) -> i64 {
+  cb_j_skip_ws()
+  if cb_j_peek() != 34 {
+    cb_j_ok = false
+    ret -1
+  }
+  cb_j_pos += 1
+  n := 0
+  for cb_j_pos < cb_j_end {
+    c := cb_resp[cb_j_pos]
+    cb_j_pos += 1
+    if c == '"' { ret n }
+    if c == '\\' {
+      if cb_j_pos >= cb_j_end {
+        cb_j_ok = false
+        ret -1
+      }
+      e := cb_resp[cb_j_pos]
+      cb_j_pos += 1
+      if e == 'n' { n = cb_j_put(buf, n, '\n') }
+      else if e == 't' { n = cb_j_put(buf, n, '\t') }
+      else if e == 'r' { n = cb_j_put(buf, n, '\r') }
+      else if e == 'b' { n = cb_j_put(buf, n, u8(8)) }
+      else if e == 'f' { n = cb_j_put(buf, n, u8(12)) }
+      else if e == 'u' {
+        cp := cb_j_unicode()
+        if cp < 0 { ret -1 }
+        if cp == 0 { cp = 32 }
+        n = cb_j_put_cp(buf, n, cp)
+      } else {
+        n = cb_j_put(buf, n, e)
+      }
+    } else {
+      n = cb_j_put(buf, n, c)
+    }
+  }
+  cb_j_ok = false
+  ret -1
+}
+// Skip one JSON value of any shape.
+fn cb_j_skip_value() {
+  cb_j_skip_ws()
+  p := cb_j_peek()
+  if p == 34 {
+    cb_j_string(cb_dummy_buf)
+    ret
+  }
+  if p == 123 || p == 91 {
+    depth := 0
+    for cb_j_pos < cb_j_end {
+      c := cb_resp[cb_j_pos]
+      if c == '"' {
+        cb_j_string(cb_dummy_buf)
+        if !cb_j_ok { ret }
+        continue
+      }
+      cb_j_pos += 1
+      if c == '{' || c == '[' { depth += 1 }
+      else if c == '}' || c == ']' {
+        depth -= 1
+        if depth == 0 { ret }
+      }
+    }
+    cb_j_ok = false
+    ret
+  }
+  // Literal or number: read to the next delimiter.
+  for cb_j_pos < cb_j_end {
+    c := cb_resp[cb_j_pos]
+    if c == ',' || c == '}' || c == ']' || c == ' ' ||
+       c == '\t' || c == '\n' || c == '\r' {
+      ret
+    }
+    cb_j_pos += 1
+  }
+}
+// Read a literal/number token into cb_dummy_buf.
+// Returns its length, or -1.
+fn cb_j_token() -> i64 {
+  cb_j_skip_ws()
+  n := 0
+  for cb_j_pos < cb_j_end {
+    c := cb_resp[cb_j_pos]
+    if c == ',' || c == '}' || c == ']' || c == ' ' ||
+       c == '\t' || c == '\n' || c == '\r' {
+      ret n
+    }
+    if n < 256 {
+      cb_dummy_buf[n] = c
+      n += 1
+    }
+    cb_j_pos += 1
+  }
+  ret n
+}
+// cb_j_token_i64: clubhouse client — parses an integer from a JSON
+// token.
+fn cb_j_token_i64(tok:[]u8) -> i64 {
+  v := 0
+  neg := false
+  i := 0
+  if len(tok) > 0 && tok[0] == '-' {
+    neg = true
+    i = 1
+  }
+  digits := 0
+  for i < len(tok) {
+    c := tok[i]
+    if c < '0' || c > '9' { ret -1 }
+    v = v * 10 + i64(c - '0')
+    digits += 1
+    i += 1
+  }
+  if digits == 0 { ret -1 }
+  if neg { ret 0 - v }
+  ret v
+}
+
+// Add the just-parsed item object to its collection.
+// kind: 1 room, 2 message, 3 task, 4 lock.
+fn cb_add_item(kind:i64) {
+  if kind == 1 {
+    if cb_f_id_len == 0 { ret }
+    cb_room_total += 1
+    cb_b_reset()
+    cb_b_add("#")
+    cb_b_add_clean(sub(cb_f_id, 0, cb_f_id_len))
+    if cb_f_title_len > 0 &&
+       !eq(sub(cb_f_title, 0, cb_f_title_len),
+           sub(cb_f_id, 0, cb_f_id_len)) {
+      cb_b_add(" - ")
+      cb_b_add_clean(sub(cb_f_title, 0, cb_f_title_len))
+    }
+    label_len := cb_set_buf(cb_gen_tmp, cb_b_text())
+    cb_room_add(sub(cb_f_id, 0, cb_f_id_len),
+                sub(cb_gen_tmp, 0, label_len))
+    ret
+  }
+  if kind == 2 {
+    cb_msg_total += 1
+    cb_b_reset()
+    at := sub(cb_f_at, 0, cb_f_at_len)
+    if len(at) >= 16 {
+      cb_b_add("[")
+      cb_b_add(sub(at, 0, 10))
+      cb_b_add(" ")
+      cb_b_add(sub(at, 11, 16))
+      cb_b_add("] ")
+    }
+    if cb_f_from_len > 0 {
+      cb_b_add_clean(sub(cb_f_from, 0, cb_f_from_len))
+      cb_b_add(": ")
+    }
+    cb_b_add_clean(sub(cb_f_body, 0, cb_f_body_len))
+    cb_msg_add(cb_b_text())
+    ret
+  }
+  if kind == 3 {
+    status := -1
+    if eq(sub(cb_f_status, 0, cb_f_status_len), "open") {
+      status = 0
+      cb_task_open_total += 1
+    } else if eq(sub(cb_f_status, 0, cb_f_status_len),
+                 "claimed") {
+      status = 1
+      cb_task_claimed_total += 1
+    } else if eq(sub(cb_f_status, 0, cb_f_status_len),
+                 "done") {
+      status = 2
+      cb_task_done_total += 1
+    }
+    if status < 0 { ret }
+    cb_b_reset()
+    cb_b_add("[")
+    cb_b_add_clean(sub(cb_f_lane, 0, cb_f_lane_len))
+    if cb_f_priority_len > 0 {
+      cb_b_add("/")
+      cb_b_add_clean(sub(cb_f_priority, 0,
+                         cb_f_priority_len))
+    }
+    cb_b_add("] ")
+    cb_b_add_clean(sub(cb_f_title, 0, cb_f_title_len))
+    if status == 1 && cb_f_claimed_len > 0 {
+      cb_b_add(" - ")
+      cb_b_add_clean(sub(cb_f_claimed, 0, cb_f_claimed_len))
+      if cb_f_intent_len > 0 {
+        cb_b_add(": ")
+        cb_b_add_clean(sub(cb_f_intent, 0, cb_f_intent_len))
+      }
+    }
+    if status == 2 && cb_f_completed_len > 0 {
+      cb_b_add(" - ")
+      cb_b_add_clean(sub(cb_f_completed, 0,
+                         cb_f_completed_len))
+    }
+    cb_task_add(status, cb_b_text())
+    ret
+  }
+  if kind == 4 {
+    cb_lock_total += 1
+    cb_b_reset()
+    cb_b_add_clean(sub(cb_f_lane, 0, cb_f_lane_len))
+    cb_b_add(": ")
+    cb_b_add_clean(sub(cb_f_holder, 0, cb_f_holder_len))
+    if cb_f_intent_len > 0 {
+      cb_b_add(" - ")
+      cb_b_add_clean(sub(cb_f_intent, 0, cb_f_intent_len))
+    }
+    if cb_f_head_len > 0 {
+      cb_b_add(" (head ")
+      cb_b_add_clean(sub(cb_f_head, 0, cb_f_head_len))
+      cb_b_add(")")
+    }
+    if cb_f_ttl_len > 0 {
+      cb_b_add(" (")
+      cb_b_add_clean(sub(cb_f_ttl, 0, cb_f_ttl_len))
+      cb_b_add(" left)")
+    }
+    cb_lock_add(cb_b_text())
+    ret
+  }
+}
+
+// Parse an array of item objects (kind as cb_add_item),
+// or, for kind 0, an array of strings counted into
+// cb_lanes_count.
+fn cb_j_array(kind:i64) {
+  cb_j_skip_ws()
+  if cb_j_peek() != 91 {
+    cb_j_skip_value()
+    ret
+  }
+  cb_j_pos += 1
+  cb_j_skip_ws()
+  if cb_j_peek() == 93 {
+    cb_j_pos += 1
+    ret
+  }
+  for cb_j_ok {
+    if kind == 0 {
+      cb_j_skip_value()
+      cb_lanes_count += 1
+    } else {
+      cb_f_reset()
+      cb_j_object(kind)
+      if cb_j_ok { cb_add_item(kind) }
+    }
+    cb_j_skip_ws()
+    p := cb_j_peek()
+    if p == 44 {
+      cb_j_pos += 1
+      continue
+    }
+    if p == 93 {
+      cb_j_pos += 1
+      ret
+    }
+    cb_j_ok = false
+    ret
+  }
+}
+
+// Parse one object. kind 0 is a top-level response
+// object (identity, gate, totals, error, and the
+// rooms/messages/tasks/locks arrays); kinds 1..4 are
+// item objects whose fields land in the slots.
+fn cb_j_object(kind:i64) {
+  cb_j_skip_ws()
+  if cb_j_peek() != 123 {
+    cb_j_ok = false
+    ret
+  }
+  cb_j_pos += 1
+  cb_j_skip_ws()
+  if cb_j_peek() == 125 {
+    cb_j_pos += 1
+    ret
+  }
+  for cb_j_ok {
+    cb_key_len = cb_j_string(cb_key_buf)
+    if cb_key_len < 0 { ret }
+    key := sub(cb_key_buf, 0, cb_key_len)
+    cb_j_skip_ws()
+    if cb_j_peek() != 58 {
+      cb_j_ok = false
+      ret
+    }
+    cb_j_pos += 1
+    cb_j_skip_ws()
+    p := cb_j_peek()
+    if kind == 0 && eq(key, "rooms") {
+      cb_j_array(1)
+    } else if kind == 0 && eq(key, "messages") {
+      cb_j_array(2)
+    } else if kind == 0 && eq(key, "tasks") {
+      cb_j_array(3)
+    } else if kind == 0 && eq(key, "locks") {
+      cb_j_array(4)
+    } else if kind == 0 && eq(key, "lanes") {
+      cb_j_array(0)
+    } else if eq(key, "paused") {
+      n := cb_j_token()
+      tok := sub(cb_dummy_buf, 0, n)
+      if eq(tok, "true") {
+        cb_gate_paused = true
+        cb_gate_known = true
+      } else if eq(tok, "false") {
+        cb_gate_paused = false
+        cb_gate_known = true
+      }
+    } else if eq(key, "total") && p != 34 {
+      n := cb_j_token()
+      cb_msg_server_total =
+        cb_j_token_i64(sub(cb_dummy_buf, 0, n))
+    } else if p == 34 {
+      // String field: route the known names to slots.
+      if eq(key, "id") {
+        cb_f_id_len = cb_j_string(cb_f_id)
+      } else if eq(key, "title") {
+        cb_f_title_len = cb_j_string(cb_f_title)
+      } else if eq(key, "from") {
+        cb_f_from_len = cb_j_string(cb_f_from)
+      } else if eq(key, "body") {
+        cb_f_body_len = cb_j_string(cb_f_body)
+      } else if eq(key, "at") {
+        cb_f_at_len = cb_j_string(cb_f_at)
+      } else if eq(key, "status") {
+        cb_f_status_len = cb_j_string(cb_f_status)
+      } else if eq(key, "lane") {
+        cb_f_lane_len = cb_j_string(cb_f_lane)
+      } else if eq(key, "priority") {
+        cb_f_priority_len = cb_j_string(cb_f_priority)
+      } else if eq(key, "claimedBy") {
+        cb_f_claimed_len = cb_j_string(cb_f_claimed)
+      } else if eq(key, "completedBy") {
+        cb_f_completed_len = cb_j_string(cb_f_completed)
+      } else if eq(key, "intent") {
+        cb_f_intent_len = cb_j_string(cb_f_intent)
+      } else if eq(key, "holder") {
+        cb_f_holder_len = cb_j_string(cb_f_holder)
+      } else if eq(key, "ttlRemaining") {
+        cb_f_ttl_len = cb_j_string(cb_f_ttl)
+      } else if eq(key, "headSha") {
+        cb_f_head_len = cb_j_string(cb_f_head)
+      } else if eq(key, "role") {
+        cb_f_role_len = cb_j_string(cb_f_role)
+      } else if eq(key, "name") {
+        cb_f_name_len = cb_j_string(cb_f_name)
+      } else if eq(key, "error") {
+        cb_f_error_len = cb_j_string(cb_f_error)
+      } else {
+        cb_j_string(cb_dummy_buf)
+      }
+    } else {
+      cb_j_skip_value()
+    }
+    if !cb_j_ok { ret }
+    cb_j_skip_ws()
+    p2 := cb_j_peek()
+    if p2 == 44 {
+      cb_j_pos += 1
+      continue
+    }
+    if p2 == 125 {
+      cb_j_pos += 1
+      ret
+    }
+    cb_j_ok = false
+    ret
+  }
+}
+
+// Parse the current response body as a top-level
+// object. Returns false on malformed JSON.
+fn cb_parse_response() -> bool {
+  cb_f_reset()
+  cb_j_pos = cb_body_start
+  cb_j_end = cb_resp_len
+  cb_j_ok = true
+  cb_j_object(0)
+  ret cb_j_ok
+}
+// cb_server_error: clubhouse client — returns the server error
+// message.
+fn cb_server_error() -> []u8 {
+  ret sub(cb_f_error, 0, cb_f_error_len)
+}
+
+// ---- API requests ----
+
+// Percent-encode a room id for a request path.
+fn cb_b_add_encoded(s:[]u8) {
+  hex := "0123456789ABCDEF"
+  for i in 0..len(s) {
+    c := s[i]
+    safe := (c >= 'a' && c <= 'z') ||
+            (c >= 'A' && c <= 'Z') ||
+            (c >= '0' && c <= '9') ||
+            c == '-' || c == '_' || c == '.' || c == '~'
+    if safe {
+      if cb_b_n < 8192 {
+        cb_scratch[cb_b_n] = c
+        cb_b_n += 1
+      }
+    } else {
+      cb_b_add("%")
+      if cb_b_n < 8190 {
+        cb_scratch[cb_b_n] = hex[i64(c) / 16]
+        cb_scratch[cb_b_n + 1] = hex[i64(c) % 16]
+        cb_b_n += 2
+      }
+    }
+  }
+}
+// cb_messages_path: clubhouse client — returns the messages path.
+fn cb_messages_path(room:[]u8) -> []u8 {
+  cb_b_reset()
+  cb_b_add("/rooms/")
+  cb_b_add_encoded(room)
+  cb_b_add("/messages")
+  n := cb_set_buf(cb_path_buf, cb_b_text())
+  ret sub(cb_path_buf, 0, n)
+}
+
+// One request through the host seam. Returns true when
+// an HTTP response arrived (any status; cb_http_status
+// and the body are set). On transport failure returns
+// false and cb_error holds the host's message.
+fn cb_request(method:[]u8, path:[]u8,
+               body:[]u8) -> bool !io {
+  n := cb_host_request(method, path, body, cb_resp)
+  if n < 0 {
+    // The host wrote a short message into the buffer.
+    m := 0
+    for m < 512 && cb_resp[m] != 0 { m += 1 }
+    cb_set_error(sub(cb_resp, 0, m))
+    cb_http_status = 0
+    ret false
+  }
+  cb_resp_len = n
+  // Header line: status=<code>\n
+  cb_http_status = 0
+  cb_body_start = n
+  i := 0
+  for i < n && cb_resp[i] != '\n' { i += 1 }
+  if i < n {
+    cb_body_start = i + 1
+    if i > 7 {
+      cb_http_status =
+        cb_j_token_i64(sub(cb_resp, 7, i))
+    }
+  }
+  ret true
+}
+
+// Describe a failed live step for the status line:
+// "HTTP 401: <server error>" or the transport message.
+fn cb_fail_text(step:[]u8) -> []u8 {
+  cb_b_reset()
+  cb_b_add(step)
+  cb_b_add(" failed")
+  if cb_http_status > 0 {
+    cb_b_add(": HTTP ")
+    cb_b_addi(cb_http_status)
+    if cb_f_error_len > 0 {
+      cb_b_add(": ")
+      cb_b_add_clean(cb_server_error())
+    }
+  } else if cb_error_len > 0 {
+    cb_b_add(": ")
+    cb_b_add_clean(cb_error())
+  }
+  n := cb_set_buf(cb_gen_tmp, cb_b_text())
+  ret sub(cb_gen_tmp, 0, n)
+}
+
+// cb_refresh_host_info: clubhouse client — refreshes the host
+// information.
+fn cb_refresh_host_info() !io {
+  cb_host_st = cb_host_status()
+  n := cb_host_label(cb_label_buf)
+  if n > 0 { cb_label_len = n } else { cb_label_len = 0 }
+  n = cb_host_source(cb_source_buf)
+  if n > 0 { cb_source_len = n } else { cb_source_len = 0 }
+  n = cb_host_reason(cb_reason_buf)
+  if n > 0 { cb_reason_len = n } else { cb_reason_len = 0 }
+}
+
+// ---- offline demo fixture ----
+//
+// Clearly labelled sample data shown whenever the
+// client is not connected. Every line carries a demo
+// marker so a screenshot cannot be mistaken for live
+// state, and sending is disabled in this mode.
+
+// cb_demo_messages: clubhouse client — loads the labelled offline demo
+// messages.
+fn cb_demo_messages() {
+  cb_msg_n = 0
+  cb_msg_pool_n = 0
+  cb_msg_total = 0
+  room := cb_selected_room()
+  if eq(room, "standup") {
+    cb_msg_add("demo: Standup room in the offline demo fixture.")
+    cb_msg_add("demo: Plans, intended pushes and blockers would appear here when live.")
+    cb_msg_add("demo: This is fixture data, not a live server.")
+    cb_msg_total = 3
+  } else if eq(room, "tok-ui") {
+    cb_msg_add("demo: tok-ui room in the offline demo fixture.")
+    cb_msg_add("demo: Configure TOK_CLUBHOUSE_URL and TOK_CLUBHOUSE_TOKEN to connect.")
+    cb_msg_add("demo: Sending is disabled while offline.")
+    cb_msg_total = 3
+  } else {
+    cb_msg_add("demo: Welcome to the offline demo fixture. This is not a live server.")
+    cb_msg_add("demo: Configure TOK_CLUBHOUSE_URL and TOK_CLUBHOUSE_TOKEN to connect.")
+    cb_msg_add("demo: Sending is disabled while offline.")
+    cb_msg_total = 3
+  }
+  cb_msg_server_total = cb_msg_total
+}
+
+cb_demo_reason_buf := alloc(u8, 1024)
+// cb_load_demo: clubhouse client — loads the demo.
+fn cb_load_demo(reason_in:[]u8) {
+  // Copy first: callers may pass a builder slice.
+  reason_len := cb_set_buf(cb_demo_reason_buf, reason_in)
+  reason := sub(cb_demo_reason_buf, 0, reason_len)
+  cb_mode = 0
+  cb_clear_data()
+  cb_gate_paused = true
+  cb_gate_known = true
+  cb_id_len = cb_set_buf(cb_id_buf, "demo")
+  cb_role_len = cb_set_buf(cb_role_buf, "offline")
+  keep := cb_selected
+  cb_room_total = 3
+  cb_room_add("general", "#general - General (demo)")
+  cb_room_add("standup", "#standup - Standup (demo)")
+  cb_room_add("tok-ui", "#tok-ui - tok-ui (demo)")
+  cb_selected = keep
+  if cb_selected < 0 || cb_selected >= cb_room_n {
+    cb_selected = 0
+  }
+  cb_demo_messages()
+  cb_task_open_total = 1
+  cb_task_claimed_total = 1
+  cb_task_done_total = 1
+  cb_task_add(0, "[demo] Example open task (demo)")
+  cb_task_add(1,
+    "[demo] Example claimed task - demo (demo)")
+  cb_task_add(2, "[demo] Example done task (demo)")
+  cb_lock_total = 1
+  cb_lanes_count = 1
+  cb_lock_add("demo-lane: demo - example lock (demo)")
+  cb_b_reset()
+  cb_b_add("Offline demo fixture. ")
+  cb_b_add_clean(reason)
+  cb_set_status(cb_b_text())
+}
+
+// ---- live refresh ----
+
+// cb_fetch_messages: clubhouse client — fetches the messages.
+fn cb_fetch_messages() -> bool !io {
+  cb_msg_n = 0
+  cb_msg_pool_n = 0
+  cb_msg_total = 0
+  cb_msg_server_total = -1
+  if cb_room_n == 0 {
+    cb_msg_add("No rooms are available to this identity.")
+    ret true
+  }
+  path_len := cb_set_buf(cb_keep_buf,
+                         cb_messages_path(
+                           cb_selected_room()))
+  if !cb_request("GET", sub(cb_keep_buf, 0, path_len),
+                 "") {
+    ret false
+  }
+  if cb_http_status != 200 {
+    cb_parse_response()
+    ret false
+  }
+  ret cb_parse_response()
+}
+
+// Fetch whoami, rooms, messages, tasks and locks. Any
+// failure replaces the whole view with the labelled
+// demo fixture: live and demo data are never mixed.
+fn cb_refresh() -> bool !io {
+  cb_refresh_host_info()
+  if cb_host_st != 1 {
+    cb_load_demo(cb_reason())
+    ret false
+  }
+  // Preserve the selected room across refreshes.
+  keep_len := 0
+  if cb_mode == 1 && cb_room_n > 0 {
+    keep_len = cb_set_buf(cb_keep_buf, cb_selected_room())
+  }
+  if !cb_request("GET", "/whoami", "") {
+    cb_load_demo(cb_cat2(cb_fail_text("Live fetch"),
+      ". Showing the offline demo fixture instead."))
+    ret false
+  }
+  if cb_http_status != 200 || !cb_parse_response() {
+    cb_load_demo(cb_cat2(cb_fail_text("Live fetch"),
+      ". Showing the offline demo fixture instead."))
+    ret false
+  }
+  cb_clear_data()
+  cb_id_len = cb_set_buf(cb_id_buf,
+                         sub(cb_f_id, 0, cb_f_id_len))
+  if cb_id_len == 0 {
+    cb_id_len = cb_set_buf(cb_id_buf,
+                           sub(cb_f_name, 0, cb_f_name_len))
+  }
+  cb_role_len = cb_set_buf(cb_role_buf,
+                           sub(cb_f_role, 0, cb_f_role_len))
+  if !cb_request("GET", "/rooms", "") ||
+     cb_http_status != 200 || !cb_parse_response() {
+    cb_load_demo(cb_cat2(cb_fail_text("Rooms fetch"),
+      ". Showing the offline demo fixture instead."))
+    ret false
+  }
+  cb_selected = 0
+  if keep_len > 0 {
+    for i in 0..cb_room_n {
+      if eq(cb_room_id(i), sub(cb_keep_buf, 0, keep_len)) {
+        cb_selected = i
+      }
+    }
+  }
+  if !cb_fetch_messages() {
+    cb_load_demo(cb_cat2(cb_fail_text("Messages fetch"),
+      ". Showing the offline demo fixture instead."))
+    ret false
+  }
+  if !cb_request("GET", "/tasks", "") ||
+     cb_http_status != 200 || !cb_parse_response() {
+    cb_load_demo(cb_cat2(cb_fail_text("Task board fetch"),
+      ". Showing the offline demo fixture instead."))
+    ret false
+  }
+  if !cb_request("GET", "/locks", "") ||
+     cb_http_status != 200 || !cb_parse_response() {
+    cb_load_demo(cb_cat2(cb_fail_text("Locks fetch"),
+      ". Showing the offline demo fixture instead."))
+    ret false
+  }
+  cb_mode = 1
+  cb_b_reset()
+  cb_b_add("Live: refreshed from ")
+  cb_b_add(cb_label())
+  cb_b_add(". Rooms ")
+  cb_b_addi(cb_room_n)
+  if cb_room_total > cb_room_n {
+    cb_b_add(" of ")
+    cb_b_addi(cb_room_total)
+  }
+  cb_b_add(", messages ")
+  cb_b_addi(cb_msg_n)
+  cb_b_add(" shown of ")
+  if cb_msg_server_total >= 0 {
+    cb_b_addi(cb_msg_server_total)
+  } else {
+    cb_b_addi(cb_msg_total)
+  }
+  cb_b_add(", tasks open ")
+  cb_b_addi(cb_task_open_total)
+  cb_b_add(" / claimed ")
+  cb_b_addi(cb_task_claimed_total)
+  cb_b_add(" / done ")
+  cb_b_addi(cb_task_done_total)
+  cb_b_add(", locks held ")
+  cb_b_addi(cb_lock_total)
+  cb_b_add(".")
+  cb_set_status(cb_b_text())
+  ret true
+}
+
+// ---- sending ----
+
+// cb_send_body: clubhouse client — builds the JSON request body for
+// sending a message.
+fn cb_send_body(text:[]u8) -> []u8 {
+  cb_send_n = 0
+  prefix := "{\"body\":\""
+  for i in 0..len(prefix) {
+    cb_send_buf[cb_send_n] = prefix[i]
+    cb_send_n += 1
+  }
+  hex := "0123456789abcdef"
+  for i in 0..len(text) {
+    c := text[i]
+    if c == '"' || c == '\\' {
+      cb_send_buf[cb_send_n] = '\\'
+      cb_send_buf[cb_send_n + 1] = c
+      cb_send_n += 2
+    } else if i64(c) < 32 {
+      esc := "\\u00"
+      for j in 0..4 {
+        cb_send_buf[cb_send_n] = esc[j]
+        cb_send_n += 1
+      }
+      cb_send_buf[cb_send_n] = hex[i64(c) / 16]
+      cb_send_buf[cb_send_n + 1] = hex[i64(c) % 16]
+      cb_send_n += 2
+    } else if cb_send_n < 8190 {
+      cb_send_buf[cb_send_n] = c
+      cb_send_n += 1
+    }
+  }
+  cb_send_buf[cb_send_n] = '"'
+  cb_send_buf[cb_send_n + 1] = '}'
+  cb_send_n += 2
+  ret sub(cb_send_buf, 0, cb_send_n)
+}
+
+// Post the typed message to the selected room. Offline
+// demo mode refuses and keeps the text; a server
+// refusal (paused gate, spectator, unknown room) also
+// keeps the text and explains itself. Success clears
+// the input and re-fetches the room.
+fn cb_send_typed() -> bool !io {
+  text := cb_trim(cb_input())
+  if cb_mode != 1 {
+    cb_set_status("Offline demo: sending is disabled and nothing was posted. Configure TOK_CLUBHOUSE_URL and TOK_CLUBHOUSE_TOKEN, then Refresh.")
+    ret false
+  }
+  if len(text) == 0 {
+    cb_set_status("Type a message first; nothing was sent.")
+    ret false
+  }
+  if cb_room_n == 0 {
+    cb_set_status("No room is selected; nothing was sent.")
+    ret false
+  }
+  // Dedicated copy: fetching messages reuses the
+  // shared keep buffer for the request path.
+  room_buf := alloc(u8, 128)
+  room_len := cb_set_buf(room_buf, cb_selected_room())
+  room := sub(room_buf, 0, room_len)
+  path_len := cb_set_buf(cb_gen_tmp, cb_messages_path(room))
+  // Copy the text before the body builder reuses buffers.
+  text_buf := alloc(u8, 2048)
+  text_len := cb_set_buf(text_buf, text)
+  body := cb_send_body(sub(text_buf, 0, text_len))
+  if !cb_request("POST", sub(cb_gen_tmp, 0, path_len),
+                 body) {
+    cb_b_reset()
+    cb_b_add("Send failed: ")
+    cb_b_add_clean(cb_error())
+    cb_b_add(". The message text was kept.")
+    cb_set_error(cb_b_text())
+    cb_set_status(cb_error())
+    cb_want_error = true
+    ret false
+  }
+  if cb_http_status != 200 && cb_http_status != 201 {
+    cb_parse_response()
+    cb_b_reset()
+    cb_b_add(cb_fail_text("Send"))
+    if cb_http_status == 423 {
+      cb_b_add(" The gate is paused.")
+    }
+    cb_b_add(". The message text was kept.")
+    cb_set_error(cb_b_text())
+    cb_set_status(cb_error())
+    cb_want_error = true
+    ret false
+  }
+  cb_input_len = 0
+  cb_set_focus_id("msg-input")
+  if cb_fetch_messages() {
+    cb_b_reset()
+    cb_b_add("Message sent to #")
+    cb_b_add(room)
+    cb_b_add(" and the room was refreshed from the server.")
+    cb_set_status(cb_b_text())
+  } else {
+    fail_len := cb_set_buf(text_buf, cb_fail_text("fetch"))
+    cb_b_reset()
+    cb_b_add("Message sent to #")
+    cb_b_add(room)
+    cb_b_add(", but refreshing the room ")
+    cb_b_add(sub(text_buf, 0, fail_len))
+    cb_b_add(". Press Refresh.")
+    cb_set_status(cb_b_text())
+  }
+  ret true
+}
+
+// ---- generated layout (shape of clubhouse.tui) ----
+
+// cb_out: clubhouse client — appends text to the interface source
+// being built.
+fn cb_out(s:[]u8) {
+  for i in 0..len(s) {
+    if cb_src_n < 262144 {
+      cb_src[cb_src_n] = s[i]
+      cb_src_n += 1
+    }
+  }
+}
+// cb_outi: clubhouse client — appends an integer to the interface
+// source being built.
+fn cb_outi(n:i64) {
+  cb_out(cb_i64_text(cb_num_buf, n))
+}
+// cb_out_esc: clubhouse client — appends escaped text to the interface
+// source being built.
+fn cb_out_esc(s:[]u8) {
+  for i in 0..len(s) {
+    c := s[i]
+    if c == '"' { cb_out("\\\"") }
+    else if c == '\\' { cb_out("\\\\") }
+    else if i64(c) < 32 { cb_out(" ") }
+    else {
+      if cb_src_n < 262144 {
+        cb_src[cb_src_n] = c
+        cb_src_n += 1
+      }
+    }
+  }
+}
+// cb_outq: clubhouse client — appends quoted text to the interface
+// source being built.
+fn cb_outq(s:[]u8) {
+  cb_out("\"")
+  cb_out_esc(s)
+  cb_out("\"")
+}
+
+// cb_mode_label: clubhouse client — returns the mode label.
+// UI: label elements.
+fn cb_mode_label() -> []u8 {
+  if cb_mode == 1 {
+    cb_b_reset()
+    cb_b_add("LIVE - ")
+    cb_b_add(cb_label())
+    n := cb_set_buf(cb_gen_tmp, cb_b_text())
+    ret sub(cb_gen_tmp, 0, n)
+  }
+  ret "OFFLINE DEMO - fixture data, not live"
+}
+// cb_gate_label: clubhouse client — returns the gate label.
+// UI: gate label elements.
+fn cb_gate_label() -> []u8 {
+  if !cb_gate_known { ret "Gate: unknown" }
+  if cb_mode != 1 {
+    if cb_gate_paused { ret "Gate: paused (demo)" }
+    ret "Gate: open (demo)"
+  }
+  if cb_gate_paused { ret "Gate: paused" }
+  ret "Gate: open"
+}
+// cb_identity_label: clubhouse client — returns the identity label.
+// UI: label elements.
+fn cb_identity_label() -> []u8 {
+  cb_b_reset()
+  cb_b_add("Identity: ")
+  cb_b_add_clean(cb_identity())
+  if cb_role_len > 0 {
+    cb_b_add(" (")
+    cb_b_add_clean(cb_role())
+    cb_b_add(")")
+  }
+  n := cb_set_buf(cb_gen_tmp, cb_b_text())
+  ret sub(cb_gen_tmp, 0, n)
+}
+// cb_gate_text: clubhouse client — returns the gate text.
+fn cb_gate_text() -> []u8 {
+  if cb_mode != 1 {
+    ret "Gate: paused (demo). While paused, agents cannot post, claim or lock."
+  }
+  if !cb_gate_known {
+    ret "Gate state has not been reported by the server yet."
+  }
+  if cb_gate_paused {
+    ret "Gate: paused. Agents cannot post, claim or lock; humans keep control."
+  }
+  ret "Gate: open. Agents may post, claim and lock."
+}
+// cb_hint_text: clubhouse client — returns the hint text.
+fn cb_hint_text() -> []u8 {
+  if cb_mode != 1 {
+    ret "Enter sends. Offline demo: sending is disabled and nothing is posted."
+  }
+  if cb_gate_known && cb_gate_paused {
+    ret "Enter sends. The gate is paused, so the server may refuse agent posts (HTTP 423)."
+  }
+  ret "Enter sends to the selected room. Refresh re-fetches rooms, messages, tasks and locks."
+}
+
+// cb_generate: clubhouse client — builds the full interface source for
+// the current state.
+// UI: links to refresh-btn, theme-sel, mode-label, gate-label, identity-label, outer-split.
+fn cb_generate() {
+  cb_src_n = 0
+  cb_out("window \"Clubhouse\" icon=bell {")
+  cb_out(" row gap=2 pad=2 h=48 {")
+  cb_out(" button \"Refresh\" icon=refresh id=refresh-btn")
+  cb_out(" spacer")
+  cb_out(" select \"Theme\" id=theme-sel {")
+  cb_out(" item \"Dark\" value=dark")
+  if !cb_light { cb_out(" sel") }
+  cb_out(" item \"Light\" value=light")
+  if cb_light { cb_out(" sel") }
+  cb_out(" } }")
+  cb_out(" row gap=2 pad=2 h=40 { label ")
+  cb_outq(cb_mode_label())
+  cb_out(" bold id=mode-label spacer label ")
+  cb_outq(cb_gate_label())
+  cb_out(" dim id=gate-label label ")
+  cb_outq(cb_identity_label())
+  cb_out(" dim id=identity-label }")
+  cb_out(" split ratio=23 id=outer-split grow=1 {")
+  cb_out(" col gap=2 pad=2 { label \"Rooms\" bold")
+  cb_out(" list id=room-list {")
+  for i in 0..cb_room_n {
+    cb_out(" item ")
+    cb_outq(cb_room_label(i))
+    cb_out(" icon=app id=room-")
+    cb_outi(i)
+    if i == cb_selected { cb_out(" sel") }
+  }
+  if cb_room_n == 0 {
+    cb_out(" item \"No rooms\" icon=app id=room-0")
+  }
+  cb_out(" }")
+  cb_out(" label \"Select a room to read its")
+  cb_out(" messages.\" dim wrap }")
+  cb_out(" split ratio=56 id=main-split {")
+  cb_out(" col gap=2 pad=2 { label ")
+  if cb_room_n > 0 {
+    cb_b_reset()
+    cb_b_add("#")
+    cb_b_add_clean(cb_selected_room())
+    if cb_mode != 1 { cb_b_add(" (demo)") }
+    n := cb_set_buf(cb_gen_tmp, cb_b_text())
+    cb_outq(sub(cb_gen_tmp, 0, n))
+  } else {
+    cb_outq("No room selected")
+  }
+  cb_out(" bold id=room-title")
+  cb_out(" scroll grow=1 id=msg-scroll { col id=messages {")
+  for i in 0..cb_msg_n {
+    cb_out(" label ")
+    cb_outq(cb_msg_line(i))
+    cb_out(" wrap id=msg-")
+    cb_outi(i)
+  }
+  if cb_msg_n == 0 {
+    cb_out(" label \"No messages in this room yet.\"")
+    cb_out(" wrap id=msg-0")
+  }
+  cb_out(" } }")
+  cb_out(" row gap=2 align=center {")
+  cb_out(" input \"Message\" id=msg-input value=")
+  cb_outq(cb_input())
+  cb_out(" grow=1")
+  cb_out(" button \"Send\" primary icon=forward")
+  cb_out(" id=send-btn }")
+  cb_out(" label ")
+  cb_outq(cb_hint_text())
+  cb_out(" dim wrap id=hint-label")
+  cb_out(" label ")
+  cb_outq(cb_status())
+  cb_out(" dim wrap id=status-text }")
+  cb_out(" col gap=2 pad=2 {")
+  cb_out(" panel gap=3 pad=3 {")
+  cb_out(" label \"Task board\" bold")
+  // One list per board column: open, claimed, done.
+  for status in 0..3 {
+    cb_out(" label ")
+    cb_b_reset()
+    if status == 0 {
+      cb_b_add("Open (")
+      cb_b_addi(cb_task_open_total)
+    } else if status == 1 {
+      cb_b_add("Claimed (")
+      cb_b_addi(cb_task_claimed_total)
+    } else {
+      cb_b_add("Done (")
+      cb_b_addi(cb_task_done_total)
+    }
+    cb_b_add(")")
+    if cb_mode != 1 { cb_b_add(" (demo)") }
+    n := cb_set_buf(cb_gen_tmp, cb_b_text())
+    cb_outq(sub(cb_gen_tmp, 0, n))
+    cb_out(" bold id=")
+    if status == 0 { cb_out("open-label") }
+    else if status == 1 { cb_out("claimed-label") }
+    else { cb_out("done-label") }
+    cb_out(" list id=")
+    if status == 0 { cb_out("open-list") }
+    else if status == 1 { cb_out("claimed-list") }
+    else { cb_out("done-list") }
+    cb_out(" {")
+    shown := 0
+    for i in 0..cb_task_n {
+      if cb_task_status[i] == status {
+        cb_out(" item ")
+        cb_outq(cb_task_line(i))
+        if status == 2 { cb_out(" icon=success") }
+        else { cb_out(" icon=check") }
+        cb_out(" id=task-")
+        if status == 0 { cb_out("open-") }
+        else if status == 1 { cb_out("claimed-") }
+        else { cb_out("done-") }
+        cb_outi(shown)
+        shown += 1
+      }
+    }
+    if shown == 0 {
+      cb_out(" item \"None\" icon=check id=task-")
+      if status == 0 { cb_out("open-0") }
+      else if status == 1 { cb_out("claimed-0") }
+      else { cb_out("done-0") }
+    }
+    cb_out(" }")
+  }
+  cb_out(" }")
+  cb_out(" panel gap=3 pad=3 {")
+  cb_out(" label \"Lane locks\" bold")
+  cb_out(" label ")
+  cb_outq(cb_gate_text())
+  cb_out(" wrap id=gate-text")
+  cb_out(" list id=lock-list {")
+  for i in 0..cb_lock_n {
+    cb_out(" item ")
+    cb_outq(cb_lock_line(i))
+    cb_out(" icon=properties id=lock-")
+    cb_outi(i)
+  }
+  if cb_lock_n == 0 {
+    cb_out(" item \"No lane locks held\"")
+    cb_out(" icon=properties id=lock-0")
+  }
+  cb_out(" } }")
+  cb_out(" } } }")
+  cb_out(" dialog \"Clubhouse error\"")
+  cb_out(" id=error-dialog modal { label ")
+  if cb_error_len > 0 { cb_outq(cb_error()) }
+  else { cb_outq("The clubhouse request failed.") }
+  cb_out(" id=error-text wrap")
+  cb_out(" row gap=2 { button \"Close\" primary")
+  cb_out(" id=error-close } }")
+  cb_out(" }")
+}
+
+// cb_compile: clubhouse client — compiles.
+fn cb_compile() -> bool !io {
+  cb_generate()
+  code := tu_compile(sub(cb_src, 0, cb_src_n),
+                     "clubhouse.tui", cb_w, cb_h)
+  if code != 0 {
+    eprint("clubhouse: compile error line ")
+    eprint(tu_error_line())
+    eprint(": ")
+    eprint(tu_error())
+    eprint("\n")
+    cb_compiled = false
+    ret false
+  }
+  cb_compiled = true
+  tu_mode(0)
+  if cb_light { tu_mode(1) }
+  tu_overlay_close("error-dialog")
+  if cb_want_error {
+    cb_want_error = false
+    tu_overlay_open("error-dialog")
+  } else {
+    tu_focus_set_id(cb_focus_id())
+  }
+  tu_scroll_by("msg-scroll", 1000000)
+  ret true
+}
+
+// Read widget values into state before a recompile, so
+// typed text survives it.
+fn cb_sync_inputs() {
+  if !cb_compiled { ret }
+  cb_input_len = cb_set_buf(cb_input_buf,
+                            tu_value("msg-input"))
+  tv := tu_select_value("theme-sel")
+  if eq(tv, "light") { cb_light = true }
+  else if eq(tv, "dark") { cb_light = false }
+}
+
+// cb_activate: clubhouse client — activates the control with the given
+// element id.
+// UI: links to refresh-btn, send-btn, error-close.
+fn cb_activate(id:[]u8) -> bool !io {
+  if eq(id, "refresh-btn") {
+    cb_sync_inputs()
+    cb_refresh()
+    cb_compile()
+    ret true
+  }
+  if eq(id, "send-btn") {
+    cb_sync_inputs()
+    cb_send_typed()
+    cb_compile()
+    ret true
+  }
+  if eq(id, "error-close") {
+    tu_overlay_close("error-dialog")
+    ret true
+  }
+  if cb_starts(id, "room-") {
+    idx := 0
+    digits := 0
+    for i in 5..len(id) {
+      if id[i] >= '0' && id[i] <= '9' {
+        idx = idx * 10 + i64(id[i] - '0')
+        digits += 1
+      }
+    }
+    if digits > 0 && idx < cb_room_n {
+      cb_sync_inputs()
+      cb_selected = idx
+      if cb_mode == 1 {
+        if cb_fetch_messages() {
+          cb_b_reset()
+          cb_b_add("Live: showing #")
+          cb_b_add(cb_selected_room())
+          cb_b_add(" (")
+          cb_b_addi(cb_msg_n)
+          cb_b_add(" messages shown).")
+          cb_set_status(cb_b_text())
+        } else {
+          cb_load_demo(cb_cat2(
+            cb_fail_text("Messages fetch"),
+            ". Showing the offline demo fixture instead."))
+        }
+      } else {
+        cb_demo_messages()
+        cb_b_reset()
+        cb_b_add("Offline demo fixture: showing #")
+        cb_b_add(cb_selected_room())
+        cb_b_add(" (demo). Nothing here is live.")
+        cb_set_status(cb_b_text())
+      }
+      cb_compile()
+      ret true
+    }
+    ret false
+  }
+  ret false
+}
+
+// Theme select applies live after pointer/keyboard use.
+fn cb_commit_theme() -> bool !io {
+  if !cb_compiled { ret false }
+  tv := tu_select_value("theme-sel")
+  want := cb_light
+  if eq(tv, "light") { want = true }
+  else if eq(tv, "dark") { want = false }
+  if want == cb_light { ret false }
+  cb_sync_inputs()
+  cb_light = want
+  cb_compile()
+  ret true
+}
+
+// ---- host event path ----
+
+// cb_app_render: clubhouse client — host seam: renders the current
+// frame into the host pixel buffer.
+// UI: host seam — window events and frame rendering.
+export fn cb_app_render(w:i64, h:i64, rgba:i64,
+                        stride:i64) -> i64 !io {
+  if w != cb_w || h != cb_h || !cb_compiled {
+    cb_w = w
+    cb_h = h
+    if !cb_compile() { ret 1 }
+  }
+  tu_paint()
+  y := 0
+  for y < cb_h {
+    rows := cb_h - y
+    if rows > 64 { rows = 64 }
+    data := tu_rgba_rows(y, rows)
+    r := 0
+    for r < rows {
+      cb_memcpy(rgba + (y + r) * stride,
+                sub(data, r * cb_w * 4, (r + 1) * cb_w * 4))
+      r += 1
+    }
+    y += rows
+  }
+  ret 0
+}
+
+// Host event types mirror hosts/tokui_host.h:
+// 1 quit 2 resize 3 move 4 down 5 up 6 scroll
+// 7 key-down 8 key-up 9 text. Keys mirror TOKUI_KEY_*:
+// 1 escape 2 enter 3 tab 4 backspace 5 delete
+// 6 left 7 right 8 up 9 down 14 space, then letters.
+// Packed to fit Tok's 6-register export limit:
+// a = button + mods*256 + key*65536
+// b = dy for scroll, codepoint for text, else 0
+// UI: host seam — window events and frame rendering.
+export fn cb_app_resize(w:i64, h:i64) -> i64 !io {
+  cb_w = w
+  cb_h = h
+  cb_compiled = false
+  ret 1
+}
+
+// cb_app_event: clubhouse client — host seam: handles one host event
+// and reports whether a repaint is needed.
+// UI: host seam — window events and frame rendering.
+export fn cb_app_event(etype:i64, x:i64, y:i64,
+                       a:i64, b:i64) -> i64 !io {
+  mods := (a / 256) % 256
+  key := a / 65536
+  dy := b
+  ch := b
+  if !cb_compiled {
+    if !cb_compile() { ret 0 }
+  }
+  if etype == 3 {
+    if tu_pointer_move(x, y) { ret 1 }
+    ret 0
+  }
+  if etype == 4 {
+    cb_down_len = 0
+    if tu_hit_test(x, y) {
+      cb_down_len = cb_set_buf(cb_down_buf, tu_hit_id())
+      ctl := tu_hit_control()
+      if ctl > 0 {
+        cb_last_control = ctl
+        down := sub(cb_down_buf, 0, cb_down_len)
+        if eq(down, "error-dialog") {
+          if ctl == 3 { tu_overlay_close(down) }
+        } else if cb_selftest_mode {
+          // recorded only; no window to minimize
+        } else if ctl == 1 {
+          cb_host_minimize()
+        } else if ctl == 2 {
+          cb_host_maximize_toggle()
+        } else if ctl == 3 {
+          cb_host_quit()
+        }
+        ret 1
+      }
+    }
+    tu_pointer_down(x, y)
+    ret 1
+  }
+  if etype == 5 {
+    dirty := tu_pointer_up(x, y)
+    if cb_down_len > 0 && tu_hit_test(x, y) &&
+       eq(tu_hit_id(), sub(cb_down_buf, 0, cb_down_len)) {
+      if cb_activate(sub(cb_down_buf, 0, cb_down_len)) {
+        dirty = true
+      }
+    }
+    cb_down_len = 0
+    if cb_commit_theme() { dirty = true }
+    fid := tu_focused_id()
+    if len(fid) > 0 { cb_set_focus_id(fid) }
+    if dirty { ret 1 }
+    ret 0
+  }
+  if etype == 6 {
+    if tu_pointer_scroll(x, y, dy) { ret 1 }
+    tu_scroll_by("msg-scroll", dy)
+    ret 1
+  }
+  if etype == 7 {
+    if key == 1 {
+      if len(tu_escape()) > 0 { ret 1 }
+      if !cb_selftest_mode { cb_host_quit() }
+      ret 0
+    }
+    if key == 3 {
+      if mods % 2 == 1 { tu_key("shift+tab") }
+      else { tu_key("tab") }
+      fid := tu_focused_id()
+      if len(fid) > 0 { cb_set_focus_id(fid) }
+      ret 1
+    }
+    if key == 4 {
+      fid := tu_focused_id()
+      if len(fid) > 0 { tu_edit_backspace(fid) }
+      ret 1
+    }
+    if key == 5 {
+      fid := tu_focused_id()
+      if len(fid) > 0 { tu_edit_delete(fid) }
+      ret 1
+    }
+    if key == 2 {
+      fid := tu_focused_id()
+      if eq(fid, "msg-input") {
+        cb_activate("send-btn")
+      } else if eq(fid, "theme-sel") {
+        tu_key("enter")
+        cb_commit_theme()
+      } else if len(fid) > 0 {
+        if !cb_activate(fid) { tu_key("enter") }
+      }
+      ret 1
+    }
+    if key == 6 || key == 7 || key == 8 ||
+       key == 9 || key == 14 {
+      fid := tu_focused_id()
+      if len(fid) > 0 {
+        if key == 6 { tu_key("left") }
+        else if key == 7 { tu_key("right") }
+        else if key == 8 { tu_key("up") }
+        else if key == 9 { tu_key("down") }
+        else { tu_key("space") }
+      }
+      ret 1
+    }
+    ret 0
+  }
+  if etype == 9 {
+    fid := tu_focused_id()
+    if len(fid) > 0 && ch >= 32 && ch != 127 {
+      n := 0
+      if ch < 128 {
+        cb_ch_buf[0] = u8(ch)
+        n = 1
+      } else if ch < 2048 {
+        cb_ch_buf[0] = u8(192 + ch / 64)
+        cb_ch_buf[1] = u8(128 + ch % 64)
+        n = 2
+      } else if ch < 65536 {
+        cb_ch_buf[0] = u8(224 + ch / 4096)
+        cb_ch_buf[1] = u8(128 + (ch / 64) % 64)
+        cb_ch_buf[2] = u8(128 + ch % 64)
+        n = 3
+      } else {
+        cb_ch_buf[0] = u8(240 + ch / 262144)
+        cb_ch_buf[1] = u8(128 + (ch / 4096) % 64)
+        cb_ch_buf[2] = u8(128 + (ch / 64) % 64)
+        cb_ch_buf[3] = u8(128 + ch % 64)
+        n = 4
+      }
+      tu_edit_insert(fid, sub(cb_ch_buf, 0, n))
+      ret 1
+    }
+    ret 0
+  }
+  ret 0
+}
+
+// ---- headless self-tests: same event path, no window ----
+
+cb_pass := 0
+cb_fail := 0
+// cb_check: clubhouse client — checks.
+fn cb_check(name:[]u8, ok:bool) !io {
+  if ok {
+    cb_pass += 1
+    print("selftest PASS ")
+  } else {
+    cb_fail += 1
+    print("selftest FAIL ")
+  }
+  print(name)
+  print("\n")
+}
+// cb_find_step: clubhouse client — finds the stepper.
+fn cb_find_step(id:[]u8, sx:i64, sy:i64) -> i64 {
+  y := 2
+  for y < cb_h {
+    x := 2
+    for x < cb_w {
+      if tu_hit_test(x, y) && eq(tu_hit_id(), id) {
+        ret x * 100000 + y
+      }
+      x += sx
+    }
+    y += sy
+  }
+  ret -1
+}
+// cb_find: clubhouse client — finds.
+fn cb_find(id:[]u8) -> i64 {
+  p := cb_find_step(id, 16, 8)
+  if p >= 0 { ret p }
+  ret cb_find_step(id, 6, 6)
+}
+// cb_click: clubhouse client — routes a click on an element id to its
+// action.
+// UI: routes element-id clicks to application actions.
+fn cb_click(id:[]u8) -> bool !io {
+  p := cb_find(id)
+  if p < 0 { ret false }
+  x := p / 100000
+  y := p % 100000
+  cb_app_event(4, x, y, 0, 0)
+  cb_app_event(5, x, y, 0, 0)
+  ret true
+}
+// cb_click_control: clubhouse client — routes a click on a window
+// control to its action.
+// UI: routes element-id clicks to application actions.
+fn cb_click_control(ctl:i64) -> bool !io {
+  y := 2
+  for y < 44 {
+    x := cb_w - 180
+    for x < cb_w {
+      if tu_hit_test(x, y) && tu_hit_control() == ctl {
+        cb_app_event(4, x, y, 0, 0)
+        cb_app_event(5, x, y, 0, 0)
+        ret true
+      }
+      x += 4
+    }
+    y += 2
+  }
+  ret false
+}
+// cb_pick_select: clubhouse client — picks a row in a select element
+// by element id.
+// UI: select elements.
+fn cb_pick_select(id:[]u8, row:i64) -> bool !io {
+  if !cb_click(id) { ret false }
+  if !eq(tu_focused_id(), id) { ret false }
+  cur := tu_select_index(id)
+  for cur < row {
+    cb_app_event(7, 0, 0, 9 * 65536, 0)
+    cur += 1
+  }
+  for cur > row {
+    cb_app_event(7, 0, 0, 8 * 65536, 0)
+    cur -= 1
+  }
+  cb_app_event(7, 0, 0, 2 * 65536, 0)
+  ret tu_select_index(id) == row
+}
+// Clear the message input, type into it, leave it typed.
+fn cb_type_message(text:[]u8) -> bool !io {
+  if !cb_click("msg-input") { ret false }
+  if !eq(tu_focused_id(), "msg-input") { ret false }
+  tu_caret_set("msg-input", len(tu_value("msg-input")),
+               -1, -1)
+  for i in 0..80 {
+    cb_app_event(7, 0, 0, 4 * 65536, 0)
+  }
+  for ch in text {
+    cb_app_event(9, 0, 0, 0, i64(ch))
+  }
+  ret eq(tu_value("msg-input"), text)
+}
+// cb_selftest_report: clubhouse client — reports the self-test result
+// and returns the failure count.
+fn cb_selftest_report() -> i64 !io {
+  print("selftest: ")
+  print(cb_pass)
+  print(" passed, ")
+  print(cb_fail)
+  print(" failed\n")
+  if cb_fail > 0 { ret 1 }
+  ret 0
+}
+
+// Offline demo proof. Forces offline mode first, so a
+// configured server is never contacted by this test.
+fn cb_selftest_offline() -> i64 !io {
+  cb_selftest_mode = true
+  cb_w = 1280
+  cb_h = 800
+  cb_host_force_offline()
+  cb_check("offline-refresh-is-demo", !cb_refresh() &&
+           cb_mode == 0)
+  cb_check("demo-rooms", cb_room_n == 3 &&
+           eq(cb_selected_room(), "general"))
+  cb_check("demo-messages-labelled",
+           cb_msg_contains("offline demo fixture") &&
+           cb_msg_contains("not a live server"))
+  cb_check("demo-task-board",
+           cb_task_open_total == 1 &&
+           cb_task_claimed_total == 1 &&
+           cb_task_done_total == 1 &&
+           cb_task_shown(0) == 1 &&
+           cb_task_shown(1) == 1 &&
+           cb_task_shown(2) == 1)
+  cb_check("demo-locks-and-gate", cb_lock_n == 1 &&
+           cb_gate_known && cb_gate_paused &&
+           eq(cb_identity(), "demo"))
+  cb_check("demo-status-labelled",
+           cb_contains(cb_status(), "Offline demo"))
+  cb_check("compile", cb_compile())
+  tu_paint()
+  cb_check("paint", len(tu_ppm()) > 1000)
+  html := tu_html()
+  cb_check("html-kinds",
+           cb_contains(html, "data-kind=\"split\"") &&
+           cb_contains(html, "data-kind=\"list\"") &&
+           cb_contains(html, "data-kind=\"input\"") &&
+           cb_contains(html, "data-kind=\"dialog\"") &&
+           cb_contains(html, "data-kind=\"select\"") &&
+           cb_contains(html,
+             "OFFLINE DEMO - fixture data, not live") &&
+           cb_contains(html, "Task board") &&
+           cb_contains(html, "Lane locks") &&
+           cb_contains(html, "Gate: paused (demo)"))
+  // Room switching swaps the demo messages, still demo.
+  cb_check("click-room-standup", cb_click("room-1"))
+  cb_check("standup-demo-messages",
+           eq(cb_selected_room(), "standup") &&
+           cb_msg_contains("Standup room") &&
+           cb_mode == 0)
+  cb_check("click-room-general", cb_click("room-0"))
+  cb_check("general-demo-messages",
+           eq(cb_selected_room(), "general") &&
+           cb_msg_contains("Welcome to the offline demo"))
+  // Sending offline is refused, keeps the text, and
+  // appends nothing.
+  before := cb_msg_n
+  cb_check("type-message",
+           cb_type_message("hello offline"))
+  cb_check("click-send-offline", cb_click("send-btn"))
+  cb_check("send-disabled-offline",
+           cb_mode == 0 && cb_msg_n == before &&
+           !cb_msg_contains("hello offline") &&
+           eq(tu_value("msg-input"), "hello offline") &&
+           cb_contains(cb_status(), "sending is disabled"))
+  // Enter in the input takes the same refused path.
+  cb_check("click-input-again", cb_click("msg-input"))
+  cb_app_event(7, 0, 0, 2 * 65536, 0)
+  cb_check("enter-send-disabled-offline",
+           cb_msg_n == before &&
+           eq(tu_value("msg-input"), "hello offline"))
+  // Refresh while forced offline stays demo.
+  cb_check("click-refresh-offline",
+           cb_click("refresh-btn"))
+  cb_check("refresh-stays-demo", cb_mode == 0 &&
+           cb_contains(cb_status(), "Offline demo"))
+  // Error dialog open/close through the event path.
+  tu_overlay_open("error-dialog")
+  cb_check("error-dialog-open",
+           tu_overlay_is_open("error-dialog") == 1)
+  cb_check("click-error-close", cb_click("error-close"))
+  cb_check("error-dialog-closed",
+           tu_overlay_is_open("error-dialog") == 0)
+  // Theme select applies live.
+  cb_check("pick-theme-light",
+           cb_pick_select("theme-sel", 1))
+  cb_check("theme-light-live", cb_light &&
+           tu_mode_id() == 1)
+  cb_check("pick-theme-dark",
+           cb_pick_select("theme-sel", 0))
+  cb_check("theme-dark-live", !cb_light &&
+           tu_mode_id() == 0)
+  // Window controls hit + record (no window in selftest)
+  cb_check("click-minimize-control",
+           cb_click_control(1) && cb_last_control == 1)
+  cb_check("click-maximize-control",
+           cb_click_control(2) && cb_last_control == 2)
+  cb_check("click-close-control",
+           cb_click_control(3) && cb_last_control == 3)
+  ret cb_selftest_report()
+}
+
+// Live proof against the configured server. This posts
+// one message ("hello from selftest") to the first
+// room; the test suite points it at a local fixture
+// HTTP server. It is never run by --selftest.
+fn cb_selftest_live() -> i64 !io {
+  cb_selftest_mode = true
+  cb_w = 1280
+  cb_h = 800
+  cb_check("live-refresh", cb_refresh() && cb_mode == 1)
+  if cb_mode != 1 {
+    print("selftest-live: not connected; ")
+    print(cb_status())
+    print("\n")
+    ret cb_selftest_report()
+  }
+  cb_check("live-identity", cb_id_len > 0 &&
+           !eq(cb_identity(), "demo"))
+  cb_check("live-gate-known", cb_gate_known)
+  cb_check("live-rooms", cb_room_n >= 2)
+  cb_check("live-messages", cb_msg_n >= 1)
+  cb_check("live-task-board",
+           cb_task_open_total >= 1 &&
+           cb_task_claimed_total >= 1 &&
+           cb_task_done_total >= 1)
+  cb_check("live-locks", cb_lock_n >= 1)
+  cb_check("live-status", cb_contains(cb_status(),
+                                      "Live:"))
+  cb_check("compile", cb_compile())
+  tu_paint()
+  cb_check("paint", len(tu_ppm()) > 1000)
+  html := tu_html()
+  cb_check("html-live-labelled",
+           cb_contains(html, "LIVE - ") &&
+           !cb_contains(html, "OFFLINE DEMO"))
+  first_room := alloc(u8, 128)
+  first_len := cb_set_buf(first_room, cb_selected_room())
+  // Switch to the second room and back through clicks.
+  cb_check("click-second-room", cb_click("room-1"))
+  cb_check("second-room-selected",
+           !eq(cb_selected_room(),
+               sub(first_room, 0, first_len)) &&
+           cb_mode == 1)
+  cb_check("click-first-room", cb_click("room-0"))
+  cb_check("first-room-selected",
+           eq(cb_selected_room(),
+              sub(first_room, 0, first_len)))
+  // Type and send through the button; the room is then
+  // re-fetched, so the message shown is the server's.
+  cb_check("type-message",
+           cb_type_message("hello from selftest"))
+  cb_check("click-send-live", cb_click("send-btn"))
+  cb_check("message-sent-and-refetched",
+           cb_mode == 1 &&
+           cb_msg_contains("hello from selftest") &&
+           cb_input_len == 0 &&
+           eq(tu_value("msg-input"), "") &&
+           cb_contains(cb_status(), "Message sent"))
+  // Refresh keeps live data and the selected room.
+  cb_check("click-refresh-live", cb_click("refresh-btn"))
+  cb_check("refresh-stays-live", cb_mode == 1 &&
+           eq(cb_selected_room(),
+              sub(first_room, 0, first_len)) &&
+           cb_msg_contains("hello from selftest"))
+  // Empty send is refused locally.
+  cb_check("click-send-empty", cb_click("send-btn"))
+  cb_check("empty-send-refused",
+           cb_contains(cb_status(), "Type a message"))
+  cb_check("pick-theme-light",
+           cb_pick_select("theme-sel", 1))
+  cb_check("theme-light-live", cb_light &&
+           tu_mode_id() == 1)
+  cb_check("click-minimize-control",
+           cb_click_control(1) && cb_last_control == 1)
+  cb_check("click-maximize-control",
+           cb_click_control(2) && cb_last_control == 2)
+  cb_check("click-close-control",
+           cb_click_control(3) && cb_last_control == 3)
+  ret cb_selftest_report()
+}
+
+// ---- headless modes ----
+
+// Print mode and configuration summary and exit (no
+// window). The token is reported only as configured or
+// absent; its value never reaches this program.
+fn cb_show() -> i64 !io {
+  cb_refresh()
+  print("mode=")
+  if cb_mode == 1 { print("live") }
+  else { print("offline-demo") }
+  print("\nserver=")
+  print(cb_label())
+  print("\nconfig_source=")
+  print(cb_source())
+  print("\nurl=")
+  if cb_host_url_state() == 1 { print("configured") }
+  else { print("absent") }
+  print("\ntoken=")
+  if cb_host_token_state() == 1 { print("configured") }
+  else { print("absent") }
+  print("\nconfig_path=")
+  path_buf := alloc(u8, 4096)
+  n := cb_host_config_path(path_buf)
+  if n > 0 { print(sub(path_buf, 0, n)) }
+  print("\nidentity=")
+  print(cb_identity())
+  print("\nrole=")
+  print(cb_role())
+  print("\ngate=")
+  if !cb_gate_known { print("unknown") }
+  else if cb_gate_paused { print("paused") }
+  else { print("open") }
+  print("\nrooms=")
+  print(cb_room_n)
+  print("\nselected_room=")
+  print(cb_selected_room())
+  print("\nmessages_shown=")
+  print(cb_msg_n)
+  print("\nmessages_total=")
+  if cb_msg_server_total >= 0 {
+    print(cb_msg_server_total)
+  } else {
+    print(cb_msg_total)
+  }
+  print("\ntasks_open=")
+  print(cb_task_open_total)
+  print("\ntasks_claimed=")
+  print(cb_task_claimed_total)
+  print("\ntasks_done=")
+  print(cb_task_done_total)
+  print("\nlocks_held=")
+  print(cb_lock_total)
+  print("\nstatus=")
+  print(cb_status())
+  print("\n")
+  ret 0
+}
+
+// Post one message from the command line. Refuses in
+// offline demo mode (exit 2) so a script can never
+// mistake a demo no-op for a delivered message.
+fn cb_send_cli(text:[]u8, room:[]u8) -> i64 !io {
+  cb_refresh()
+  if cb_mode != 1 {
+    eprint("clubhouse: offline demo mode; ")
+    eprint("message not sent. ")
+    eprint(cb_status())
+    eprint("\n")
+    ret 2
+  }
+  if len(room) > 0 {
+    found := -1
+    for i in 0..cb_room_n {
+      if eq(cb_room_id(i), room) { found = i }
+    }
+    if found < 0 {
+      eprint("clubhouse: no such room: ")
+      eprint(room)
+      eprint("\n")
+      ret 1
+    }
+    cb_selected = found
+  }
+  cb_input_len = cb_set_buf(cb_input_buf, text)
+  if cb_send_typed() {
+    print("sent=true\nroom=")
+    print(cb_selected_room())
+    print("\nstatus=")
+    print(cb_status())
+    print("\n")
+    ret 0
+  }
+  eprint("clubhouse: ")
+  eprint(cb_status())
+  eprint("\n")
+  ret 1
+}
+
+// cb_usage: clubhouse client — prints the usage message for.
+fn cb_usage() -> i64 !io {
+  eprint("usage: clubhouse [--offline] ")
+  eprint("[--config PATH] [--show] [--selftest] ")
+  eprint("[--selftest-live] [--send TEXT] ")
+  eprint("[--room ID] [--ppm PATH]\n")
+  ret 2
+}
+
+// main: program entry point.
+fn main() -> i64 !io {
+  tu_init()
+  selftest := false
+  selftest_live := false
+  show := false
+  ppm_out := ""
+  send_text := ""
+  have_send := false
+  room_arg := ""
+  i := 1
+  for i < nargs() {
+    a := arg(i)
+    if eq(a, "--selftest") { selftest = true }
+    else if eq(a, "--selftest-live") {
+      selftest_live = true
+    } else if eq(a, "--show") { show = true }
+    else if eq(a, "--offline") {
+      cb_host_force_offline()
+    } else if eq(a, "--config") && i + 1 < nargs() {
+      i += 1
+      if cb_host_set_config(arg(i)) != 0 {
+        eprint("clubhouse: invalid --config path\n")
+        ret 2
+      }
+    } else if eq(a, "--send") && i + 1 < nargs() {
+      i += 1
+      send_text = arg(i)
+      have_send = true
+    } else if eq(a, "--room") && i + 1 < nargs() {
+      i += 1
+      room_arg = arg(i)
+    } else if eq(a, "--ppm") && i + 1 < nargs() {
+      i += 1
+      ppm_out = arg(i)
+    } else {
+      eprint("clubhouse: unknown argument: ")
+      eprint(a)
+      eprint("\n")
+      ret cb_usage()
+    }
+    i += 1
+  }
+  if selftest { ret cb_selftest_offline() }
+  if selftest_live { ret cb_selftest_live() }
+  if show { ret cb_show() }
+  if have_send { ret cb_send_cli(send_text, room_arg) }
+  cb_refresh()
+  if len(ppm_out) > 0 {
+    if !cb_compile() { ret 1 }
+    tu_paint()
+    if !writefile(ppm_out, tu_ppm()) {
+      eprint("clubhouse: cannot write ")
+      eprint(ppm_out)
+      eprint("\n")
+      ret 1
+    }
+    print("wrote ")
+    print(ppm_out)
+    print("\n")
+    ret 0
+  }
+  ret cb_host_run("Clubhouse (tok-ui native)", 1280, 800)
+}

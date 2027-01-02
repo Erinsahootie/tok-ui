@@ -1,0 +1,48 @@
+window "autoui-demo" {
+  col pad=4 gap=3 grow=1 {
+    heading "autoui-demo"
+    label "Generated form. Run calls the function." dim
+    scroll id=auto-scroll grow=1 {
+      col gap=3 pad=2 {
+        card {
+          col gap=2 pad=3 {
+            heading "add"
+            label "add(a: i64, b: i64) -> i64" dim
+            input "a (i64)" id=f-add-a placeholder="0"
+            input "b (i64)" id=f-add-b placeholder="0"
+            button "Run add" primary id=run-add
+            label "output: " id=out-add
+          }
+        }
+        card {
+          col gap=2 pad=3 {
+            heading "area"
+            label "area(r: f64) -> f64" dim
+            input "r (f64)" id=f-area-r placeholder="0.0"
+            button "Run area" primary id=run-area
+            label "output: " id=out-area
+          }
+        }
+        card {
+          col gap=2 pad=3 {
+            heading "greet"
+            label "greet(name: []u8, loud: bool) -> []u8" dim
+            input "name ([]u8)" id=f-greet-name placeholder=""
+            checkbox "loud" id=f-greet-loud
+            button "Run greet" primary id=run-greet
+            label "output: " id=out-greet
+          }
+        }
+        card {
+          col gap=2 pad=3 {
+            heading "is_even"
+            label "is_even(n: i64) -> bool" dim
+            input "n (i64)" id=f-is_even-n placeholder="0"
+            button "Run is_even" primary id=run-is_even
+            label "output: " id=out-is_even
+          }
+        }
+      }
+    }
+  }
+}

@@ -1073,9 +1073,11 @@ glyph the placeholder paints. Tok/C/Rust; see SPEC.md
   and lossy VP8 WebP are specified in SPEC as planned work and are not yet implemented).
 - HTML line breaks match native at the compiled viewport
   (pre-broken lines); other sizes reflow on a best-effort basis.
-- Native scene is resolved for one viewport; `hide-under=`/
-  `hide-over=` are the breakpoint mechanism (compile-width
-  native, media-query HTML), not full reflow breakpoints.
+- Responsive breakpoints (`stack-under=`, `drawer-under=`,
+  `cols-sm=`/`cols-md=`, `hide-under=`/`hide-over=`) resolve
+  natively at the compiled width and as media queries in
+  HTML; below 600px touch targets grow to 44px and tab bars
+  scroll. See SPEC, "Responsive breakpoints".
 - Limits: 8,192 components, 32,768 scene ops, 131,072 draw ops,
   512 atlas glyphs, 256 KiB of text, viewport up to 1920×1200.
 - Blending is true SWAR (R/B in 32-bit lanes of one i64, G

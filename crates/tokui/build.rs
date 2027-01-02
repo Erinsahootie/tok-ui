@@ -7,6 +7,7 @@ use std::env;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+// Finds the tok-lang checkout used to build the library object.
 fn find_tok_lang(repo: &Path) -> PathBuf {
     if let Ok(d) = env::var("TOK_LANG") {
         return PathBuf::from(d);
@@ -22,6 +23,7 @@ fn find_tok_lang(repo: &Path) -> PathBuf {
     );
 }
 
+// Program entry point.
 fn main() {
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
     let repo = manifest.join("../..").canonicalize().unwrap();

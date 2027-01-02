@@ -15,10 +15,18 @@
 /* Tok exports (examples/all-elements.tok). */
 extern long ae_app_render(long w, long h, long rgba,
                           long stride);
+/* ae_app_event: host seam: handles one host event and reports whether
+ * a repaint is needed. */
+/* UI: host seam — window events and frame rendering. */
 extern long ae_app_event(long type, long x, long y,
                          long a, long b);
+/* ae_app_resize: host seam: records a host window resize. */
+/* UI: host seam — window events and frame rendering. */
 extern long ae_app_resize(long w, long h);
 
+/* ae_render: host render callback: forwards to the application frame
+ * renderer. */
+/* UI: host seam — window events and frame rendering. */
 static int ae_render(void *user, uint8_t *rgba, int w,
                      int h, int stride) {
   (void)user;
@@ -26,6 +34,9 @@ static int ae_render(void *user, uint8_t *rgba, int w,
                             stride);
 }
 
+/* ae_event: host event callback: forwards to the application event
+ * handler. */
+/* UI: host seam — window events and frame rendering. */
 static int ae_event(void *user, const TokuiHostEvent *ev) {
   (void)user;
   if (ev->type == TOKUI_EV_RESIZE)
@@ -54,15 +65,21 @@ long ae_host_run(const char *title, long title_len,
   return tokui_host_run(buf, (int)w, (int)h, &app);
 }
 
+/* ae_host_quit: returns the host quit. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 long ae_host_quit(void) {
   tokui_host_quit();
   return 0;
 }
 
+/* ae_host_minimize: minimises the host. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 long ae_host_minimize(void) {
   return tokui_host_minimize();
 }
 
+/* ae_host_maximize_toggle: toggles the host maximize. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 long ae_host_maximize_toggle(void) {
   return tokui_host_maximize_toggle();
 }

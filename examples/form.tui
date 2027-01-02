@@ -23,7 +23,7 @@ window "Settings" {
       item "Two"
     }
     input "Search files" name=q
-    input placeholder="Name" value="Erin"
+    input placeholder="Name" value="Alpha"
     textarea "Notes..." rows=3 name=notes
       value="line one\nline two wraps around the box nicely"
     textarea "Disabled notes" rows=2 disabled

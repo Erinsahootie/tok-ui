@@ -28,9 +28,11 @@ QL = [6 + (i % 8 + i // 8) * 3 for i in range(64)]
 QC = [10 + (i % 8 + i // 8) * 5 for i in range(64)]
 
 def lerp(a, b, t):
+    """Linearly interpolates between two values."""
     return tuple(round(a[i] + (b[i] - a[i]) * t) for i in range(3))
 
 def pixel(x, y):
+    """Returns the pixel colour at a position."""
     t = (x / (W - 1) + y / (H - 1)) / 2
     c = lerp(VIOLET, BLUE, t * 2) if t < 0.5 \
         else lerp(BLUE, TURQ, (t - 0.5) * 2)
@@ -43,6 +45,7 @@ def pixel(x, y):
     return c
 
 def to_ycbcr(r, g, b):
+    """Converts RGB to YCbCr."""
     return (0.299 * r + 0.587 * g + 0.114 * b,
             -0.168736 * r - 0.331264 * g + 0.5 * b + 128,
             0.5 * r - 0.418688 * g - 0.081312 * b + 128)
@@ -63,6 +66,7 @@ COS = [[math.cos((2 * x + 1) * u * math.pi / 16)
 CU = [1 / math.sqrt(2)] + [1.0] * 7
 
 def fdct_quant(block, q):
+    """Runs the forward DCT and quantisation for a block."""
     out = [0] * 64
     for v in range(8):
         for u in range(8):
@@ -76,6 +80,7 @@ def fdct_quant(block, q):
     return out
 
 def get_block(plane, bx, by):
+    """Extracts one 8x8 block from the image."""
     return [[plane[by * 8 + y][bx * 8 + x]
              for x in range(8)] for y in range(8)]
 
@@ -89,10 +94,12 @@ AC_CODE = {s: (i, 8) for i, s in enumerate(AC_SYMS)}
 
 class Bits:
     def __init__(self):
+        """Initialises the object."""
         self.buf = bytearray()
         self.acc = 0
         self.n = 0
     def put(self, code, length):
+        """Writes a value to the output."""
         self.acc = (self.acc << length) | code
         self.n += length
         while self.n >= 8:
@@ -103,11 +110,13 @@ class Bits:
                 self.buf.append(0)
         self.acc &= (1 << self.n) - 1
     def finish(self):
+        """Finishes encoding and returns the bytes."""
         if self.n:
             self.put((1 << (8 - self.n)) - 1, 8 - self.n)
         return bytes(self.buf)
 
 def category(v):
+    """Returns the JPEG magnitude category of a value."""
     n = 0
     while v:
         n += 1
@@ -115,6 +124,7 @@ def category(v):
     return n
 
 def encode_block(bits, coef, pred):
+    """Huffman-encodes one DCT block."""
     diff = coef[0] - pred
     cat = category(abs(diff))
     bits.put(*DC_CODE[cat])
@@ -139,10 +149,12 @@ def encode_block(bits, coef, pred):
     return coef[0]
 
 def seg(marker, payload):
+    """Builds one JPEG segment."""
     return b"\xFF" + bytes([marker]) + \
         struct.pack(">H", len(payload) + 2) + payload
 
 def dht(tc_th, counts, syms):
+    """Builds a JPEG Huffman table segment."""
     return seg(0xC4, bytes([tc_th]) + bytes(counts) + bytes(syms))
 
 jpg = bytearray(b"\xFF\xD8")

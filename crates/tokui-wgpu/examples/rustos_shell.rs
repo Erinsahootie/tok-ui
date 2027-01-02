@@ -75,9 +75,11 @@ struct Rect {
     h: f32,
 }
 impl Rect {
+    // Reports whether a point lies inside the rectangle.
     fn contains(&self, x: f32, y: f32) -> bool {
         x >= self.x && x < self.x + self.w && y >= self.y && y < self.y + self.h
     }
+    // Returns the centre point of the rectangle.
     fn centre(&self) -> (f32, f32) {
         (self.x + self.w / 2.0, self.y + self.h / 2.0)
     }
@@ -105,9 +107,11 @@ const APPS: [AppId; 8] = [
     AppId::RustyIde,
 ];
 impl AppId {
+    // Returns the application index.
     fn idx(self) -> usize {
         APPS.iter().position(|a| *a == self).unwrap()
     }
+    // Returns the application window title.
     fn title(self) -> &'static str {
         match self {
             AppId::Launcher => "LAUNCHER",
@@ -120,6 +124,7 @@ impl AppId {
             AppId::RustyIde => "RUSTYIDE",
         }
     }
+    // Returns the short application name for the dock.
     fn short(self) -> &'static str {
         match self {
             AppId::Launcher => "APPS",
@@ -132,6 +137,7 @@ impl AppId {
             AppId::RustyIde => "IDE",
         }
     }
+    // Returns the application initials for its dock icon.
     fn initials(self) -> &'static str {
         match self {
             AppId::Launcher => "GO",
@@ -144,6 +150,7 @@ impl AppId {
             AppId::RustyIde => "ID",
         }
     }
+    // Returns the application accent colour.
     fn color(self) -> [u8; 3] {
         match self {
             AppId::Launcher => VIOLET,
@@ -174,6 +181,7 @@ impl AppId {
             AppId::RustyIde => ["DESIGN", "CODE", "RUN", "PROPS"],
         }
     }
+    // Returns the starting window rectangle for the application.
     fn start_rect(self) -> Rect {
         match self {
             AppId::Launcher => Rect {
@@ -275,6 +283,8 @@ struct Win {
     maximized: bool,
 }
 impl Win {
+    // Returns the rectangle of a window control.
+    // UI: window frame, title bar, and window controls.
     fn control(&self, c: Ctrl) -> Rect {
         let i = match c {
             Ctrl::Min => 0,
@@ -288,6 +298,8 @@ impl Win {
             h: TITLE_H - 4.0,
         }
     }
+    // Returns the resize-grip rectangle.
+    // UI: window frame, title bar, and window controls.
     fn grip(&self) -> Rect {
         Rect {
             x: self.rect.x + self.rect.w - GRIP,
@@ -296,6 +308,7 @@ impl Win {
             h: GRIP,
         }
     }
+    // Returns the inner body rectangle of the window.
     fn inner(&self) -> Rect {
         Rect {
             x: self.rect.x + 14.0,
@@ -348,6 +361,7 @@ struct State {
 }
 
 impl State {
+    // Creates a new State.
     fn new(dw: f32, dh: f32) -> State {
         let wins = APPS
             .iter()
@@ -390,12 +404,17 @@ impl State {
         }
     }
 
+    // Returns the window state for an application.
+    // UI: window frame, title bar, and window controls.
     fn win(&self, id: AppId) -> &Win {
         self.wins.iter().find(|w| w.id == id).unwrap()
     }
+    // Returns mutable window state for an application.
+    // UI: window frame, title bar, and window controls.
     fn win_mut(&mut self, id: AppId) -> &mut Win {
         self.wins.iter_mut().find(|w| w.id == id).unwrap()
     }
+    // Reports whether an application window is visible.
     fn is_visible(&self, id: AppId) -> bool {
         let w = self.win(id);
         w.open && !w.minimized
@@ -405,10 +424,13 @@ impl State {
     fn dock_tools(&self) -> Option<(AppId, [&'static str; 4])> {
         self.focused.map(|id| (id, id.tools()))
     }
+    // Reports whether the IDE window is in code mode.
     fn ide_code_mode(&self) -> bool {
         self.tool[AppId::RustyIde.idx()] == 1
     }
 
+    // Returns the dock rectangle for an application icon.
+    // UI: dock icons and tool buttons.
     fn dock_app_rect(i: usize) -> Rect {
         Rect {
             x: 12.0,
@@ -417,6 +439,8 @@ impl State {
             h: 42.0,
         }
     }
+    // Returns the dock rectangle for a tool icon.
+    // UI: dock icons and tool buttons.
     fn dock_tool_rect(i: usize) -> Rect {
         Rect {
             x: 12.0,
@@ -426,6 +450,8 @@ impl State {
         }
     }
 
+    // Hit-tests a point against the window, dock, and controls.
+    // UI: window, dock, and control hit targets; pointer events.
     fn hit(&self, x: f32, y: f32) -> Hit {
         // the OS dock is always on top
         if x < DOCK_W {
@@ -475,11 +501,15 @@ impl State {
         Hit::Desktop
     }
 
+    // Focuses an application window and raises it.
+    // UI: focused window and keyboard focus order.
     fn focus(&mut self, id: AppId) {
         self.order.retain(|a| *a != id);
         self.order.push(id);
         self.focused = Some(id);
     }
+    // Refocuses the topmost visible window.
+    // UI: focused window and keyboard focus order.
     fn refocus_top(&mut self) {
         self.focused = self
             .order
@@ -488,6 +518,8 @@ impl State {
             .copied()
             .find(|id| self.is_visible(*id));
     }
+    // Opens or focuses an application window.
+    // UI: dock launcher and application windows.
     fn open_app(&mut self, id: AppId) {
         {
             let w = self.win_mut(id);
@@ -497,6 +529,8 @@ impl State {
         self.focus(id);
         self.status = format!("{} ACTIVE - DOCK TOOLS SWAPPED", id.title());
     }
+    // Cycles keyboard focus to the next window.
+    // UI: focused window and keyboard focus order.
     fn cycle_focus(&mut self) {
         let vis: Vec<AppId> = self
             .order
@@ -513,6 +547,8 @@ impl State {
         self.status = format!("{} ACTIVE - DOCK TOOLS SWAPPED", next.title());
     }
 
+    // Clamps the window inside the desktop bounds.
+    // UI: window frame, title bar, and window controls.
     fn clamp_win(&mut self, id: AppId, dw: f32, dh: f32) {
         let w = self.win_mut(id);
         // titlebar always grabbable, never under the dock
@@ -520,6 +556,8 @@ impl State {
         w.rect.y = w.rect.y.clamp(0.0, (dh - TITLE_H).max(0.0));
     }
 
+    // Applies a dock tool action.
+    // UI: dock launcher and application windows.
     fn apply_tool(&mut self, i: usize) {
         let Some(id) = self.focused else { return };
         self.tool[id.idx()] = i;
@@ -545,6 +583,8 @@ impl State {
         };
     }
 
+    // Activates the hit target: window control, dock icon, or tool.
+    // UI: window, dock, and control hit targets; pointer events.
     fn activate(&mut self, hit: Hit, dw: f32, dh: f32) {
         match hit {
             Hit::DockApp(id) | Hit::Tile(id) => self.open_app(id),
@@ -585,6 +625,8 @@ impl State {
         }
     }
 
+    // Handles a pointer press: drag, resize, or control activation.
+    // UI: window, dock, and control hit targets; pointer events.
     fn pointer_down(&mut self, x: f32, y: f32) {
         let hit = self.hit(x, y);
         self.pressed = Some(hit);
@@ -616,6 +658,8 @@ impl State {
             _ => {}
         }
     }
+    // Handles pointer movement during a drag or resize.
+    // UI: window, dock, and control hit targets; pointer events.
     fn pointer_move(&mut self, x: f32, y: f32, dw: f32, dh: f32) {
         match self.drag {
             Drag::Window { id, dx, dy } => {
@@ -634,6 +678,8 @@ impl State {
             Drag::None => {}
         }
     }
+    // Handles a pointer release, ending any drag or resize.
+    // UI: window, dock, and control hit targets; pointer events.
     fn pointer_up(&mut self, x: f32, y: f32, dw: f32, dh: f32) {
         let was_drag = self.drag;
         self.drag = Drag::None;
@@ -648,6 +694,7 @@ impl State {
         }
         self.pressed = None;
     }
+    // Handles a desktop resize, reclamping windows.
     fn on_desktop_resize(&mut self, dw: f32, dh: f32) {
         let ids: Vec<AppId> = self.order.clone();
         for id in ids {
@@ -666,6 +713,7 @@ impl State {
 
 // ---- draw-list op builders (kinds per lib.rs Op doc) ----
 
+// Builds a draw operation of the given kind.
 fn op(kind: u8, x: f32, y: f32, w: f32, h: f32, col: [u8; 3]) -> Op {
     Op {
         kind,
@@ -680,12 +728,16 @@ fn op(kind: u8, x: f32, y: f32, w: f32, h: f32, col: [u8; 3]) -> Op {
         ..Default::default()
     }
 }
+// Appends a filled-rectangle draw operation.
+// UI: painted window and dock elements.
 fn fill(ops: &mut Vec<Op>, r: Rect, col: [u8; 3], alpha: u8, rad: u16) {
     let mut o = op(2, r.x, r.y, r.w, r.h, col);
     o.alpha = alpha;
     o.r = rad;
     ops.push(o);
 }
+// Appends a bordered-rectangle draw operation.
+// UI: painted window and dock elements.
 fn border(ops: &mut Vec<Op>, r: Rect, fillc: [u8; 3], ring: [u8; 3], width: i16, rad: u16) {
     let mut o = op(3, r.x, r.y, r.w, r.h, fillc);
     o.auxcol = ring;
@@ -693,17 +745,23 @@ fn border(ops: &mut Vec<Op>, r: Rect, fillc: [u8; 3], ring: [u8; 3], width: i16,
     o.r = rad;
     ops.push(o);
 }
+// Appends a line draw operation.
+// UI: painted window and dock elements.
 fn line(ops: &mut Vec<Op>, x1: f32, y1: f32, x2: f32, y2: f32, col: [u8; 3], width: i16) {
     let mut o = op(5, x1, y1, x2, y2, col); // w/h = 2nd endpoint
     o.aux = width;
     ops.push(o);
 }
+// Appends a circle draw operation.
+// UI: painted window and dock elements.
 fn circle(ops: &mut Vec<Op>, cx: f32, cy: f32, r: u16, col: [u8; 3], alpha: u8) {
     let mut o = op(6, cx, cy, 0.0, 0.0, col);
     o.r = r;
     o.alpha = alpha;
     ops.push(o);
 }
+// Appends a ring draw operation.
+// UI: painted window and dock elements.
 fn ring(ops: &mut Vec<Op>, cx: f32, cy: f32, r: u16, col: [u8; 3], width: i16) {
     let mut o = op(7, cx, cy, 0.0, 0.0, col);
     o.r = r;
@@ -723,6 +781,7 @@ fn ring(ops: &mut Vec<Op>, cx: f32, cy: f32, r: u16, col: [u8; 3], width: i16) {
 /// action clock in this demo) -- the JS model carries
 /// those frames; this paints resting glyphs + orbit.
 const ROCKET: [u8; 3] = [0x33, 0x66, 0xFF];
+// Sets the window controls for the window.
 fn window_controls(
     ops: &mut Vec<Op>,
     min_c: (f32, f32),
@@ -770,6 +829,7 @@ fn window_controls(
     }
 }
 
+// Blends two colours by a fraction.
 fn lerp_col(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {
     let mut o = [0u8; 3];
     for i in 0..3 {
@@ -836,9 +896,13 @@ fn glyph(c: char) -> [u8; 5] {
         _ => [0, 0, 0, 0, 0],
     }
 }
+// Returns the pixel width of a run of monospace cells at a scale.
+// UI: painted window and dock elements.
 fn text_w(s: &str, scale: f32) -> f32 {
     s.chars().count() as f32 * 4.0 * scale - scale
 }
+// Appends text draw operations.
+// UI: painted window and dock elements.
 fn text(ops: &mut Vec<Op>, x: f32, y: f32, s: &str, col: [u8; 3], scale: f32) {
     for (i, c) in s.chars().enumerate() {
         let g = glyph(c);
@@ -873,10 +937,14 @@ fn fit(s: &str, max_w: f32, scale: f32) -> String {
     }
     out
 }
+// Appends text draw operations fitted to a maximum width.
+// UI: painted window and dock elements.
 fn text_fit(ops: &mut Vec<Op>, x: f32, y: f32, s: &str, col: [u8; 3], scale: f32, max_w: f32) {
     let s = fit(s, max_w, scale);
     text(ops, x, y, &s, col, scale);
 }
+// Appends centred text draw operations.
+// UI: painted window and dock elements.
 fn text_centre(ops: &mut Vec<Op>, r: Rect, y: f32, s: &str, col: [u8; 3], scale: f32) {
     let s = fit(s, r.w - 6.0, scale);
     text(
@@ -897,6 +965,8 @@ struct FrameInfo<'a> {
     quads: usize,
 }
 
+// Appends rows of text draw operations.
+// UI: painted window and dock elements.
 fn lines(ops: &mut Vec<Op>, r: Rect, rows: &[(&str, [u8; 3])], scale: f32, step: f32) {
     for (i, (s, col)) in rows.iter().enumerate() {
         let y = r.y + i as f32 * step;
@@ -1272,6 +1342,8 @@ fn content(ops: &mut Vec<Op>, st: &State, win: &Win, info: &FrameInfo) {
     }
 }
 
+// Appends the draw operations for one window.
+// UI: window frame, title bar, and window controls.
 fn window_ops(ops: &mut Vec<Op>, st: &State, win: &Win, t: f32, info: &FrameInfo) {
     let f = win.rect;
     let focused = st.focused == Some(win.id);
@@ -1353,6 +1425,8 @@ fn window_ops(ops: &mut Vec<Op>, st: &State, win: &Win, t: f32, info: &FrameInfo
     }
 }
 
+// Appends the draw operations for the dock.
+// UI: dock icons and tool buttons.
 fn dock_ops(ops: &mut Vec<Op>, st: &State, dh: f32) {
     fill(
         ops,
@@ -1590,6 +1664,7 @@ struct App {
 }
 
 impl App {
+    // Creates a new App.
     fn new() -> App {
         App {
             host: None,
@@ -1605,6 +1680,7 @@ impl App {
         }
     }
 
+    // Initialises the window, surface, and renderer.
     fn init(&mut self, event_loop: &ActiveEventLoop) -> Result<(), String> {
         let attrs = Window::default_attributes()
             .with_title("rustos shell - tok-ui GPU")
@@ -1708,6 +1784,8 @@ impl App {
         Ok(())
     }
 
+    // Renders one frame.
+    // UI: painted window and dock elements.
     fn render(&mut self) {
         let (Some(host), Some(st)) = (&mut self.host, &mut self.state) else {
             return;
@@ -1772,6 +1850,7 @@ impl App {
 }
 
 impl ApplicationHandler for App {
+    // Handles the application resuming: creates the window.
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.host.is_none() && !self.failed {
             if let Err(e) = self.init(event_loop) {
@@ -1782,6 +1861,8 @@ impl ApplicationHandler for App {
         }
     }
 
+    // Handles one window event.
+    // UI: window frame, title bar, and window controls.
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         let Some(host) = &mut self.host else { return };
         let (dw, dh) = (host.config.width as f32, host.config.height as f32);
@@ -1836,6 +1917,7 @@ impl ApplicationHandler for App {
         }
     }
 
+    // Handles the event loop about to wait: requests a redraw when needed.
     fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
         if let Some(host) = &self.host {
             host.window.request_redraw();
@@ -1845,6 +1927,7 @@ impl ApplicationHandler for App {
 
 // ---- headless selftest: dock / windows / z / tools ----
 
+// Runs the built-in self-test and returns the failure count.
 fn selftest() -> i32 {
     let (dw, dh) = (1280.0f32, 800.0f32);
     let mut st = State::new(dw, dh);
@@ -2202,6 +2285,7 @@ fn selftest() -> i32 {
     }
 }
 
+// Program entry point.
 fn main() -> std::process::ExitCode {
     if std::env::args().any(|a| a == "--selftest") {
         return std::process::ExitCode::from(selftest() as u8);

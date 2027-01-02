@@ -88,6 +88,7 @@ pub enum PaintError {
 }
 
 impl fmt::Display for PaintError {
+    // Formats the error for display.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             PaintError::BadDrawList(m) => write!(f, "{m}"),
@@ -127,11 +128,13 @@ impl Transform {
         origin: (0.0, 0.0),
         scale: 1.0,
     };
+    /// Creates a new Transform.
     pub fn new(origin: (f32, f32), scale: f32) -> Result<Transform, PaintError> {
         let t = Transform { origin, scale };
         t.validate()?;
         Ok(t)
     }
+    /// Validates the value, returning an error when invalid.
     pub fn validate(&self) -> Result<(), PaintError> {
         if !self.scale.is_finite() || !(0.05..=16.0).contains(&self.scale) {
             return Err(PaintError::BadTransform(
@@ -202,11 +205,13 @@ pub struct DirtyRect {
 }
 
 impl DirtyRect {
+    /// Creates a new DirtyRect.
     pub fn new(x: i32, y: i32, w: i32, h: i32) -> Result<DirtyRect, PaintError> {
         let r = DirtyRect { x, y, w, h };
         r.validate()?;
         Ok(r)
     }
+    /// Validates the value, returning an error when invalid.
     pub fn validate(&self) -> Result<(), PaintError> {
         if self.w <= 0 || self.h <= 0 {
             return Err(PaintError::BadTransform(
@@ -215,10 +220,12 @@ impl DirtyRect {
         }
         Ok(())
     }
+    // Reports whether two dirty rectangles overlap.
     fn overlaps(&self, o: &DirtyRect) -> bool {
         self.x < o.x + o.w && o.x < self.x + self.w
             && self.y < o.y + o.h && o.y < self.y + self.h
     }
+    // Reports whether a point lies inside the rectangle.
     fn contains(&self, o: &DirtyRect) -> bool {
         self.x <= o.x && self.y <= o.y
             && o.x + o.w <= self.x + self.w
@@ -470,6 +477,7 @@ fn effective_bounds(draw: &DrawList) -> Vec<Option<DirtyRect>> {
     out
 }
 
+// Merges overlapping dirty rectangles into fewer regions.
 fn merge_overlapping(mut rects: Vec<DirtyRect>) -> Vec<DirtyRect> {
     let mut changed = true;
     while changed {
@@ -625,6 +633,7 @@ pub struct TexKey {
     pub hash: [u64; 2],
 }
 
+/// Builds the texture-cache key for image bytes.
 pub fn tex_key(w: u32, h: u32, format_tag: u8, bytes: &[u8]) -> TexKey {
     use std::hash::{Hash, Hasher};
     let mut fnv: u64 = 0xcbf2_9ce4_8422_2325;
@@ -664,12 +673,14 @@ pub const TEX_CACHE_MAX_ENTRIES: usize = 64;
 pub const TEX_CACHE_MAX_BYTES: usize = 32 * 1024 * 1024;
 
 impl Default for TexCache {
+    // Creates the default value.
     fn default() -> Self {
         Self::new()
     }
 }
 
 impl TexCache {
+    /// Creates a new TexCache.
     pub fn new() -> TexCache {
         TexCache { entries: Vec::new(), tick: 0, hits: 0, misses: 0, evictions: 0 }
     }
@@ -717,9 +728,11 @@ impl TexCache {
         }
         evicted
     }
+    /// Clears all cached entries.
     pub fn clear(&mut self) {
         self.entries.clear();
     }
+    /// Returns cache statistics.
     pub fn stats(&self) -> CacheStats {
         CacheStats {
             hits: self.hits,
@@ -801,6 +814,7 @@ const MAX_OPS: usize = 131_072;
 const MAX_IMAGES: usize = 64;
 const MAX_IMAGE_PX: usize = 524_288;
 
+// Reads a little-endian 16-bit value from binary data.
 fn rd_u16(d: &[u8], at: usize) -> u32 {
     d[at] as u32 | (d[at + 1] as u32) << 8
 }
@@ -954,6 +968,7 @@ pub struct Batch {
     pub range: std::ops::Range<usize>,
 }
 
+// Converts an RGB colour and alpha to float RGBA.
 fn rgba(col: [u8; 3], alpha: u8) -> [f32; 4] {
     [
         col[0] as f32 / 255.0,
@@ -963,6 +978,7 @@ fn rgba(col: [u8; 3], alpha: u8) -> [f32; 4] {
     ]
 }
 
+// Clamps a corner radius to the rectangle size.
 fn clamp_r(r: u16, w: i32, h: i32) -> f32 {
     let mut r = r as i32;
     if r > w / 2 {
@@ -1301,6 +1317,7 @@ fn sd_round_rect(p: vec2<f32>, rect: vec4<f32>, r: f32) -> f32 {
   return length(max(q, vec2<f32>(0.0, 0.0)))
     + min(max(q.x, q.y), 0.0) - r;
 }
+// Returns the coverage.
 fn coverage(d: f32) -> f32 {
   // CPU: clamp(128 - d*256, 0, 256) / 256 at scale 1.
   // d is in logical px; the AA fringe is one target
@@ -1455,6 +1472,7 @@ impl Gpu {
         pollster::block_on(Self::new(format))
     }
 
+    /// Creates a new Gpu.
     pub async fn new(format: wgpu::TextureFormat) -> Result<Gpu, PaintError> {
         let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
             backends: wgpu::Backends::all(),
@@ -1649,6 +1667,7 @@ impl Gpu {
         }
     }
 
+    // Returns the upload.
     fn upload(
         &self,
         w: u32,
@@ -1763,6 +1782,7 @@ impl Gpu {
         cache.textures.clear();
     }
 
+    // Returns the bind.
     fn bind(
         &self,
         uniform: &wgpu::Buffer,
@@ -2282,6 +2302,7 @@ impl Gpu {
     }
 }
 
+// Reinterprets float data as bytes for GPU upload.
 fn bytemuck_f32(v: &[f32]) -> Vec<u8> {
     v.iter().flat_map(|f| f.to_le_bytes()).collect()
 }
