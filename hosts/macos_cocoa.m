@@ -520,3 +520,7 @@ int tokui_host_file_dialog(
   if (g_app) g_app->event(g_app->user, &ev);
   return TOKUI_HOST_OK;
 }
+
+/* Window controls: not wired on this host yet. */
+int tokui_host_minimize(void) { return -1; }
+int tokui_host_maximize_toggle(void) { return -1; }

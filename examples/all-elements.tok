@@ -1,0 +1,411 @@
+use "../tokui.tok"
+
+// All-elements as a real native Tok program: no browser,
+// no HTML. This .tok app owns the logic; tokui.tok (the
+// library, in-process) compiles examples/all-elements.tui
+// (all 47 primitives), lays it out, paints RGBA, and runs
+// live interaction (hover/pressed/focus, tabs, accordion,
+// select, stepper, popover, modal trap, Escape). The thin
+// C shim in all_elements_host.c owns only the Wayland
+// window via hosts/linux_wayland.c and forwards events /
+// frames across this boundary:
+//
+//   Tok -> C   ae_host_run / ae_host_quit / ae_memcpy
+//   C -> Tok   ae_app_render / ae_app_event (export fn)
+//
+// Build + run (Linux/Wayland): examples/build-all-elements.sh
+// Headless proof of the wiring: ./all-elements --selftest
+// (simulated clicks through the same ae_app_event path).
+
+extern fn ae_host_run(title:[]u8, w:i64, h:i64) -> i64 !io
+extern fn ae_host_quit() -> i64 !io
+extern fn ae_host_minimize() -> i64 !io
+extern fn ae_host_maximize_toggle() -> i64 !io
+extern fn ae_memcpy(dst:i64, src:[]u8) -> i64 !io
+
+ae_src := ""
+ae_w := 1280
+ae_h := 900
+ae_compiled := false
+ae_down_id := ""
+ae_status := "All elements loaded"
+ae_selftest_mode := false
+ae_last_control := 0
+ae_mode := "dark"
+
+fn ae_compile() -> bool !io {
+  if tu_compile(ae_src, "all-elements.tui", ae_w, ae_h) != 0 {
+    eprint("all-elements: compile error line ")
+    eprint(tu_error_line())
+    eprint(": ")
+    eprint(tu_error())
+    eprint("\n")
+    ret false
+  }
+  // Dialog starts closed; Confirm opens it. Everything
+  // else keeps the source state (popover open, Layout
+  // section open, Controls tab selected).
+  tu_overlay_close("confirm-dialog")
+  ae_compiled = true
+  ret true
+}
+
+fn ae_set_status(text:[]u8) {
+  ae_status = text
+  // Toast lives on the Overlays page; set_text works
+  // whether or not that page is currently showing.
+  tu_set_text("status-text", text)
+}
+
+// C host asks for a frame: paint the compiled scene and
+// copy RGBA rows into the host buffer.
+export fn ae_app_render(w:i64, h:i64, rgba:i64,
+                        stride:i64) -> i64 !io {
+  if w != ae_w || h != ae_h || !ae_compiled {
+    ae_w = w
+    ae_h = h
+    if !ae_compile() { ret 1 }
+  }
+  tu_paint()
+  y := 0
+  for y < ae_h {
+    rows := ae_h - y
+    if rows > 64 { rows = 64 }
+    data := tu_rgba_rows(y, rows)
+    r := 0
+    for r < rows {
+      ae_memcpy(rgba + (y + r) * stride,
+                sub(data, r * ae_w * 4, (r + 1) * ae_w * 4))
+      r += 1
+    }
+    y += rows
+  }
+  ret 0
+}
+
+// Click activation by element id (pointer up on the same
+// id the pointer went down on). Tabs/accordion/select/
+// stepper/popover are handled inside tokui.tok itself;
+// this is the application layer on top.
+fn ae_activate(id:[]u8) -> bool {
+  if eq(id, "dock-files") {
+    ae_set_status("Files selected")
+    ret true
+  }
+  if eq(id, "dock-terminal") {
+    ae_set_status("Terminal selected")
+    ret true
+  }
+  if eq(id, "confirm-btn") {
+    tu_overlay_open("confirm-dialog")
+    ret true
+  }
+  if eq(id, "dialog-cancel") {
+    tu_overlay_close("confirm-dialog")
+    ae_set_status("Cancelled")
+    ret true
+  }
+  if eq(id, "dialog-apply") {
+    tu_overlay_close("confirm-dialog")
+    ae_set_status("Applied to every element")
+    ret true
+  }
+  if eq(id, "pop-apply") {
+    tu_overlay_close("details-pop")
+    ae_set_status("Details applied")
+    ret true
+  }
+  if eq(id, "save-btn") {
+    ae_set_status("Saved")
+    ret true
+  }
+  if eq(id, "menu-open") {
+    ae_set_status("Open chosen")
+    ret true
+  }
+  ret false
+}
+
+// Host event types mirror hosts/tokui_host.h:
+// 1 quit 2 resize 3 move 4 down 5 up 6 scroll
+// 7 key-down 8 key-up 9 text. Keys mirror TOKUI_KEY_*:
+// 1 escape 2 enter 3 tab 4 backspace 5 delete,
+// letters from 16 (A=16 .. Z=41).
+// Packed to fit Tok's 6-register export limit:
+// a = button + mods*256 + key*65536
+// b = dy for scroll, codepoint for text, else 0
+// Resize arrives as ae_app_resize below.
+export fn ae_app_resize(w:i64, h:i64) -> i64 !io {
+  ae_w = w
+  ae_h = h
+  ae_compiled = false
+  ret 1
+}
+export fn ae_app_event(etype:i64, x:i64, y:i64,
+                       a:i64, b:i64) -> i64 !io {
+  button := a % 256
+  mods := (a / 256) % 256
+  key := a / 65536
+  dy := b
+  ch := b
+  if !ae_compiled {
+    if !ae_compile() { ret 0 }
+  }
+  if etype == 3 {
+    if tu_pointer_move(x, y) { ret 1 }
+    ret 0
+  }
+  if etype == 4 {
+    if button == 1 {
+      // Right click: context menu on its for= target.
+      if tu_hit_test(x, y) &&
+         eq(tu_hit_id(), "primary-btn") {
+        tu_contextmenu_show("ctx-menu", x, y)
+        ret 1
+      }
+      ret 0
+    }
+    ae_down_id = ""
+    if tu_hit_test(x, y) {
+      ae_down_id = tu_hit_id()
+      ctl := tu_hit_control()
+      if ctl > 0 {
+        // Titlebar controls: 1 minimize (rocket),
+        // 2 maximize/restore (double-ring),
+        // 3 close (red pixel-delete). Dialog controls
+        // close the dialog instead of the app.
+        ae_last_control = ctl
+        if eq(ae_down_id, "confirm-dialog") {
+          if ctl == 3 {
+            tu_overlay_close("confirm-dialog")
+          }
+        } else if ae_selftest_mode {
+          // recorded only; no window to minimize
+        } else if ctl == 1 {
+          ae_host_minimize()
+        } else if ctl == 2 {
+          ae_host_maximize_toggle()
+        } else if ctl == 3 {
+          ae_host_quit()
+        }
+        ret 1
+      }
+    }
+    if tu_pointer_down(x, y) { ret 1 }
+    ret 1
+  }
+  if etype == 5 {
+    dirty := tu_pointer_up(x, y)
+    if len(ae_down_id) > 0 && tu_hit_test(x, y) &&
+       eq(tu_hit_id(), ae_down_id) {
+      if ae_activate(ae_down_id) { dirty = true }
+    }
+    ae_down_id = ""
+    // Theme select drives dark/light natively.
+    mv := tu_select_value("theme-sel")
+    if len(mv) > 0 && !eq(mv, ae_mode) {
+      ae_mode = mv
+      if eq(mv, "light") { tu_mode(1) }
+      else { tu_mode(0) }
+      ae_set_status("Theme updated")
+      dirty = true
+    }
+    if dirty { ret 1 }
+    ret 0
+  }
+  if etype == 6 {
+    tu_scroll_by("main-scroll", dy)
+    ret 1
+  }
+  if etype == 7 {
+    if key == 1 {
+      // Escape closes the top overlay; with none open
+      // it quits the app.
+      if len(tu_escape()) > 0 { ret 1 }
+      ae_host_quit()
+      ret 0
+    }
+    if key == 3 {
+      if mods % 2 == 1 { tu_key("shift+tab") }
+      else { tu_key("tab") }
+      ret 1
+    }
+    if key == 4 {
+      fid := tu_focused_id()
+      if len(fid) > 0 { tu_edit_backspace(fid) }
+      ret 1
+    }
+    if key == 5 {
+      fid := tu_focused_id()
+      if len(fid) > 0 { tu_edit_delete(fid) }
+      ret 1
+    }
+    ret 0
+  }
+  if etype == 9 {
+    fid := tu_focused_id()
+    if len(fid) > 0 && ch >= 32 && ch < 127 {
+      buf := alloc(u8, 1)
+      buf[0] = u8(ch)
+      tu_edit_insert(fid, sub(buf, 0, 1))
+      ret 1
+    }
+    ret 0
+  }
+  ret 0
+}
+
+// ---- headless self-test: same event path, no window ----
+
+ae_pass := 0
+ae_fail := 0
+fn ae_check(name:[]u8, ok:bool) !io {
+  if ok {
+    ae_pass += 1
+    print("selftest PASS ")
+  } else {
+    ae_fail += 1
+    print("selftest FAIL ")
+  }
+  print(name)
+  print("\n")
+}
+
+// First hit point for an id, scanning the viewport.
+fn ae_find(id:[]u8) -> i64 {
+  y := 2
+  for y < ae_h {
+    x := 2
+    for x < ae_w {
+      if tu_hit_test(x, y) && eq(tu_hit_id(), id) {
+        ret x * 100000 + y
+      }
+      x += 8
+    }
+    y += 8
+  }
+  ret -1
+}
+
+fn ae_click(id:[]u8) -> bool !io {
+  p := ae_find(id)
+  if p < 0 { ret false }
+  x := p / 100000
+  y := p % 100000
+  ae_app_event(4, x, y, 0, 0)
+  ae_app_event(5, x, y, 0, 0)
+  ret true
+}
+
+fn ae_click_control(ctl:i64) -> bool !io {
+  y := 2
+  for y < 44 {
+    x := 2
+    for x < ae_w {
+      if tu_hit_test(x, y) && tu_hit_control() == ctl {
+        ae_app_event(4, x, y, 0, 0)
+        ae_app_event(5, x, y, 0, 0)
+        ret true
+      }
+      x += 2
+    }
+    y += 2
+  }
+  ret false
+}
+
+// Open the theme select and pick Light (second row).
+fn ae_pick_theme() -> bool !io {
+  if !ae_click("theme-sel") { ret false }
+  p := ae_find("theme-sel")
+  if p < 0 { ret false }
+  x := p / 100000
+  y := p % 100000
+  // popup rows are 36px under the field; Light is row 1
+  ae_app_event(4, x + 20, y + 36 + 36 + 18, 0, 0)
+  ae_app_event(5, x + 20, y + 36 + 36 + 18, 0, 0)
+  ret eq(tu_select_value("theme-sel"), "light")
+}
+
+fn ae_selftest() -> i64 !io {
+  ae_selftest_mode = true
+  ae_w = 1280
+  ae_h = 900
+  ae_check("compile", ae_compile())
+  tu_paint()
+  ae_check("paint", len(tu_ppm()) > 1000)
+  ae_check("controls-page-visible",
+           ae_find("primary-btn") >= 0)
+  ae_check("data-page-hidden",
+           ae_find("people-table") < 0)
+  ae_check("click-overlays-tab", ae_click("tab-overlays"))
+  ae_check("overlays-page-visible",
+           ae_find("overlay-section") >= 0)
+  ae_check("controls-page-hidden",
+           ae_find("primary-btn") < 0)
+  ae_check("accordion-closed",
+           tu_accordion_open("overlay-section") == 0)
+  ae_check("click-accordion", ae_click("overlay-section"))
+  ae_check("accordion-open",
+           tu_accordion_open("overlay-section") == 1)
+  ae_check("click-dock-terminal",
+           ae_click("dock-terminal"))
+  ae_check("toast-updated",
+           eq(ae_status, "Terminal selected"))
+  ae_check("click-details-close-popover",
+           ae_click("details-btn"))
+  ae_check("click-confirm", ae_click("confirm-btn"))
+  ae_check("dialog-open",
+           tu_overlay_is_open("confirm-dialog") == 1)
+  ae_check("click-dialog-apply",
+           ae_click("dialog-apply"))
+  ae_check("dialog-closed",
+           tu_overlay_is_open("confirm-dialog") == 0)
+  ae_check("toast-applied",
+           eq(ae_status, "Applied to every element"))
+  // window controls hit + record (no window in selftest)
+  ae_check("click-minimize-control",
+           ae_click_control(1) && ae_last_control == 1)
+  ae_check("click-maximize-control",
+           ae_click_control(2) && ae_last_control == 2)
+  ae_check("click-close-control",
+           ae_click_control(3) && ae_last_control == 3)
+  // dark/light via the theme select, native
+  ae_check("click-controls-tab", ae_click("tab-controls"))
+  ae_check("mode-dark-default", tu_mode_id() == 0)
+  ae_check("select-light", ae_pick_theme())
+  ae_check("mode-light-applied", tu_mode_id() == 1)
+  tu_mode(0)
+  ae_mode = "dark"
+  ae_check("click-data-tab", ae_click("tab-data"))
+  ae_check("data-page-visible",
+           ae_find("people-table") >= 0)
+  print("selftest: ")
+  print(ae_pass)
+  print(" passed, ")
+  print(ae_fail)
+  print(" failed\n")
+  if ae_fail > 0 { ret 1 }
+  ret 0
+}
+
+fn main() -> i64 !io {
+  tu_init()
+  path := "examples/all-elements.tui"
+  selftest := false
+  i := 1
+  for i < nargs() {
+    if eq(arg(i), "--selftest") { selftest = true }
+    else { path = arg(i) }
+    i += 1
+  }
+  ae_src = readfile(path)
+  if len(ae_src) == 0 {
+    eprint("all-elements: cannot read ")
+    eprint(path)
+    eprint("\n")
+    ret 1
+  }
+  if selftest { ret ae_selftest() }
+  ret ae_host_run("All Elements (tok-ui native)", 1280, 900)
+}

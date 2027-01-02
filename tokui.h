@@ -665,6 +665,13 @@ tokui_i64 tokui_popover_toggle(const char *id, tokui_i64 len);
  * (0 unknown -- tokui_stepper_can distinguishes),
  * can -1 unknown, 0 cannot, 1 can; richtext plain
  * text and selection copy. */
+/* Native tab selection: sibling tabs deselect and the
+ * for= page swaps (pointer down on a tab does the same).
+ * tokui_set_text replaces a node's text in place
+ * (status/toast lines) and relayouts. 1 ok, 0 unknown. */
+tokui_i64 tokui_tab_select(const char *id, tokui_i64 len);
+tokui_i64 tokui_set_text(const char *id, tokui_i64 len,
+                         const char *text, tokui_i64 text_len);
 tokui_i64 tokui_accordion_open(const char *id, tokui_i64 len);
 tokui_i64 tokui_accordion_toggle(const char *id, tokui_i64 len);
 tokui_i64 tokui_accordion_set(const char *id, tokui_i64 len,

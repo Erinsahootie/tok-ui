@@ -19,6 +19,19 @@ Version 0.99.99. Install first (`bash build.sh install`, default
   file compiles cleanly. Render it with:
   `./tokui examples/all-elements.tui --html /tmp/all-elements.html --ppm /tmp/all-elements.ppm --w 1280 --h 900`
   Preview: `all-elements.png`.
+- `all-elements.tok` — the same application as a real
+  native Tok program (no browser, no HTML): it uses
+  `tokui.tok` in-process for compile/layout/paint/live
+  interaction, and `all_elements_host.c` is the thin
+  Wayland window shim over `hosts/linux_wayland.c`.
+  Tabs, accordion, dock, dialog, toast, dark/light
+  theme select, and the three titlebar controls
+  (minimize rocket, maximize/restore double-ring,
+  close red pixel-delete) all work natively. Build and
+  run on Linux/Wayland:
+  `sh examples/build-all-elements.sh`, then
+  `./all-elements`. Headless wiring proof:
+  `./all-elements --selftest`.
 
 ## Shell models (rustos UI R1-R56)
 

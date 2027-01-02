@@ -229,6 +229,8 @@ def main():
           and 'id="page-data" hidden' in ae_html_src
           and 'id="page-overlays" hidden' in ae_html_src
           and 'id="page-controls" hidden' not in ae_html_src
+          and "[hidden]{display:none!important}" in ae_html_src
+          and "table-layout:fixed" in ae_html_src
           and "tokui-tab" in ae_html_src
           and "tokui-dock" in ae_html_src
           and 'id="dock-terminal"' in ae_html_src,
@@ -247,6 +249,72 @@ def main():
                   for t in ("Copy", "Paste", "Delete"))
           and 'style="width:0px;"' not in ae_html_src,
           "closed section content truncated in HTML")
+
+    # HTML dark/light toggle + window controls are wired,
+    # not decorative: select change sets data-mode, the
+    # three titlebar controls are real buttons with JS.
+    check("all-elements/html-mode-toggle",
+          ":root[data-mode=light]" in ae_html_src
+          and "dataset.mode" in ae_html_src
+          and "tokui-mode" in ae_html_src
+          and 'value="light"' in ae_html_src
+          and 'value="auto"' in ae_html_src,
+          "HTML dark/light toggle wiring missing")
+    check("all-elements/html-window-controls",
+          'class="t-ctl min"' in ae_html_src
+          and 'class="t-ctl max' in ae_html_src
+          and 'class="t-ctl close"' in ae_html_src
+          and "<button" in ae_html_src
+          and "minimized" in ae_html_src
+          and "t-reopen" in ae_html_src,
+          "HTML window controls not wired")
+    # Native all-elements: real .tok app, headless
+    # self-test through the same event path the Wayland
+    # host drives (stub host: no compositor here).
+    stub_c = os.path.join(TMP, "ae_stub_host.c")
+    open(stub_c, "w").write(
+        '#include "hosts/tokui_host.h"\n'
+        'int tokui_host_run(const char *t,int w,int h,'
+        'TokuiHostApp *a){(void)t;(void)w;(void)h;'
+        '(void)a;return -1;}\n'
+        'void tokui_host_quit(void){}\n'
+        'int tokui_host_minimize(void){return -1;}\n'
+        'int tokui_host_maximize_toggle(void){return -1;}\n'
+        'long tokui_host_clipboard_get(char *b,long c)'
+        '{(void)b;(void)c;return -1;}\n'
+        'int tokui_host_clipboard_set(const char *u,long l)'
+        '{(void)u;(void)l;return -1;}\n'
+        'void tokui_host_set_cursor(TokuiHostCursor c)'
+        '{(void)c;}\n')
+    ae_tok = subprocess.run(
+        [sys.executable, TOKC,
+         os.path.join(ROOT, "examples", "all-elements.tok"),
+         "--target", "x86_64", "-o",
+         os.path.join(TMP, "ae-native")],
+        capture_output=True, text=True)
+    ae_native_ok = ae_tok.returncode == 0
+    ae_native_out = ae_tok.stderr[-400:]
+    if ae_native_ok:
+        ae_cc = subprocess.run(
+            ["clang", "-O2", "-I" + ROOT,
+             os.path.join(TMP, "ae-native.s"),
+             os.path.join(ROOT, "examples",
+                          "all_elements_host.c"),
+             stub_c, "-lm", "-o",
+             os.path.join(TMP, "ae-native-bin")],
+            capture_output=True, text=True)
+        ae_native_ok = ae_cc.returncode == 0
+        ae_native_out = ae_cc.stderr[-400:]
+    if ae_native_ok:
+        ae_run = subprocess.run(
+            [os.path.join(TMP, "ae-native-bin"), "--selftest"],
+            cwd=ROOT, capture_output=True, text=True,
+            timeout=300)
+        ae_native_ok = (ae_run.returncode == 0
+                        and "0 failed" in ae_run.stdout)
+        ae_native_out = ae_run.stdout[-600:]
+    check("all-elements/native-selftest", ae_native_ok,
+          ae_native_out)
 
     # ---- rasterizer pixels ----
     r, scene, html, ppm = run('window "T" { button "Go" primary }', w=320, h=200)
@@ -298,10 +366,10 @@ def main():
           px(20, 20) == (0x1F, 0x29, 0x37)
           or px(20, 20)[0] > 200, str(px(20, 20)))
     check("controls/html-right-order",
-          't-ctl min" title="minimize" aria-hidden="true"></span>'
+          't-ctl min" title="minimize" aria-label="minimize"></button>'
               in html
           and 't-ctl max restore" title="restore"' in html
-          and 't-ctl close" title="close" aria-hidden="true"></span>'
+          and 't-ctl close" title="close" aria-label="close"></button>'
               in html
           and '.t-ctl.min{margin-left:auto;background:var(--accent);'
               'clip-path:polygon(' in html

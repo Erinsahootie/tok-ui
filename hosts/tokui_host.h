@@ -133,6 +133,12 @@ int tokui_host_clipboard_set(const char *utf8, long len);
 
 void tokui_host_set_cursor(TokuiHostCursor cursor);
 void tokui_host_quit(void); /* ask the loop to exit */
+/* Window controls (the app's own titlebar buttons):
+ * minimize / maximize-restore toggle. 0 accepted,
+ * -1 unsupported on this host, -4 not ready. The
+ * compositor/OS confirms via RESIZE/state events. */
+int tokui_host_minimize(void);
+int tokui_host_maximize_toggle(void);
 
 /* ---- host contract v2: fullscreen, outputs, dialogs ----
  * Additive over v1: a v1 app links unchanged. Every v2

@@ -982,6 +982,25 @@ int tokui_host_run(const char *title, int w, int h,
 
 void tokui_host_quit(void) { quit_flag = 1; }
 
+int tokui_host_minimize(void) {
+  if (!xdg_toplevel || !display)
+    return TOKUI_HOST_NOT_READY;
+  xdg_toplevel_set_minimized(xdg_toplevel);
+  wl_display_flush(display);
+  return TOKUI_HOST_OK;
+}
+
+int tokui_host_maximize_toggle(void) {
+  if (!xdg_toplevel || !display)
+    return TOKUI_HOST_NOT_READY;
+  if (maximized)
+    xdg_toplevel_unset_maximized(xdg_toplevel);
+  else
+    xdg_toplevel_set_maximized(xdg_toplevel);
+  wl_display_flush(display);
+  return TOKUI_HOST_OK;
+}
+
 /* ---- host contract v2 ----
  * Fullscreen via xdg_toplevel set/unset_fullscreen,
  * confirmed by the configure state array. Outputs from

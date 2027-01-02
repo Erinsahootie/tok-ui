@@ -399,6 +399,7 @@ g_live_hover := -1
 g_live_pressed := -1
 g_live_focus := -1
 g_ptr_down := 0
+g_split_drag := -1
 // Overlay stack (tu_overlay_open/tu_escape): node indices
 // in open order, top = last. Cap 32; opening past the cap
 // drops the oldest entry (it stays open, just no longer
@@ -576,6 +577,23 @@ fn pool_add(s:[]u8) -> i64 {
 // Lane B helpers: responsive hiding is decided against the
 // compiled viewport width (g_vw); HTML keeps the node and
 // hides it with a media-query class instead (html_attrs).
+fn tab_page_hidden(node:i64) -> bool {
+  n := node
+  for n >= 0 {
+    if n_dlen[n] > 0 {
+      for i in 0..g_nnodes {
+        if n_kind[i] == K_TAB && n_flen[i] > 0 &&
+           pool_eq2(n_doff[n], n_dlen[n],
+             n_foff[i], n_flen[i]) &&
+           !has_flag(i, F_SEL) && !has_flag(i, F_ON) {
+          ret true
+        }
+      }
+    }
+    n = n_parent[n]
+  }
+  ret false
+}
 fn node_hidden(node:i64) -> bool {
   // A popover is a portal: it reserves no layout space
   // whether open or closed, so layout treats it as hidden
@@ -584,6 +602,13 @@ fn node_hidden(node:i64) -> bool {
   // viewport. Its children are not hidden.
   if n_kind[node] == K_POPOVER { ret true }
   if n_ov_hidden[node] == 1 { ret true }
+  // Tab page: a node whose id is a tab's for= target is
+  // hidden natively until that tab is selected (HTML
+  // parity; the browser hides it with the hidden attr).
+  // Descendants inherit it, portals included, so a
+  // dialog/popover on an unselected page never paints
+  // or hits at its zero-box anchor.
+  if tab_page_hidden(node) { ret true }
   if n_hu[node] >= 0 && g_vw < n_hu[node] { ret true }
   if n_ho[node] >= 0 && g_vw > n_ho[node] { ret true }
   ret false
@@ -3166,6 +3191,7 @@ fn modal_top() -> i64 {
 // subtree (popover/dialog/menu/contextmenu showing),
 // 2 = select popup only, 3 = tooltip bubble only.
 fn portal_kind(node:i64) -> i64 {
+  if tab_page_hidden(node) { ret 0 }
   if pop_open(node) { ret 1 }
   if node_hidden(node) { ret 0 }
   k := n_kind[node]
@@ -18671,14 +18697,14 @@ fn html_node(node:i64, is_root:bool) {
     // Settled controls (2026-12-22 evening), CSS glyphs
     // in html_page: rocket / square-or-double-ring /
     // pixel-delete B. Maximized windows say restore.
-    out_s("</span><span class=\"t-ctl min\" title=\"minimize\" aria-hidden=\"true\"></span>")
+    out_s("</span><button type=\"button\" class=\"t-ctl min\" title=\"minimize\" aria-label=\"minimize\"></button>")
     if window_maximized(n_x[node], n_y[node], n_rw[node],
          n_rh[node]) {
-      out_s("<span class=\"t-ctl max restore\" title=\"restore\" aria-hidden=\"true\"></span>")
+      out_s("<button type=\"button\" class=\"t-ctl max restore\" title=\"restore\" aria-label=\"restore\"></button>")
     } else {
-      out_s("<span class=\"t-ctl max\" title=\"maximize\" aria-hidden=\"true\"></span>")
+      out_s("<button type=\"button\" class=\"t-ctl max\" title=\"maximize\" aria-label=\"maximize\"></button>")
     }
-    out_s("<span class=\"t-ctl close\" title=\"close\" aria-hidden=\"true\"></span></div><div class=\"t-winbody\" style=\"gap:")
+    out_s("<button type=\"button\" class=\"t-ctl close\" title=\"close\" aria-label=\"close\"></button></div><div class=\"t-winbody\" style=\"gap:")
     out_i(def_gap(node))
     out_s("px;padding:")
     out_i(def_pad(node))
@@ -19252,8 +19278,9 @@ fn html_page() {
   out_s(";--titlebar-height:"); out_i(g_titlebar_h); out_s("px")
   out_s(";--spacing:"); out_i(g_spacing); out_s("px")
   out_s("}\n")
-  if g_mode == 0 { out_s("@media (prefers-color-scheme:light){:root{--bg:#F4F4F8;--surface:#E8E8EE;--hover:#D6D6DE;--border:#737382;--divider:#D6D6DE;--text:#23232C;--dim:#555562;--deep:#FFFFFF;--outline:#737382;--on-hover:#FFFFFF;--on-light:#101014}}\n") }
-  out_s("*{box-sizing:border-box}html,body{margin:0;height:100%}body{background:var(--bg);color:var(--text);font:14px/1.4 \"Tok Mono\",\"Sightline\",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}\n")
+  out_s(":root[data-mode=light]{--bg:#F4F4F8;--surface:#E8E8EE;--hover:#D6D6DE;--border:#737382;--divider:#D6D6DE;--text:#23232C;--dim:#555562;--deep:#FFFFFF;--outline:#737382;--on-hover:#FFFFFF;--on-light:#101014}\n")
+  if g_mode == 0 { out_s("@media (prefers-color-scheme:light){:root:not([data-mode=dark]){--bg:#F4F4F8;--surface:#E8E8EE;--hover:#D6D6DE;--border:#737382;--divider:#D6D6DE;--text:#23232C;--dim:#555562;--deep:#FFFFFF;--outline:#737382;--on-hover:#FFFFFF;--on-light:#101014}}\n") }
+  out_s("[hidden]{display:none!important}*{box-sizing:border-box}html,body{margin:0;height:100%}body{background:var(--bg);color:var(--text);font:14px/1.4 \"Tok Mono\",\"Sightline\",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}\n")
   out_s(".t-row,.t-dock,.t-tabs{display:flex;flex-direction:row}.t-col,.t-panel,.t-card,.t-menu,.t-list,.t-scroll,.t-toast,.t-winbody{display:flex;flex-direction:column}\n")
   out_s(".t-grid{display:grid}.t-stack{position:relative;overflow:hidden}.t-stack>*{position:absolute;inset:0}.t-scroll{overflow-y:auto;overflow-x:hidden}\n")
   // Lane D scrollbar: cool-grey track, Vibrant Indigo
@@ -19272,7 +19299,7 @@ fn html_page() {
   // restore double-ring (Violet back, blue front), red
   // pixel-delete B (box-shadow pixels, same offsets as
   // native). Static in HTML; rustos animates.
-  out_s(".t-title{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-right:8px}.t-ctl{width:20px;height:20px;flex:none;position:relative}.t-ctl.min{margin-left:auto;background:var(--accent);clip-path:polygon(8% 12%,28% 34%,58% 30%,95% 50%,58% 70%,28% 66%,8% 88%,15% 50%)}.t-ctl.min::after{content:'';position:absolute;left:12px;top:9px;width:3px;height:3px;border-radius:50%;background:var(--depth)}.t-ctl.max::before{content:'';position:absolute;inset:4px;background:var(--purple);border-radius:2px}.t-ctl.max.restore::before{inset:auto;left:9px;top:2px;width:9px;height:9px;background:transparent;border:2px solid var(--purple);border-radius:50%}.t-ctl.max.restore::after{content:'';position:absolute;left:2px;top:9px;width:9px;height:9px;border:2px solid var(--accent);border-radius:50%}.t-ctl.close::before{content:'';position:absolute;left:3px;top:4px;width:2px;height:2px;background:var(--danger);box-shadow:3px 3px var(--danger),6px 6px var(--danger),10px 0 var(--danger),10px 9px var(--danger),0 10px var(--danger),13px 7px var(--danger)}\n")
+  out_s(".t-title{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-right:8px}.t-ctl{width:20px;height:20px;flex:none;position:relative;border:0;padding:0;background:transparent;cursor:pointer}.t-window.minimized>.t-winbody,.t-dialog.minimized>.t-winbody{display:none}.t-reopen{position:fixed;left:12px;bottom:12px;z-index:60}.t-ctl.min{margin-left:auto;background:var(--accent);clip-path:polygon(8% 12%,28% 34%,58% 30%,95% 50%,58% 70%,28% 66%,8% 88%,15% 50%)}.t-ctl.min::after{content:'';position:absolute;left:12px;top:9px;width:3px;height:3px;border-radius:50%;background:var(--depth)}.t-ctl.max::before{content:'';position:absolute;inset:4px;background:var(--purple);border-radius:2px}.t-ctl.max.restore::before{inset:auto;left:9px;top:2px;width:9px;height:9px;background:transparent;border:2px solid var(--purple);border-radius:50%}.t-ctl.max.restore::after{content:'';position:absolute;left:2px;top:9px;width:9px;height:9px;border:2px solid var(--accent);border-radius:50%}.t-ctl.close::before{content:'';position:absolute;left:3px;top:4px;width:2px;height:2px;background:var(--danger);box-shadow:3px 3px var(--danger),6px 6px var(--danger),10px 0 var(--danger),10px 9px var(--danger),0 10px var(--danger),13px 7px var(--danger)}\n")
   out_s(".t-titlebar.ctl-left .t-title{order:4;margin-left:8px}.t-titlebar.ctl-left .t-ctl.close{order:1}.t-titlebar.ctl-left .t-ctl.min{order:2;margin-left:0}.t-titlebar.ctl-left .t-ctl.max{order:3}\n")
   out_s(".t-titlebar.ctl-plain .t-ctl.min{background:var(--on-hover);clip-path:none;height:2px}.t-titlebar.ctl-plain .t-ctl.min::after{display:none}.t-titlebar.ctl-plain .t-ctl.max::before{background:transparent;border:2px solid var(--on-hover);border-radius:0}.t-titlebar.ctl-plain .t-ctl.close::before{background:var(--on-hover);box-shadow:3px 3px var(--on-hover),6px 6px var(--on-hover),10px 0 var(--on-hover),7px 3px var(--on-hover),4px 6px var(--on-hover),0 10px var(--on-hover),13px 7px var(--on-hover)}\n")
   out_s(".t-winbody{flex:1;min-height:0}\n")
@@ -19317,7 +19344,7 @@ fn html_page() {
   out_s(".t-checkbox input:disabled+.t-box,.t-radio input:disabled+.t-box{border-color:var(--divider);background:var(--surface);cursor:not-allowed}\n")
   out_s(".t-checkbox input:disabled:checked+.t-box,.t-radio input:disabled:checked+.t-box{background:var(--hover)}\n")
   out_s(".t-toggle.disabled .t-track{background:var(--surface)}.t-toggle.disabled .t-knob{background:var(--dim)}\n")
-  out_s(".t-table{border-collapse:collapse;background:var(--surface);border:1px solid var(--border);border-radius:10px;overflow:hidden}\n")
+  out_s(".t-table{border-collapse:collapse;width:100%;max-width:100%;table-layout:fixed;background:var(--surface);border:1px solid var(--border);border-radius:10px;overflow:hidden}\n")
   out_s(".t-table th,.t-table td{padding:8px 12px;height:36px;text-align:left;vertical-align:middle;border-bottom:1px solid var(--divider);border-right:1px solid var(--divider);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\n")
   out_s(".t-table thead th{background:var(--depth);color:#fff}\n")
   out_s(".t-table tbody tr:nth-child(even) td{background:var(--bg)}\n")
@@ -19335,7 +19362,7 @@ fn html_page() {
   // Round 3: split handle, triggered menu, tooltip delay,
   // text selection (Bright & Cool: indigo selection,
   // turquoise caret/grips, violet hover)
-  out_s(".t-split{display:flex;min-width:0;min-height:0}.t-split.col{flex-direction:column}.t-split-pane{display:flex;min-width:0;min-height:0;overflow:hidden}.t-split-pane>*{flex:1;min-width:0;min-height:0}\n")
+  out_s(".t-split{display:flex;min-width:0;min-height:0;overflow:hidden}.t-split>*{min-width:0;min-height:0}.t-split.col{flex-direction:column}.t-split-pane{display:flex;min-width:0;min-height:0;overflow:hidden}.t-split-pane>*{flex:1;min-width:0;min-height:0}\n")
   out_s(".t-split-handle{flex:0 0 8px;background:var(--hover);border-radius:4px;cursor:col-resize;position:relative}.t-split.col>.t-split-handle{cursor:row-resize}.t-split-handle:hover,.t-split-handle:focus-visible{background:var(--purple)}\n")
   out_s(".t-split-handle::after{content:'';position:absolute;inset:0;background:radial-gradient(circle 2px at center,var(--highlight) 2px,transparent 2.5px)}\n")
   out_s(".t-contextmenu.triggered{position:fixed;z-index:50}.t-contextmenu[hidden],.t-dialog[hidden],.t-menu[hidden],.t-select[hidden],.t-popover[hidden]{display:none}.t-tooltip.t-dismissed::after{opacity:0!important}\n")
@@ -19475,6 +19502,8 @@ fn html_page() {
     out_s("document.querySelectorAll('.t-tabs').forEach(function(tb){var tabs=Array.prototype.slice.call(tb.querySelectorAll(':scope>.t-tab'));function sel(t,focus){tabs.forEach(function(o){var on=o===t;o.classList.toggle('sel',on);o.setAttribute('aria-selected',on?'true':'false');o.tabIndex=on?0:-1;if(o.dataset.for){var pg=document.getElementById(o.dataset.for);if(pg)pg.hidden=!on}});if(focus)t.focus();t.dispatchEvent(new CustomEvent('tokui-tab',{bubbles:true,detail:{id:t.id,page:t.dataset.for||''}}))}tabs.forEach(function(t,i){t.addEventListener('click',function(){if(!t.classList.contains('disabled'))sel(t,false)});t.addEventListener('keydown',function(ev){var n=null;if(ev.key==='ArrowRight')n=tabs[(i+1)%tabs.length];else if(ev.key==='ArrowLeft')n=tabs[(i-1+tabs.length)%tabs.length];else if(ev.key==='Home')n=tabs[0];else if(ev.key==='End')n=tabs[tabs.length-1];if(n){sel(n,true);ev.preventDefault()}})})});")
     // dock buttons: select one, announce via toast
     out_s("document.querySelectorAll('.t-dock').forEach(function(dk){var btns=Array.prototype.slice.call(dk.querySelectorAll(':scope>.t-button'));btns.forEach(function(b){b.addEventListener('click',function(){if(b.classList.contains('disabled'))return;btns.forEach(function(o){o.classList.toggle('primary',o===b);o.classList.toggle('ghost',o!==b);o.setAttribute('aria-pressed',o===b?'true':'false')});var name=(b.textContent||'').trim();var toast=document.querySelector('.t-toast');if(toast){toast.hidden=false;var lb=toast.querySelector('.t-label');if(lb)lb.textContent=name+' selected'}b.dispatchEvent(new CustomEvent('tokui-dock',{bubbles:true,detail:{id:b.id,name:name}}))})})});")
+    out_s("document.querySelectorAll('.t-select').forEach(function(sel){sel.addEventListener('change',function(){var v=sel.value;if(v==='dark'||v==='light'){document.documentElement.dataset.mode=v}else if(v==='auto'){delete document.documentElement.dataset.mode}else{return}document.dispatchEvent(new CustomEvent('tokui-mode',{detail:{mode:v}}))})});")
+    out_s("document.querySelectorAll('.t-titlebar').forEach(function(tb){var win=tb.parentElement;function ctl(c){return tb.querySelector('.t-ctl.'+c)}var mn=ctl('min'),mx=ctl('max'),cl=ctl('close');if(mn)mn.addEventListener('click',function(){win.classList.toggle('minimized')});if(mx)mx.addEventListener('click',function(){var on=win.classList.toggle('max');mx.classList.toggle('restore',on);mx.title=on?'restore':'maximize';mx.setAttribute('aria-label',mx.title)});if(cl)cl.addEventListener('click',function(){win.hidden=true;var b=document.createElement('button');b.className='t-button primary t-reopen';b.textContent='Reopen '+(tb.querySelector('.t-title')?tb.querySelector('.t-title').textContent:'window');b.addEventListener('click',function(){win.hidden=false;b.remove()});document.body.appendChild(b)})});")
     out_s("</script>")
   }
   out_s("</body></html>\n")
@@ -20606,6 +20635,7 @@ fn tu_mode(id:i64) -> i64 {
     C_BG = 0xF4F4F8; C_SURFACE = 0xE8E8EE; C_HOVER = 0xD6D6DE
     C_DIVIDER = 0xD6D6DE; C_TEXT = 0x23232C; C_DIM = 0x555562
     C_DEEP = 0xFFFFFF
+    live_rebuild()
     ret 1
   }
   if id == 0 {
@@ -20613,6 +20643,7 @@ fn tu_mode(id:i64) -> i64 {
     C_BG = 0x23232C; C_SURFACE = 0x2E2E38; C_HOVER = 0x3D3D4A
     C_DIVIDER = 0x3D3D4A; C_TEXT = 0xFFFFFF; C_DIM = 0xBEBEC9
     C_DEEP = 0x101014
+    live_rebuild()
     ret 1
   }
   ret 0
@@ -22894,6 +22925,25 @@ fn rich_set_sel(node:i64, anchor:i64, caret:i64) {
   }
 }
 fn tu_pointer_move(x:i64, y:i64) -> bool {
+  if g_ptr_down == 1 && g_split_drag >= 0 {
+    node := g_split_drag
+    ratio := split_ratio(node)
+    if split_col(node) {
+      avail := n_rh[node] - 8
+      if avail > 0 { ratio = (y - n_y[node]) * 100 / avail }
+    } else {
+      avail := n_rw[node] - 8
+      if avail > 0 { ratio = (x - n_x[node]) * 100 / avail }
+    }
+    if ratio < 5 { ratio = 5 }
+    if ratio > 95 { ratio = 95 }
+    if ratio != split_ratio(node) {
+      n_ratio[node] = ratio
+      relayout()
+      ret true
+    }
+    ret false
+  }
   if g_ptr_down == 1 && g_rich_drag >= 0 {
     node := g_rich_drag
     caret := rich_caret_at(node, x, y)
@@ -22922,6 +22972,35 @@ fn tu_pointer_down(x:i64, y:i64) -> bool {
   changed := false
   hit := -1
   if tu_hit_test(x, y) { hit = tu_hit_node() }
+  // split handle grab: within 6px of the handle line,
+  // inside the split box; drag in tu_pointer_move
+  for i in 0..g_nnodes {
+    if n_kind[i] == K_SPLIT && !node_hidden(i) &&
+       x >= n_x[i] && x < n_x[i] + n_rw[i] &&
+       y >= n_y[i] && y < n_y[i] + n_rh[i] {
+      hx := n_x[i]
+      hy := n_y[i]
+      if split_col(i) {
+        avail := n_rh[i] - 8
+        if avail < 0 { avail = 0 }
+        hy = n_y[i] + avail * split_ratio(i) / 100
+        if iabs(y - hy - 4) <= 6 {
+          g_split_drag = i
+          g_ptr_down = 1
+          ret true
+        }
+      } else {
+        avail := n_rw[i] - 8
+        if avail < 0 { avail = 0 }
+        hx = n_x[i] + avail * split_ratio(i) / 100
+        if iabs(x - hx - 4) <= 6 {
+          g_split_drag = i
+          g_ptr_down = 1
+          ret true
+        }
+      }
+    }
+  }
   // modal trap: pointer down below the top modal is
   // swallowed (no focus/press/activation underneath);
   // overlays above the modal still work
@@ -22991,6 +23070,12 @@ fn tu_pointer_down(x:i64, y:i64) -> bool {
   g_ptr_down = 1
   if g_live_pressed != node {
     g_live_pressed = node
+    changed = true
+  }
+  // tab click selects natively, id or not: sibling tabs
+  // deselect and the for= page swaps (HTML parity)
+  if hit >= 0 && n_kind[hit] == K_TAB &&
+     tab_select_node(hit) {
     changed = true
   }
   // per-field focus: down on a field focuses it, down
@@ -23072,6 +23157,7 @@ fn tu_pointer_down(x:i64, y:i64) -> bool {
 }
 fn tu_pointer_up(x:i64, y:i64) -> bool {
   g_rich_drag = -1
+  g_split_drag = -1
   changed := false
   if g_ptr_down == 1 || g_live_pressed >= 0 {
     changed = true
@@ -23084,6 +23170,7 @@ fn tu_pointer_up(x:i64, y:i64) -> bool {
 }
 fn tu_pointer_leave() -> bool {
   g_rich_drag = -1
+  g_split_drag = -1
   changed := hover_to(-1)
   if g_live_pressed >= 0 || g_ptr_down == 1 {
     changed = true
@@ -23594,6 +23681,11 @@ fn find_id(id:[]u8) -> i64 {
   ret -1
 }
 fn relayout() {
+  // Re-measure: nodes hidden at compile time (unselected
+  // tab page, closed section) cached a zero measure;
+  // showing them must not keep the squeezed zero box.
+  for i in 0..g_nnodes { n_mw[i] = -1; n_mh[i] = -1 }
+  if g_root >= 0 { measure(g_root) }
   arrange_root()
   build_scene()
   lower_scene()
@@ -23910,6 +24002,45 @@ fn tu_contextmenu_open(id:[]u8) -> i64 {
   if node < 0 || n_kind[node] != K_CONTEXTMENU { ret -1 }
   if menu_visible(node) { ret 1 }
   ret 0
+}
+// Select a tab by id natively: sibling tabs deselect,
+// the for= page shows, other pages hide (node_hidden).
+// Pointer down on a tab does the same. False for an
+// unknown/wrong-kind/disabled id.
+fn tab_select_node(node:i64) -> bool {
+  if node < 0 || n_kind[node] != K_TAB { ret false }
+  if has_flag(node, F_DISABLED) { ret false }
+  p := n_parent[node]
+  if p >= 0 {
+    c := n_first[p]
+    for c >= 0 {
+      if c != node && n_kind[c] == K_TAB {
+        if has_flag(c, F_SEL) { n_flags[c] -= F_SEL }
+        if has_flag(c, F_ON) { n_flags[c] -= F_ON }
+      }
+      c = n_next[c]
+    }
+  }
+  if !has_flag(node, F_SEL) { n_flags[node] += F_SEL }
+  ev_node(9, node, -1)
+  relayout()
+  ret true
+}
+fn tu_tab_select(id:[]u8) -> bool {
+  ret tab_select_node(find_id(id))
+}
+// Replace a node's text (label/heading/button/toast
+// line) in place and relayout. The new text is pooled;
+// repeated sets append to the pool, so this is for
+// status lines, not per-frame churn. False unknown id.
+fn tu_set_text(id:[]u8, text:[]u8) -> bool {
+  node := find_id(id)
+  if node < 0 { ret false }
+  n_toff[node] = pool_add(text)
+  n_tlen[node] = len(text)
+  ev_node(9, node, -1)
+  relayout()
+  ret true
 }
 // Widget promotions host APIs. Accordion ids name a
 // section; stepper/richtext ids name the widget.

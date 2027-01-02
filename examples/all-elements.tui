@@ -5,11 +5,11 @@
 //     --ppm /tmp/all-elements.ppm --w 1280 --h 900
 window "All Elements" {
   tabs {
-    tab "Controls" sel icon=gear for=page-controls
-    tab "Data" icon=database for=page-data
-    tab "Overlays" icon=app for=page-overlays
+    tab "Controls" sel icon=gear id=tab-controls for=page-controls
+    tab "Data" icon=database id=tab-data for=page-data
+    tab "Overlays" icon=app id=tab-overlays for=page-overlays
   }
-  scroll grow=1 {
+  scroll grow=1 id=main-scroll {
     col pad=4 gap=4 id=page-controls {
       heading "All 47 primitives"
       richtext "Rich text with **bold**, *italic*, `code`, and a [link](https://example.com)." id=rich sel-start=15 sel-end=19
@@ -41,7 +41,7 @@ window "All Elements" {
           select "Theme" id=theme-sel {
             item "Dark" sel value=dark
             item "Light" value=light
-            item "Auto" value=auto disabled
+            item "Auto" value=auto
           }
         }
         panel gap=2 {
@@ -161,8 +161,8 @@ window "All Elements" {
           button "Apply" primary id=dialog-apply
         }
       }
-      toast {
-        label "All elements loaded" icon=success
+      toast id=status-toast {
+        label "All elements loaded" icon=success id=status-text
       }
     }
   }

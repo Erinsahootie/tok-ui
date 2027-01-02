@@ -711,6 +711,16 @@ export fn tokui_popover_toggle(id:[]u8) -> i64 {
   if tu_popover_toggle(id) { ret 1 }
   ret 0
 }
+// Native tab selection (for= page swaps) and in-place
+// node text replacement for status/toast lines.
+export fn tokui_tab_select(id:[]u8) -> i64 {
+  if tu_tab_select(id) { ret 1 }
+  ret 0
+}
+export fn tokui_set_text(id:[]u8, text:[]u8) -> i64 {
+  if tu_set_text(id, text) { ret 1 }
+  ret 0
+}
 // Widget promotions: accordion section state/toggle,
 // integer stepper value/can/set/step/input, richtext
 // plain text/copy. Accordion ids name a section.

@@ -35,6 +35,33 @@ the packed version encoding cannot represent
 0.99.1-0.99.99 are patch releases addressing the
 remaining 1.0 readiness items.
 
+## Unreleased — native all-elements app (2027-01-01)
+
+- `examples/all-elements.tok`: the all-elements test
+  application as a real native Tok program over the
+  Wayland host (no browser/HTML), with a headless
+  `--selftest` driving simulated clicks through the
+  same event path.
+- Native tab pages: `tab for=<page-id>` now hides and
+  shows pages in the native scene (HTML parity),
+  pointer down on a tab selects it, `tu_tab_select` /
+  `tokui_tab_select` select by id, and relayout
+  re-measures so shown pages do not keep the squeezed
+  zero box cached while hidden. Portal overlays on an
+  unselected page no longer paint or hit.
+- `tu_set_text` / `tokui_set_text`: in-place node text
+  replacement for status/toast lines.
+- Dark/light: HTML select values `dark`/`light`/`auto`
+  now switch `data-mode` (light variables plus a
+  `tokui-mode` event; auto follows the OS scheme);
+  native `tu_mode` relayouts the live scene.
+- Window controls work: HTML titlebar controls are
+  real buttons (minimize collapses, maximize/restore
+  toggles, close hides with a reopen button); hosts
+  gain `tokui_host_minimize` /
+  `tokui_host_maximize_toggle` (Wayland implemented,
+  other hosts return unsupported).
+
 ## Unreleased — host contract v2 (2027-01-01)
 
 Fullscreen, multi-monitor geometry and native file

@@ -2086,6 +2086,37 @@ fn main() -> i64 !io {
            tu_host_fullscreen_state() == 0 &&
            tu_host_file_dialog_result_code() == -4)
 
+  // native tab pages + set_text + dark/light mode
+  tab_src := "window \"T\" { tabs { tab \"One\" sel id=t1 for=p1 tab \"Two\" id=t2 for=p2 } col id=p1 { label \"PageAlpha\" id=lab } col id=p2 { label \"PageBeta\" } }"
+  st = tu_compile(tab_src, "tabs.tui", 640, 400)
+  lt_check("native/tab-page-hidden",
+           st == 0 && lt_has(tu_scene_json(), "PageAlpha") &&
+           !lt_has(tu_scene_json(), "PageBeta"))
+  lt_check("native/tab-select",
+           tu_tab_select("t2") &&
+           lt_has(tu_scene_json(), "PageBeta") &&
+           !lt_has(tu_scene_json(), "PageAlpha") &&
+           !tu_tab_select("nope"))
+  lt_check("native/set-text",
+           tu_tab_select("t1") &&
+           tu_set_text("lab", "Renamed") &&
+           lt_has(tu_scene_json(), "Renamed") &&
+           !tu_set_text("nope", "x"))
+  ae_split_src := "window \"S\" { split ratio=38 id=sp { panel { label \"L\" } col { label \"R\" } } }"
+  st = tu_compile(ae_split_src, "split.tui", 800, 400)
+  hx := tu_split_handle("sp")
+  lt_check("native/split-drag",
+           st == 0 && hx > 0 &&
+           tu_pointer_down(hx + 4, 80) &&
+           tu_pointer_move(560, 80) &&
+           tu_split_ratio("sp") > 60 &&
+           tu_pointer_up(560, 80))
+  st = tu_compile(tab_src, "tabs.tui", 640, 400)
+  lt_check("native/mode-light",
+           st == 0 && tu_mode(1) == 1 && tu_mode_id() == 1 &&
+           lt_has(tu_scene_json(), "#F4F4F8") &&
+           tu_mode(0) == 1 && tu_mode_id() == 0)
+
   // long session: 600 renders, alternating sources/sizes,
   // image compile every 10th, composite + paint each time.
   // Arena must not grow after warm-up.

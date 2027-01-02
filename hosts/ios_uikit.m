@@ -819,3 +819,7 @@ int tokui_host_file_dialog(
                  completion:nil];
   return TOKUI_HOST_OK;
 }
+
+/* Window controls: not wired on this host yet. */
+int tokui_host_minimize(void) { return -1; }
+int tokui_host_maximize_toggle(void) { return -1; }
