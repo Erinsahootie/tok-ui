@@ -33,21 +33,30 @@ var SceneEditorModel = (function () {
   var EASINGS = ["linear", "step", "ease-in", "ease-out",
     "ease-in-out"];
 
+  // clean: returns trimmed, control-character-free text capped in
+  // length, or null.
   function clean(s, cap) {
     if (typeof s !== "string") return null;
     s = s.replace(/[\x00-\x1f\x7f]/g, "")
       .replace(/^\s+|\s+$/g, "");
     return s ? s.slice(0, cap) : null;
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return (typeof v === "number" && isFinite(v)) ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return Math.max(lo, Math.min(hi, v));
   }
+  // inList: reports whether a value is in an allowed list.
   function inList(list, v) { return list.indexOf(v) >= 0; }
+  // clone: deep-clones a plain data value.
   function clone(v) { return JSON.parse(JSON.stringify(v)); }
+  // round3: rounds a number to three decimal places.
   function round3(v) { return Math.round(v * 1000) / 1000; }
+  // colour: returns the colour.
   function colour(v, fallback) {
     if (typeof v !== "string") return fallback;
     v = v.replace(/^\s+|\s+$/g, "");
@@ -70,6 +79,7 @@ var SceneEditorModel = (function () {
     }
     return out;
   }
+  // wrapDeg: wraps the deg.
   function wrapDeg(v) {
     v = v % 360;
     if (v > 180) v -= 360;
@@ -77,6 +87,8 @@ var SceneEditorModel = (function () {
     return round3(v);
   }
 
+  // createSceneEditor: creates the scene editor model with validated
+  // state and intents.
   function createSceneEditor(opts) {
     opts = opts || {};
     var title = clean(opts.title, 200) || "Untitled scene";
@@ -100,6 +112,7 @@ var SceneEditorModel = (function () {
     var seq = 0, dirty = false, savedMs = null;
     var undoStack = [], redoStack = [], listeners = [];
 
+    // emit: notifies subscribers of a state change.
     function emit(kind, id) {
       for (var i = 0; i < listeners.length; i++) {
         try {
@@ -109,15 +122,18 @@ var SceneEditorModel = (function () {
         } catch (e) { /* host listener bug */ }
       }
     }
+    // byId: returns the by id.
     function byId(id) {
       for (var i = 0; i < objects.length; i++)
         if (objects[i].id === id) return objects[i];
       return null;
     }
+    // childrenOf: returns the children of.
     function childrenOf(id) {
       return objects.filter(function (o) {
         return o.parentId === id; });
     }
+    // depthOf: returns the depth of.
     function depthOf(obj) {
       var depth = 0, cur = obj, guard = 0;
       while (cur && cur.parentId && guard++ <= MAX_DEPTH) {
@@ -126,6 +142,7 @@ var SceneEditorModel = (function () {
       }
       return depth;
     }
+    // isDescendant: reports whether the descendant condition holds.
     function isDescendant(maybeChildId, ancestorId) {
       var cur = byId(maybeChildId), guard = 0;
       while (cur && guard++ <= MAX_OBJECTS) {
@@ -134,6 +151,7 @@ var SceneEditorModel = (function () {
       }
       return false;
     }
+    // subtreeIds: returns the subtree ids.
     function subtreeIds(id) {
       var out = [id], i;
       for (i = 0; i < out.length; i++)
@@ -141,6 +159,7 @@ var SceneEditorModel = (function () {
           out.push(c.id); });
       return out;
     }
+    // state: returns the current state.
     function state() {
       return { title: title, background: background,
         fog: clone(fog), gridSize: gridSize,
@@ -152,6 +171,7 @@ var SceneEditorModel = (function () {
         playheadMs: playheadMs, loopAnim: loopAnim,
         seq: seq };
     }
+    // applyState: applies a validated state object.
     function applyState(s) {
       title = s.title; background = s.background;
       fog = clone(s.fog); gridSize = s.gridSize;
@@ -164,11 +184,13 @@ var SceneEditorModel = (function () {
       playheadMs = s.playheadMs; loopAnim = s.loopAnim;
       seq = s.seq || seq; playing = false;
     }
+    // pushUndo: pushes the current state onto the undo stack.
     function pushUndo() {
       undoStack.push(state());
       if (undoStack.length > MAX_HISTORY) undoStack.shift();
       redoStack = []; dirty = true;
     }
+    // totalKeyframes: returns the total keyframes.
     function totalKeyframes() {
       var n = 0;
       objects.forEach(function (o) {
@@ -177,6 +199,7 @@ var SceneEditorModel = (function () {
       });
       return n;
     }
+    // validateObject: validates the object.
     function validateObject(raw) {
       if (!raw || typeof raw !== "object")
         return { error: "not-an-object" };
@@ -258,6 +281,7 @@ var SceneEditorModel = (function () {
           (clean(raw.meshRef, 200) || null) : null,
         keyframes: keyframes } };
     }
+    // validateKeyframe: validates the keyframe.
     function validateKeyframe(raw, prop) {
       if (!raw || typeof raw !== "object")
         return { error: "bad-keyframe" };
@@ -280,6 +304,7 @@ var SceneEditorModel = (function () {
         atMs: clamp(Math.round(raw.atMs), 0, 3600000),
         value: value, easing: easing } };
     }
+    // objectView: returns the object view.
     function objectView(o) {
       var view = clone(o);
       view.depth = depthOf(o);
@@ -287,15 +312,18 @@ var SceneEditorModel = (function () {
       view.selected = selection.indexOf(o.id) >= 0;
       return view;
     }
+    // snapValue: snaps the value.
     function snapValue(v) {
       return snapEnabled ?
         round3(Math.round(v / gridSize) * gridSize) : v;
     }
+    // snapAngle: snaps the angle.
     function snapAngle(v) {
       return snapEnabled ? wrapDeg(
         Math.round(v / angleSnapDeg) * angleSnapDeg) :
         wrapDeg(v);
     }
+    // ease: eases.
     function ease(name, t) {
       if (name === "step") return 0;
       if (name === "ease-in") return t * t;
@@ -307,7 +335,9 @@ var SceneEditorModel = (function () {
     }
 
     var model = {
+      // title: returns the title.
       title: function () { return title; },
+      // scene: returns the scene.
       scene: function () {
         return { title: title, background: background,
           fog: clone(fog), gridSize: gridSize,
@@ -318,6 +348,7 @@ var SceneEditorModel = (function () {
             return o.kind === "light"; }).length,
           durationMs: durationMs, playheadMs: playheadMs };
       },
+      // setScene: sets the scene.
       setScene: function (patch) {
         patch = patch || {};
         if (patch.title !== undefined &&
@@ -364,16 +395,20 @@ var SceneEditorModel = (function () {
       objects: function () {
         return objects.map(objectView);
       },
+      // object: returns the object.
       object: function (id) {
         var o = byId(id);
         return o ? objectView(o) : null;
       },
+      // roots: returns the roots.
       roots: function () {
         return childrenOf(null).map(objectView);
       },
+      // children: returns the children.
       children: function (id) {
         return childrenOf(id).map(objectView);
       },
+      // addObject: adds the object.
       addObject: function (raw) {
         var v = validateObject(raw);
         if (v.error) return { ok: false, error: v.error };
@@ -402,6 +437,7 @@ var SceneEditorModel = (function () {
         emit("object", obj.id);
         return { ok: true, object: objectView(obj) };
       },
+      // updateObject: updates the object.
       updateObject: function (id, patch) {
         var o = byId(id);
         if (!o) return { ok: false, error: "unknown-object" };
@@ -436,6 +472,7 @@ var SceneEditorModel = (function () {
         emit("object", id);
         return { ok: true, object: objectView(v.object) };
       },
+      // setTransform: sets the transform.
       setTransform: function (id, patch) {
         var o = byId(id);
         if (!o) return { ok: false, error: "unknown-object" };
@@ -497,6 +534,7 @@ var SceneEditorModel = (function () {
         return { ok: true, moved: targets.length,
           objects: targets.map(objectView) };
       },
+      // reparent: returns the reparent.
       reparent: function (id, parentId) {
         var o = byId(id);
         if (!o) return { ok: false, error: "unknown-object" };
@@ -517,6 +555,7 @@ var SceneEditorModel = (function () {
         emit("object", id);
         return { ok: true, object: objectView(o) };
       },
+      // duplicateObject: returns the duplicate object.
       duplicateObject: function (id) {
         var o = byId(id);
         if (!o) return { ok: false, error: "unknown-object" };
@@ -545,6 +584,7 @@ var SceneEditorModel = (function () {
         return { ok: true, object: objectView(copies[0]),
           copied: copies.length };
       },
+      // deleteObject: deletes the object.
       deleteObject: function (id, confirm) {
         var o = byId(id);
         if (!o) return { ok: false, error: "unknown-object" };
@@ -621,6 +661,7 @@ var SceneEditorModel = (function () {
             y: round3(max.y - min.y),
             z: round3(max.z - min.z) } };
       },
+      // search: searches entries by query text.
       search: function (query) {
         var q = clean(query, MAX_NAME);
         if (!q) return [];
@@ -645,6 +686,7 @@ var SceneEditorModel = (function () {
         emit("selection", id);
         return { ok: true, selection: selection.slice(0) };
       },
+      // selectAll: selects the all.
       selectAll: function () {
         selection = objects.filter(function (o) {
           return o.visible && !o.locked;
@@ -652,11 +694,14 @@ var SceneEditorModel = (function () {
         emit("selection", null);
         return { ok: true, selection: selection.slice(0) };
       },
+      // clearSelection: clears the selection.
       clearSelection: function () {
         selection = []; emit("selection", null);
         return { ok: true, selection: [] };
       },
+      // selection: returns the selection.
       selection: function () { return selection.slice(0); },
+      // selectedObjects: returns the selected objects.
       selectedObjects: function () {
         return selection.map(byId).filter(function (o) {
           return !!o; }).map(objectView);
@@ -664,6 +709,7 @@ var SceneEditorModel = (function () {
 
       // ---- camera ----
       camera: function () { return clone(camera); },
+      // setCamera: sets the camera.
       setCamera: function (patch) {
         patch = patch || {};
         var position = patch.position === undefined ?
@@ -692,6 +738,7 @@ var SceneEditorModel = (function () {
         return { ok: true, camera: clone(camera),
           distance: model.cameraDistance() };
       },
+      // cameraDistance: returns the camera distance.
       cameraDistance: function () {
         var dx = camera.position.x - camera.target.x;
         var dy = camera.position.y - camera.target.y;
@@ -723,6 +770,7 @@ var SceneEditorModel = (function () {
         return { ok: true, camera: clone(camera),
           distance: model.cameraDistance() };
       },
+      // zoomCamera: zooms the camera.
       zoomCamera: function (factor) {
         if (num(factor) === null || factor <= 0)
           return { ok: false, error: "bad-factor" };
@@ -738,6 +786,7 @@ var SceneEditorModel = (function () {
         return { ok: true, camera: clone(camera),
           distance: model.cameraDistance() };
       },
+      // frameSelection: returns the frame selection.
       frameSelection: function () {
         var targets = selection.length ?
           selection.map(byId).filter(function (o) {
@@ -790,6 +839,7 @@ var SceneEditorModel = (function () {
         return { ok: true, keyframe: clone(v.keyframe),
           count: list.length };
       },
+      // deleteKeyframe: deletes the keyframe.
       deleteKeyframe: function (id, prop, atMs) {
         var o = byId(id);
         if (!o) return { ok: false, error: "unknown-object" };
@@ -805,6 +855,7 @@ var SceneEditorModel = (function () {
         emit("keyframe", id);
         return { ok: true, count: list.length };
       },
+      // keyframes: returns the keyframes.
       keyframes: function (id) {
         var o = byId(id);
         return o ? clone(o.keyframes) : null;
@@ -847,6 +898,7 @@ var SceneEditorModel = (function () {
         });
         return out;
       },
+      // seek: seeks in.
       seek: function (atMs) {
         if (num(atMs) === null)
           return { ok: false, error: "bad-time" };
@@ -854,23 +906,29 @@ var SceneEditorModel = (function () {
         emit("playhead", null);
         return { ok: true, playheadMs: playheadMs };
       },
+      // playhead: returns the playhead.
       playhead: function () { return playheadMs; },
+      // setLoop: sets the loop.
       setLoop: function (on) {
         loopAnim = !!on;
         return { ok: true, loop: loopAnim };
       },
+      // play: plays.
       play: function () {
         playing = true; emit("playback", null);
         return { ok: true, intent: { type: "scene-play",
           playheadMs: playheadMs, durationMs: durationMs,
           loop: loopAnim } };
       },
+      // pause: pauses.
       pause: function () {
         playing = false; emit("playback", null);
         return { ok: true, intent: { type: "scene-pause",
           playheadMs: playheadMs } };
       },
+      // isPlaying: reports whether the playing condition holds.
       isPlaying: function () { return playing; },
+      // tick: advances time-based state to the caller-supplied time.
       tick: function (elapsedMs) {
         if (!playing) return { ok: true, playing: false,
           playheadMs: playheadMs };
@@ -927,6 +985,7 @@ var SceneEditorModel = (function () {
         emit("object", null);
         return { ok: true, imported: validated.length };
       },
+      // requestExport: asks the host to export data via an intent.
       requestExport: function (format, opts) {
         var f = String(format || "gltf").toLowerCase();
         if (!inList(EXPORT_FORMATS, f))
@@ -942,6 +1001,7 @@ var SceneEditorModel = (function () {
           includeAnimation: opts.includeAnimation !== false,
           bounds: model.bounds() } };
       },
+      // requestRender: requests the render.
       requestRender: function (opts) {
         if (!objects.length)
           return { ok: false, error: "empty-scene" };
@@ -955,6 +1015,7 @@ var SceneEditorModel = (function () {
           camera: clone(camera), background: background,
           atMs: playheadMs } };
       },
+      // reportRenderProgress: reports the render progress.
       reportRenderProgress: function (pct, stateName) {
         if (!inList(["rendering", "done", "failed",
             "cancelled"], stateName || "rendering"))
@@ -965,19 +1026,23 @@ var SceneEditorModel = (function () {
         emit("render", null);
         return { ok: true, render: clone(rendering) };
       },
+      // renderState: renders the state.
       renderState: function () { return clone(rendering); },
+      // requestSave: asks the host to persist a snapshot via an intent.
       requestSave: function (nowMs) {
         return { ok: true, intent: { type: "scene-save",
           title: title, objects: objects.length,
           keyframes: totalKeyframes(),
           atMs: Math.round(num(nowMs) || 0) } };
       },
+      // reportSaved: records that the host persisted a snapshot.
       reportSaved: function (nowMs) {
         dirty = false;
         savedMs = Math.round(num(nowMs) || 0);
         emit("saved", null);
         return { ok: true, savedMs: savedMs };
       },
+      // stats: returns counts summarising the model state.
       stats: function () {
         return { objects: objects.length,
           roots: childrenOf(null).length,
@@ -989,8 +1054,11 @@ var SceneEditorModel = (function () {
           playing: playing, dirty: dirty,
           savedMs: savedMs };
       },
+      // canUndo: reports whether undo is available.
       canUndo: function () { return undoStack.length > 0; },
+      // canRedo: reports whether redo is available.
       canRedo: function () { return redoStack.length > 0; },
+      // undo: undoes the last change.
       undo: function () {
         if (!undoStack.length)
           return { ok: false, error: "nothing-to-undo" };
@@ -999,6 +1067,7 @@ var SceneEditorModel = (function () {
         dirty = true; emit("undo", null);
         return { ok: true, objects: objects.length };
       },
+      // redo: redoes the last undone change.
       redo: function () {
         if (!redoStack.length)
           return { ok: false, error: "nothing-to-redo" };
@@ -1007,6 +1076,8 @@ var SceneEditorModel = (function () {
         dirty = true; emit("redo", null);
         return { ok: true, objects: objects.length };
       },
+      // view: builds the read-only view of the current state.
+      // UI: scene editor surface descriptor/view.
       view: function () {
         return { scene: model.scene(),
           objects: model.objects(),
@@ -1015,9 +1086,12 @@ var SceneEditorModel = (function () {
           stats: model.stats(),
           canUndo: model.canUndo(), canRedo: model.canRedo() };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         var s = state(); s.savedMs = savedMs; return s;
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!snap || typeof snap !== "object" ||
             !(snap.objects instanceof Array))
@@ -1101,6 +1175,7 @@ var SceneEditorModel = (function () {
         emit("restore", null);
         return { ok: true, errors: [] };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         listeners.push(fn);
         return function () {

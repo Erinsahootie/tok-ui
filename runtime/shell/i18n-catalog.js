@@ -73,14 +73,18 @@ var I18nCatalog = (function () {
     "window.closed": "closed"
   };
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // base: returns the base.
   function base(locale) {
     return String(locale || "").split("-")[0]
       .toLowerCase();
   }
+  // direction: returns the direction.
   function direction(locale) {
     return RTL[base(locale)] ? "rtl" : "ltr";
   }
@@ -121,6 +125,7 @@ var I18nCatalog = (function () {
     }
     return n === 1 ? "one" : "other";
   }
+  // placeholders: returns the placeholders.
   function placeholders(message) {
     var out = [], seen = {};
     String(message).replace(/\{([A-Za-z][A-Za-z0-9_]*)\}/g,
@@ -130,6 +135,7 @@ var I18nCatalog = (function () {
       });
     return out;
   }
+  // cleanMessage: returns the clean message.
   function cleanMessage(raw, errors, key) {
     if (typeof raw === "string") {
       if (!raw || raw.length > MAX_MESSAGE) {
@@ -158,10 +164,13 @@ var I18nCatalog = (function () {
     errors.push("bad-message:" + key);
     return null;
   }
+  // sameMessage: returns the same message.
   function sameMessage(a, b) {
     return JSON.stringify(a) === JSON.stringify(b);
   }
 
+  // createCatalog: creates the catalog model with validated state and
+  // intents.
   function createCatalog(opts) {
     opts = isObj(opts) ? opts : {};
     var defaultLocale =
@@ -172,6 +181,7 @@ var I18nCatalog = (function () {
     var catalogs = {}; // locale -> {key: message}
     var missing = {};  // key -> true, capped report
 
+    // registerLocale: registers the locale.
     function registerLocale(loc, messages, regOpts) {
       regOpts = isObj(regOpts) ? regOpts : {};
       var errors = [];
@@ -217,6 +227,7 @@ var I18nCatalog = (function () {
         conflicts: conflicts };
     }
 
+    // chain: returns the chain.
     function chain(loc) {
       var out = [], cur = String(loc || locale);
       while (cur) {
@@ -228,6 +239,7 @@ var I18nCatalog = (function () {
         out.push(defaultLocale);
       return out;
     }
+    // lookup: looks up.
     function lookup(key, loc) {
       var links = chain(loc);
       for (var i = 0; i < links.length; i++) {
@@ -287,6 +299,7 @@ var I18nCatalog = (function () {
         fallback: hit.fallback, missingKey: false,
         missingVars: missingVars, plural: plural };
     }
+    // coverage: returns the coverage.
     function coverage(loc) {
       var baseCat = catalogs[defaultLocale] || {};
       var keys = Object.keys(baseCat).sort();
@@ -302,6 +315,7 @@ var I18nCatalog = (function () {
               missingKeys.length) / keys.length * 100)
           : 100 };
     }
+    // audit: audits.
     function audit() {
       var problems = [];
       var baseCat = catalogs[defaultLocale] || {};
@@ -337,11 +351,14 @@ var I18nCatalog = (function () {
         problems: problems,
         locales: Object.keys(catalogs).sort() };
     }
+    // snapshot: returns a serialisable snapshot of the state for the host
+    // to persist.
     function snapshot() {
       return { defaultLocale: defaultLocale,
         locale: locale,
         catalogs: JSON.parse(JSON.stringify(catalogs)) };
     }
+    // restore: restores state from a snapshot, validating every field.
     function restore(snap) {
       if (!isObj(snap) || !isObj(snap.catalogs))
         return { ok: false, errors: ["bad-snapshot"] };
@@ -368,9 +385,11 @@ var I18nCatalog = (function () {
     var model = {
       registerLocale: registerLocale,
       format: format,
+      // t: returns the t.
       t: function (key, fmtOpts) {
         return format(key, fmtOpts).text;
       },
+      // setLocale: sets the locale.
       setLocale: function (loc) {
         if (typeof loc !== "string" ||
             !LOCALE_RE.test(loc))
@@ -379,22 +398,28 @@ var I18nCatalog = (function () {
         return { ok: true, locale: locale,
           direction: direction(locale) };
       },
+      // locale: returns the locale.
       locale: function () { return locale; },
+      // defaultLocale: returns the default locale.
       defaultLocale: function () {
         return defaultLocale;
       },
+      // direction: returns the direction.
       direction: function (loc) {
         return direction(loc || locale);
       },
+      // availableLocales: returns the available locales.
       availableLocales: function () {
         return Object.keys(catalogs).sort();
       },
+      // keys: returns the keys.
       keys: function (loc) {
         return Object.keys(
           catalogs[loc || defaultLocale] || {}).sort();
       },
       coverage: coverage,
       audit: audit,
+      // missingKeys: returns the missing keys.
       missingKeys: function () {
         return Object.keys(missing).sort();
       },

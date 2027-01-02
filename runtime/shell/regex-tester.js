@@ -20,23 +20,31 @@ var RegexTester = (function () {
   var ID_RE = /^[a-z][a-z0-9-]{0,63}$/;
   var FLAG_RE = /^[imsu]*$/;
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(/[\u0000-\u001f\u007f]/g, " ")
       .replace(/\s+/g, " ")
       .replace(/^\s+|\s+$/g, "").slice(0, cap);
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
+  // cleanFlags: returns the clean flags.
   function cleanFlags(raw) {
     if (raw === undefined || raw === null)
       return "";
@@ -82,6 +90,7 @@ var RegexTester = (function () {
   // Token explanation: enough to teach, capped.
   function explain(pattern) {
     var tokens = [], i = 0;
+    // push: pushes.
     function push(kind, text, note) {
       if (tokens.length < 128)
         tokens.push({ kind: kind, text: text,
@@ -160,6 +169,7 @@ var RegexTester = (function () {
     }
     return tokens;
   }
+  // groupNames: groups the names.
   function groupNames(pattern) {
     var names = [], re = /\(\?<([A-Za-z][A-Za-z0-9_]*)>/g;
     var m;
@@ -167,6 +177,7 @@ var RegexTester = (function () {
       names.push(m[1]);
     return names;
   }
+  // compile: compiles.
   function compile(pattern, flags) {
     try {
       return { re: new RegExp(pattern,
@@ -175,6 +186,7 @@ var RegexTester = (function () {
       return { error: "bad-pattern" };
     }
   }
+  // runMatches: runs the matches.
   function runMatches(pattern, flags, subject) {
     var built = compile(pattern, flags);
     if (built.error) return built;
@@ -209,6 +221,8 @@ var RegexTester = (function () {
       truncated: truncated };
   }
 
+  // createRegexTester: creates the regex tester model with validated
+  // state and intents.
   function createRegexTester(opts) {
     opts = isObj(opts) ? opts : {};
     var pattern = "", flags = "", subject = "";
@@ -219,6 +233,7 @@ var RegexTester = (function () {
       refusals: 0, invalid: 0 };
     var listeners = [];
 
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       if (code.indexOf("dangerous") === 0)
@@ -230,6 +245,7 @@ var RegexTester = (function () {
             ? input.slice(0, 64) : null,
           atMs: num(nowMs) }] };
     }
+    // checkPattern: checks the pattern.
     function checkPattern(p, f) {
       if (typeof p !== "string" || !p)
         return "bad-pattern";
@@ -242,6 +258,7 @@ var RegexTester = (function () {
       if (built.error) return built.error;
       return null;
     }
+    // setPattern: sets the pattern.
     function setPattern(raw) {
       raw = isObj(raw) ? raw : {};
       var p = raw.pattern === undefined
@@ -270,6 +287,7 @@ var RegexTester = (function () {
           groups: groupNames(pattern).length,
           atMs: num(raw.nowMs) }] };
     }
+    // test: returns the test.
     function test(raw) {
       raw = isObj(raw) ? raw : {};
       if (raw.pattern !== undefined ||
@@ -313,6 +331,7 @@ var RegexTester = (function () {
           cases: caseResults.length,
           atMs: num(raw.nowMs) }] };
     }
+    // replace: replaces.
     function replace(raw) {
       raw = isObj(raw) ? raw : {};
       if (typeof raw.replacement !== "string" ||
@@ -355,6 +374,7 @@ var RegexTester = (function () {
           count: count, length: text.length,
           atMs: num(raw.nowMs) }] };
     }
+    // libraryAction: returns the library action.
     function libraryAction(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action;
@@ -415,6 +435,7 @@ var RegexTester = (function () {
       }
       return invalid("bad-action", action, raw.nowMs);
     }
+    // caseAction: returns the case action.
     function caseAction(raw) {
       raw = isObj(raw) ? raw : {};
       if (raw.action === "clear") {
@@ -450,6 +471,7 @@ var RegexTester = (function () {
           cases: cases.length,
           atMs: num(raw.nowMs) }] };
     }
+    // exportLiteral: exports the literal.
     function exportLiteral(raw) {
       raw = isObj(raw) ? raw : {};
       if (!pattern)
@@ -511,6 +533,8 @@ var RegexTester = (function () {
       libraryAction: libraryAction,
       caseAction: caseAction,
       exportLiteral: exportLiteral,
+      // view: builds the read-only view of the current state.
+      // UI: regex tester surface descriptor/view.
       view: function () {
         return { pattern: pattern, flags: flags,
           subjectLength: subject.length,
@@ -523,6 +547,8 @@ var RegexTester = (function () {
             ? lastResult.matches.length : null,
           stats: clone(stats) };
       },
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: regex tester surface descriptor/view.
       descriptor: function () {
         var kids = [{ kind: "label",
           label: pattern
@@ -537,6 +563,8 @@ var RegexTester = (function () {
           children: [{ kind: "col",
             children: kids }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         // Subject/results/history subjects never
         // snapshot: pattern state only.
@@ -544,6 +572,7 @@ var RegexTester = (function () {
           flags: flags, library: clone(library),
           cases: clone(cases), stats: clone(stats) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap))
           return { ok: false, error: "bad-snapshot" };
@@ -576,6 +605,7 @@ var RegexTester = (function () {
           library: library.length,
           cases: cases.length };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

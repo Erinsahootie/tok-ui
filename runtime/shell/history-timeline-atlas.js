@@ -69,22 +69,30 @@ var HistoryTimelineAtlas = (function () {
     "World Wide Web released to public domain|1993|1993|Europe|technology|5|web,internet",
     "Human Genome Project completed|2003|2003|Global|science|4|genome"
   ];
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
   }
+  // intIn: returns an integer in an inclusive range, or null.
   function intIn(v, lo, hi, fallback) {
     var n = num(v);
     return n === null ? fallback
       : clamp(Math.floor(n), lo, hi);
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(
@@ -92,14 +100,18 @@ var HistoryTimelineAtlas = (function () {
       .slice(0, cap).replace(/\s+/g, " ")
       .replace(/^\s+|\s+$/g, "");
   }
+  // slug: builds a slug id from display text.
   function slug(v) {
     return cleanText(v, 80).toLowerCase()
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-+|-+$/g, "").slice(0, 64);
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(raw) {
     if (!isObj(raw)) return null;
     var keys = ["apiKey", "token", "password",
@@ -110,6 +122,7 @@ var HistoryTimelineAtlas = (function () {
         return keys[i];
     return null;
   }
+  // eraOf: returns the era of.
   function eraOf(year) {
     if (year < -3000) return "prehistory";
     if (year < 500) return "ancient";
@@ -118,6 +131,7 @@ var HistoryTimelineAtlas = (function () {
     if (year < 1914) return "modern";
     return "contemporary";
   }
+  // yearLabel: labels the year.
   function yearLabel(year, circa) {
     return (circa ? "c. " : "") +
       (year < 0 ? (-year) + " BCE" : year + " CE");
@@ -135,6 +149,8 @@ var HistoryTimelineAtlas = (function () {
       builtin: true, snapshotData: true };
   });
 
+  // createHistoryTimelineAtlas: creates the history timeline atlas model
+  // with validated state and intents.
   function createHistoryTimelineAtlas(opts) {
     opts = isObj(opts) ? opts : {};
     var custom = [], marks = {}, tour = null;
@@ -144,6 +160,7 @@ var HistoryTimelineAtlas = (function () {
       invalid: 0 };
     var listeners = [];
 
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       return { ok: false, error: code,
@@ -153,6 +170,7 @@ var HistoryTimelineAtlas = (function () {
             ? input.slice(0, 64) : null,
           atMs: num(nowMs) }] };
     }
+    // catalog: returns the catalog.
     function catalog() {
       return EVENTS.concat(custom).slice()
         .sort(function (a, b) {
@@ -160,6 +178,7 @@ var HistoryTimelineAtlas = (function () {
             (a.title < b.title ? -1 : 1);
         });
     }
+    // findEvent: finds the event.
     function findEvent(key) {
       var text = cleanText(key, 80).toLowerCase();
       var found = null;
@@ -170,6 +189,7 @@ var HistoryTimelineAtlas = (function () {
       });
       return found;
     }
+    // eventView: returns the event view.
     function eventView(e) {
       var view = clone(e);
       var mark = marks[e.id] || {};
@@ -184,6 +204,7 @@ var HistoryTimelineAtlas = (function () {
       view.note = mark.note || "";
       return view;
     }
+    // filterEvents: filters the events.
     function filterEvents(raw) {
       var query = cleanText(raw.query, 64)
         .toLowerCase();
@@ -214,6 +235,7 @@ var HistoryTimelineAtlas = (function () {
         return true;
       });
     }
+    // eventOp: returns the event op.
     function eventOp(raw) {
       raw = isObj(raw) ? raw : {};
       if (hasSecret(raw))
@@ -300,6 +322,7 @@ var HistoryTimelineAtlas = (function () {
           shown: Math.min(shown.length, limit),
           atMs: num(raw.nowMs) }] };
     }
+    // atlasOp: returns the atlas op.
     function atlasOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = cleanText(raw.action, 32) ||
@@ -357,6 +380,7 @@ var HistoryTimelineAtlas = (function () {
           bookmarked: counts.bookmarked,
           atMs: num(raw.nowMs) }] };
     }
+    // timelineOp: returns the timeline op.
     function timelineOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = cleanText(raw.action, 32) ||
@@ -472,6 +496,7 @@ var HistoryTimelineAtlas = (function () {
         atMs: num(raw.nowMs) }];
       return result;
     }
+    // tourView: returns the tour view.
     function tourView() {
       if (!tour) return null;
       var current = tour.index < tour.eventIds.length
@@ -484,6 +509,7 @@ var HistoryTimelineAtlas = (function () {
           : null,
         visited: tour.visited.slice() };
     }
+    // tourOp: returns the tour op.
     function tourOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = cleanText(raw.action, 32) ||
@@ -564,6 +590,7 @@ var HistoryTimelineAtlas = (function () {
           total: view ? view.total : 0,
           atMs: num(raw.nowMs) }] };
     }
+    // exportHist: exports the hist.
     function exportHist(raw) {
       raw = isObj(raw) ? raw : {};
       var format = cleanText(raw.format, 16) ||
@@ -603,6 +630,8 @@ var HistoryTimelineAtlas = (function () {
           length: text.length,
           atMs: num(raw.nowMs) }] };
     }
+    // view: builds the read-only view of the current state.
+    // UI: history timeline atlas surface descriptor/view.
     function view() {
       var all = catalog();
       return { events: all.length,
@@ -620,7 +649,10 @@ var HistoryTimelineAtlas = (function () {
       eventOp: eventOp, atlasOp: atlasOp,
       timelineOp: timelineOp, tourOp: tourOp,
       exportHist: exportHist, view: view,
+      // stats: returns counts summarising the model state.
       stats: function () { return clone(stats); },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1, seq: seq,
           custom: clone(custom),
@@ -635,6 +667,7 @@ var HistoryTimelineAtlas = (function () {
             : null,
           counters: clone(stats) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) ||
             !Array.isArray(snap.custom) ||
@@ -704,6 +737,7 @@ var HistoryTimelineAtlas = (function () {
           tourPaused: tourPaused,
           events: catalog().length };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

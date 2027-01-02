@@ -27,17 +27,24 @@ var LogViewer = (function () {
     "token|api[-_]?key|credential|private[-_]?key",
     "i");
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
   }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(v, depth) {
     if (!isObj(v) && !Array.isArray(v)) return false;
     if (depth > 8) return true;
@@ -49,14 +56,18 @@ var LogViewer = (function () {
     }
     return false;
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g,
         " ").slice(0, cap);
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
+  // levelOf: returns the level of.
   function levelOf(v) {
     if (typeof v !== "string") return null;
     var l = v.toLowerCase();
@@ -82,6 +93,8 @@ var LogViewer = (function () {
     return { text: out, redactions: hits };
   }
 
+  // createLogViewer: creates the log viewer model with validated state
+  // and intents.
   function createLogViewer(opts) {
     opts = isObj(opts) && !hasSecret(opts, 0)
       ? opts : {};
@@ -103,6 +116,7 @@ var LogViewer = (function () {
       exports: 0, invalid: 0 };
     var listeners = [];
 
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       return { ok: false, error: code,
@@ -112,6 +126,7 @@ var LogViewer = (function () {
             ? input.slice(0, 64) : null,
           atMs: num(nowMs) }] };
     }
+    // defineSource: returns the define source.
     function defineSource(raw) {
       raw = isObj(raw) ? raw : {};
       if (!ID_RE.test(raw.id || "") ||
@@ -198,6 +213,7 @@ var LogViewer = (function () {
         message: trimmed.slice(0, MAX_LINE),
         atMs: atMs, fields: {} };
     }
+    // ingest: returns the ingest.
     function ingest(raw) {
       raw = isObj(raw) ? raw : {};
       var src = sourceById[raw.sourceId];
@@ -221,6 +237,7 @@ var LogViewer = (function () {
           raw.nowMs);
       var added = 0, continued = 0, redactedHere = 0;
       var atMs = num(raw.nowMs);
+      // push: pushes.
       function push(level, message, when, fields) {
         var r = redact(message);
         redactedHere += r.redactions;
@@ -299,6 +316,7 @@ var LogViewer = (function () {
           evicted: droppedNow, errors: errors,
           atMs: atMs }] };
     }
+    // compiledQuery: returns the compiled query.
     function compiledQuery() {
       if (!filter.query) return null;
       if (!filter.regex)
@@ -315,6 +333,7 @@ var LogViewer = (function () {
         return null;
       }
     }
+    // visibleEntries: reports whether it is visible the entries.
     function visibleEntries() {
       var min = LEVELS.indexOf(filter.minLevel);
       var q = compiledQuery();
@@ -336,6 +355,7 @@ var LogViewer = (function () {
         return true;
       });
     }
+    // setFilter: sets the active filter.
     function setFilter(raw) {
       raw = isObj(raw) ? raw : {};
       var next = clone(filter);
@@ -381,6 +401,7 @@ var LogViewer = (function () {
           visible: visibleEntries().length,
           atMs: num(raw.nowMs) }] };
     }
+    // followAction: follows the action.
     function followAction(raw) {
       raw = isObj(raw) ? raw : {};
       if (raw.action === "pause") {
@@ -404,6 +425,7 @@ var LogViewer = (function () {
           total: entries.length,
           atMs: num(raw.nowMs) }] };
     }
+    // bookmarkAction: bookmarks the action.
     function bookmarkAction(raw) {
       raw = isObj(raw) ? raw : {};
       var id = Math.floor(num(raw.entryId) || 0);
@@ -440,6 +462,7 @@ var LogViewer = (function () {
           bookmarked: !!bookmarks[id],
           atMs: num(raw.nowMs) }] };
     }
+    // histogram: returns the histogram.
     function histogram(bucketMs) {
       var size = clamp(Math.floor(
         num(bucketMs) || 60000), 1000, 86400000);
@@ -461,6 +484,7 @@ var LogViewer = (function () {
           return a.startMs - b.startMs;
         }).slice(-120);
     }
+    // exportLog: exports the log.
     function exportLog(raw) {
       raw = isObj(raw) ? raw : {};
       var format = raw.format === "json"
@@ -478,6 +502,7 @@ var LogViewer = (function () {
               continuation: e.continuation };
           }))
         : slice.map(function (e) {
+            // head: returns the head.
             var head = (e.atMs === null ? "-"
               : new Date(e.atMs).toISOString()) +
               " " + e.level.toUpperCase() + " [" +
@@ -496,6 +521,8 @@ var LogViewer = (function () {
           truncated: cut,
           atMs: num(raw.nowMs) }] };
     }
+    // view: builds the read-only view of the current state.
+    // UI: log viewer surface descriptor/view.
     function view(raw) {
       raw = isObj(raw) ? raw : {};
       var visible = visibleEntries();
@@ -544,6 +571,8 @@ var LogViewer = (function () {
       followAction: followAction,
       bookmarkAction: bookmarkAction,
       exportLog: exportLog, view: view,
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: log viewer surface descriptor/view.
       descriptor: function () {
         var v = view({ limit: 12 });
         var kids = [{ kind: "label",
@@ -560,6 +589,8 @@ var LogViewer = (function () {
           children: [{ kind: "col",
             children: kids }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1,
           sources: clone(sources),
@@ -568,6 +599,7 @@ var LogViewer = (function () {
           maxEntries: maxEntries,
           stats: clone(stats) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) || hasSecret(snap, 0) ||
             !Array.isArray(snap.sources))
@@ -600,6 +632,7 @@ var LogViewer = (function () {
         return { ok: true,
           sources: sources.length };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

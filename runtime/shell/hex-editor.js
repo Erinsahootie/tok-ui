@@ -18,30 +18,40 @@ var HexEditor = (function () {
   var MAX_HITS = 512, MAX_ROWS = 256;
   var MAX_EXPORT = 262144;
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(/[\u0000-\u001f\u007f]/g, " ")
       .replace(/\s+/g, " ")
       .replace(/^\s+|\s+$/g, "").slice(0, cap);
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
+  // hex2: returns the hex2.
   function hex2(b) {
     var s = b.toString(16);
     return s.length < 2 ? "0" + s : s;
   }
+  // bytesToHex: returns the bytes to hex.
   function bytesToHex(bytes) {
     var out = [];
     for (var i = 0; i < bytes.length; i++)
@@ -95,6 +105,7 @@ var HexEditor = (function () {
     return { error: "bad-bytes" };
   }
   var CRC_TABLE = null;
+  // crc32: returns the crc32.
   function crc32(bytes) {
     if (!CRC_TABLE) {
       CRC_TABLE = [];
@@ -112,6 +123,7 @@ var HexEditor = (function () {
         (crc >>> 8);
     return (crc ^ 0xffffffff) >>> 0;
   }
+  // fnv1a: returns the fnv1a.
   function fnv1a(bytes) {
     var h = 0x811c9dc5;
     for (var i = 0; i < bytes.length; i++) {
@@ -124,6 +136,7 @@ var HexEditor = (function () {
     }
     return h >>> 0;
   }
+  // entropy: returns the entropy.
   function entropy(bytes) {
     if (!bytes.length) return 0;
     var counts = [], i;
@@ -138,10 +151,13 @@ var HexEditor = (function () {
     }
     return Math.round(e * 10000) / 10000;
   }
+  // printable: returns the printable.
   function printable(b) {
     return b >= 32 && b < 127;
   }
 
+  // createHexEditor: creates the hex editor model with validated state
+  // and intents.
   function createHexEditor(opts) {
     opts = isObj(opts) ? opts : {};
     var docs = [], activeId = null;
@@ -149,6 +165,7 @@ var HexEditor = (function () {
       inspects: 0, exports: 0, invalid: 0 };
     var listeners = [];
 
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       return { ok: false, error: code,
@@ -158,6 +175,7 @@ var HexEditor = (function () {
             ? input.slice(0, 64) : null,
           atMs: num(nowMs) }] };
     }
+    // findDoc: finds the doc.
     function findDoc(id) {
       var wanted = typeof id === "string" && id
         ? id : activeId;
@@ -165,6 +183,7 @@ var HexEditor = (function () {
         if (docs[i].id === wanted) return docs[i];
       return null;
     }
+    // docSummary: returns the doc summary.
     function docSummary(d) {
       return { id: d.id, name: d.name,
         length: d.bytes.length, dirty: d.dirty,
@@ -176,6 +195,7 @@ var HexEditor = (function () {
         redoDepth: d.redo.length,
         crc32: crc32(d.bytes).toString(16) };
     }
+    // openDocument: opens the document.
     function openDocument(raw) {
       raw = isObj(raw) ? raw : {};
       var id = cleanText(raw.id, 64);
@@ -251,6 +271,7 @@ var HexEditor = (function () {
         rows: out, totalRows: Math.ceil(
           doc.bytes.length / perRow) };
     }
+    // pushUndo: pushes the current state onto the undo stack.
     function pushUndo(doc) {
       doc.undo.push({ bytes: doc.bytes.slice(),
         cursor: doc.cursor });
@@ -258,6 +279,7 @@ var HexEditor = (function () {
         doc.undo.shift();
       doc.redo = [];
     }
+    // edit: returns the edit.
     function edit(raw) {
       raw = isObj(raw) ? raw : {};
       var doc = findDoc(raw.documentId);
@@ -403,6 +425,7 @@ var HexEditor = (function () {
           length: doc.bytes.length, dirty: true,
           atMs: num(raw.nowMs) }] };
     }
+    // search: searches entries by query text.
     function search(raw) {
       raw = isObj(raw) ? raw : {};
       var doc = findDoc(raw.documentId);
@@ -417,6 +440,7 @@ var HexEditor = (function () {
         return invalid("pattern-too-large", doc.id,
           raw.nowMs);
       var fold = !!raw.caseInsensitive;
+      // eq: returns the eq.
       function eq(a, b) {
         if (a === b) return true;
         if (!fold) return false;
@@ -450,6 +474,7 @@ var HexEditor = (function () {
           hits: hits.length, truncated: truncated,
           atMs: num(raw.nowMs) }] };
     }
+    // inspect: inspects.
     function inspect(raw) {
       raw = isObj(raw) ? raw : {};
       var doc = findDoc(raw.documentId);
@@ -459,6 +484,7 @@ var HexEditor = (function () {
         num(raw.offset) || 0), 0,
         Math.max(0, doc.bytes.length - 1));
       var b = doc.bytes;
+      // u: returns the u.
       function u(at, n, bigEndian) {
         if (at + n > b.length) return null;
         var v = 0;
@@ -469,11 +495,13 @@ var HexEditor = (function () {
         }
         return v;
       }
+      // signed: returns the signed.
       function signed(v, bits) {
         if (v === null) return null;
         var sign = Math.pow(2, bits - 1);
         return v >= sign ? v - sign * 2 : v;
       }
+      // f32: returns the f32.
       function f32(at, bigEndian) {
         var bits = u(at, 4, bigEndian);
         if (bits === null) return null;
@@ -536,6 +564,7 @@ var HexEditor = (function () {
           strings: strings.length,
           atMs: num(raw.nowMs) }] };
     }
+    // exportDocument: exports the document.
     function exportDocument(raw) {
       raw = isObj(raw) ? raw : {};
       var doc = findDoc(raw.documentId);
@@ -627,11 +656,15 @@ var HexEditor = (function () {
       search: search,
       inspect: inspect,
       exportDocument: exportDocument,
+      // view: builds the read-only view of the current state.
+      // UI: hex editor surface descriptor/view.
       view: function () {
         return { activeId: activeId,
           documents: docs.map(docSummary),
           counters: clone(stats) };
       },
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: hex editor surface descriptor/view.
       descriptor: function () {
         var doc = findDoc(null);
         return { kind: "panel", id: "hex-editor",
@@ -642,6 +675,8 @@ var HexEditor = (function () {
                   : "")
               : "no document" }] }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1, activeId: activeId,
           documents: docs.map(function (d) {
@@ -656,6 +691,7 @@ var HexEditor = (function () {
           }),
           counters: clone(stats) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) ||
             !Array.isArray(snap.documents) ||
@@ -703,6 +739,7 @@ var HexEditor = (function () {
           });
         return { ok: true, documents: docs.length };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

@@ -30,28 +30,38 @@ var PenTablet = (function () {
     "token|api[-_]?key|credential|private[-_]?key",
     "i");
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return Math.max(lo, Math.min(hi, v));
   }
+  // round2: rounds a number to two decimal places.
   function round2(v) {
     return Math.round(v * 100) / 100;
   }
+  // round4: rounds a number to four decimal places.
   function round4(v) {
     return Math.round(v * 10000) / 10000;
   }
+  // text: returns display text for a value.
   function text(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(/[\x00-\x1f\x7f]/g, " ")
       .replace(/^\s+|\s+$/g, "").slice(0, cap || 96);
   }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(v, depth) {
     if (!isObj(v) && !Array.isArray(v)) return false;
     if (depth > 6) return true;
@@ -63,6 +73,7 @@ var PenTablet = (function () {
     }
     return false;
   }
+  // cleanRect: returns the clean rect.
   function cleanRect(raw) {
     if (!isObj(raw)) return null;
     var x = num(raw.x), y = num(raw.y);
@@ -73,6 +84,8 @@ var PenTablet = (function () {
     return { x: x, y: y, w: w, h: h };
   }
 
+  // createPenTablet: creates the pen tablet model with validated state
+  // and intents.
   function createPenTablet(opts) {
     opts = isObj(opts) ? opts : {};
     var tablets = Object.create(null);
@@ -83,11 +96,13 @@ var PenTablet = (function () {
       points: 0, droppedPoints: 0 };
     var listeners = [];
 
+    // emit: notifies subscribers of a state change.
     function emit(event) {
       listeners.slice().forEach(function (fn) {
         try { fn(event); } catch (e) { /* host bug */ }
       });
     }
+    // cloneTablet: returns the clone tablet.
     function cloneTablet(t) {
       return { id: t.id, name: t.name,
         area: { x: t.area.x, y: t.area.y,
@@ -103,6 +118,7 @@ var PenTablet = (function () {
         buttonActions: t.buttonActions.slice(),
         connected: t.connected };
     }
+    // normalizeTablet: normalizes the tablet.
     function normalizeTablet(raw) {
       if (!isObj(raw) || hasSecret(raw, 0))
         return null;
@@ -142,6 +158,7 @@ var PenTablet = (function () {
         connected: raw.connected !== false };
     }
 
+    // registerTablet: registers the tablet.
     function registerTablet(raw) {
       var t = normalizeTablet(raw);
       if (!t) return { ok: false, error: "bad-tablet" };
@@ -156,6 +173,7 @@ var PenTablet = (function () {
       emit({ event: "tablet-registered", id: t.id });
       return { ok: true, tablet: cloneTablet(t) };
     }
+    // removeTablet: removes the tablet.
     function removeTablet(id) {
       if (!tablets[id])
         return { ok: false, error: "unknown-tablet" };
@@ -238,6 +256,7 @@ var PenTablet = (function () {
           buttonActions: next.buttonActions.slice() } };
     }
 
+    // applyPressure: applies the pressure.
     function applyPressure(tablet, rawPressure) {
       var p = clamp(num(rawPressure) || 0, 0, 1);
       // Quantise to the hardware's stated levels
@@ -276,6 +295,7 @@ var PenTablet = (function () {
         u: round4(ru), v: round4(rv) };
     }
 
+    // samplePoint: samples the point.
     function samplePoint(t, raw) {
       var mapped = mapPoint(t.id, raw.x, raw.y);
       if (!mapped.ok) return null;
@@ -292,6 +312,7 @@ var PenTablet = (function () {
         tool: tool };
     }
 
+    // feed: returns the feed.
     function feed(raw) {
       if (!isObj(raw) || hasSecret(raw, 0))
         return { ok: false, error: "bad-event",
@@ -450,12 +471,15 @@ var PenTablet = (function () {
       configure: configure,
       feed: feed,
       mapPoint: mapPoint,
+      // applyPressure: applies the pressure.
       applyPressure: function (id, p) {
         return applyPressure(tablets[id], p);
       },
       // Palm rejection seam for gesture-touch: while
       // a pen is in proximity, touch is the palm.
       touchRejected: function () { return !!pen; },
+      // view: builds the read-only view of the current state.
+      // UI: pen tablet surface descriptor/view.
       view: function () {
         return { tablets: order.map(function (id) {
             return cloneTablet(tablets[id]);
@@ -470,6 +494,8 @@ var PenTablet = (function () {
             points: stats.points,
             droppedPoints: stats.droppedPoints } };
       },
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: pen tablet surface descriptor/view.
       descriptor: function () {
         var kids = [{ kind: "label",
           label: order.length
@@ -490,6 +516,8 @@ var PenTablet = (function () {
           children: [{ kind: "col",
             children: kids }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1,
           tablets: order.map(function (id) {
@@ -500,6 +528,7 @@ var PenTablet = (function () {
             points: stats.points,
             droppedPoints: stats.droppedPoints } };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) || hasSecret(snap, 0) ||
             !Array.isArray(snap.tablets))
@@ -530,6 +559,7 @@ var PenTablet = (function () {
         return { ok: true, dropped: dropped,
           tablets: order.length };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

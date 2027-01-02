@@ -1,4 +1,4 @@
-// Pluto chrome adapter (Erin priority 2026-12-23:
+// Pluto chrome adapter (Alpha priority 2026-12-23:
 // tabs/toolbar first, canvas later). Pure JS, ES5.
 //
 // Wires the two pieces that already existed unwired:
@@ -12,7 +12,7 @@
 // model and forwarding any page-load intent to the real
 // host (Pluto later) via opts.onIntent. It never fetches
 // a page, never touches the Pluto tree, and does not
-// implement the bookmark dock in Pluto — Erin ruled the
+// implement the bookmark dock in Pluto — Alpha ruled the
 // dock mockup-only there (2026-12-21); bookmarks here are
 // just model data the seam already carried.
 //
@@ -25,6 +25,8 @@
 var PlutoChrome = (function () {
   var CHROME_DISPATCH_CAP = 12;
 
+  // createPlutoChrome: creates the pluto chrome model with validated
+  // state and intents.
   function createPlutoChrome(opts) {
     opts = opts || {};
     var browser = opts.browser;
@@ -38,11 +40,13 @@ var PlutoChrome = (function () {
     var lastError = null;
     var lastStatus = "ready";
 
+    // fail: builds a failure result with an error code.
     function fail(error) {
       lastError = error;
       lastStatus = "refused: " + error;
       return { ok: false, error: error };
     }
+    // succeed: returns the succeed.
     function succeed(status, extra) {
       lastError = null;
       lastStatus = status;
@@ -51,11 +55,13 @@ var PlutoChrome = (function () {
       if (out.intent && onIntent) onIntent(out.intent);
       return out;
     }
+    // tabAt: returns the tab at.
     function tabAt(i) {
       var ts = browser.tabs();
       i = Math.round(Number(i));
       return (i >= 0 && i < ts.length) ? ts[i] : null;
     }
+    // bookmarkAt: bookmarks the at.
     function bookmarkAt(i) {
       var bs = browser.bookmarks();
       i = Math.round(Number(i));
@@ -64,7 +70,9 @@ var PlutoChrome = (function () {
 
     var adapter = {
       browser: browser,
+      // status: returns the status.
       status: function () { return lastStatus; },
+      // lastError: reports the last.
       lastError: function () { return lastError; },
 
       // Model truth -> chrome props (chrome-seam.md).
@@ -114,6 +122,8 @@ var PlutoChrome = (function () {
         return r.ok ? succeed("tab " + i + ": " + t.title)
                     : fail(r.error);
       },
+      // onCloseTab: returns the on close tab.
+      // UI: pluto chrome element events.
       onCloseTab: function (i) {
         var t = tabAt(i);
         if (!t) return fail("unknown-tab");
@@ -125,11 +135,15 @@ var PlutoChrome = (function () {
           "closed tab: " + t.title :
           "closed last tab (no active tab)");
       },
+      // onNewTab: returns the on new tab.
+      // UI: pluto chrome element events.
       onNewTab: function () {
         var r = browser.openTab(null, now());
         return r.ok ? succeed("new tab", { tab: r.tab })
                     : fail(r.error);
       },
+      // onNavigate: navigates to the on.
+      // UI: pluto chrome element events.
       onNavigate: function (url) {
         var act = browser.activeTab();
         if (!act) return fail("no-active-tab");
@@ -139,6 +153,8 @@ var PlutoChrome = (function () {
             { intent: r.intent }) :
           fail(r.error);
       },
+      // onNav: returns the on nav.
+      // UI: pluto chrome element events.
       onNav: function (which) {
         var act = browser.activeTab();
         if (!act) return fail("no-active-tab");
@@ -153,11 +169,15 @@ var PlutoChrome = (function () {
             { intent: r.intent }) :
           fail(r.error);
       },
+      // onBookmark: bookmarks the on.
+      // UI: pluto chrome element events.
       onBookmark: function (i) {
         var b = bookmarkAt(i);
         if (!b) return fail("unknown-bookmark");
         return adapter.onNavigate(b.url);
       },
+      // onAddBookmark: bookmarks the on add.
+      // UI: pluto chrome element events.
       onAddBookmark: function () {
         var act = browser.activeTab();
         if (!act || act.url === "about:blank")
@@ -167,6 +187,8 @@ var PlutoChrome = (function () {
           succeed("bookmarked: " + act.title) :
           fail(r.error);
       },
+      // onRemoveBookmark: bookmarks the on remove.
+      // UI: pluto chrome element events.
       onRemoveBookmark: function (i) {
         var b = bookmarkAt(i);
         if (!b) return fail("unknown-bookmark");
@@ -175,6 +197,8 @@ var PlutoChrome = (function () {
           succeed("removed bookmark: " + b.title) :
           fail(r.error);
       },
+      // onStar: stars the on.
+      // UI: pluto chrome element events.
       onStar: function () {
         var act = browser.activeTab();
         if (!act || act.url === "about:blank")
@@ -201,6 +225,7 @@ var PlutoChrome = (function () {
         return r.ok ?
           succeed("tab: " + r.tab.title) : fail(r.error);
       },
+      // reopenClosed: reopens the closed.
       reopenClosed: function () {
         var r = browser.reopenClosed(now());
         return r.ok ?

@@ -32,21 +32,26 @@ var KeyboardNavigation = (function () {
   var TYPEAHEAD_MS = 800;
   var PAGE_JUMP = 5;
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // text: returns display text for a value.
   function text(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(/[\x00-\x1f\x7f]/g, " ")
       .replace(/^\s+|\s+$/g, "").slice(0, cap || 96);
   }
+  // dict: returns a new empty dictionary object.
   function dict() { return Object.create(null); }
 
   // Walk one descriptor tree, collecting focusable
   // entries and diagnostics. Never throws.
   function collect(tree, surface, out, diag) {
     var seenNodes = [];
+    // walk: walks the entry tree depth-first.
     function walk(node, path, depth) {
       if (!isObj(node)) return;
       if (seenNodes.indexOf(node) >= 0) {
@@ -105,6 +110,8 @@ var KeyboardNavigation = (function () {
       0);
   }
 
+  // createKeyboardNav: creates the keyboard nav model with validated
+  // state and intents.
   function createKeyboardNav(opts) {
     opts = isObj(opts) ? opts : {};
     var wrap = opts.wrap !== false;
@@ -116,20 +123,24 @@ var KeyboardNavigation = (function () {
     var typeBuffer = "", typeAtMs = null;
     var listeners = [];
 
+    // emit: notifies subscribers of a state change.
     function emit(event) {
       listeners.slice().forEach(function (fn) {
         try { fn(event); } catch (e) { /* host bug */ }
       });
     }
+    // current: returns the current.
     function current() {
       return currentId && byId[currentId]
         ? cloneEntry(byId[currentId]) : null;
     }
+    // cloneEntry: returns the clone entry.
     function cloneEntry(e) {
       return { id: e.id, label: e.label,
         surface: e.surface, path: e.path,
         index: e.index };
     }
+    // setFocus: sets the focus.
     function setFocus(id, why) {
       var prev = currentId;
       currentId = id;
@@ -148,6 +159,7 @@ var KeyboardNavigation = (function () {
       });
     }
 
+    // setSurfaces: sets the surfaces.
     function setSurfaces(surfaces) {
       var oldEntries = entries;
       var oldIndex = currentId && byId[currentId]
@@ -199,6 +211,7 @@ var KeyboardNavigation = (function () {
         movedFrom: movedFrom, current: current() };
     }
 
+    // focus: focuses.
     function focus(id) {
       if (!byId[id])
         return { ok: false, error: "unknown-id",
@@ -210,6 +223,7 @@ var KeyboardNavigation = (function () {
       r.ok = true;
       return r;
     }
+    // focusSurface: focuses the surface.
     function focusSurface(name) {
       var remembered = memory[name];
       if (remembered && byId[remembered] &&
@@ -224,6 +238,7 @@ var KeyboardNavigation = (function () {
           surface: name || null };
       return focus(first.id);
     }
+    // move: moves.
     function move(delta) {
       var list = reachable();
       if (!list.length)
@@ -254,17 +269,20 @@ var KeyboardNavigation = (function () {
         nextAt === at;
       return r;
     }
+    // first: returns the first.
     function first() {
       var list = reachable();
       return list.length ? focus(list[0].id)
         : { ok: false, error: "no-focusable" };
     }
+    // last: returns the last.
     function last() {
       var list = reachable();
       return list.length
         ? focus(list[list.length - 1].id)
         : { ok: false, error: "no-focusable" };
     }
+    // typeahead: returns the typeahead.
     function typeahead(ch, nowMs) {
       var now = typeof nowMs === "number" &&
         isFinite(nowMs) ? nowMs : 0;
@@ -311,6 +329,7 @@ var KeyboardNavigation = (function () {
     function handleKey(key, keyOpts) {
       keyOpts = isObj(keyOpts) ? keyOpts : {};
       var k = typeof key === "string" ? key : "";
+      // done: returns the done.
       var done = function (action, r) {
         return { handled: true, action: action,
           id: r && r.id !== undefined ? r.id
@@ -363,6 +382,7 @@ var KeyboardNavigation = (function () {
         id: currentId, ok: true };
     }
 
+    // setTrap: sets the trap.
     function setTrap(target) {
       var ids;
       if (Array.isArray(target))
@@ -385,6 +405,7 @@ var KeyboardNavigation = (function () {
       return { ok: true, ids: trap.ids.slice(),
         id: currentId };
     }
+    // releaseTrap: releases the trap.
     function releaseTrap() {
       if (!trap)
         return { ok: false, error: "no-trap",
@@ -401,6 +422,8 @@ var KeyboardNavigation = (function () {
       return { ok: true, id: currentId };
     }
 
+    // descriptor: builds the interface descriptor for the current state.
+    // UI: keyboard navigation surface descriptor/view.
     function descriptor() {
       var cur = current();
       return { kind: "panel", id: "keyboard",
@@ -423,29 +446,36 @@ var KeyboardNavigation = (function () {
 
     return {
       setSurfaces: setSurfaces,
+      // setTree: sets the tree.
       setTree: function (tree, surface) {
         var map = {};
         map[text(surface, 64) || "surface"] = tree;
         return setSurfaces(map);
       },
+      // focusOrder: focuses the order.
       focusOrder: function () {
         return entries.map(function (e) {
           return e.id;
         });
       },
+      // entries: returns the entries.
       entries: function () {
         return entries.map(cloneEntry);
       },
+      // diagnostics: returns the diagnostics.
       diagnostics: function () {
         return diagnostics.slice();
       },
+      // surfaces: returns the surfaces.
       surfaces: function () {
         return surfaceOrder.slice();
       },
       current: current,
       focus: focus,
       focusSurface: focusSurface,
+      // next: returns the next entry.
       next: function () { return move(1); },
+      // prev: returns the prev.
       prev: function () { return move(-1); },
       move: move,
       first: first,
@@ -453,10 +483,13 @@ var KeyboardNavigation = (function () {
       handleKey: handleKey,
       setTrap: setTrap,
       releaseTrap: releaseTrap,
+      // trapped: returns the trapped.
       trapped: function () {
         return trap ? trap.ids.slice() : null;
       },
       descriptor: descriptor,
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         var mem = {};
         Object.keys(memory).forEach(function (name) {
@@ -465,6 +498,7 @@ var KeyboardNavigation = (function () {
         return { version: 1, currentId: currentId,
           memory: mem };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap))
           return { ok: false, error: "bad-snapshot" };
@@ -491,6 +525,7 @@ var KeyboardNavigation = (function () {
         return { ok: true, dropped: dropped,
           current: current() };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

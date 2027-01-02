@@ -38,22 +38,30 @@ var InteriorRoomDesigner = (function () {
   var LUMEN_PER_SQM = { living: 150, bedroom: 100,
     kitchen: 300, bathroom: 200, office: 300,
     dining: 150, hall: 100 };
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
   }
+  // intIn: returns an integer in an inclusive range, or null.
   function intIn(v, lo, hi, fallback) {
     var n = num(v);
     return n === null ? fallback
       : clamp(Math.floor(n), lo, hi);
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(
@@ -61,18 +69,23 @@ var InteriorRoomDesigner = (function () {
       .slice(0, cap).replace(/\s+/g, " ")
       .replace(/^\s+|\s+$/g, "");
   }
+  // slug: builds a slug id from display text.
   function slug(v) {
     return cleanText(v, 80).toLowerCase()
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-+|-+$/g, "").slice(0, 64);
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
+  // round: rounds a number to the model precision.
   function round(v, places) {
     var f = Math.pow(10, places);
     return Math.round(v * f) / f;
   }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(raw) {
     if (!isObj(raw)) return null;
     var keys = ["apiKey", "token", "password",
@@ -94,12 +107,14 @@ var InteriorRoomDesigner = (function () {
       footprintSqm: round(w * d, 3),
       snapshotData: true };
   });
+  // hslToHex: returns the hsl to hex.
   function hslToHex(h, s, l) {
     h = ((h % 360) + 360) % 360 / 360;
     s = clamp(s, 0, 1); l = clamp(l, 0, 1);
     var q = l < 0.5 ? l * (1 + s)
       : l + s - l * s;
     var p = 2 * l - q;
+    // channel: returns the channel.
     function channel(t) {
       if (t < 0) t += 1;
       if (t > 1) t -= 1;
@@ -109,6 +124,7 @@ var InteriorRoomDesigner = (function () {
         return p + (q - p) * (2 / 3 - t) * 6;
       return p;
     }
+    // hex: returns the hex.
     function hex(v) {
       var text = Math.round(clamp(v, 0, 1) * 255)
         .toString(16);
@@ -118,6 +134,7 @@ var InteriorRoomDesigner = (function () {
       hex(channel(h)) + hex(channel(h - 1 / 3)))
       .toUpperCase();
   }
+  // parseHex: parses the hex.
   function parseHex(text) {
     var m = /^#?([0-9a-f]{6})$/i.exec(
       cleanText(text, 16));
@@ -126,6 +143,7 @@ var InteriorRoomDesigner = (function () {
     return { r: (n >> 16) & 255,
       g: (n >> 8) & 255, b: n & 255 };
   }
+  // hexToHsl: returns the hex to hsl.
   function hexToHsl(rgb) {
     var r = rgb.r / 255, g = rgb.g / 255;
     var b = rgb.b / 255;
@@ -145,6 +163,8 @@ var InteriorRoomDesigner = (function () {
     return { h: h, s: s, l: l };
   }
 
+  // createInteriorRoomDesigner: creates the interior room designer model
+  // with validated state and intents.
   function createInteriorRoomDesigner(opts) {
     opts = isObj(opts) ? opts : {};
     var layouts = [], seq = 0;
@@ -153,6 +173,7 @@ var InteriorRoomDesigner = (function () {
       layoutOps: 0, styleOps: 0, exports: 0,
       invalid: 0 };
     var listeners = [];
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       return { ok: false, error: code,
@@ -162,6 +183,7 @@ var InteriorRoomDesigner = (function () {
             ? input.slice(0, 64) : null,
           atMs: num(nowMs) }] };
     }
+    // guard: guards.
     function guard(raw) {
       var secret = hasSecret(raw);
       return secret
@@ -169,6 +191,7 @@ var InteriorRoomDesigner = (function () {
             raw.nowMs)
         : null;
     }
+    // findItem: finds the item.
     function findItem(key) {
       var text = cleanText(key, 64).toLowerCase();
       var found = null;
@@ -179,6 +202,7 @@ var InteriorRoomDesigner = (function () {
       });
       return found;
     }
+    // cleanRoom: returns the clean room.
     function cleanRoom(raw) {
       if (!isObj(raw)) return null;
       var w = num(raw.widthM), d = num(raw.depthM);
@@ -202,6 +226,7 @@ var InteriorRoomDesigner = (function () {
         roomKind: slug(raw.roomKind) || "living",
         openings: openings };
     }
+    // roomMeasure: measures the room.
     function roomMeasure(room) {
       var area = room.widthM * room.depthM;
       var perimeter = 2 * (room.widthM +
@@ -221,6 +246,7 @@ var InteriorRoomDesigner = (function () {
         ceilingSqm: round(area, 2),
         windowWidthM: round(windowWidth, 2) };
     }
+    // cleanPlacement: returns the clean placement.
     function cleanPlacement(raw, index) {
       if (!isObj(raw)) return null;
       var item = findItem(raw.itemId || raw.id);
@@ -255,6 +281,7 @@ var InteriorRoomDesigner = (function () {
         price: clamp(num(raw.price) || 0, 0,
           10000000) };
     }
+    // overlapArea: returns the overlap area.
     function overlapArea(a, b) {
       var w = Math.min(a.x + a.w, b.x + b.w) -
         Math.max(a.x, b.x);
@@ -262,6 +289,7 @@ var InteriorRoomDesigner = (function () {
         Math.max(a.y, b.y);
       return w > 0 && d > 0 ? w * d : 0;
     }
+    // walkway: returns the walkway.
     function walkway(room, placements) {
       // Deterministic BFS on a 0.25 m grid from the
       // south edge to the north edge; the widest
@@ -326,6 +354,7 @@ var InteriorRoomDesigner = (function () {
         freeFraction: round(cols * rows
           ? free / (cols * rows) : 0, 4) };
     }
+    // analyseLayout: lays out the analyse.
     function analyseLayout(layout) {
       var measure = roomMeasure(layout.room);
       var used = 0, seats = 0, budget = 0;
@@ -385,6 +414,7 @@ var InteriorRoomDesigner = (function () {
         valid: !overlaps.length && !outside.length &&
           path.reachable !== false };
     }
+    // layoutView: lays out the view.
     function layoutView(layout) {
       return { id: layout.id, name: layout.name,
         state: layout.state, step: layout.step,
@@ -392,6 +422,7 @@ var InteriorRoomDesigner = (function () {
         placements: clone(layout.placements),
         analysis: analyseLayout(layout) };
     }
+    // findLayout: finds the layout.
     function findLayout(key) {
       var text = slug(key), found = null;
       layouts.forEach(function (l) {
@@ -399,6 +430,7 @@ var InteriorRoomDesigner = (function () {
       });
       return found;
     }
+    // makeLayout: builds the layout.
     function makeLayout(raw) {
       if (!isObj(raw)) return null;
       var room = cleanRoom(raw.room || raw);
@@ -418,6 +450,7 @@ var InteriorRoomDesigner = (function () {
         name: name, state: "draft", step: 0,
         room: room, placements: placements };
     }
+    // templateLayout: lays out the template.
     function templateLayout(kind) {
       if (kind === "bedroom")
         return makeLayout({ name: "Bedroom",
@@ -454,6 +487,7 @@ var InteriorRoomDesigner = (function () {
         { itemId: "floor-lamp", x: 0.3, y: 0.3 }] });
     }
 
+    // itemOp: returns the item op.
     function itemOp(raw) {
       raw = isObj(raw) ? raw : {};
       var bad = guard(raw); if (bad) return bad;
@@ -532,6 +566,7 @@ var InteriorRoomDesigner = (function () {
       return result;
     }
 
+    // roomOp: returns the room op.
     function roomOp(raw) {
       raw = isObj(raw) ? raw : {};
       var bad = guard(raw); if (bad) return bad;
@@ -615,6 +650,7 @@ var InteriorRoomDesigner = (function () {
       return result;
     }
 
+    // layoutOp: lays out the op.
     function layoutOp(raw) {
       raw = isObj(raw) ? raw : {};
       var bad = guard(raw); if (bad) return bad;
@@ -733,6 +769,7 @@ var InteriorRoomDesigner = (function () {
       return result;
     }
 
+    // styleOp: returns the style op.
     function styleOp(raw) {
       raw = isObj(raw) ? raw : {};
       var bad = guard(raw); if (bad) return bad;
@@ -830,6 +867,7 @@ var InteriorRoomDesigner = (function () {
       return result;
     }
 
+    // exportLayout: exports the layout.
     function exportLayout(raw) {
       raw = isObj(raw) ? raw : {};
       var bad = guard(raw); if (bad) return bad;
@@ -866,6 +904,8 @@ var InteriorRoomDesigner = (function () {
           length: text.length,
           atMs: num(raw.nowMs) }] };
     }
+    // view: builds the read-only view of the current state.
+    // UI: interior room designer surface descriptor/view.
     function view() {
       var active = findLayout(activeLayoutId);
       return { items: ITEMS.length,
@@ -880,7 +920,10 @@ var InteriorRoomDesigner = (function () {
       itemOp: itemOp, roomOp: roomOp,
       layoutOp: layoutOp, styleOp: styleOp,
       exportLayout: exportLayout, view: view,
+      // stats: returns counts summarising the model state.
       stats: function () { return clone(stats); },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1, seq: seq,
           activeLayoutId: activeLayoutId,
@@ -894,6 +937,7 @@ var InteriorRoomDesigner = (function () {
           }),
           counters: clone(stats) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) ||
             !Array.isArray(snap.layouts) ||
@@ -930,6 +974,7 @@ var InteriorRoomDesigner = (function () {
           pausedLayouts: paused,
           activeLayoutId: activeLayoutId };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

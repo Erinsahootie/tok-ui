@@ -19,17 +19,24 @@ var SliderRangeStepper = (function () {
     "token|api[-_]?key|credential|private[-_]?key",
     "i");
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
   }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(v, depth) {
     if (!isObj(v) && !Array.isArray(v)) return false;
     if (depth > 8) return true;
@@ -41,12 +48,15 @@ var SliderRangeStepper = (function () {
     }
     return false;
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(/[\u0000-\u001f\u007f]/g, " ")
       .replace(/\s+/g, " ")
       .replace(/^\s+|\s+$/g, "").slice(0, cap);
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
@@ -85,19 +95,23 @@ var SliderRangeStepper = (function () {
       label: cleanText(raw.label, 64),
       disabled: !!raw.disabled };
   }
+  // snap: snaps.
   function snap(sp, v) {
     var k = Math.round((v - sp.min) / sp.step);
     return tidy(clamp(sp.min + k * sp.step,
       sp.min, sp.max));
   }
+  // format: formats a value for display.
   function format(sp, v) {
     var text = v.toFixed(sp.decimals);
     return sp.unit ? text + " " + sp.unit : text;
   }
+  // percent: returns the percent.
   function percent(sp, v) {
     return tidy((v - sp.min) / (sp.max - sp.min) *
       100);
   }
+  // cleanMarks: returns the clean marks.
   function cleanMarks(raw, sp) {
     if (raw === undefined) return [];
     if (!Array.isArray(raw) || raw.length > MAX_MARKS)
@@ -121,6 +135,8 @@ var SliderRangeStepper = (function () {
     return out;
   }
 
+  // createSliderRangeStepper: creates the slider range stepper model
+  // with validated state and intents.
   function createSliderRangeStepper(opts) {
     opts = isObj(opts) && !hasSecret(opts, 0)
       ? opts : {};
@@ -132,6 +148,7 @@ var SliderRangeStepper = (function () {
       invalid: 0 };
     var listeners = [];
 
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       return { ok: false, error: code,
@@ -141,6 +158,7 @@ var SliderRangeStepper = (function () {
             ? input.slice(0, 64) : null,
           atMs: num(nowMs) }] };
     }
+    // upsert: inserts or updates an entry after validation.
     function upsert(list, byId, row) {
       if (byId[row.id]) {
         for (var i = 0; i < list.length; i++)
@@ -174,6 +192,7 @@ var SliderRangeStepper = (function () {
       return { ok: true, id: raw.id, value: value,
         intents: [] };
     }
+    // sliderIntent: returns the slider intent.
     function sliderIntent(row, from, phase, via,
         nowMs) {
       stats.changes++;
@@ -184,6 +203,7 @@ var SliderRangeStepper = (function () {
         valueText: format(row.spec, row.value),
         atMs: num(nowMs) };
     }
+    // setSlider: sets the slider.
     function setSlider(raw, via) {
       raw = isObj(raw) ? raw : {};
       var row = sliderById[raw.id];
@@ -203,6 +223,7 @@ var SliderRangeStepper = (function () {
         intents: [sliderIntent(row, from, phase,
           via || "program", raw.nowMs)] };
     }
+    // dragSlider: handles dragging the slider.
     function dragSlider(raw) {
       raw = isObj(raw) ? raw : {};
       var row = sliderById[raw.id];
@@ -259,6 +280,7 @@ var SliderRangeStepper = (function () {
         value: row.value, phase: phase,
         intents: intents };
     }
+    // keyDelta: returns the key delta.
     function keyDelta(sp, row, key) {
       var horiz = !row || row.orientation !==
         "vertical";
@@ -271,6 +293,7 @@ var SliderRangeStepper = (function () {
       if (key === "page-down") return -sp.step * 10;
       return null;
     }
+    // keySlider: returns the key slider.
     function keySlider(raw) {
       raw = isObj(raw) ? raw : {};
       var row = sliderById[raw.id];
@@ -328,6 +351,7 @@ var SliderRangeStepper = (function () {
       return { ok: true, id: raw.id, low: low,
         high: high, intents: [] };
     }
+    // setRange: sets the range.
     function setRange(raw, via) {
       raw = isObj(raw) ? raw : {};
       var row = rangeById[raw.id];
@@ -380,6 +404,7 @@ var SliderRangeStepper = (function () {
           highText: format(row.spec, row.high),
           atMs: num(raw.nowMs) }] };
     }
+    // keyRange: returns the key range.
     function keyRange(raw) {
       raw = isObj(raw) ? raw : {};
       var row = rangeById[raw.id];
@@ -406,6 +431,7 @@ var SliderRangeStepper = (function () {
         value: row[thumb] + d, nowMs: raw.nowMs },
         "keyboard");
     }
+    // dragRange: handles dragging the range.
     function dragRange(raw) {
       raw = isObj(raw) ? raw : {};
       var row = rangeById[raw.id];
@@ -449,6 +475,7 @@ var SliderRangeStepper = (function () {
       return { ok: true, id: raw.id, value: value,
         intents: [] };
     }
+    // setStepperValue: sets the stepper value.
     function setStepperValue(row, want, via, nowMs) {
       var from = row.value;
       var v = want;
@@ -472,6 +499,7 @@ var SliderRangeStepper = (function () {
           via: via, valueText: format(row.spec,
             row.value), atMs: num(nowMs) }] };
     }
+    // setStepper: sets the stepper.
     function setStepper(raw) {
       raw = isObj(raw) ? raw : {};
       var row = stepperById[raw.id];
@@ -483,6 +511,7 @@ var SliderRangeStepper = (function () {
       return setStepperValue(row, raw.value,
         "program", raw.nowMs);
     }
+    // stepStepper: steps the stepper.
     function stepStepper(raw) {
       raw = isObj(raw) ? raw : {};
       var row = stepperById[raw.id];
@@ -501,6 +530,7 @@ var SliderRangeStepper = (function () {
         raw.via === "keyboard" ? "keyboard"
           : "program", raw.nowMs);
     }
+    // keyStepper: returns the key stepper.
     function keyStepper(raw) {
       raw = isObj(raw) ? raw : {};
       var row = stepperById[raw.id];
@@ -517,6 +547,7 @@ var SliderRangeStepper = (function () {
       return setStepperValue(row, row.value + d,
         "keyboard", raw.nowMs);
     }
+    // inputStepper: returns the input stepper.
     function inputStepper(raw) {
       raw = isObj(raw) ? raw : {};
       var row = stepperById[raw.id];
@@ -536,6 +567,7 @@ var SliderRangeStepper = (function () {
       return setStepperValue(row, parseFloat(text),
         "input", raw.nowMs);
     }
+    // holdStepper: returns the hold stepper.
     function holdStepper(raw) {
       raw = isObj(raw) ? raw : {};
       var row = stepperById[raw.id];
@@ -551,6 +583,7 @@ var SliderRangeStepper = (function () {
       return stepStepper({ id: row.id,
         direction: row.holdDir, nowMs: now });
     }
+    // releaseStepper: releases the stepper.
     function releaseStepper(raw) {
       raw = isObj(raw) ? raw : {};
       var row = stepperById[raw.id];
@@ -607,6 +640,8 @@ var SliderRangeStepper = (function () {
     (Array.isArray(opts.steppers) ? opts.steppers : [])
       .forEach(defineStepper);
 
+    // view: builds the read-only view of the current state.
+    // UI: slider range stepper surface descriptor/view.
     function view() {
       return {
         sliders: sliders.map(function (r) {
@@ -654,6 +689,7 @@ var SliderRangeStepper = (function () {
           drags: stats.drags, repeats: stats.repeats,
           invalid: stats.invalid } };
     }
+    // snapRows: snaps the rows.
     function snapRows(list, extra) {
       return list.map(function (r) {
         var row = { id: r.id, min: r.spec.min,
@@ -676,6 +712,8 @@ var SliderRangeStepper = (function () {
       holdStepper: holdStepper,
       releaseStepper: releaseStepper,
       tick: tick, view: view,
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: slider range stepper surface descriptor/view.
       descriptor: function () {
         var v = view(), kids = [];
         v.sliders.forEach(function (s) {
@@ -717,6 +755,8 @@ var SliderRangeStepper = (function () {
           children: [{ kind: "col",
             children: kids }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1,
           sliders: snapRows(sliders, function (row, r) {
@@ -741,6 +781,7 @@ var SliderRangeStepper = (function () {
           // drag preview/hold/focus never snapshot.
           stats: view().stats };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) || hasSecret(snap, 0) ||
             !Array.isArray(snap.sliders) ||
@@ -768,6 +809,7 @@ var SliderRangeStepper = (function () {
           ranges: ranges.length,
           steppers: steppers.length };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

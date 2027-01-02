@@ -37,18 +37,24 @@ var NotificationsModel = (function () {
     critical: 3 };
   var PRIORITY_NAMES = ["low", "normal", "high",
     "critical"];
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v, fallback) {
     var n = Number(v);
     return isFinite(n) ? n : fallback;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : (v > hi ? hi : v);
   }
+  // clean: returns trimmed, control-character-free text capped in
+  // length, or null.
   function clean(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "")
       .slice(0, cap);
   }
+  // priorityOf: returns the priority of.
   function priorityOf(v) {
     if (typeof v === "string" &&
         PRIORITIES[v] !== undefined) return PRIORITIES[v];
@@ -56,6 +62,8 @@ var NotificationsModel = (function () {
     return isFinite(n) ? clamp(n, 0, 3) : 1;
   }
 
+  // createNotifications: creates the notifications model with validated
+  // state and intents.
   function createNotifications(opts) {
     opts = opts || {};
     var maxVisible = clamp(Math.floor(num(opts.maxVisible,
@@ -70,12 +78,14 @@ var NotificationsModel = (function () {
     var seq = 0;
     var listeners = [];
 
+    // emit: notifies subscribers of a state change.
     function emit(type, id) {
       var ev = { type: type, id: id || null };
       for (var i = 0; i < listeners.length; i++) {
         try { listeners[i](ev); } catch (e) { /* host bug */ }
       }
     }
+    // sorted: returns the sorted.
     function sorted() {
       var out = [];
       for (var i = 0; i < order.length; i++)
@@ -85,6 +95,7 @@ var NotificationsModel = (function () {
       });
       return out;
     }
+    // canShow: reports whether show is currently possible.
     function canShow(item) {
       return !dnd || item.priority >= 3;
     }
@@ -115,6 +126,7 @@ var NotificationsModel = (function () {
         }
       }
     }
+    // remove: removes.
     function remove(id) {
       if (!items[id]) return false;
       delete items[id];
@@ -122,6 +134,7 @@ var NotificationsModel = (function () {
       if (at >= 0) order.splice(at, 1);
       return true;
     }
+    // pub: publishes a state-change notification.
     function pub(it) {
       return { id: it.id, app: it.app, title: it.title,
         body: it.body,
@@ -134,6 +147,7 @@ var NotificationsModel = (function () {
             keepOpen: a.keepOpen };
         }) };
     }
+    // cleanActions: returns the clean actions.
     function cleanActions(list) {
       var out = [], seen = {};
       if (!Array.isArray(list))
@@ -152,6 +166,7 @@ var NotificationsModel = (function () {
     }
 
     var model = {
+      // push: pushes.
       push: function (input, nowMs) {
         var now = num(nowMs, 0);
         input = input || {};
@@ -238,6 +253,7 @@ var NotificationsModel = (function () {
           coalesced: false, count: 1,
           dropped: dropped };
       },
+      // tick: advances time-based state to the caller-supplied time.
       tick: function (nowMs) {
         var now = num(nowMs, 0);
         var expired = [];
@@ -254,12 +270,14 @@ var NotificationsModel = (function () {
         if (expired.length) settle(now);
         return { expired: expired, view: model.view() };
       },
+      // dismiss: dismisses.
       dismiss: function (id, nowMs) {
         if (!remove(id)) return false;
         emit("notification-dismiss", id);
         settle(num(nowMs, 0));
         return true;
       },
+      // clear: clears.
       clear: function (app, nowMs) {
         var removed = 0;
         for (var i = order.length - 1; i >= 0; i--) {
@@ -272,6 +290,7 @@ var NotificationsModel = (function () {
         settle(num(nowMs, 0));
         return removed;
       },
+      // act: returns the act.
       act: function (id, actionId, nowMs) {
         var it = items[id];
         if (!it) return null;
@@ -285,13 +304,17 @@ var NotificationsModel = (function () {
         if (!action.keepOpen) model.dismiss(id, nowMs);
         return intent;
       },
+      // setDnd: sets the dnd.
       setDnd: function (value, nowMs) {
         dnd = !!value;
         settle(num(nowMs, 0));
         emit(dnd ? "dnd-on" : "dnd-off", null);
         return model.view();
       },
+      // dnd: returns the dnd.
       dnd: function () { return dnd; },
+      // view: builds the read-only view of the current state.
+      // UI: notifications surface descriptor/view.
       view: function () {
         var list = sorted();
         var visible = [], queued = 0, held = 0;
@@ -420,6 +443,7 @@ var NotificationsModel = (function () {
           snapshot: model.snapshot(now),
           view: model.view() };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         listeners.push(fn);
         return function () {

@@ -38,11 +38,14 @@ var PersistenceAdapter = (function () {
   var MAX_MODELS = 128;
   var SECRET_KEY = /(pass(word|phrase)?|token|secret|credential|api[-_]?key|private[-_]?key|session[-_]?key)/i;
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       Object.prototype.toString.call(v) !==
         "[object Array]";
   }
+  // findSecret: finds the secret.
   function findSecret(v, depth) {
     if (!v || typeof v !== "object" || depth > 12)
       return null;
@@ -55,22 +58,29 @@ var PersistenceAdapter = (function () {
     }
     return null;
   }
+  // validName: reports whether it is valid the name.
   function validName(name) {
     return typeof name === "string" &&
       /^[a-z][a-z0-9-]{0,63}$/.test(name);
   }
 
+  // createMemoryStorage: creates the memory storage model with validated
+  // state and intents.
   function createMemoryStorage() {
     var data = {};
     return {
+      // get: returns.
       get: function (key) {
         return Object.prototype.hasOwnProperty.call(
           data, key) ? data[key] : null;
       },
+      // set: sets.
       set: function (key, value) {
         data[key] = String(value);
       },
+      // remove: removes.
       remove: function (key) { delete data[key]; },
+      // dump: returns the dump.
       dump: function () {
         var out = {};
         for (var k in data) out[k] = data[k];
@@ -120,6 +130,8 @@ var PersistenceAdapter = (function () {
         models: models } };
   }
 
+  // createSnapshotStore: creates the snapshot store model with validated
+  // state and intents.
   function createSnapshotStore(opts) {
     opts = opts || {};
     var storage = opts.storage || createMemoryStorage();
@@ -189,6 +201,7 @@ var PersistenceAdapter = (function () {
         version: VERSION };
     }
 
+    // load: loads state from the host or a snapshot.
     function load() {
       var text;
       try {
@@ -260,11 +273,13 @@ var PersistenceAdapter = (function () {
 
     return { save: save, load: load,
       restoreInto: restoreInto,
+      // clear: clears.
       clear: function () {
         try { storage.remove(key); }
         catch (e) { /* clear is best-effort */ }
         return { ok: true };
       },
+      // key: returns the key.
       key: function () { return key; } };
   }
 

@@ -36,29 +36,40 @@ var HomeAutomation = (function () {
   var MODES = ["off", "heat", "cool", "auto",
     "fan-only"];
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g,
       " ").slice(0, cap);
   }
+  // oneLine: collapses text to a single trimmed line.
   function oneLine(v, cap) {
     return cleanText(v, cap).replace(/\s+/g, " ")
       .replace(/^\s+|\s+$/g, "");
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(raw) {
     var keys = ["pin", "code", "doorCode",
       "password", "passcode", "token", "apiKey",
@@ -70,6 +81,7 @@ var HomeAutomation = (function () {
         return keys[i];
     return null;
   }
+  // checkState: checks the state.
   function checkState(kind, rawState) {
     if (!isObj(rawState)) return { state: {} };
     var caps = CAPS[kind] || ["on"];
@@ -119,6 +131,7 @@ var HomeAutomation = (function () {
     }
     return { state: state };
   }
+  // isSensitive: reports whether the sensitive condition holds.
   function isSensitive(device, patch) {
     if (device.kind === "lock" &&
         patch.locked === false) return "unlock";
@@ -131,6 +144,8 @@ var HomeAutomation = (function () {
     return null;
   }
 
+  // createHomeAutomation: creates the home automation model with
+  // validated state and intents.
   function createHomeAutomation(opts) {
     opts = isObj(opts) ? opts : {};
     var settings = {
@@ -146,6 +161,7 @@ var HomeAutomation = (function () {
       invalid: 0 };
     var listeners = [];
 
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       return { ok: false, error: code,
@@ -155,6 +171,7 @@ var HomeAutomation = (function () {
             ? input.slice(0, 64) : null,
           atMs: num(nowMs) }] };
     }
+    // findRoom: finds the room.
     function findRoom(id) {
       var found = null;
       rooms.forEach(function (r) {
@@ -162,6 +179,7 @@ var HomeAutomation = (function () {
       });
       return found;
     }
+    // findDevice: finds the device.
     function findDevice(id) {
       var found = null;
       devices.forEach(function (d) {
@@ -169,11 +187,13 @@ var HomeAutomation = (function () {
       });
       return found;
     }
+    // logHistory: logs the history.
     function logHistory(entry) {
       history.push(entry);
       while (history.length > settings.historyCap)
         history.shift();
     }
+    // diffPlan: plans the diff.
     function diffPlan(actions, confirm, nowMs) {
       // actions: [{deviceId, patch}] -> only the
       // changes that differ from host-fed state.
@@ -213,6 +233,7 @@ var HomeAutomation = (function () {
       return { steps: steps, skipped: skipped,
         sensitive: sensitive };
     }
+    // deviceOp: returns the device op.
     function deviceOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "list";
@@ -341,6 +362,7 @@ var HomeAutomation = (function () {
           devices: shown.length, rooms: rooms.length,
           atMs: num(raw.nowMs) }] };
     }
+    // commandOp: returns the command op.
     function commandOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "plan";
@@ -388,6 +410,7 @@ var HomeAutomation = (function () {
           sensitive: planned.sensitive.length,
           atMs: num(raw.nowMs) }] };
     }
+    // sceneOp: returns the scene op.
     function sceneOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "list";
@@ -502,6 +525,7 @@ var HomeAutomation = (function () {
           scenes: scenes.length, steps: 0,
           atMs: num(raw.nowMs) }] };
     }
+    // ruleOp: returns the rule op.
     function ruleOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "list";
@@ -690,6 +714,7 @@ var HomeAutomation = (function () {
           rules: rules.length, fired: 0,
           atMs: num(raw.nowMs) }] };
     }
+    // exportHome: exports the home.
     function exportHome(raw) {
       raw = isObj(raw) ? raw : {};
       var format = raw.format || "summary";
@@ -739,6 +764,8 @@ var HomeAutomation = (function () {
       deviceOp: deviceOp, commandOp: commandOp,
       sceneOp: sceneOp, ruleOp: ruleOp,
       exportHome: exportHome,
+      // view: builds the read-only view of the current state.
+      // UI: home automation surface descriptor/view.
       view: function () {
         return { rooms: clone(rooms),
           devices: clone(devices),
@@ -747,6 +774,8 @@ var HomeAutomation = (function () {
           settings: clone(settings),
           counters: clone(stats) };
       },
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: home automation surface descriptor/view.
       descriptor: function () {
         return { kind: "panel", id: "home-automation",
           children: [{ kind: "col", children: [
@@ -755,6 +784,8 @@ var HomeAutomation = (function () {
               " scenes, " + rules.length +
               " rules" }] }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1, rooms: clone(rooms),
           // State is host-fed metadata: stale on
@@ -769,6 +800,7 @@ var HomeAutomation = (function () {
           settings: clone(settings), seq: seq,
           counters: clone(stats) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) ||
             !Array.isArray(snap.rooms) ||
@@ -840,6 +872,7 @@ var HomeAutomation = (function () {
           scenes: scenes.length, rules: rules.length,
           needsHostCheck: devices.length };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

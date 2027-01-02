@@ -77,6 +77,8 @@ var InputDevicesModel = (function () {
     { chord: "super+shift+space",
       action: "layout-next" }];
 
+  // clean: returns trimmed, control-character-free text capped in
+  // length, or null.
   function clean(s, cap) {
     if (typeof s !== "string") return null;
     s = s.replace(/[\x00-\x1f\x7f]/g, " ")
@@ -84,19 +86,25 @@ var InputDevicesModel = (function () {
       .replace(/^\s+|\s+$/g, "");
     return s ? s.slice(0, cap) : null;
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return (typeof v === "number" && isFinite(v)) ?
       v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return Math.max(lo, Math.min(hi, v));
   }
+  // inList: reports whether a value is in an allowed list.
   function inList(list, v) {
     return list.indexOf(v) >= 0;
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
+  // fieldKey: returns the normalised key used to spot secret fields.
   function fieldKey(k) {
     return String(k).toLowerCase()
       .replace(/[^a-z0-9]/g, "");
@@ -120,6 +128,7 @@ var InputDevicesModel = (function () {
     }
     return null;
   }
+  // validId: reports whether an id is well-formed.
   function validId(id) {
     return typeof id === "string" &&
       /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/.test(id);
@@ -154,6 +163,7 @@ var InputDevicesModel = (function () {
     });
     return ordered.concat([code]).join("+");
   }
+  // defaultSettings: returns the default settings.
   function defaultSettings() {
     return {
       keyboard: { repeatDelayMs: 400, repeatRateHz: 30,
@@ -172,6 +182,8 @@ var InputDevicesModel = (function () {
       gamepad: { deadzone: 0.15,
         triggerThreshold: 0.1 } };
   }
+  // validateSettings: validates a settings object, returning an error or
+  // null.
   function validateSettings(raw, prior) {
     raw = raw || {};
     var next = clone(prior);
@@ -253,6 +265,8 @@ var InputDevicesModel = (function () {
     return { settings: next };
   }
 
+  // createInput: creates the input model with validated state and
+  // intents.
   function createInput(opts) {
     opts = opts || {};
     var devices = []; // host-reported
@@ -268,6 +282,7 @@ var InputDevicesModel = (function () {
     var events = []; // ephemeral, never snapshot
     var undoStack = [], redoStack = [], listeners = [];
 
+    // emit: notifies subscribers of a state change.
     function emit(kind, id) {
       for (var i = 0; i < listeners.length; i++) {
         try {
@@ -280,6 +295,7 @@ var InputDevicesModel = (function () {
         } catch (e) { /* host listener bug */ }
       }
     }
+    // deviceById: returns the device by id.
     function deviceById(id) {
       var found = null;
       devices.forEach(function (d) {
@@ -287,6 +303,7 @@ var InputDevicesModel = (function () {
       });
       return found;
     }
+    // layoutById: lays out the by id.
     function layoutById(id) {
       var found = null;
       layouts.forEach(function (l) {
@@ -294,12 +311,14 @@ var InputDevicesModel = (function () {
       });
       return found;
     }
+    // state: returns the current state.
     function state() {
       return { settings: clone(settings),
         activeLayouts: activeLayouts.slice(0),
         currentLayout: currentLayout,
         bindings: clone(bindings), prefs: clone(prefs) };
     }
+    // applyState: applies a validated state object.
     function applyState(s) {
       settings = clone(s.settings);
       activeLayouts = s.activeLayouts.slice(0);
@@ -307,12 +326,14 @@ var InputDevicesModel = (function () {
       bindings = clone(s.bindings);
       prefs = clone(s.prefs);
     }
+    // pushUndo: pushes the current state onto the undo stack.
     function pushUndo() {
       undoStack.push(state());
       if (undoStack.length > MAX_HISTORY)
         undoStack.shift();
       redoStack = [];
     }
+    // deviceView: returns the device view.
     function deviceView(d) {
       var p = prefs[d.id] || {};
       var v = clone(d);
@@ -323,6 +344,7 @@ var InputDevicesModel = (function () {
         d.batteryPct <= 20;
       return v;
     }
+    // validateDevice: validates the device.
     function validateDevice(raw) {
       raw = raw || {};
       if (!validId(raw.id)) return { error: "bad-id" };
@@ -342,6 +364,7 @@ var InputDevicesModel = (function () {
             battery > 100))
         return { error: "bad-battery" };
       var caps = raw.capabilities || {};
+      // capInt: returns the cap int.
       function capInt(k, hi) {
         var v = caps[k] === undefined ? 0 : num(caps[k]);
         return (v === null || v < 0 || v > hi) ?
@@ -369,6 +392,7 @@ var InputDevicesModel = (function () {
           (validId(raw.layoutId) ? raw.layoutId : null),
         lastSeenMs: Math.round(num(raw.lastSeenMs) || 0) } };
     }
+    // validateLayout: validates the layout.
     function validateLayout(raw) {
       raw = raw || {};
       if (!validId(raw.id)) return { error: "bad-id" };
@@ -384,6 +408,7 @@ var InputDevicesModel = (function () {
         variant: clean(raw.variant, 32) || "default",
         deadKeys: !!raw.deadKeys } };
     }
+    // validateBinding: validates the binding.
     function validateBinding(raw) {
       raw = raw || {};
       var chord = normalizeChord(raw.chord);
@@ -403,6 +428,7 @@ var InputDevicesModel = (function () {
         action: raw.action, scope: scope,
         customAction: custom } };
     }
+    // bindingConflict: returns the binding conflict.
     function bindingConflict(b, exceptChord) {
       var found = null;
       bindings.forEach(function (x) {
@@ -445,15 +471,18 @@ var InputDevicesModel = (function () {
             return d.connected;
           }).length };
       },
+      // devices: returns the devices.
       devices: function (kind) {
         return devices.filter(function (d) {
           return !kind || d.kind === kind;
         }).map(deviceView);
       },
+      // device: returns the device.
       device: function (id) {
         var d = deviceById(id);
         return d ? deviceView(d) : null;
       },
+      // setDevicePreference: sets the device preference.
       setDevicePreference: function (id, patch) {
         var d = deviceById(id);
         if (!d) return { ok: false,
@@ -517,7 +546,9 @@ var InputDevicesModel = (function () {
           activeLayouts: activeLayouts.slice(0),
           currentLayout: currentLayout };
       },
+      // layouts: returns the layouts.
       layouts: function () { return clone(layouts); },
+      // activeLayouts: returns the active layouts.
       activeLayouts: function () {
         return activeLayouts.map(function (id) {
           var l = layoutById(id);
@@ -525,10 +556,12 @@ var InputDevicesModel = (function () {
             current: id === currentLayout };
         });
       },
+      // currentLayout: lays out the current.
       currentLayout: function () {
         var l = layoutById(currentLayout);
         return l ? clone(l) : null;
       },
+      // addLayout: adds the layout.
       addLayout: function (id) {
         if (!layoutById(id))
           return { ok: false, error: "unknown-layout" };
@@ -546,6 +579,7 @@ var InputDevicesModel = (function () {
             activeLayouts: activeLayouts.slice(0),
             currentLayout: currentLayout } };
       },
+      // removeLayout: removes the layout.
       removeLayout: function (id) {
         var at = activeLayouts.indexOf(id);
         if (at < 0)
@@ -564,6 +598,7 @@ var InputDevicesModel = (function () {
             activeLayouts: activeLayouts.slice(0),
             currentLayout: currentLayout } };
       },
+      // moveLayout: moves the layout.
       moveLayout: function (id, toIndex) {
         var at = activeLayouts.indexOf(id);
         if (at < 0)
@@ -607,7 +642,9 @@ var InputDevicesModel = (function () {
             layoutId: next,
             activeLayouts: activeLayouts.slice(0) } };
       },
+      // settings: returns the current settings.
       settings: function () { return clone(settings); },
+      // setSettings: applies validated settings.
       setSettings: function (patch) {
         if (!patch || typeof patch !== "object")
           return { ok: false, error: "not-an-object" };
@@ -623,11 +660,13 @@ var InputDevicesModel = (function () {
           intent: { type: "input-settings",
             settings: clone(settings) } };
       },
+      // bindings: returns the bindings.
       bindings: function (scope) {
         return bindings.filter(function (b) {
           return !scope || b.scope === scope;
         }).map(clone);
       },
+      // setBinding: sets the binding.
       setBinding: function (raw) {
         var secret = secretFieldIn(raw || {});
         if (secret) return { ok: false,
@@ -653,6 +692,7 @@ var InputDevicesModel = (function () {
           intent: { type: "input-bindings-changed",
             bindings: clone(bindings) } };
       },
+      // removeBinding: removes the binding.
       removeBinding: function (chord, scope) {
         var normalized = normalizeChord(chord);
         if (!normalized)
@@ -674,6 +714,7 @@ var InputDevicesModel = (function () {
           intent: { type: "input-bindings-changed",
             bindings: clone(bindings) } };
       },
+      // resetBindings: resets the bindings.
       resetBindings: function () {
         pushUndo();
         bindings = DEFAULT_BINDINGS.map(function (b) {
@@ -716,6 +757,7 @@ var InputDevicesModel = (function () {
           return { ok: false, error: "unknown-device" };
         var chord = null, binding = null;
         if (raw.kind === "key") {
+          // mods: returns the mods.
           var mods = (raw.modifiers instanceof Array) ?
             raw.modifiers : [];
           var code = clean(raw.code, 32);
@@ -747,11 +789,13 @@ var InputDevicesModel = (function () {
         return { ok: true, event: clone(ev),
           binding: binding };
       },
+      // recentEvents: returns the recent events.
       recentEvents: function (limit) {
         var n = num(limit) === null ? 20 :
           clamp(Math.round(limit), 1, MAX_EVENTS);
         return clone(events.slice(-n).reverse());
       },
+      // health: returns a health summary of the model state.
       health: function () {
         var connected = devices.filter(function (d) {
           return d.connected;
@@ -782,10 +826,13 @@ var InputDevicesModel = (function () {
           activeLayouts: activeLayouts.length,
           bindings: bindings.length };
       },
+      // stats: returns counts summarising the model state.
       stats: function () {
         return { health: model.health(),
           settings: clone(settings) };
       },
+      // view: builds the read-only view of the current state.
+      // UI: input devices surface descriptor/view.
       view: function () {
         return { devices: model.devices(),
           layouts: clone(layouts),
@@ -798,8 +845,11 @@ var InputDevicesModel = (function () {
           canUndo: model.canUndo(),
           canRedo: model.canRedo() };
       },
+      // canUndo: reports whether undo is available.
       canUndo: function () { return undoStack.length > 0; },
+      // canRedo: reports whether redo is available.
       canRedo: function () { return redoStack.length > 0; },
+      // undo: undoes the last change.
       undo: function () {
         if (!undoStack.length)
           return { ok: false, error: "nothing-to-undo" };
@@ -809,6 +859,7 @@ var InputDevicesModel = (function () {
         return { ok: true, settings: clone(settings),
           currentLayout: currentLayout };
       },
+      // redo: redoes the last undone change.
       redo: function () {
         if (!redoStack.length)
           return { ok: false, error: "nothing-to-redo" };
@@ -818,6 +869,8 @@ var InputDevicesModel = (function () {
         return { ok: true, settings: clone(settings),
           currentLayout: currentLayout };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { devices: clone(devices),
           layouts: clone(layouts),
@@ -827,6 +880,7 @@ var InputDevicesModel = (function () {
           bindings: clone(bindings),
           prefs: clone(prefs) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap, nowMs) {
         if (!snap || typeof snap !== "object")
           return { ok: false, errors: ["not-an-object"] };
@@ -928,6 +982,7 @@ var InputDevicesModel = (function () {
         emit("restore", null);
         return { ok: true, errors: [] };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         listeners.push(fn);
         return function () {

@@ -29,29 +29,40 @@ var PodcastAudiobook = (function () {
     "audio/x-m4a", "audio/ogg", "audio/opus",
     "audio/wav", "audio/flac", "audio/aac"];
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g,
       " ").slice(0, cap);
   }
+  // oneLine: collapses text to a single trimmed line.
   function oneLine(v, cap) {
     return cleanText(v, cap).replace(/\s+/g, " ")
       .replace(/^\s+|\s+$/g, "");
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(raw) {
     var keys = ["password", "passwd", "token",
       "apiKey", "api_key", "secret", "authorization",
@@ -62,6 +73,7 @@ var PodcastAudiobook = (function () {
         return keys[i];
     return null;
   }
+  // checkUrl: checks the url.
   function checkUrl(raw, why) {
     var url = oneLine(raw, 2048);
     var m = /^(https?):\/\/([^/?#]+)([^?#]*)(\?[^#]*)?/i
@@ -83,20 +95,24 @@ var PodcastAudiobook = (function () {
     }
     return url;
   }
+  // fmtClock: returns the fmt clock.
   function fmtClock(ms) {
     var s = Math.max(0, Math.floor(ms / 1000));
     var h = Math.floor(s / 3600);
     var m = Math.floor((s % 3600) / 60);
     var r = s % 60;
+    // pad: zero-pads a number to two digits.
     function pad(n) { return (n < 10 ? "0" : "") + n; }
     return (h ? h + ":" + pad(m) : String(m)) +
       ":" + pad(r);
   }
+  // xmlEscape: escapes the xml.
   function xmlEscape(v) {
     return String(v).replace(/&/g, "&amp;")
       .replace(/</g, "&lt;").replace(/>/g, "&gt;")
       .replace(/"/g, "&quot;");
   }
+  // checkChapters: checks the chapters.
   function checkChapters(raw, durationMs) {
     if (raw === undefined) return { chapters: [] };
     if (!Array.isArray(raw) ||
@@ -119,6 +135,8 @@ var PodcastAudiobook = (function () {
     return { chapters: chapters };
   }
 
+  // createPodcastAudiobook: creates the podcast audiobook model with
+  // validated state and intents.
   function createPodcastAudiobook(opts) {
     opts = isObj(opts) ? opts : {};
     var settings = {
@@ -147,6 +165,7 @@ var PodcastAudiobook = (function () {
       invalid: 0 };
     var listeners = [];
 
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       return { ok: false, error: code,
@@ -156,6 +175,7 @@ var PodcastAudiobook = (function () {
             ? input.slice(0, 64) : null,
           atMs: num(nowMs) }] };
     }
+    // findShow: finds the show.
     function findShow(id) {
       var found = null;
       shows.forEach(function (s) {
@@ -163,6 +183,7 @@ var PodcastAudiobook = (function () {
       });
       return found;
     }
+    // findEpisode: finds the episode.
     function findEpisode(id) {
       var found = null;
       episodes.forEach(function (e) {
@@ -170,6 +191,7 @@ var PodcastAudiobook = (function () {
       });
       return found;
     }
+    // publicShow: shows the public.
     function publicShow(s, withUrl) {
       var mine = episodes.filter(function (e) {
         return e.showId === s.id;
@@ -189,6 +211,7 @@ var PodcastAudiobook = (function () {
         out.feedUrl = s.feedUrl;
       return out;
     }
+    // publicEpisode: returns the public episode.
     function publicEpisode(e) {
       return { id: e.id, showId: e.showId,
         guid: e.guid, title: e.title,
@@ -203,6 +226,7 @@ var PodcastAudiobook = (function () {
         downloadState: e.downloadState,
         chapters: clone(e.chapters) };
     }
+    // library: returns the library.
     function library(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "list";
@@ -384,6 +408,7 @@ var PodcastAudiobook = (function () {
           updated: 0, shows: shows.length,
           atMs: num(raw.nowMs) }] };
     }
+    // currentChapter: returns the current chapter.
     function currentChapter(ep) {
       var idx = -1;
       ep.chapters.forEach(function (c, i) {
@@ -391,6 +416,7 @@ var PodcastAudiobook = (function () {
       });
       return idx;
     }
+    // settle: returns the settle.
     function settle(now) {
       // Advance the caller-clock position; returns
       // "ended" / "sleep" when a boundary crossed.
@@ -422,6 +448,7 @@ var PodcastAudiobook = (function () {
       }
       return null;
     }
+    // playback: returns the playback.
     function playback(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "state";
@@ -588,6 +615,7 @@ var PodcastAudiobook = (function () {
           positionMs: Math.floor(player.positionMs),
           rate: player.rate, atMs: now }] };
     }
+    // queueOp: queues the op.
     function queueOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "list";
@@ -643,6 +671,7 @@ var PodcastAudiobook = (function () {
           episodeId: raw.episodeId || null,
           atMs: num(raw.nowMs) }] };
     }
+    // downloads: returns the downloads.
     function downloads(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "plan";
@@ -759,6 +788,7 @@ var PodcastAudiobook = (function () {
       }
       return invalid("bad-action", action, raw.nowMs);
     }
+    // exportLibrary: exports the library.
     function exportLibrary(raw) {
       raw = isObj(raw) ? raw : {};
       var format = raw.format || "opml";
@@ -819,6 +849,8 @@ var PodcastAudiobook = (function () {
       queueOp: queueOp,
       downloads: downloads,
       exportLibrary: exportLibrary,
+      // view: builds the read-only view of the current state.
+      // UI: podcast audiobook surface descriptor/view.
       view: function () {
         return { shows: shows.map(function (s) {
             return publicShow(s, true);
@@ -834,6 +866,8 @@ var PodcastAudiobook = (function () {
           settings: clone(settings),
           counters: clone(stats) };
       },
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: podcast audiobook surface descriptor/view.
       descriptor: function () {
         return { kind: "panel", id: "podcast-audiobook",
           children: [{ kind: "col", children: [
@@ -841,6 +875,8 @@ var PodcastAudiobook = (function () {
               " shows/books, player " +
               player.state }] }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1,
           shows: shows.map(function (s) {
@@ -868,6 +904,7 @@ var PodcastAudiobook = (function () {
           settings: clone(settings), seq: seq,
           counters: clone(stats) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) || !Array.isArray(snap.shows) ||
             snap.shows.length > MAX_SHOWS ||
@@ -1006,6 +1043,7 @@ var PodcastAudiobook = (function () {
           needsHostCheck: needsHostCheck,
           playerState: player.state };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

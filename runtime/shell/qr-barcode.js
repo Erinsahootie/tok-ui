@@ -48,29 +48,39 @@ var QrBarcode = (function () {
     "LGLGLG", "LGLGGL", "LGGLGL"];
   var CODE39 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-. $/+%";
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g,
       " ").slice(0, cap);
   }
+  // oneLine: collapses text to a single trimmed line.
   function oneLine(v, cap) {
     return cleanText(v, cap).replace(/\s+/g, " ")
       .replace(/^\s+|\s+$/g, "");
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
+  // utf8Length: returns the utf8 length.
   function utf8Length(text) {
     var n = 0;
     for (var i = 0; i < text.length; i++) {
@@ -83,12 +93,14 @@ var QrBarcode = (function () {
     }
     return n;
   }
+  // qrMode: returns the qr mode.
   function qrMode(text) {
     if (/^[0-9]+$/.test(text)) return "numeric";
     if (/^[0-9A-Z $%*+\-./:]+$/.test(text))
       return "alphanumeric";
     return "byte";
   }
+  // eanCheck: checks the ean.
   function eanCheck(digits) {
     // digits without check digit; weights 3,1 from
     // the right for EAN-13/UPC-A/EAN-8 alike.
@@ -100,24 +112,29 @@ var QrBarcode = (function () {
     }
     return String((10 - sum % 10) % 10);
   }
+  // isbn10Check: checks the isbn10.
   function isbn10Check(digits9) {
     var sum = 0;
     for (var i = 0; i < 9; i++)
       sum += Number(digits9.charAt(i)) * (10 - i);
+    // check: checks.
     var check = (11 - sum % 11) % 11;
     return check === 10 ? "X" : String(check);
   }
+  // code39Check: checks the code39.
   function code39Check(text) {
     var sum = 0;
     for (var i = 0; i < text.length; i++)
       sum += CODE39.indexOf(text.charAt(i));
     return CODE39.charAt(sum % 43);
   }
+  // invert: returns the invert.
   function invert(bits) {
     return bits.split("").map(function (b) {
       return b === "1" ? "0" : "1";
     }).join("");
   }
+  // barsFor: returns the bars for.
   function barsFor(symbology, code) {
     var i, out = "101";
     if (symbology === "ean13" ||
@@ -150,6 +167,7 @@ var QrBarcode = (function () {
     }
     return null;
   }
+  // validateCode: validates the code.
   function validateCode(symbology, rawCode) {
     var code = oneLine(rawCode, 128)
       .replace(/[\s-]/g, "");
@@ -225,9 +243,11 @@ var QrBarcode = (function () {
     out.problems.push("unknown-symbology");
     return out;
   }
+  // escapeWifi: escapes the wifi.
   function escapeWifi(v) {
     return v.replace(/([\\;,:"])/g, "\\$1");
   }
+  // redact: returns the redact.
   function redact(payload, kind) {
     if (kind === "wifi")
       return payload.replace(/P:[^;]*/, "P:***");
@@ -236,6 +256,7 @@ var QrBarcode = (function () {
         "secret=***");
     return payload;
   }
+  // parsePayload: parses the payload.
   function parsePayload(payload) {
     var lower = payload.toLowerCase();
     if (lower.indexOf("wifi:") === 0) {
@@ -282,6 +303,8 @@ var QrBarcode = (function () {
     return { kind: "text" };
   }
 
+  // createQrBarcode: creates the qr barcode model with validated state
+  // and intents.
   function createQrBarcode(opts) {
     opts = isObj(opts) ? opts : {};
     var history = [], seq = 0, last = null;
@@ -290,6 +313,7 @@ var QrBarcode = (function () {
       invalid: 0 };
     var listeners = [];
 
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       return { ok: false, error: code,
@@ -299,6 +323,7 @@ var QrBarcode = (function () {
             ? input.slice(0, 64) : null,
           atMs: num(nowMs) }] };
     }
+    // remember: remembers.
     function remember(kind, symbology, payload,
         nowMs, extra) {
       seq++;
@@ -314,6 +339,7 @@ var QrBarcode = (function () {
         history.splice(MAX_HISTORY);
       return entry;
     }
+    // buildPayload: builds the payload.
     function buildPayload(raw) {
       var kind = raw.kind || "text";
       if (kind === "text") {
@@ -418,6 +444,7 @@ var QrBarcode = (function () {
       }
       return { error: "bad-kind:" + kind };
     }
+    // encode: encodes.
     function encode(raw) {
       raw = isObj(raw) ? raw : {};
       var symbology = raw.symbology || "qr";
@@ -477,12 +504,14 @@ var QrBarcode = (function () {
       var modules = 21 + 4 * (version - 1);
       var quiet = clamp(Math.floor(
         num(raw.quietZone) || 4), 0, 16);
+      // warnings: returns the warnings.
       var warnings = (built.warnings || []).slice();
       if (quiet < 4) warnings.push("quiet-zone-small");
       var fg = /^#[0-9a-fA-F]{6}$/.test(raw.foreground || "")
         ? raw.foreground : "#000000";
       var bg = /^#[0-9a-fA-F]{6}$/.test(raw.background || "")
         ? raw.background : "#ffffff";
+      // luminance: returns the luminance.
       function luminance(hex) {
         var rgb = [1, 3, 5].map(function (i) {
           var c = parseInt(hex.slice(i, i + 2), 16) /
@@ -494,6 +523,7 @@ var QrBarcode = (function () {
           0.0722 * rgb[2];
       }
       var l1 = luminance(fg), l2 = luminance(bg);
+      // contrast: returns the contrast.
       var contrast = (Math.max(l1, l2) + 0.05) /
         (Math.min(l1, l2) + 0.05);
       if (contrast < 4.5) warnings.push("low-contrast");
@@ -525,6 +555,7 @@ var QrBarcode = (function () {
           chars: payload.length, version: version,
           atMs: num(raw.nowMs) }] };
     }
+    // decode: decodes.
     function decode(raw) {
       raw = isObj(raw) ? raw : {};
       var symbology = raw.symbology || "qr";
@@ -590,6 +621,7 @@ var QrBarcode = (function () {
           warnings: warnings.length,
           atMs: num(raw.nowMs) }] };
     }
+    // validate: validates.
     function validate(raw) {
       raw = isObj(raw) ? raw : {};
       var symbology = raw.symbology || "ean13";
@@ -626,6 +658,7 @@ var QrBarcode = (function () {
           problems: check.problems.length,
           atMs: num(raw.nowMs) }] };
     }
+    // historyOp: returns the history op.
     function historyOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "list";
@@ -659,6 +692,7 @@ var QrBarcode = (function () {
           action: action, entries: history.length,
           atMs: num(raw.nowMs) }] };
     }
+    // exportCode: exports the code.
     function exportCode(raw) {
       raw = isObj(raw) ? raw : {};
       var format = raw.format || "manifest";
@@ -717,11 +751,15 @@ var QrBarcode = (function () {
       validate: validate,
       historyOp: historyOp,
       exportCode: exportCode,
+      // view: builds the read-only view of the current state.
+      // UI: qr barcode surface descriptor/view.
       view: function () {
         return { history: clone(history),
           lastSymbology: last ? last.symbology : null,
           counters: clone(stats) };
       },
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: qr barcode surface descriptor/view.
       descriptor: function () {
         return { kind: "panel", id: "qr-barcode",
           children: [{ kind: "col", children: [
@@ -729,12 +767,15 @@ var QrBarcode = (function () {
               " codes, last " + (last
                 ? last.symbology : "none") }] }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         // History is already redacted; the live
         // payload (possibly a Wi-Fi password) is not.
         return { version: 1, history: clone(history),
           seq: seq, counters: clone(stats) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) ||
             !Array.isArray(snap.history) ||
@@ -773,6 +814,7 @@ var QrBarcode = (function () {
           });
         return { ok: true, entries: history.length };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

@@ -22,20 +22,28 @@ var ProfilerFlameGraph = (function () {
     "token|api[-_]?key|credential|private[-_]?key",
     "i");
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
   }
+  // round4: rounds a number to four decimal places.
   function round4(v) {
     return Math.round(v * 10000) / 10000;
   }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(v, depth) {
     if (!isObj(v) && !Array.isArray(v)) return false;
     if (depth > 8) return true;
@@ -47,12 +55,15 @@ var ProfilerFlameGraph = (function () {
     }
     return false;
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(/[\u0000-\u001f\u007f]/g, " ")
       .replace(/\s+/g, " ")
       .replace(/^\s+|\s+$/g, "").slice(0, cap);
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
@@ -67,6 +78,8 @@ var ProfilerFlameGraph = (function () {
     return name || null;
   }
 
+  // createProfilerFlameGraph: creates the profiler flame graph model
+  // with validated state and intents.
   function createProfilerFlameGraph(opts) {
     opts = isObj(opts) && !hasSecret(opts, 0)
       ? opts : {};
@@ -76,6 +89,7 @@ var ProfilerFlameGraph = (function () {
       compares: 0, exports: 0, invalid: 0 };
     var listeners = [];
 
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       return { ok: false, error: code,
@@ -85,6 +99,7 @@ var ProfilerFlameGraph = (function () {
             ? input.slice(0, 64) : null,
           atMs: num(nowMs) }] };
     }
+    // profileOf: returns the profile of.
     function profileOf(raw) {
       return byId[isObj(raw) ? raw.profileId : null];
     }
@@ -152,6 +167,7 @@ var ProfilerFlameGraph = (function () {
         }), total: total,
         frameCount: Object.keys(frameNames).length };
     }
+    // defineProfile: returns the define profile.
     function defineProfile(raw) {
       raw = isObj(raw) ? raw : {};
       if (!ID_RE.test(raw.id || "") ||
@@ -224,6 +240,7 @@ var ProfilerFlameGraph = (function () {
           state: p.state, target: p.target,
           atMs: num(raw.nowMs) }] };
     }
+    // ingest: returns the ingest.
     function ingest(raw) {
       raw = isObj(raw) ? raw : {};
       var p = profileOf(raw);
@@ -282,6 +299,7 @@ var ProfilerFlameGraph = (function () {
       });
       return root;
     }
+    // nodeAt: returns the node at.
     function nodeAt(root, path) {
       var node = root;
       for (var i = 0; i < path.length; i++) {
@@ -290,10 +308,12 @@ var ProfilerFlameGraph = (function () {
       }
       return node;
     }
+    // percent: returns the percent.
     function percent(p, count) {
       return p.total
         ? round4(count / p.total * 100) : 0;
     }
+    // topFunctions: returns the top functions.
     function topFunctions(p, limit) {
       var byName = Object.create(null);
       p.stacks.forEach(function (stack) {
@@ -322,6 +342,7 @@ var ProfilerFlameGraph = (function () {
           (a.name < b.name ? -1 : 1);
       }).slice(0, clamp(limit || 10, 1, 100));
     }
+    // hotPath: returns the hot path.
     function hotPath(p) {
       var node = buildTree(p);
       var path = [];
@@ -352,6 +373,7 @@ var ProfilerFlameGraph = (function () {
       var rects = [];
       var pruned = 0;
       var needle = p.search.toLowerCase();
+      // walk: walks the entry tree depth-first.
       function walk(node, path, x, depth) {
         var w = zoom.inclusive
           ? node.inclusive / zoom.inclusive : 0;
@@ -392,6 +414,7 @@ var ProfilerFlameGraph = (function () {
           return Math.max(m, r.depth);
         }, 0) };
     }
+    // flameView: returns the flame view.
     function flameView(raw) {
       raw = isObj(raw) ? raw : {};
       var p = profileOf(raw);
@@ -438,6 +461,7 @@ var ProfilerFlameGraph = (function () {
             matchedPercent: layout.matchedPercent,
             atMs: num(raw.nowMs) }] };
     }
+    // selfByName: returns the self by name.
     function selfByName(p) {
       var out = Object.create(null);
       topFunctions(p, MAX_FRAMES).forEach(
@@ -500,6 +524,7 @@ var ProfilerFlameGraph = (function () {
           thresholdPp: threshold,
           atMs: num(raw.nowMs) }] };
     }
+    // exportProfile: exports the profile.
     function exportProfile(raw) {
       raw = isObj(raw) ? raw : {};
       var p = profileOf(raw);
@@ -524,6 +549,7 @@ var ProfilerFlameGraph = (function () {
           lines: p.stacks.length, total: p.total,
           atMs: num(raw.nowMs) }] };
     }
+    // profileView: returns the profile view.
     function profileView(p) {
       var layout = flameLayout(p);
       return { id: p.id, label: p.label,
@@ -542,6 +568,8 @@ var ProfilerFlameGraph = (function () {
     (Array.isArray(opts.profiles)
       ? opts.profiles : []).forEach(defineProfile);
 
+    // view: builds the read-only view of the current state.
+    // UI: profiler flame graph surface descriptor/view.
     function view() {
       return { profiles: profiles.map(profileView),
         stats: clone(stats) };
@@ -552,6 +580,8 @@ var ProfilerFlameGraph = (function () {
       ingest: ingest, flameView: flameView,
       compare: compare, exportProfile: exportProfile,
       view: view,
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: profiler flame graph surface descriptor/view.
       descriptor: function () {
         var kids = [];
         view().profiles.forEach(function (p) {
@@ -573,6 +603,8 @@ var ProfilerFlameGraph = (function () {
           children: [{ kind: "col",
             children: kids }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1,
           profiles: profiles.map(function (p) {
@@ -582,6 +614,7 @@ var ProfilerFlameGraph = (function () {
               stacks: clone(p.stacks) };
           }), stats: clone(stats) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) || hasSecret(snap, 0) ||
             !Array.isArray(snap.profiles))
@@ -605,6 +638,7 @@ var ProfilerFlameGraph = (function () {
           });
         return { ok: true, profiles: profiles.length };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

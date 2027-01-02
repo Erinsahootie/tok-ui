@@ -52,22 +52,29 @@ var LauncherGridModel = (function () {
   var MAX_APPS = 128, MAX_EVENTS = 512, MAX_FOLDERS = 32;
   var MAX_PER_FOLDER = 64;
 
+  // clean: returns trimmed, control-character-free text capped in
+  // length, or null.
   function clean(v, max) {
     var s = String(v == null ? "" : v)
       .replace(/[\u0000-\u001f\u007f]/g, " ")
       .replace(/^\s+|\s+$/g, "");
     return s.length > max ? s.slice(0, max) : s;
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v, fb) {
     var n = Number(v);
     return isFinite(n) ? n : fb;
   }
+  // isIcon: reports whether a value is a valid icon name.
   function isIcon(n) {
     for (var i = 0; i < ICONS.length; i++)
       if (ICONS[i] === n) return true;
     return false;
   }
 
+  // createLauncherGrid: creates the launcher grid model with validated
+  // state and intents.
   function createLauncherGrid(opts) {
     opts = opts || {};
     var halfLife = Math.max(1000,
@@ -97,17 +104,20 @@ var LauncherGridModel = (function () {
     for (var j = 0; j < apps.length; j++)
       order.push({ kind: "app", id: apps[j].name });
 
+    // emit: notifies subscribers of a state change.
     function emit(ev) {
       for (var k = 0; k < listeners.length; k++) {
         try { listeners[k](ev); } catch (e) { /* host */ }
       }
     }
+    // folderOf: returns the folder of.
     function folderOf(name) {
       for (var k = 0; k < folders.length; k++)
         if (folders[k].apps.indexOf(name) >= 0)
           return folders[k];
       return null;
     }
+    // score: returns the score.
     function score(name, nowMs) {
       var s = 0;
       for (var k = 0; k < events.length; k++) {
@@ -117,6 +127,7 @@ var LauncherGridModel = (function () {
       }
       return s;
     }
+    // decorate: returns the decorate.
     function decorate(app, nowMs) {
       return { kind: "app", name: app.name,
         title: app.title, desc: app.desc, icon: app.icon,
@@ -129,6 +140,7 @@ var LauncherGridModel = (function () {
         folderId: folderOf(app.name)
           ? folderOf(app.name).id : null };
     }
+    // ranked: returns the ranked.
     function ranked(nowMs, mode) {
       var out = [];
       for (var k = 0; k < apps.length; k++) {
@@ -149,6 +161,7 @@ var LauncherGridModel = (function () {
       });
       return out;
     }
+    // topItems: returns the top items.
     function topItems(nowMs) {
       var out = [];
       for (var k = 0; k < order.length; k++) {
@@ -170,6 +183,7 @@ var LauncherGridModel = (function () {
       }
       return out;
     }
+    // removeFromOrder: removes the from order.
     function removeFromOrder(kind, id) {
       for (var k = 0; k < order.length; k++) {
         if (order[k].kind === kind && order[k].id === id) {
@@ -180,6 +194,7 @@ var LauncherGridModel = (function () {
     }
 
     var model = {
+      // apps: returns the apps.
       apps: function (nowMs) {
         return apps.map(function (a) {
           return decorate(a, num(nowMs, 0));
@@ -203,20 +218,24 @@ var LauncherGridModel = (function () {
         return { ok: true, intent: intent,
           launches: counts[name] };
       },
+      // score: returns the score.
       score: function (name, nowMs) {
         return byName[name]
           ? Math.round(score(name, num(nowMs, 0)) * 1000) /
             1000
           : null;
       },
+      // recent: returns the recent.
       recent: function (limit, nowMs) {
         var n = Math.max(0, Math.floor(num(limit, 8)));
         return ranked(num(nowMs, 0), "recent").slice(0, n);
       },
+      // frequent: returns the frequent.
       frequent: function (limit, nowMs) {
         var n = Math.max(0, Math.floor(num(limit, 8)));
         return ranked(num(nowMs, 0), "frequent").slice(0, n);
       },
+      // suggested: returns the suggested.
       suggested: function (limit, nowMs) {
         var at = num(nowMs, 0);
         var seen = {}, out = [];
@@ -244,17 +263,21 @@ var LauncherGridModel = (function () {
         return out.slice(0,
           Math.max(0, Math.floor(num(limit, 8))));
       },
+      // pin: pins.
       pin: function (name) {
         if (!byName[name])
           return { ok: false, reason: "unknown-app" };
         if (pins.indexOf(name) < 0) pins.push(name);
         return { ok: true, pins: pins.slice(0) };
       },
+      // unpin: unpins.
       unpin: function (name) {
         var at = pins.indexOf(name);
         if (at >= 0) pins.splice(at, 1);
         return { ok: true, pins: pins.slice(0) };
       },
+      // createFolder: creates the folder model with validated state and
+      // intents.
       createFolder: function (id, title, appNames) {
         id = clean(id, 48);
         if (!id) return { ok: false, reason: "bad-id" };
@@ -277,6 +300,7 @@ var LauncherGridModel = (function () {
         return { ok: true, folder: model.folderView(id, 0),
           skipped: skipped };
       },
+      // renameFolder: renames the folder.
       renameFolder: function (id, title) {
         var f = folderById[id];
         if (!f) return { ok: false, reason: "unknown-folder" };
@@ -285,6 +309,7 @@ var LauncherGridModel = (function () {
         f.title = t;
         return { ok: true, id: id, title: t };
       },
+      // deleteFolder: deletes the folder.
       deleteFolder: function (id) {
         var f = folderById[id];
         if (!f) return { ok: false, reason: "unknown-folder" };
@@ -347,17 +372,20 @@ var LauncherGridModel = (function () {
             return o.kind + ":" + o.id;
           }) };
       },
+      // openFolder: opens the folder.
       openFolder: function (id) {
         if (!folderById[id])
           return { ok: false, reason: "unknown-folder" };
         openId = id;
         return { ok: true, folder: model.folderView(id, 0) };
       },
+      // closeFolder: closes the folder.
       closeFolder: function () {
         var was = openId;
         openId = null;
         return { ok: true, closed: was };
       },
+      // folderView: returns the folder view.
       folderView: function (id, nowMs) {
         var f = folderById[id];
         if (!f) return null;
@@ -367,6 +395,7 @@ var LauncherGridModel = (function () {
             return decorate(byName[n], num(nowMs, 0));
           }) };
       },
+      // folders: returns the folders.
       folders: function () {
         return folders.map(function (f) {
           return { id: f.id, title: f.title,
@@ -429,6 +458,8 @@ var LauncherGridModel = (function () {
         });
         return out;
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { events: events.slice(0), pins: pins.slice(0),
           folders: model.folders(),
@@ -436,6 +467,7 @@ var LauncherGridModel = (function () {
             return { kind: o.kind, id: o.id };
           }) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!snap || typeof snap !== "object")
           return { ok: false, errors: ["not-an-object"] };
@@ -469,6 +501,7 @@ var LauncherGridModel = (function () {
           var r = model.createFolder(fs[k] && fs[k].id,
             fs[k] && fs[k].title, []);
           if (!r.ok) { errors.push("bad-folder"); continue; }
+          // names: returns the names.
           var names = (fs[k] && fs[k].apps) || [];
           for (var m = 0; m < names.length; m++) {
             if (!model.moveToFolder(names[m], fs[k].id).ok)
@@ -502,6 +535,7 @@ var LauncherGridModel = (function () {
         order = next;
         return { ok: errors.length === 0, errors: errors };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         listeners.push(fn);
         return function () {

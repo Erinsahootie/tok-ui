@@ -23,17 +23,24 @@ var PaginationBreadcrumbStepperNav = (function () {
   var STEP_STATUSES = { pending: 1, active: 1,
     complete: 1, error: 1, skipped: 1 };
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
   }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(v, depth) {
     if (!isObj(v) && !Array.isArray(v)) return false;
     if (depth > 8) return true;
@@ -45,12 +52,15 @@ var PaginationBreadcrumbStepperNav = (function () {
     }
     return false;
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(/[\u0000-\u001f\u007f]/g, " ")
       .replace(/\s+/g, " ")
       .replace(/^\s+|\s+$/g, "").slice(0, cap);
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
@@ -68,6 +78,7 @@ var PaginationBreadcrumbStepperNav = (function () {
       return null;
     return v;
   }
+  // cleanRows: returns the clean rows.
   function cleanRows(raw, cap, extra) {
     if (!Array.isArray(raw) || !raw.length ||
         raw.length > cap) return null;
@@ -87,6 +98,8 @@ var PaginationBreadcrumbStepperNav = (function () {
     return out;
   }
 
+  // createPaginationBreadcrumbStepperNav: creates the pagination
+  // breadcrumb stepper nav model with validated state and intents.
   function createPaginationBreadcrumbStepperNav(
       opts) {
     opts = isObj(opts) && !hasSecret(opts, 0)
@@ -99,6 +112,7 @@ var PaginationBreadcrumbStepperNav = (function () {
       stepChanges: 0, blocked: 0, invalid: 0 };
     var listeners = [];
 
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       return { ok: false, error: code,
@@ -108,6 +122,7 @@ var PaginationBreadcrumbStepperNav = (function () {
             ? input.slice(0, 64) : null,
           atMs: num(nowMs) }] };
     }
+    // upsert: inserts or updates an entry after validation.
     function upsert(list, byId, row) {
       if (byId[row.id]) {
         for (var i = 0; i < list.length; i++)
@@ -121,6 +136,7 @@ var PaginationBreadcrumbStepperNav = (function () {
       return Math.max(1, Math.ceil(r.totalItems /
         r.pageSize));
     }
+    // definePagination: returns the define pagination.
     function definePagination(raw) {
       raw = isObj(raw) ? raw : {};
       var total = num(raw.totalItems);
@@ -181,6 +197,7 @@ var PaginationBreadcrumbStepperNav = (function () {
       });
       return out;
     }
+    // pagerView: returns the pager view.
     function pagerView(r) {
       var count = pageCount(r);
       var start = r.totalItems === 0 ? 0
@@ -198,6 +215,7 @@ var PaginationBreadcrumbStepperNav = (function () {
         siblingCount: r.siblingCount,
         disabled: r.disabled };
     }
+    // goPage: returns the go page.
     function goPage(raw, via) {
       raw = isObj(raw) ? raw : {};
       var row = pagerById[raw.id];
@@ -231,6 +249,7 @@ var PaginationBreadcrumbStepperNav = (function () {
           via: via || raw.action || "program",
           atMs: num(raw.nowMs) }] };
     }
+    // keyPagination: returns the key pagination.
     function keyPagination(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.key === "right" ? "next"
@@ -242,6 +261,7 @@ var PaginationBreadcrumbStepperNav = (function () {
       return goPage({ id: raw.id, action: action,
         nowMs: raw.nowMs }, "keyboard");
     }
+    // setPagination: sets the pagination.
     function setPagination(raw) {
       raw = isObj(raw) ? raw : {};
       var row = pagerById[raw.id];
@@ -297,6 +317,7 @@ var PaginationBreadcrumbStepperNav = (function () {
       return { ok: true, id: raw.id,
         crumbs: crumbs.length, intents: [] };
     }
+    // trailView: returns the trail view.
     function trailView(r) {
       var crumbs = r.crumbs.map(function (c, i) {
         return { id: c.id, label: c.label,
@@ -324,6 +345,7 @@ var PaginationBreadcrumbStepperNav = (function () {
         currentId: crumbs[crumbs.length - 1].id,
         maxVisible: r.maxVisible };
     }
+    // navigateBreadcrumb: navigates to the breadcrumb.
     function navigateBreadcrumb(raw) {
       raw = isObj(raw) ? raw : {};
       var row = trailById[raw.id];
@@ -355,6 +377,7 @@ var PaginationBreadcrumbStepperNav = (function () {
           depth: row.crumbs.length,
           atMs: num(raw.nowMs) }] };
     }
+    // updateBreadcrumb: updates the breadcrumb.
     function updateBreadcrumb(raw) {
       raw = isObj(raw) ? raw : {};
       var row = trailById[raw.id];
@@ -467,6 +490,7 @@ var PaginationBreadcrumbStepperNav = (function () {
       return { ok: true, id: raw.id,
         activeId: steps[active].id, intents: [] };
     }
+    // stepperView: returns the stepper view.
     function stepperView(r) {
       return { id: r.id, linear: r.linear,
         activeIndex: r.activeIndex,
@@ -488,6 +512,7 @@ var PaginationBreadcrumbStepperNav = (function () {
                 })) };
         }) };
     }
+    // blocked: returns the blocked.
     function blocked(row, reason, targetId, nowMs) {
       stats.blocked++;
       return { ok: true, id: row.id, blocked: true,
@@ -499,6 +524,7 @@ var PaginationBreadcrumbStepperNav = (function () {
           targetId: targetId || null,
           atMs: num(nowMs) }] };
     }
+    // moveStepper: moves the stepper.
     function moveStepper(row, to, via, nowMs,
         finished) {
       var from = row.steps[row.activeIndex].id;
@@ -517,6 +543,7 @@ var PaginationBreadcrumbStepperNav = (function () {
           finished: !!finished, via: via,
           atMs: num(nowMs) }] };
     }
+    // setStepStatus: sets the step status.
     function setStepStatus(raw) {
       raw = isObj(raw) ? raw : {};
       var row = stepperById[raw.id];
@@ -546,6 +573,7 @@ var PaginationBreadcrumbStepperNav = (function () {
           finished: row.finished, via: "status",
           atMs: num(raw.nowMs) }] };
     }
+    // goStep: steps the go.
     function goStep(raw) {
       raw = isObj(raw) ? raw : {};
       var row = stepperById[raw.id];
@@ -609,6 +637,7 @@ var PaginationBreadcrumbStepperNav = (function () {
       return moveStepper(row, at, "goto",
         raw.nowMs, false);
     }
+    // keyStepperNav: returns the key stepper nav.
     function keyStepperNav(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.key === "right" ||
@@ -627,6 +656,8 @@ var PaginationBreadcrumbStepperNav = (function () {
     (Array.isArray(opts.stepperNavs)
       ? opts.stepperNavs : []).forEach(defineStepperNav);
 
+    // view: builds the read-only view of the current state.
+    // UI: pagination breadcrumb stepper nav surface descriptor/view.
     function view() {
       return { paginations: pagers.map(pagerView),
         breadcrumbs: trails.map(trailView),
@@ -648,6 +679,8 @@ var PaginationBreadcrumbStepperNav = (function () {
       goStep: goStep, setStepStatus: setStepStatus,
       keyStepperNav: keyStepperNav,
       view: view,
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: pagination breadcrumb stepper nav surface descriptor/view.
       descriptor: function () {
         var v = view(), kids = [];
         v.paginations.forEach(function (p) {
@@ -688,6 +721,8 @@ var PaginationBreadcrumbStepperNav = (function () {
           children: [{ kind: "col",
             children: kids }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1,
           paginations: pagers.map(function (r) {
@@ -711,6 +746,7 @@ var PaginationBreadcrumbStepperNav = (function () {
           // from step statuses on restore.
           stats: view().stats };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) || hasSecret(snap, 0) ||
             !Array.isArray(snap.paginations) ||
@@ -740,6 +776,7 @@ var PaginationBreadcrumbStepperNav = (function () {
           breadcrumbs: trails.length,
           stepperNavs: steppers.length };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

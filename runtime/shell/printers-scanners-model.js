@@ -46,23 +46,33 @@ var PrintersScannersModel = (function () {
     "token", "apikey", "credential", "credentials",
     "pin", "otp", "totp", "seed"];
 
+  // clean: returns trimmed, control-character-free text capped in
+  // length, or null.
   function clean(s, cap) {
     if (typeof s !== "string") return null;
     s = s.replace(/[\x00-\x1f\x7f]/g, "")
       .replace(/^\s+|\s+$/g, "");
     return s ? s.slice(0, cap) : null;
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return (typeof v === "number" && isFinite(v)) ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return Math.max(lo, Math.min(hi, v));
   }
+  // inList: reports whether a value is in an allowed list.
   function inList(list, v) { return list.indexOf(v) >= 0; }
+  // clone: deep-clones a plain data value.
   function clone(v) { return JSON.parse(JSON.stringify(v)); }
+  // fieldKey: returns the normalised key used to spot secret fields.
   function fieldKey(k) {
     return String(k).toLowerCase().replace(/[^a-z0-9]/g, "");
   }
+  // secretFieldIn: reports whether an object carries a secret-named
+  // field.
   function secretFieldIn(raw) {
     if (!raw || typeof raw !== "object") return null;
     var keys = Object.keys(raw);
@@ -73,6 +83,7 @@ var PrintersScannersModel = (function () {
         return keys[i];
     return null;
   }
+  // normalizePath: normalises a path, resolving dot segments.
   function normalizePath(p) {
     if (typeof p !== "string" || p.charAt(0) !== "/" ||
         p.length > MAX_PATH ||
@@ -86,6 +97,7 @@ var PrintersScannersModel = (function () {
     }
     return "/" + out.join("/");
   }
+  // validateList: validates the list.
   function validateList(raw, allowed, cap) {
     if (raw === undefined || raw === null)
       return { list: [] };
@@ -98,6 +110,7 @@ var PrintersScannersModel = (function () {
     }
     return { list: out };
   }
+  // validateDpiList: validates the dpi list.
   function validateDpiList(raw) {
     if (raw === undefined || raw === null)
       return { list: [] };
@@ -114,6 +127,8 @@ var PrintersScannersModel = (function () {
     return { list: out };
   }
 
+  // createPrintScan: creates the print scan model with validated state
+  // and intents.
   function createPrintScan(opts) {
     opts = opts || {};
     var lowSupplyPct = clamp(Math.round(
@@ -124,6 +139,7 @@ var PrintersScannersModel = (function () {
     var seq = 0;
     var undoStack = [], redoStack = [], listeners = [];
 
+    // emit: notifies subscribers of a state change.
     function emit(kind, id) {
       for (var i = 0; i < listeners.length; i++) {
         try {
@@ -137,6 +153,7 @@ var PrintersScannersModel = (function () {
         } catch (e) { /* host listener bug */ }
       }
     }
+    // defaultsState: returns the defaults state.
     function defaultsState() {
       return { defaultPrinterId: defaultPrinterId,
         defaults: printers.map(function (p) {
@@ -144,6 +161,7 @@ var PrintersScannersModel = (function () {
             defaults: clone(p.defaults) };
         }) };
     }
+    // applyDefaults: applies the defaults.
     function applyDefaults(s) {
       defaultPrinterId = s.defaultPrinterId;
       s.defaults.forEach(function (d) {
@@ -151,26 +169,31 @@ var PrintersScannersModel = (function () {
         if (p) p.defaults = clone(d.defaults);
       });
     }
+    // pushUndo: pushes the current state onto the undo stack.
     function pushUndo() {
       undoStack.push(defaultsState());
       if (undoStack.length > MAX_HISTORY) undoStack.shift();
       redoStack = [];
     }
+    // printerById: returns the printer by id.
     function printerById(id) {
       for (var i = 0; i < printers.length; i++)
         if (printers[i].id === id) return printers[i];
       return null;
     }
+    // scannerById: returns the scanner by id.
     function scannerById(id) {
       for (var i = 0; i < scanners.length; i++)
         if (scanners[i].id === id) return scanners[i];
       return null;
     }
+    // jobById: returns the job by id.
     function jobById(id) {
       for (var i = 0; i < jobs.length; i++)
         if (jobs[i].id === id) return jobs[i];
       return null;
     }
+    // validatePrintSettings: validates the print settings.
     function validatePrintSettings(raw, printer) {
       raw = raw || {};
       var d = printer ? printer.defaults : {};
@@ -206,6 +229,7 @@ var PrintersScannersModel = (function () {
         quality: quality, colorMode: colorMode,
         duplex: duplex, copies: Math.round(copies) } };
     }
+    // validatePrinter: validates the printer.
     function validatePrinter(raw, prior) {
       if (!raw || typeof raw !== "object")
         return { error: "not-an-object" };
@@ -292,6 +316,7 @@ var PrintersScannersModel = (function () {
       }
       return { printer: printer };
     }
+    // validateScanner: validates the scanner.
     function validateScanner(raw, prior) {
       if (!raw || typeof raw !== "object")
         return { error: "not-an-object" };
@@ -328,6 +353,7 @@ var PrintersScannersModel = (function () {
           color: capsRaw.color !== false,
           duplex: !!capsRaw.duplex } } };
     }
+    // printerView: returns the printer view.
     function printerView(p) {
       var v = clone(p);
       v.isDefault = p.id === defaultPrinterId;
@@ -348,11 +374,13 @@ var PrintersScannersModel = (function () {
         p.state === "printing";
       return v;
     }
+    // scannerView: returns the scanner view.
     function scannerView(s) {
       var v = clone(s);
       v.ready = s.state === "idle";
       return v;
     }
+    // jobView: returns the job view.
     function jobView(j) {
       var v = clone(j);
       v.percent = j.totalPages > 0 ?
@@ -360,6 +388,7 @@ var PrintersScannersModel = (function () {
           j.totalPages), 0, 100) : null;
       return v;
     }
+    // queueOrder: queues the order.
     function queueOrder() {
       // Priority first (higher wins), then FIFO.
       return jobs.filter(function (j) {
@@ -372,6 +401,7 @@ var PrintersScannersModel = (function () {
     }
 
     var model = {
+      // reportPrinters: reports the printers.
       reportPrinters: function (rawList, nowMs) {
         if (!(rawList instanceof Array) ||
             rawList.length > MAX_PRINTERS)
@@ -401,6 +431,7 @@ var PrintersScannersModel = (function () {
         emit("printers", null);
         return { ok: true, printers: model.printers() };
       },
+      // reportScanners: reports the scanners.
       reportScanners: function (rawList, nowMs) {
         if (!(rawList instanceof Array) ||
             rawList.length > MAX_SCANNERS)
@@ -424,24 +455,30 @@ var PrintersScannersModel = (function () {
         emit("scanners", null);
         return { ok: true, scanners: model.scanners() };
       },
+      // printers: returns the printers.
       printers: function () {
         return printers.map(printerView);
       },
+      // scanners: returns the scanners.
       scanners: function () {
         return scanners.map(scannerView);
       },
+      // printer: returns the printer.
       printer: function (id) {
         var p = printerById(clean(id, MAX_ID) || "");
         return p ? printerView(p) : null;
       },
+      // scanner: returns the scanner.
       scanner: function (id) {
         var s = scannerById(clean(id, MAX_ID) || "");
         return s ? scannerView(s) : null;
       },
+      // defaultPrinter: returns the default printer.
       defaultPrinter: function () {
         return defaultPrinterId ?
           model.printer(defaultPrinterId) : null;
       },
+      // setDefaultPrinter: sets the default printer.
       setDefaultPrinter: function (id) {
         var p = printerById(clean(id, MAX_ID) || "");
         if (!p) return { ok: false,
@@ -453,6 +490,7 @@ var PrintersScannersModel = (function () {
           intent: { type: "printer-set-default",
             printerId: p.id } };
       },
+      // setPrinterDefaults: sets the printer defaults.
       setPrinterDefaults: function (id, patch) {
         var p = printerById(clean(id, MAX_ID) || "");
         if (!p) return { ok: false,
@@ -475,6 +513,7 @@ var PrintersScannersModel = (function () {
         emit("printer-defaults", p.id);
         return { ok: true, printer: printerView(p) };
       },
+      // submitPrint: prints the submit.
       submitPrint: function (raw, nowMs) {
         raw = raw || {};
         var secret = secretFieldIn(raw);
@@ -526,6 +565,7 @@ var PrintersScannersModel = (function () {
             title: title, settings: clone(v.settings),
             pages: Math.round(pages) } };
       },
+      // submitScan: scans the submit.
       submitScan: function (raw, nowMs) {
         raw = raw || {};
         var secret = secretFieldIn(raw);
@@ -587,6 +627,7 @@ var PrintersScannersModel = (function () {
             jobId: job.id, scannerId: s.id,
             settings: clone(job.settings) } };
       },
+      // jobs: returns the jobs.
       jobs: function (filter) {
         var list = jobs.slice(0);
         if (filter && filter.deviceId)
@@ -606,13 +647,16 @@ var PrintersScannersModel = (function () {
           clamp(Math.round(filter.limit), 1, MAX_JOBS) :
           100).map(jobView);
       },
+      // job: returns the job.
       job: function (id) {
         var j = jobById(clean(id, MAX_ID) || "");
         return j ? jobView(j) : null;
       },
+      // queue: queues.
       queue: function () {
         return queueOrder().map(jobView);
       },
+      // holdJob: returns the hold job.
       holdJob: function (id) {
         var j = jobById(clean(id, MAX_ID) || "");
         if (!j) return { ok: false,
@@ -625,6 +669,7 @@ var PrintersScannersModel = (function () {
           intent: { type: "print-job-hold",
             jobId: j.id } };
       },
+      // releaseJob: releases the job.
       releaseJob: function (id) {
         var j = jobById(clean(id, MAX_ID) || "");
         if (!j) return { ok: false,
@@ -641,6 +686,7 @@ var PrintersScannersModel = (function () {
               "scanner-scan" : "printer-print",
             jobId: j.id, deviceId: j.deviceId } };
       },
+      // cancelJob: cancels the job.
       cancelJob: function (id, opts) {
         var j = jobById(clean(id, MAX_ID) || "");
         if (!j) return { ok: false,
@@ -659,6 +705,7 @@ var PrintersScannersModel = (function () {
           intent: { type: "print-job-cancel",
             jobId: j.id } };
       },
+      // setJobPriority: sets the job priority.
       setJobPriority: function (id, priority) {
         var j = jobById(clean(id, MAX_ID) || "");
         if (!j) return { ok: false,
@@ -672,6 +719,7 @@ var PrintersScannersModel = (function () {
         emit("job-priority", j.id);
         return { ok: true, job: jobView(j) };
       },
+      // reportJobProgress: reports the job progress.
       reportJobProgress: function (id, progress,
           nowMs) {
         progress = progress || {};
@@ -701,6 +749,7 @@ var PrintersScannersModel = (function () {
         emit("job-progress", j.id);
         return { ok: true, job: jobView(j) };
       },
+      // reportJobResult: reports the job result.
       reportJobResult: function (id, result, nowMs) {
         result = result || {};
         var j = jobById(clean(id, MAX_ID) || "");
@@ -731,6 +780,7 @@ var PrintersScannersModel = (function () {
         emit("job-result", j.id);
         return { ok: true, job: jobView(j) };
       },
+      // retryJob: returns the retry job.
       retryJob: function (id, nowMs) {
         var j = jobById(clean(id, MAX_ID) || "");
         if (!j) return { ok: false,
@@ -749,6 +799,7 @@ var PrintersScannersModel = (function () {
               "scanner-scan" : "printer-print",
             jobId: j.id, deviceId: j.deviceId } };
       },
+      // requestTestPage: requests the test page.
       requestTestPage: function (id) {
         var p = printerById(clean(id, MAX_ID) || "");
         if (!p) return { ok: false,
@@ -756,6 +807,7 @@ var PrintersScannersModel = (function () {
         return { ok: true, intent: {
           type: "printer-test-page", printerId: p.id } };
       },
+      // health: returns a health summary of the model state.
       health: function () {
         var low = [], offline = [], errors = [];
         printers.forEach(function (p) {
@@ -790,10 +842,13 @@ var PrintersScannersModel = (function () {
           offlineDevices: offline,
           errorDevices: errors };
       },
+      // stats: returns counts summarising the model state.
       stats: function () {
         return { health: model.health(),
           jobs: jobs.length };
       },
+      // view: builds the read-only view of the current state.
+      // UI: printers scanners surface descriptor/view.
       view: function () {
         return { printers: model.printers(),
           scanners: model.scanners(),
@@ -804,8 +859,11 @@ var PrintersScannersModel = (function () {
           canUndo: model.canUndo(),
           canRedo: model.canRedo() };
       },
+      // canUndo: reports whether undo is available.
       canUndo: function () { return undoStack.length > 0; },
+      // canRedo: reports whether redo is available.
       canRedo: function () { return redoStack.length > 0; },
+      // undo: undoes the last change.
       undo: function () {
         if (!undoStack.length)
           return { ok: false, error: "nothing-to-undo" };
@@ -815,6 +873,7 @@ var PrintersScannersModel = (function () {
         return { ok: true,
           defaultPrinterId: defaultPrinterId };
       },
+      // redo: redoes the last undone change.
       redo: function () {
         if (!redoStack.length)
           return { ok: false, error: "nothing-to-redo" };
@@ -824,6 +883,8 @@ var PrintersScannersModel = (function () {
         return { ok: true,
           defaultPrinterId: defaultPrinterId };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { printers: clone(printers),
           scanners: clone(scanners),
@@ -839,6 +900,7 @@ var PrintersScannersModel = (function () {
           }),
           seq: seq, lowSupplyPct: lowSupplyPct };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap, nowMs) {
         if (!snap || typeof snap !== "object" ||
             !(snap.printers instanceof Array) ||
@@ -959,6 +1021,7 @@ var PrintersScannersModel = (function () {
         emit("restore", null);
         return { ok: true, errors: [] };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         listeners.push(fn);
         return function () {

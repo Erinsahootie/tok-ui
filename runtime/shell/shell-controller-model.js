@@ -58,18 +58,25 @@
 //     routing model only -- no host, paint, input-device
 //     or focus claim; the host still owns all of those.
 var ShellControllerModel = (function () {
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v, fallback) {
     var n = Number(v);
     return isFinite(n) ? n : fallback;
   }
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object";
   }
+  // has: reports whether it has .
   function has(model, method) {
     return isObj(model) &&
       typeof model[method] === "function";
   }
 
+  // createShellController: creates the shell controller model with
+  // validated state and intents.
   function createShellController(opts) {
     opts = opts || {};
     var wm = opts.wm || null;
@@ -79,11 +86,13 @@ var ShellControllerModel = (function () {
     var notify = opts.notifications || null;
     var listeners = [];
 
+    // emit: notifies subscribers of a state change.
     function emit(ev) {
       for (var i = 0; i < listeners.length; i++) {
         try { listeners[i](ev); } catch (e) { /* host bug */ }
       }
     }
+    // result: returns the result.
     function result(handled, route, intents) {
       var r = { handled: !!handled, route: route || null,
         intents: intents || [] };
@@ -116,6 +125,7 @@ var ShellControllerModel = (function () {
         dockVis.setFocusedWindow(focusedRect(), nowMs);
       return intents;
     }
+    // visibilityIntent: returns the visibility intent.
     function visibilityIntent() {
       if (!has(spaces, "view")) return null;
       var v = spaces.view();
@@ -154,6 +164,7 @@ var ShellControllerModel = (function () {
       }
       return syncFocus(nowMs, intents);
     }
+    // inRect: returns the in rect.
     function inRect(x, y, r) {
       return r && x >= r.x && x < r.x + r.w &&
         y >= r.y && y < r.y + r.h;
@@ -174,6 +185,7 @@ var ShellControllerModel = (function () {
         return result(true, "controller",
           syncFocus(num(nowMs, 0), intents));
       },
+      // closeWindow: closes the window.
       closeWindow: function (id, nowMs) {
         var ok = false;
         if (has(wm, "close")) ok = wm.close(id);
@@ -184,6 +196,7 @@ var ShellControllerModel = (function () {
           syncFocus(num(nowMs, 0),
             [{ type: "window-close", id: id }]));
       },
+      // focusWindow: focuses the window.
       focusWindow: function (id, nowMs) {
         if (!has(wm, "focus") || !wm.focus(id))
           return result(false, null);
@@ -213,6 +226,7 @@ var ShellControllerModel = (function () {
         if (intents.length) syncFocus(now, intents);
         return result(!!routed, routed, intents);
       },
+      // pointerDown: returns the pointer down.
       pointerDown: function (x, y, nowMs) {
         var now = num(nowMs, 0);
         // Visible dock overlays windows: it wins the press.
@@ -229,6 +243,7 @@ var ShellControllerModel = (function () {
         return result(true, "wm",
           syncFocus(now, [hit]));
       },
+      // pointerUp: returns the pointer up.
       pointerUp: function (x, y, nowMs) {
         var now = num(nowMs, 0);
         if (!has(wm, "pointerUp"))
@@ -246,12 +261,14 @@ var ShellControllerModel = (function () {
           spaces.setRect(up.id, up.rect);
         return result(true, "wm", syncFocus(now, intents));
       },
+      // pointerLeave: leaves the pointer.
       pointerLeave: function (nowMs) {
         if (!has(dockVis, "pointerLeave"))
           return result(false, null);
         dockVis.pointerLeave(num(nowMs, 0));
         return result(true, "dock", []);
       },
+      // dblClick: handles a click on the dbl.
       dblClick: function (x, y, nowMs) {
         if (!has(wm, "dblClick"))
           return result(false, null);
@@ -315,6 +332,7 @@ var ShellControllerModel = (function () {
         return result(true, "notifications",
           [{ type: "notification-pushed", id: r.id }]);
       },
+      // notificationAction: returns the notification action.
       notificationAction: function (id, actionId, nowMs) {
         if (!has(notify, "act"))
           return result(false, null);
@@ -323,6 +341,7 @@ var ShellControllerModel = (function () {
         if (!intent) return result(false, null);
         return result(true, "notifications", [intent]);
       },
+      // notificationDismiss: dismisses the notification.
       notificationDismiss: function (id, nowMs) {
         if (!has(notify, "dismiss") ||
             !notify.dismiss(id, num(nowMs, 0)))
@@ -416,6 +435,7 @@ var ShellControllerModel = (function () {
       // restore(id) is still un-minimize), so a full
       // controller snapshot now restores whole.
       snapshot: function () {
+        // snap: snaps.
         function snap(m) {
           if (!has(m, "snapshot")) return null;
           try { return m.snapshot(); }
@@ -427,6 +447,7 @@ var ShellControllerModel = (function () {
           workspaces: snap(spaces),
           notifications: snap(notify) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap, nowMs) {
         if (!isObj(snap) || Array.isArray(snap))
           return { ok: false, reason: "bad-snapshot" };
@@ -476,6 +497,7 @@ var ShellControllerModel = (function () {
         report.snapshot = model.snapshot();
         return report;
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         listeners.push(fn);
         return function () {

@@ -22,17 +22,24 @@ var MenuContext = (function () {
     "token|api[-_]?key|credential|private[-_]?key",
     "i");
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
   }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(v, depth) {
     if (!isObj(v) && !Array.isArray(v)) return false;
     if (depth > 8) return true;
@@ -44,6 +51,8 @@ var MenuContext = (function () {
     }
     return false;
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(/[\u0000-\u001f\u007f]/g, " ")
@@ -113,6 +122,7 @@ var MenuContext = (function () {
     });
     return { items: out, total: total };
   }
+  // cloneItems: returns the clone items.
   function cloneItems(items) {
     return items.map(function (item) {
       return { id: item.id, kind: item.kind,
@@ -125,6 +135,7 @@ var MenuContext = (function () {
           ? cloneItems(item.children) : null };
     });
   }
+  // findItem: finds the item.
   function findItem(items, id, path) {
     for (var i = 0; i < items.length; i++) {
       if (items[i].id === id)
@@ -138,6 +149,7 @@ var MenuContext = (function () {
     }
     return null;
   }
+  // focusable: returns the focusable.
   function focusable(item) {
     return !!item && !item.disabled &&
       item.kind !== "separator" &&
@@ -166,6 +178,8 @@ var MenuContext = (function () {
       flippedY: flippedY };
   }
 
+  // createMenuContext: creates the menu context model with validated
+  // state and intents.
   function createMenuContext(opts) {
     opts = isObj(opts) && !hasSecret(opts, 0)
       ? opts : {};
@@ -177,6 +191,7 @@ var MenuContext = (function () {
       activates: 0, checks: 0, invalid: 0 };
     var listeners = [];
 
+    // define: returns the define.
     function define(raw) {
       raw = isObj(raw) ? raw : {};
       var id = typeof raw.id === "string" ? raw.id : "";
@@ -204,6 +219,7 @@ var MenuContext = (function () {
     (Array.isArray(opts.menus) ? opts.menus : [])
       .forEach(function (raw) { define(raw); });
 
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       return { ok: false, error: code,
@@ -212,6 +228,7 @@ var MenuContext = (function () {
             ? input.slice(0, 64) : null,
           atMs: num(nowMs) }] };
     }
+    // levelItems: returns the level items.
     function levelItems() {
       if (!openState) return null;
       var items = byId[openState.menuId].items;
@@ -222,6 +239,7 @@ var MenuContext = (function () {
       }
       return items;
     }
+    // firstFocusable: returns the first focusable.
     function firstFocusable(items, fromEnd) {
       var order = fromEnd
         ? items.slice().reverse() : items;
@@ -229,6 +247,7 @@ var MenuContext = (function () {
         if (focusable(order[i])) return order[i].id;
       return null;
     }
+    // open: opens.
     function open(raw) {
       raw = isObj(raw) ? raw : {};
       var menu = byId[raw.menuId];
@@ -260,6 +279,7 @@ var MenuContext = (function () {
           depth: 1, placement: placement,
           atMs: num(raw.nowMs) }] };
     }
+    // close: closes.
     function close(raw, reason) {
       raw = isObj(raw) ? raw : {};
       if (!openState)
@@ -276,6 +296,8 @@ var MenuContext = (function () {
           reason: reason || "dismiss",
           atMs: num(raw.nowMs) }] };
     }
+    // activate: activates.
+    // UI: menu context element events.
     function activate(raw) {
       raw = isObj(raw) ? raw : {};
       if (!openState)
@@ -345,6 +367,7 @@ var MenuContext = (function () {
       }
       return result;
     }
+    // moveActive: moves the active.
     function moveActive(delta) {
       var items = levelItems();
       if (!items) return null;
@@ -360,6 +383,7 @@ var MenuContext = (function () {
       openState.activeId = rows[next].id;
       return openState.activeId;
     }
+    // key: returns the key.
     function key(raw) {
       raw = isObj(raw) ? raw : {};
       if (!openState)
@@ -443,6 +467,7 @@ var MenuContext = (function () {
       }
       return invalid("bad-key", k, raw.nowMs);
     }
+    // hover: handles hover over.
     function hover(raw) {
       raw = isObj(raw) ? raw : {};
       if (!openState)
@@ -457,6 +482,7 @@ var MenuContext = (function () {
         depth: openState.path.length + 1,
         intents: [] };
     }
+    // setChecked: sets the checked.
     function setChecked(raw) {
       raw = isObj(raw) ? raw : {};
       var menu = byId[raw.menuId];
@@ -482,6 +508,7 @@ var MenuContext = (function () {
           checked: item.checked, targetId: null,
           atMs: num(raw.nowMs) }] };
     }
+    // setDisabled: sets the disabled.
     function setDisabled(raw) {
       raw = isObj(raw) ? raw : {};
       var menu = byId[raw.menuId];
@@ -499,6 +526,8 @@ var MenuContext = (function () {
       return { ok: true, id: hit.item.id,
         disabled: hit.item.disabled, intents: [] };
     }
+    // view: builds the read-only view of the current state.
+    // UI: menu context surface descriptor/view.
     function view() {
       var items = levelItems();
       return { menus: menus.map(function (m) {
@@ -523,20 +552,25 @@ var MenuContext = (function () {
     }
     return {
       define: define, open: open,
+      // openContext: opens the context.
       openContext: function (raw) {
         raw = isObj(raw) ? raw : {};
         raw.kind = "context"; return open(raw);
       },
+      // close: closes.
       close: function (raw) {
         return close(raw, isObj(raw) && raw.reason
           ? cleanText(raw.reason, 32) : "dismiss");
       },
+      // outsideClick: handles a click on the outside.
       outsideClick: function (raw) {
         return close(raw, "outside");
       },
       activate: activate, key: key, hover: hover,
       setChecked: setChecked,
       setDisabled: setDisabled, view: view,
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: menu context surface descriptor/view.
       descriptor: function () {
         var v = view();
         var kids = [{ kind: "label",
@@ -569,6 +603,8 @@ var MenuContext = (function () {
           children: [{ kind: "col",
             children: kids }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1,
           menus: menus.map(function (m) {
@@ -578,6 +614,7 @@ var MenuContext = (function () {
           // open path/active/typeahead never snapshot.
           stats: view().stats };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) || hasSecret(snap, 0) ||
             !Array.isArray(snap.menus))
@@ -599,6 +636,7 @@ var MenuContext = (function () {
           });
         return { ok: true, menus: menus.length };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

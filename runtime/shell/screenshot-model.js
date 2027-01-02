@@ -30,13 +30,17 @@
 //     (idle|selecting|selected), rect, label "640x480",
 //     aspect, mode. Validation never throws.
 var ScreenshotModel = (function () {
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v, fallback) {
     var n = Number(v);
     return isFinite(n) ? n : fallback;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : (v > hi ? hi : v);
   }
+  // parseAspect: parses the aspect.
   function parseAspect(v) {
     if (v === null || v === undefined || v === "")
       return null;
@@ -51,6 +55,8 @@ var ScreenshotModel = (function () {
     return -1;
   }
 
+  // createScreenshot: creates the screenshot model with validated state
+  // and intents.
   function createScreenshot(opts) {
     opts = opts || {};
     var screen = {
@@ -69,6 +75,7 @@ var ScreenshotModel = (function () {
     var mode = "region";
     var listeners = [];
 
+    // emit: notifies subscribers of a state change.
     function emit(type) {
       var ev = { type: type, state: state,
         rect: rect ? copy(rect) : null };
@@ -76,9 +83,11 @@ var ScreenshotModel = (function () {
         try { listeners[i](ev); } catch (e) { /* host bug */ }
       }
     }
+    // copy: copies.
     function copy(r) {
       return { x: r.x, y: r.y, w: r.w, h: r.h };
     }
+    // clampPoint: clamps the point.
     function clampPoint(x, y) {
       return { x: clamp(Math.round(num(x, 0)), 0,
           screen.w),
@@ -124,6 +133,7 @@ var ScreenshotModel = (function () {
         w: clamp(w, 0, screen.w), h: clamp(h, 0,
           screen.h) };
     }
+    // clampRect: clamps the rect.
     function clampRect(r) {
       var w = clamp(Math.round(num(r.w, 0)), 0, screen.w);
       var h = clamp(Math.round(num(r.h, 0)), 0, screen.h);
@@ -133,18 +143,21 @@ var ScreenshotModel = (function () {
           screen.h - h),
         w: w, h: h };
     }
+    // captureIntent: captures the intent.
     function captureIntent(m, r) {
       return { type: "capture", mode: m,
         rect: copy(r), delayMs: delayMs };
     }
 
     var model = {
+      // setScreen: sets the screen.
       setScreen: function (w, h) {
         screen.w = Math.max(64, num(w, screen.w));
         screen.h = Math.max(64, num(h, screen.h));
         if (rect) rect = clampRect(rect);
         return model.view();
       },
+      // setAspect: sets the aspect.
       setAspect: function (v) {
         var a = parseAspect(v);
         if (a === -1)
@@ -152,10 +165,12 @@ var ScreenshotModel = (function () {
         aspect = a;
         return { ok: true, aspect: aspect };
       },
+      // setDelay: sets the delay.
       setDelay: function (ms) {
         delayMs = clamp(Math.floor(num(ms, 0)), 0, 10000);
         return { ok: true, delayMs: delayMs };
       },
+      // begin: begins.
       begin: function (x, y) {
         anchor = clampPoint(x, y);
         rect = { x: anchor.x, y: anchor.y, w: 0, h: 0 };
@@ -164,6 +179,7 @@ var ScreenshotModel = (function () {
         emit("select-begin");
         return model.view();
       },
+      // drag: handles dragging.
       drag: function (x, y) {
         if (state !== "selecting" || !anchor) return null;
         rect = rectTo(x, y);
@@ -182,6 +198,7 @@ var ScreenshotModel = (function () {
         return { ok: true, rect: copy(rect),
           intent: captureIntent("region", rect) };
       },
+      // cancel: cancels.
       cancel: function () {
         var was = state;
         state = "idle";
@@ -190,6 +207,8 @@ var ScreenshotModel = (function () {
         if (was !== "idle") emit("select-cancel");
         return { ok: true, cancelled: was !== "idle" };
       },
+      // handleKey: handles the key.
+      // UI: screenshot element events.
       handleKey: function (key) {
         if (key === "escape" && state !== "idle")
           return model.cancel();
@@ -209,6 +228,7 @@ var ScreenshotModel = (function () {
         return { ok: true, rect: copy(rect),
           intent: captureIntent("window", rect) };
       },
+      // captureFullscreen: captures the fullscreen.
       captureFullscreen: function () {
         rect = { x: 0, y: 0, w: screen.w, h: screen.h };
         state = "selected";
@@ -217,12 +237,14 @@ var ScreenshotModel = (function () {
         return { ok: true, rect: copy(rect),
           intent: captureIntent("fullscreen", rect) };
       },
+      // moveBy: moves the by.
       moveBy: function (dx, dy) {
         if (state !== "selected" || !rect) return null;
         rect = clampRect({ x: rect.x + num(dx, 0),
           y: rect.y + num(dy, 0), w: rect.w, h: rect.h });
         return model.view();
       },
+      // resizeTo: resizes the to.
       resizeTo: function (w, h) {
         if (state !== "selected" || !rect) return null;
         var nw = clamp(Math.round(num(w, rect.w)),
@@ -246,6 +268,8 @@ var ScreenshotModel = (function () {
         return { ok: true, rect: copy(rect),
           intent: captureIntent(mode, rect) };
       },
+      // view: builds the read-only view of the current state.
+      // UI: screenshot surface descriptor/view.
       view: function () {
         return { state: state, mode: mode,
           rect: rect ? copy(rect) : null,
@@ -267,6 +291,7 @@ var ScreenshotModel = (function () {
           rect: state === "selected" && rect
             ? copy(rect) : null };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!snap || typeof snap !== "object" ||
             Array.isArray(snap))
@@ -302,6 +327,7 @@ var ScreenshotModel = (function () {
         return { ok: true, snapshot: model.snapshot(),
           view: model.view() };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         listeners.push(fn);
         return function () {

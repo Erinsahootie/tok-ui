@@ -18,20 +18,28 @@ var MapPinsClustering = (function () {
     "token|api[-_]?key|credential|private[-_]?key",
     "i");
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
   }
+  // round6: rounds a number to six decimal places.
   function round6(v) {
     return Math.round(v * 1000000) / 1000000;
   }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(v, depth) {
     if (!isObj(v) && !Array.isArray(v)) return false;
     if (depth > 8) return true;
@@ -43,29 +51,38 @@ var MapPinsClustering = (function () {
     }
     return false;
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(/[\u0000-\u001f\u007f]/g, " ")
       .replace(/\s+/g, " ")
       .replace(/^\s+|\s+$/g, "").slice(0, cap);
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
+  // wrapLng: wraps the lng.
   function wrapLng(lng) {
+    // wrapped: returns the wrapped.
     var wrapped = ((lng + 180) % 360 + 360) % 360 -
       180;
     return round6(wrapped === -180 && lng > 0
       ? 180 : wrapped);
   }
+  // validLatLng: reports whether it is valid the lat lng.
   function validLatLng(lat, lng) {
     return num(lat) !== null && num(lng) !== null &&
       lat >= -90 && lat <= 90 &&
       lng >= -180 && lng <= 180;
   }
+  // haversineKm: returns the haversine km.
   function haversineKm(aLat, aLng, bLat, bLng) {
     var rad = Math.PI / 180;
+    // dLat: returns the d lat.
     var dLat = (bLat - aLat) * rad;
+    // dLng: returns the d lng.
     var dLng = (bLng - aLng) * rad;
     var h = Math.sin(dLat / 2) *
         Math.sin(dLat / 2) +
@@ -76,6 +93,8 @@ var MapPinsClustering = (function () {
       1000) / 1000;
   }
 
+  // createMapPinsClustering: creates the map pins clustering model with
+  // validated state and intents.
   function createMapPinsClustering(opts) {
     opts = isObj(opts) && !hasSecret(opts, 0)
       ? opts : {};
@@ -86,6 +105,7 @@ var MapPinsClustering = (function () {
       invalid: 0 };
     var listeners = [];
 
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       return { ok: false, error: code,
@@ -94,6 +114,7 @@ var MapPinsClustering = (function () {
             ? input.slice(0, 64) : null,
           atMs: num(nowMs) }] };
     }
+    // pinOf: pins the of.
     function pinOf(map, pinId) {
       var found = null;
       map.pins.forEach(function (p) {
@@ -101,6 +122,7 @@ var MapPinsClustering = (function () {
       });
       return found;
     }
+    // cleanPin: pins the clean.
     function cleanPin(raw, existing) {
       raw = isObj(raw) ? raw : {};
       var base = existing || {};
@@ -121,6 +143,7 @@ var MapPinsClustering = (function () {
             : base.category, 48).toLowerCase() ||
           "place" };
     }
+    // cleanCenter: returns the clean center.
     function cleanCenter(raw, fallback) {
       var center = isObj(raw) ? raw : fallback;
       if (!center || num(center.lat) === null ||
@@ -130,6 +153,7 @@ var MapPinsClustering = (function () {
           -85.0511, 85.0511)),
         lng: wrapLng(center.lng) };
     }
+    // defineMap: returns the define map.
     function defineMap(raw) {
       raw = isObj(raw) ? raw : {};
       var center = cleanCenter(raw.center,
@@ -171,6 +195,7 @@ var MapPinsClustering = (function () {
       return { ok: true, id: map.id,
         pins: map.pins.length, intents: [] };
     }
+    // boundsOf: returns the bounds of.
     function boundsOf(map) {
       var lngSpan = 360 / Math.pow(2, map.zoom);
       var latSpan = lngSpan / 2;
@@ -186,6 +211,7 @@ var MapPinsClustering = (function () {
           (map.center.lng - lngSpan / 2 < -180 ||
            map.center.lng + lngSpan / 2 > 180) };
     }
+    // inBounds: returns the in bounds.
     function inBounds(bounds, pin) {
       if (pin.lat < bounds.south ||
           pin.lat > bounds.north) return false;
@@ -196,6 +222,7 @@ var MapPinsClustering = (function () {
       return pin.lng >= bounds.west ||
         pin.lng <= bounds.east;
     }
+    // matches: reports whether an entry matches a query.
     function matches(map, pin) {
       var f = map.filter;
       if (!f) return true;
@@ -205,6 +232,7 @@ var MapPinsClustering = (function () {
           .indexOf(f.query) < 0) return false;
       return true;
     }
+    // visiblePins: reports whether it is visible the pins.
     function visiblePins(map) {
       var bounds = boundsOf(map);
       return map.pins.filter(function (p) {
@@ -212,6 +240,7 @@ var MapPinsClustering = (function () {
           inBounds(bounds, p);
       });
     }
+    // clustersOf: returns the clusters of.
     function clustersOf(map) {
       var pins = visiblePins(map);
       if (map.zoom > CLUSTER_MAX_ZOOM)
@@ -256,6 +285,7 @@ var MapPinsClustering = (function () {
           (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
       });
     }
+    // addPin: adds the pin.
     function addPin(raw) {
       raw = isObj(raw) ? raw : {};
       var map = mapById[raw.mapId];
@@ -284,6 +314,7 @@ var MapPinsClustering = (function () {
           total: map.pins.length,
           atMs: num(raw.nowMs) }] };
     }
+    // removePin: removes the pin.
     function removePin(raw) {
       raw = isObj(raw) ? raw : {};
       var map = mapById[raw.mapId];
@@ -303,6 +334,7 @@ var MapPinsClustering = (function () {
           total: map.pins.length,
           atMs: num(raw.nowMs) }] };
     }
+    // selectPin: selects the pin.
     function selectPin(raw) {
       raw = isObj(raw) ? raw : {};
       var map = mapById[raw.mapId];
@@ -325,6 +357,7 @@ var MapPinsClustering = (function () {
           via: raw.via || "program",
           atMs: num(raw.nowMs) }] };
     }
+    // hoverPin: handles hover over the pin.
     function hoverPin(raw) {
       raw = isObj(raw) ? raw : {};
       var map = mapById[raw.mapId];
@@ -336,6 +369,7 @@ var MapPinsClustering = (function () {
       return { ok: true, mapId: map.id,
         hoverId: map.hoverId, intents: [] };
     }
+    // viewportIntent: returns the viewport intent.
     function viewportIntent(map, via, nowMs) {
       var bounds = boundsOf(map);
       return { type: "map-viewport", mapId: map.id,
@@ -344,6 +378,7 @@ var MapPinsClustering = (function () {
         visible: visiblePins(map).length,
         atMs: num(nowMs) };
     }
+    // setViewport: sets the viewport.
     function setViewport(raw) {
       raw = isObj(raw) ? raw : {};
       var map = mapById[raw.mapId];
@@ -370,6 +405,7 @@ var MapPinsClustering = (function () {
         intents: [viewportIntent(map, raw.via,
           raw.nowMs)] };
     }
+    // fitBounds: returns the fit bounds.
     function fitBounds(raw) {
       raw = isObj(raw) ? raw : {};
       var map = mapById[raw.mapId];
@@ -410,6 +446,7 @@ var MapPinsClustering = (function () {
         intents: [viewportIntent(map, "fit",
           raw.nowMs)] };
     }
+    // selectCluster: selects the cluster.
     function selectCluster(raw) {
       raw = isObj(raw) ? raw : {};
       var map = mapById[raw.mapId];
@@ -438,6 +475,7 @@ var MapPinsClustering = (function () {
           center: clone(map.center),
           zoom: map.zoom, atMs: num(raw.nowMs) }] };
     }
+    // setFilter: sets the active filter.
     function setFilter(raw) {
       raw = isObj(raw) ? raw : {};
       var map = mapById[raw.mapId];
@@ -454,6 +492,7 @@ var MapPinsClustering = (function () {
         visible: visiblePins(map).length,
         intents: [] };
     }
+    // nearest: returns the nearest.
     function nearest(raw) {
       raw = isObj(raw) ? raw : {};
       var map = mapById[raw.mapId];
@@ -480,6 +519,8 @@ var MapPinsClustering = (function () {
     (Array.isArray(opts.maps) ? opts.maps : [])
       .forEach(defineMap);
 
+    // view: builds the read-only view of the current state.
+    // UI: map pins clustering surface descriptor/view.
     function view() {
       return { maps: maps.map(function (map) {
           var clusters = clustersOf(map);
@@ -505,6 +546,8 @@ var MapPinsClustering = (function () {
       selectCluster: selectCluster,
       setFilter: setFilter, nearest: nearest,
       view: view,
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: map pins clustering surface descriptor/view.
       descriptor: function () {
         var kids = [];
         view().maps.forEach(function (m) {
@@ -530,6 +573,8 @@ var MapPinsClustering = (function () {
           children: [{ kind: "col",
             children: kids }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1,
           maps: maps.map(function (m) {
@@ -539,6 +584,7 @@ var MapPinsClustering = (function () {
               selectedId: m.selectedId };
           }), stats: clone(stats) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) || hasSecret(snap, 0) ||
             !Array.isArray(snap.maps))
@@ -562,6 +608,7 @@ var MapPinsClustering = (function () {
           });
         return { ok: true, maps: maps.length };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

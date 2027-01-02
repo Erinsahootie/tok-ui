@@ -23,17 +23,24 @@ var SearchFilterSortBar = (function () {
   var FIELD_KINDS = { text: 1, select: 1,
     number: 1, bool: 1 };
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
   }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(v, depth) {
     if (!isObj(v) && !Array.isArray(v)) return false;
     if (depth > 8) return true;
@@ -45,16 +52,21 @@ var SearchFilterSortBar = (function () {
     }
     return false;
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(/[\u0000-\u001f\u007f]/g, " ")
       .replace(/\s+/g, " ")
       .replace(/^\s+|\s+$/g, "").slice(0, cap);
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
 
+  // createSearchFilterSortBar: creates the search filter sort bar model
+  // with validated state and intents.
   function createSearchFilterSortBar(opts) {
     opts = isObj(opts) && !hasSecret(opts, 0)
       ? opts : {};
@@ -65,6 +77,7 @@ var SearchFilterSortBar = (function () {
       invalid: 0 };
     var listeners = [];
 
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       return { ok: false, error: code,
@@ -74,6 +87,7 @@ var SearchFilterSortBar = (function () {
             ? input.slice(0, 64) : null,
           atMs: num(nowMs) }] };
     }
+    // cleanFields: returns the clean fields.
     function cleanFields(raw) {
       if (raw === undefined) return [];
       if (!Array.isArray(raw) ||
@@ -111,6 +125,7 @@ var SearchFilterSortBar = (function () {
       }
       return out;
     }
+    // cleanSorts: returns the clean sorts.
     function cleanSorts(raw) {
       if (raw === undefined) return [];
       if (!Array.isArray(raw) ||
@@ -128,6 +143,7 @@ var SearchFilterSortBar = (function () {
       }
       return out;
     }
+    // defineBar: returns the define bar.
     function defineBar(raw) {
       raw = isObj(raw) ? raw : {};
       var fields = cleanFields(raw.fields);
@@ -169,6 +185,7 @@ var SearchFilterSortBar = (function () {
       barById[row.id] = row;
       return { ok: true, id: row.id, intents: [] };
     }
+    // activeFilters: returns the active filters.
     function activeFilters(bar) {
       return bar.fields.filter(function (f) {
         return bar.filters[f.id] !== undefined;
@@ -177,6 +194,7 @@ var SearchFilterSortBar = (function () {
           kind: f.kind, value: bar.filters[f.id] };
       });
     }
+    // barView: returns the bar view.
     function barView(bar) {
       return { id: bar.id, label: bar.label,
         query: bar.query,
@@ -193,6 +211,7 @@ var SearchFilterSortBar = (function () {
         isDefault: !bar.query &&
           !activeFilters(bar).length };
     }
+    // remember: remembers.
     function remember(bar, q) {
       if (!q) return;
       bar.history = bar.history.filter(
@@ -200,6 +219,7 @@ var SearchFilterSortBar = (function () {
       bar.history.unshift(q);
       bar.history = bar.history.slice(0, MAX_HISTORY);
     }
+    // commitQuery: commits the query.
     function commitQuery(bar, q, via, nowMs) {
       var from = bar.query;
       bar.query = q;
@@ -217,6 +237,7 @@ var SearchFilterSortBar = (function () {
           via: via || "program",
           atMs: num(nowMs) }] };
     }
+    // setQuery: sets the search query.
     function setQuery(raw) {
       raw = isObj(raw) ? raw : {};
       var bar = barById[raw.id];
@@ -233,6 +254,7 @@ var SearchFilterSortBar = (function () {
         pendingQuery: q,
         dueMs: bar.pendingDueMs, intents: [] };
     }
+    // tick: advances time-based state to the caller-supplied time.
     function tick(nowMs) {
       if (num(nowMs) === null)
         return { ok: false, error: "bad-clock",
@@ -249,6 +271,7 @@ var SearchFilterSortBar = (function () {
       });
       return { ok: true, intents: intents };
     }
+    // suggest: returns the suggest.
     function suggest(raw) {
       raw = isObj(raw) ? raw : {};
       var bar = barById[raw.id];
@@ -275,6 +298,7 @@ var SearchFilterSortBar = (function () {
         suggestions: prefix.concat(inside)
           .slice(0, 8) };
     }
+    // setFilter: sets the active filter.
     function setFilter(raw) {
       raw = isObj(raw) ? raw : {};
       var bar = barById[raw.id];
@@ -334,6 +358,7 @@ var SearchFilterSortBar = (function () {
           filterCount: activeFilters(bar).length,
           query: bar.query, atMs: num(raw.nowMs) }] };
     }
+    // setSort: sets the sort.
     function setSort(raw) {
       raw = isObj(raw) ? raw : {};
       var bar = barById[raw.id];
@@ -365,6 +390,7 @@ var SearchFilterSortBar = (function () {
           fromDirection: fromDir,
           atMs: num(raw.nowMs) }] };
     }
+    // clearBar: clears the bar.
     function clearBar(raw) {
       raw = isObj(raw) ? raw : {};
       var bar = barById[raw.id];
@@ -387,6 +413,7 @@ var SearchFilterSortBar = (function () {
           filterCount: activeFilters(bar).length,
           atMs: num(raw.nowMs) }] };
     }
+    // saveView: saves the view.
     function saveView(raw) {
       raw = isObj(raw) ? raw : {};
       var bar = barById[raw.id];
@@ -419,6 +446,7 @@ var SearchFilterSortBar = (function () {
           direction: bar.direction,
           atMs: num(raw.nowMs) }] };
     }
+    // loadView: loads the view.
     function loadView(raw) {
       raw = isObj(raw) ? raw : {};
       var bar = barById[raw.id];
@@ -449,6 +477,7 @@ var SearchFilterSortBar = (function () {
           direction: bar.direction,
           atMs: num(raw.nowMs) }] };
     }
+    // deleteView: deletes the view.
     function deleteView(raw) {
       raw = isObj(raw) ? raw : {};
       var bar = barById[raw.id];
@@ -529,6 +558,7 @@ var SearchFilterSortBar = (function () {
           return r.id === undefined ? null : r.id;
         }) };
     }
+    // keyBar: returns the key bar.
     function keyBar(raw) {
       raw = isObj(raw) ? raw : {};
       var bar = barById[raw.id];
@@ -548,6 +578,8 @@ var SearchFilterSortBar = (function () {
     (Array.isArray(opts.bars) ? opts.bars : [])
       .forEach(defineBar);
 
+    // view: builds the read-only view of the current state.
+    // UI: search filter sort bar surface descriptor/view.
     function view() {
       return { bars: bars.map(barView),
         stats: clone(stats) };
@@ -559,6 +591,8 @@ var SearchFilterSortBar = (function () {
       clearBar: clearBar, saveView: saveView,
       loadView: loadView, deleteView: deleteView,
       apply: apply, keyBar: keyBar, view: view,
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: search filter sort bar surface descriptor/view.
       descriptor: function () {
         var v = view(), kids = [];
         v.bars.forEach(function (b) {
@@ -584,6 +618,8 @@ var SearchFilterSortBar = (function () {
           children: [{ kind: "col",
             children: kids }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1,
           bars: bars.map(function (bar) {
@@ -602,6 +638,7 @@ var SearchFilterSortBar = (function () {
           }),
           stats: clone(stats) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) || hasSecret(snap, 0) ||
             !Array.isArray(snap.bars))
@@ -699,6 +736,7 @@ var SearchFilterSortBar = (function () {
           });
         return { ok: true, bars: bars.length };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

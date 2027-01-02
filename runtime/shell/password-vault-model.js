@@ -47,20 +47,28 @@ var PasswordVaultModel = (function () {
     "export-requested", "import-requested",
     "sync-requested"];
 
+  // clean: returns trimmed, control-character-free text capped in
+  // length, or null.
   function clean(s, cap) {
     if (typeof s !== "string") return null;
     s = s.replace(/[\x00-\x1f\x7f]/g, "")
       .replace(/^\s+|\s+$/g, "");
     return s ? s.slice(0, cap) : null;
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return (typeof v === "number" && isFinite(v)) ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return Math.max(lo, Math.min(hi, v));
   }
+  // inList: reports whether a value is in an allowed list.
   function inList(list, v) { return list.indexOf(v) >= 0; }
+  // clone: deep-clones a plain data value.
   function clone(v) { return JSON.parse(JSON.stringify(v)); }
+  // fieldKey: returns the normalised key used to spot secret fields.
   function fieldKey(k) {
     return String(k).toLowerCase().replace(/[^a-z0-9]/g, "");
   }
@@ -78,6 +86,7 @@ var PasswordVaultModel = (function () {
         return keys[i];
     return null;
   }
+  // origin: returns the origin.
   function origin(v) {
     if (v === undefined || v === null || v === "")
       return "";
@@ -99,6 +108,8 @@ var PasswordVaultModel = (function () {
     return null;
   }
 
+  // createPasswordVault: creates the password vault model with validated
+  // state and intents.
   function createPasswordVault(opts) {
     opts = opts || {};
     var name = clean(opts.name, MAX_NAME) || "Vault";
@@ -116,6 +127,7 @@ var PasswordVaultModel = (function () {
     var seq = 0, dirty = false, savedMs = null;
     var undoStack = [], redoStack = [], listeners = [];
 
+    // emit: notifies subscribers of a state change.
     function emit(kind, id) {
       for (var i = 0; i < listeners.length; i++) {
         try {
@@ -125,28 +137,33 @@ var PasswordVaultModel = (function () {
         } catch (e) { /* host listener bug */ }
       }
     }
+    // entryById: returns the entry by id.
     function entryById(id) {
       for (var i = 0; i < entries.length; i++)
         if (entries[i].id === id) return entries[i];
       return null;
     }
+    // folderById: returns the folder by id.
     function folderById(id) {
       for (var i = 0; i < folders.length; i++)
         if (folders[i].id === id) return folders[i];
       return null;
     }
+    // logAudit: logs the audit.
     function logAudit(action, entryId, nowMs) {
       audit.push({ action: action, entryId: entryId || null,
         atMs: Math.round(num(nowMs) || 0) });
       if (audit.length > MAX_AUDIT)
         audit.splice(0, audit.length - MAX_AUDIT);
     }
+    // state: returns the current state.
     function state() {
       return { name: name, autoLockMs: autoLockMs,
         clipboardClearMs: clipboardClearMs,
         entries: clone(entries), folders: clone(folders),
         seq: seq };
     }
+    // applyState: applies a validated state object.
     function applyState(s) {
       name = s.name; autoLockMs = s.autoLockMs;
       clipboardClearMs = s.clipboardClearMs;
@@ -154,11 +171,13 @@ var PasswordVaultModel = (function () {
       folders = clone(s.folders);
       seq = s.seq || seq;
     }
+    // pushUndo: pushes the current state onto the undo stack.
     function pushUndo() {
       undoStack.push(state());
       if (undoStack.length > MAX_HISTORY) undoStack.shift();
       redoStack = []; dirty = true;
     }
+    // touch: returns the touch.
     function touch(nowMs) {
       if (num(nowMs) !== null) {
         lastActivityMs = Math.round(nowMs);
@@ -166,6 +185,7 @@ var PasswordVaultModel = (function () {
           unlockExpiresMs = lastActivityMs + autoLockMs;
       }
     }
+    // validateEntry: validates the entry.
     function validateEntry(raw, nowMs) {
       if (!raw || typeof raw !== "object")
         return { error: "not-an-object" };
@@ -225,6 +245,7 @@ var PasswordVaultModel = (function () {
           Math.round(raw.lastUsedMs),
         trashed: !!raw.trashed } };
     }
+    // strengthBucket: returns the strength bucket.
     function strengthBucket(score) {
       if (score === null) return "unknown";
       if (score < 40) return "weak";
@@ -232,6 +253,7 @@ var PasswordVaultModel = (function () {
       if (score < 90) return "strong";
       return "excellent";
     }
+    // entryView: returns the entry view.
     function entryView(e, nowMs) {
       var view = clone(e);
       var now = num(nowMs) === null ? null :
@@ -246,14 +268,18 @@ var PasswordVaultModel = (function () {
         folderById(e.folderId).name : null;
       return view;
     }
+    // requireUnlocked: requires the unlocked.
     function requireUnlocked() {
       return locked ? { ok: false, error: "vault-locked" } :
         null;
     }
 
     var model = {
+      // name: returns the name.
       name: function () { return name; },
+      // isLocked: reports whether the locked condition holds.
       isLocked: function () { return locked; },
+      // settings: returns the current settings.
       settings: function () {
         return { name: name, autoLockMs: autoLockMs,
           clipboardClearMs: clipboardClearMs,
@@ -262,6 +288,7 @@ var PasswordVaultModel = (function () {
           unlockFailures: unlockFailures,
           lockedUntilMs: lockedUntilMs };
       },
+      // setSettings: applies validated settings.
       setSettings: function (patch, nowMs) {
         patch = patch || {};
         if (patch.name !== undefined &&
@@ -297,6 +324,7 @@ var PasswordVaultModel = (function () {
         return { ok: true, intent: { type: "vault-unlock",
           vault: name, atMs: now } };
       },
+      // reportUnlocked: reports the unlocked.
       reportUnlocked: function (nowMs) {
         var now = Math.round(num(nowMs) || 0);
         locked = false;
@@ -309,6 +337,7 @@ var PasswordVaultModel = (function () {
         return { ok: true, locked: false,
           unlockExpiresMs: unlockExpiresMs };
       },
+      // reportUnlockFailed: reports the unlock failed.
       reportUnlockFailed: function (nowMs) {
         var now = Math.round(num(nowMs) || 0);
         locked = true;
@@ -324,6 +353,7 @@ var PasswordVaultModel = (function () {
           failures: unlockFailures,
           lockedUntilMs: lockedUntilMs };
       },
+      // lock: locks.
       lock: function (nowMs) {
         var was = locked;
         locked = true; unlockExpiresMs = null;
@@ -347,6 +377,7 @@ var PasswordVaultModel = (function () {
           autoLocked: false,
           unlockExpiresMs: unlockExpiresMs };
       },
+      // activity: returns the activity.
       activity: function (nowMs) {
         touch(nowMs);
         return { ok: true, locked: locked,
@@ -362,6 +393,7 @@ var PasswordVaultModel = (function () {
             }).length };
         });
       },
+      // addFolder: adds the folder.
       addFolder: function (raw, nowMs) {
         var denied = requireUnlocked();
         if (denied) return denied;
@@ -382,6 +414,7 @@ var PasswordVaultModel = (function () {
         emit("folder", folder.id);
         return { ok: true, folder: clone(folder) };
       },
+      // renameFolder: renames the folder.
       renameFolder: function (id, nextName, nowMs) {
         var denied = requireUnlocked();
         if (denied) return denied;
@@ -394,6 +427,7 @@ var PasswordVaultModel = (function () {
         emit("folder", id);
         return { ok: true, folder: clone(f) };
       },
+      // deleteFolder: deletes the folder.
       deleteFolder: function (id, confirm, nowMs) {
         var denied = requireUnlocked();
         if (denied) return denied;
@@ -466,6 +500,7 @@ var PasswordVaultModel = (function () {
           hasMore: offset + limit < total,
           locked: locked };
       },
+      // entry: returns the entry.
       entry: function (id, nowMs) {
         var e = entryById(id);
         return e ? entryView(e, nowMs) : null;
@@ -497,6 +532,7 @@ var PasswordVaultModel = (function () {
             entryId: v.entry.id, kind: v.entry.kind,
             origin: v.entry.origin } };
       },
+      // updateEntry: updates the entry.
       updateEntry: function (id, patch, nowMs) {
         var denied = requireUnlocked();
         if (denied) return denied;
@@ -526,6 +562,7 @@ var PasswordVaultModel = (function () {
         emit("entry", id);
         return { ok: true, entry: entryView(v.entry, nowMs) };
       },
+      // trashEntry: returns the trash entry.
       trashEntry: function (id, nowMs) {
         var denied = requireUnlocked();
         if (denied) return denied;
@@ -536,6 +573,7 @@ var PasswordVaultModel = (function () {
         emit("entry", id);
         return { ok: true, entry: entryView(e, nowMs) };
       },
+      // restoreEntry: restores the entry.
       restoreEntry: function (id, nowMs) {
         var denied = requireUnlocked();
         if (denied) return denied;
@@ -546,6 +584,7 @@ var PasswordVaultModel = (function () {
         emit("entry", id);
         return { ok: true, entry: entryView(e, nowMs) };
       },
+      // deleteEntry: deletes the entry.
       deleteEntry: function (id, confirm, nowMs) {
         var denied = requireUnlocked();
         if (denied) return denied;
@@ -615,6 +654,7 @@ var PasswordVaultModel = (function () {
           type: "vault-reveal", entryId: id, field: f,
           hideAfterMs: clipboardClearMs } };
       },
+      // requestCopy: requests the copy.
       requestCopy: function (id, field, nowMs) {
         var denied = requireUnlocked();
         if (denied) return denied;
@@ -642,6 +682,7 @@ var PasswordVaultModel = (function () {
           entryId: id, field: f,
           clearAfterMs: clipboardClearMs } };
       },
+      // requestGenerate: requests the generate.
       requestGenerate: function (policy, nowMs) {
         var denied = requireUnlocked();
         if (denied) return denied;
@@ -679,6 +720,7 @@ var PasswordVaultModel = (function () {
         var now = Math.round(num(nowMs) || 0);
         var live = entries.filter(function (e) {
           return !e.trashed; });
+        // ids: returns the ids.
         function ids(list) {
           return list.map(function (e) { return e.id; });
         }
@@ -710,6 +752,7 @@ var PasswordVaultModel = (function () {
                  e.strengthScore >= 40);
             }).length / live.length) : 100 };
       },
+      // auditLog: audits the log.
       auditLog: function () { return clone(audit); },
 
       // ---- import / export / sync seams ----
@@ -739,6 +782,7 @@ var PasswordVaultModel = (function () {
         touch(nowMs); emit("entry", null);
         return { ok: true, imported: validated.length };
       },
+      // requestImport: requests the import.
       requestImport: function (format, nowMs) {
         var denied = requireUnlocked();
         if (denied) return denied;
@@ -751,6 +795,7 @@ var PasswordVaultModel = (function () {
         return { ok: true, intent: { type: "vault-import",
           format: f } };
       },
+      // requestExport: asks the host to export data via an intent.
       requestExport: function (format, opts, nowMs) {
         var denied = requireUnlocked();
         if (denied) return denied;
@@ -776,6 +821,7 @@ var PasswordVaultModel = (function () {
           entries: entries.length,
           warning: "host-encrypts-export" } };
       },
+      // requestSync: requests the sync.
       requestSync: function (nowMs) {
         var denied = requireUnlocked();
         if (denied) return denied;
@@ -784,6 +830,7 @@ var PasswordVaultModel = (function () {
         return { ok: true, intent: { type: "vault-sync",
           vault: name, entries: entries.length } };
       },
+      // reportSync: reports the sync.
       reportSync: function (stateName, nowMs) {
         if (!inList(["syncing", "synced", "failed",
             "conflict"], stateName || "synced"))
@@ -793,8 +840,10 @@ var PasswordVaultModel = (function () {
         emit("sync", null);
         return { ok: true, sync: clone(syncState) };
       },
+      // syncState: returns the sync state.
       syncState: function () { return clone(syncState); },
 
+      // stats: returns counts summarising the model state.
       stats: function (nowMs) {
         return { entries: entries.filter(function (e) {
             return !e.trashed; }).length,
@@ -808,20 +857,25 @@ var PasswordVaultModel = (function () {
           audit: audit.length, dirty: dirty,
           savedMs: savedMs };
       },
+      // requestSave: asks the host to persist a snapshot via an intent.
       requestSave: function (nowMs) {
         return { ok: true, intent: { type: "vault-save",
           vault: name, entries: entries.length,
           folders: folders.length,
           atMs: Math.round(num(nowMs) || 0) } };
       },
+      // reportSaved: records that the host persisted a snapshot.
       reportSaved: function (nowMs) {
         dirty = false;
         savedMs = Math.round(num(nowMs) || 0);
         emit("saved", null);
         return { ok: true, savedMs: savedMs };
       },
+      // canUndo: reports whether undo is available.
       canUndo: function () { return undoStack.length > 0; },
+      // canRedo: reports whether redo is available.
       canRedo: function () { return redoStack.length > 0; },
+      // undo: undoes the last change.
       undo: function () {
         var denied = requireUnlocked();
         if (denied) return denied;
@@ -832,6 +886,7 @@ var PasswordVaultModel = (function () {
         dirty = true; emit("undo", null);
         return { ok: true, entries: entries.length };
       },
+      // redo: redoes the last undone change.
       redo: function () {
         var denied = requireUnlocked();
         if (denied) return denied;
@@ -842,6 +897,8 @@ var PasswordVaultModel = (function () {
         dirty = true; emit("redo", null);
         return { ok: true, entries: entries.length };
       },
+      // view: builds the read-only view of the current state.
+      // UI: password vault surface descriptor/view.
       view: function (nowMs) {
         return { settings: model.settings(),
           folders: model.folders(),
@@ -850,6 +907,8 @@ var PasswordVaultModel = (function () {
           stats: model.stats(nowMs),
           canUndo: model.canUndo(), canRedo: model.canRedo() };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         var s = state();
         s.audit = clone(audit);
@@ -859,6 +918,7 @@ var PasswordVaultModel = (function () {
         // vault.
         return s;
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap, nowMs) {
         if (!snap || typeof snap !== "object" ||
             !(snap.entries instanceof Array) ||
@@ -940,6 +1000,7 @@ var PasswordVaultModel = (function () {
         emit("restore", null);
         return { ok: true, errors: [], locked: true };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         listeners.push(fn);
         return function () {

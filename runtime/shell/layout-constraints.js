@@ -37,26 +37,35 @@ var LayoutConstraints = (function () {
     "token|api[-_]?key|credential|private[-_]?key",
     "i");
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return Math.max(lo, Math.min(hi, v));
   }
+  // round3: rounds a number to three decimal places.
   function round3(v) {
     var r = Math.round(v * 1000) / 1000;
     return r === 0 ? 0 : r;
   }
+  // text: returns display text for a value.
   function text(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(/[\x00-\x1f\x7f]/g, " ")
       .replace(/^\s+|\s+$/g, "").slice(0, cap || 96);
   }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(v, depth) {
     if (!isObj(v) && !Array.isArray(v)) return false;
     if (depth > 6) return true;
@@ -68,6 +77,8 @@ var LayoutConstraints = (function () {
     }
     return false;
   }
+  // validateSettings: validates a settings object, returning an error or
+  // null.
   function validateSettings(raw, base) {
     var out = { maxIterations: 200, epsilon: 0.01 };
     if (base) Object.keys(out).forEach(function (k) {
@@ -95,6 +106,8 @@ var LayoutConstraints = (function () {
       errors: errors };
   }
 
+  // createLayoutConstraints: creates the layout constraints model with
+  // validated state and intents.
   function createLayoutConstraints(opts) {
     opts = isObj(opts) ? opts : {};
     var checked = validateSettings(opts.settings,
@@ -111,16 +124,19 @@ var LayoutConstraints = (function () {
       overflows: 0 };
     var listeners = [];
 
+    // emit: notifies subscribers of a state change.
     function emit(event) {
       listeners.slice().forEach(function (fn) {
         try { fn(event); } catch (e) { /* host bug */ }
       });
     }
+    // cloneBox: returns the clone box.
     function cloneBox(b) {
       return { id: b.id, x: b.x, y: b.y,
         w: b.w, h: b.h, minW: b.minW, maxW: b.maxW,
         minH: b.minH, maxH: b.maxH, weight: b.weight };
     }
+    // normalizeBox: normalizes the box.
     function normalizeBox(raw) {
       if (!isObj(raw) || hasSecret(raw, 0))
         return null;
@@ -147,6 +163,7 @@ var LayoutConstraints = (function () {
       b.h = clamp(b.h, b.minH, b.maxH);
       return b;
     }
+    // addBox: adds the box.
     function addBox(raw) {
       var b = normalizeBox(raw);
       if (!b) return { ok: false, error: "bad-box" };
@@ -160,6 +177,7 @@ var LayoutConstraints = (function () {
       boxOrder.push(b.id);
       return { ok: true, box: cloneBox(b) };
     }
+    // removeBox: removes the box.
     function removeBox(id) {
       if (!boxes[id])
         return { ok: false, error: "unknown-box" };
@@ -185,6 +203,7 @@ var LayoutConstraints = (function () {
       return { ok: true, id: id,
         droppedConstraints: dropped };
     }
+    // cloneConstraint: returns the clone constraint.
     function cloneConstraint(c) {
       return { id: c.id, relation: c.relation,
         rhs: c.rhs, strength: c.strength,
@@ -193,6 +212,7 @@ var LayoutConstraints = (function () {
             coef: t.coef };
         }) };
     }
+    // normalizeConstraint: normalizes the constraint.
     function normalizeConstraint(raw) {
       if (!isObj(raw) || hasSecret(raw, 0))
         return null;
@@ -228,6 +248,7 @@ var LayoutConstraints = (function () {
       return { id: id, relation: raw.relation,
         rhs: rhs, strength: strength, terms: terms };
     }
+    // addConstraint: adds the constraint.
     function addConstraint(raw) {
       var c = normalizeConstraint(raw);
       if (!c)
@@ -243,6 +264,7 @@ var LayoutConstraints = (function () {
       constraintOrder.push(c.id);
       return { ok: true, constraint: cloneConstraint(c) };
     }
+    // removeConstraint: removes the constraint.
     function removeConstraint(id) {
       if (!constraints[id])
         return { ok: false,
@@ -259,6 +281,7 @@ var LayoutConstraints = (function () {
         rhs: value, strength: strength,
         terms: [{ box: box, field: field, coef: 1 }] });
     }
+    // gapAfter: returns the gap after.
     function gapAfter(id, before, after, axis, gap,
         strength) {
       // after.pos - before.pos - before.size = gap
@@ -270,6 +293,7 @@ var LayoutConstraints = (function () {
           { box: before, field: pos, coef: -1 },
           { box: before, field: size, coef: -1 }] });
     }
+    // equalSize: returns the equal size.
     function equalSize(id, a, b, axis, strength) {
       var size = axis === "y" ? "h" : "w";
       return addConstraint({ id: id, relation: "eq",
@@ -277,6 +301,7 @@ var LayoutConstraints = (function () {
           { box: a, field: size, coef: 1 },
           { box: b, field: size, coef: -1 }] });
     }
+    // setSettings: applies validated settings.
     function setSettings(raw) {
       var v = validateSettings(raw, settings);
       if (!v.settings)
@@ -285,6 +310,7 @@ var LayoutConstraints = (function () {
       return { ok: true, settings: view().settings,
         intents: [] };
     }
+    // setContainer: sets the container.
     function setContainer(raw) {
       if (!isObj(raw)) return { ok: false,
         error: "bad-container" };
@@ -296,6 +322,7 @@ var LayoutConstraints = (function () {
       return { ok: true, container: { w: w, h: h } };
     }
 
+    // constraintError: reports the constraint.
     function constraintError(c, vars) {
       var sum = 0;
       c.terms.forEach(function (t) {
@@ -303,6 +330,7 @@ var LayoutConstraints = (function () {
       });
       return sum - c.rhs;
     }
+    // violated: returns the violated.
     function violated(c, error) {
       if (c.relation === "eq")
         return Math.abs(error) > settings.epsilon;
@@ -352,6 +380,7 @@ var LayoutConstraints = (function () {
           v.y = clamp(v.y, -MAX_COORD, MAX_COORD);
         });
       }
+      // project: projects.
       function project(c) {
         var error = constraintError(c, vars);
         if (!violated(c, error)) return 0;
@@ -371,6 +400,7 @@ var LayoutConstraints = (function () {
         });
         return moved;
       }
+      // worstError: reports the worst.
       function worstError(strengths) {
         var worst = 0;
         ordered.forEach(function (cid) {
@@ -383,6 +413,7 @@ var LayoutConstraints = (function () {
         });
         return worst;
       }
+      // cloneVars: returns the clone vars.
       function cloneVars() {
         var out = Object.create(null);
         boxOrder.forEach(function (id) {
@@ -504,6 +535,8 @@ var LayoutConstraints = (function () {
         iterations: iterations, intents: intents };
     }
 
+    // view: builds the read-only view of the current state.
+    // UI: layout constraints surface descriptor/view.
     function view() {
       var s = {};
       Object.keys(settings).forEach(function (k) {
@@ -537,6 +570,8 @@ var LayoutConstraints = (function () {
       setContainer: setContainer,
       solve: solve,
       view: view,
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: layout constraints surface descriptor/view.
       descriptor: function () {
         var kids = [{ kind: "label",
           label: "Layout " + boxOrder.length +
@@ -560,6 +595,8 @@ var LayoutConstraints = (function () {
           children: [{ kind: "col",
             children: kids }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1,
           settings: view().settings,
@@ -568,6 +605,7 @@ var LayoutConstraints = (function () {
           constraints: view().constraints,
           stats: view().stats };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) || hasSecret(snap, 0))
           return { ok: false, error: "bad-snapshot" };
@@ -607,6 +645,7 @@ var LayoutConstraints = (function () {
           boxes: boxOrder.length,
           constraints: constraintOrder.length };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

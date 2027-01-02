@@ -24,20 +24,28 @@ var RichTextInput = (function () {
     "token|api[-_]?key|credential|private[-_]?key",
     "i");
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, cap) {
     if (typeof v !== "string") return "";
     // Keep \n and \t; drop other controls.
     return v.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g,
       "").slice(0, cap);
   }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(v, depth) {
     if (!isObj(v) && !Array.isArray(v)) return false;
     if (depth > 6) return true;
@@ -49,6 +57,7 @@ var RichTextInput = (function () {
     }
     return false;
   }
+  // validHref: reports whether it is valid the href.
   function validHref(href) {
     if (typeof href !== "string" || href.length > 2048)
       return null;
@@ -57,16 +66,19 @@ var RichTextInput = (function () {
         !/[\s\x00-\x1f]/.test(h)) return h;
     return null;
   }
+  // marksKey: returns the marks key.
   function marksKey(m) {
     return (m.bold ? "b" : "") + (m.italic ? "i" : "") +
       (m.underline ? "u" : "") + (m.code ? "c" : "") +
       "|" + (m.link || "");
   }
+  // cloneMarks: returns the clone marks.
   function cloneMarks(m) {
     return { bold: !!m.bold, italic: !!m.italic,
       underline: !!m.underline, code: !!m.code,
       link: m.link || null };
   }
+  // normalizeMarks: normalizes the marks.
   function normalizeMarks(raw) {
     var m = { bold: false, italic: false,
       underline: false, code: false, link: null };
@@ -77,6 +89,8 @@ var RichTextInput = (function () {
     return m;
   }
 
+  // createRichTextInput: creates the rich text input model with
+  // validated state and intents.
   function createRichTextInput(opts) {
     opts = isObj(opts) && !hasSecret(opts, 0)
       ? opts : {};
@@ -90,21 +104,26 @@ var RichTextInput = (function () {
       compositions: 0 };
     var listeners = [];
 
+    // emit: notifies subscribers of a state change.
     function emit(event) {
       listeners.slice().forEach(function (fn) {
         try { fn(event); } catch (e) { /* host bug */ }
       });
     }
+    // plainText: returns the plain text.
     function plainText() {
       return runs.map(function (r) {
         return r.text;
       }).join("");
     }
+    // length: returns the length.
     function length() { return plainText().length; }
+    // selRange: returns the sel range.
     function selRange() {
       return { start: Math.min(anchor, focus),
         end: Math.max(anchor, focus) };
     }
+    // normalize: normalises a value into the model form.
     function normalize() {
       var out = [];
       runs.forEach(function (r) {
@@ -118,6 +137,7 @@ var RichTextInput = (function () {
       });
       runs = out.slice(0, MAX_RUNS);
     }
+    // marksAt: returns the marks at.
     function marksAt(offset) {
       // Marks of the char before the caret (or
       // after, at document start).
@@ -133,6 +153,7 @@ var RichTextInput = (function () {
       return { bold: false, italic: false,
         underline: false, code: false, link: null };
     }
+    // splitAt: splits the at.
     function splitAt(offset) {
       // Ensure a run boundary at offset.
       var pos = 0;
@@ -150,12 +171,14 @@ var RichTextInput = (function () {
         pos += len;
       }
     }
+    // snapshotState: returns the snapshot state.
     function snapshotState() {
       return { runs: runs.map(function (r) {
           return { text: r.text,
             marks: cloneMarks(r.marks) };
         }), anchor: anchor, focus: focus };
     }
+    // pushUndo: pushes the current state onto the undo stack.
     function pushUndo(op) {
       // Consecutive single inserts coalesce into
       // one undo step (typing a word, not a letter).
@@ -167,6 +190,7 @@ var RichTextInput = (function () {
       redoStack = [];
       lastOp = op;
     }
+    // applyState: applies a validated state object.
     function applyState(state) {
       runs = state.runs.map(function (r) {
         return { text: r.text,
@@ -177,6 +201,7 @@ var RichTextInput = (function () {
       pendingMarks = null;
       normalize();
     }
+    // changeIntent: builds the change intent for the host.
     function changeIntent(op, nowMs) {
       stats.edits++;
       return { type: "rich-text-change", op: op,
@@ -184,6 +209,7 @@ var RichTextInput = (function () {
         selectionStart: selRange().start,
         selectionEnd: selRange().end, atMs: nowMs };
     }
+    // deleteRange: deletes the range.
     function deleteRange(start, end) {
       if (end <= start) return;
       splitAt(start);
@@ -197,6 +223,7 @@ var RichTextInput = (function () {
       runs = kept;
       normalize();
     }
+    // insertAt: inserts the at.
     function insertAt(offset, text, marks) {
       splitAt(offset);
       var pos = 0, at = runs.length;
@@ -209,6 +236,7 @@ var RichTextInput = (function () {
         marks: cloneMarks(marks) });
       normalize();
     }
+    // setDocument: sets the document.
     function setDocument(raw) {
       raw = isObj(raw) ? raw : {};
       if (hasSecret(raw, 0))
@@ -258,6 +286,7 @@ var RichTextInput = (function () {
         intents: [changeIntent("set-document",
           num(raw.nowMs))] };
     }
+    // setSelection: sets the selection.
     function setSelection(raw) {
       raw = isObj(raw) ? raw : {};
       var a = num(raw.anchor), f = num(raw.focus);
@@ -280,6 +309,7 @@ var RichTextInput = (function () {
           selectionEnd: selRange().end,
           atMs: num(raw.nowMs) }] };
     }
+    // insertText: inserts the text.
     function insertText(raw) {
       raw = isObj(raw) ? raw : {};
       if (composition)
@@ -305,6 +335,7 @@ var RichTextInput = (function () {
         intents: [changeIntent("insert",
           num(raw.nowMs))] };
     }
+    // deleteSelection: deletes the selection.
     function deleteSelection(op, nowMs) {
       var range = selRange();
       if (range.end <= range.start)
@@ -317,6 +348,7 @@ var RichTextInput = (function () {
       return { ok: true, caret: focus,
         intents: [changeIntent(op, nowMs)] };
     }
+    // backspace: returns the backspace.
     function backspace(raw) {
       raw = isObj(raw) ? raw : {};
       if (composition)
@@ -337,6 +369,7 @@ var RichTextInput = (function () {
         intents: [changeIntent("backspace",
           num(raw.nowMs))] };
     }
+    // deleteForward: deletes the forward.
     function deleteForward(raw) {
       raw = isObj(raw) ? raw : {};
       if (composition)
@@ -357,6 +390,7 @@ var RichTextInput = (function () {
         intents: [changeIntent("delete-forward",
           num(raw.nowMs))] };
     }
+    // toggleMark: toggles the mark.
     function toggleMark(raw) {
       raw = isObj(raw) ? raw : {};
       var mark = raw.mark;
@@ -420,6 +454,7 @@ var RichTextInput = (function () {
           selectionEnd: range.end,
           atMs: num(raw.nowMs) }] };
     }
+    // moveCaret: moves the caret.
     function moveCaret(raw) {
       raw = isObj(raw) ? raw : {};
       var key = typeof raw.key === "string"
@@ -472,6 +507,7 @@ var RichTextInput = (function () {
           selectionEnd: selRange().end,
           atMs: num(raw.nowMs) }] };
     }
+    // undo: undoes the last change.
     function undo(raw) {
       raw = isObj(raw) ? raw : {};
       if (composition)
@@ -488,6 +524,7 @@ var RichTextInput = (function () {
         intents: [changeIntent("undo",
           num(raw.nowMs))] };
     }
+    // redo: redoes the last undone change.
     function redo(raw) {
       raw = isObj(raw) ? raw : {};
       if (composition)
@@ -520,6 +557,7 @@ var RichTextInput = (function () {
           phase: "start", text: "", caret: focus,
           atMs: num(raw.nowMs) }] };
     }
+    // compositionUpdate: updates the composition.
     function compositionUpdate(raw) {
       raw = isObj(raw) ? raw : {};
       if (!composition)
@@ -533,6 +571,7 @@ var RichTextInput = (function () {
             composition.text.length,
           atMs: num(raw.nowMs) }] };
     }
+    // compositionCommit: commits the composition.
     function compositionCommit(raw) {
       raw = isObj(raw) ? raw : {};
       if (!composition)
@@ -556,6 +595,7 @@ var RichTextInput = (function () {
       return { ok: true, caret: focus,
         intents: intents };
     }
+    // compositionCancel: cancels the composition.
     function compositionCancel(raw) {
       raw = isObj(raw) ? raw : {};
       if (!composition)
@@ -568,6 +608,7 @@ var RichTextInput = (function () {
           phase: "cancel", text: "", caret: focus,
           atMs: num(raw.nowMs) }] };
     }
+    // copySelection: copies the selection.
     function copySelection(raw) {
       raw = isObj(raw) ? raw : {};
       var range = selRange();
@@ -578,6 +619,8 @@ var RichTextInput = (function () {
           text: text, length: text.length,
           atMs: num(raw.nowMs) }] };
     }
+    // view: builds the read-only view of the current state.
+    // UI: rich text input surface descriptor/view.
     function view() {
       var range = selRange();
       return { text: plainText(),
@@ -623,6 +666,8 @@ var RichTextInput = (function () {
       copySelection: copySelection,
       plainText: plainText,
       view: view,
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: rich text input surface descriptor/view.
       descriptor: function () {
         var text = plainText();
         var preview = text.length > 80
@@ -638,6 +683,8 @@ var RichTextInput = (function () {
                   ? ", composing" : ""),
               dim: true }] }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1,
           runs: runs.map(function (r) {
@@ -649,6 +696,7 @@ var RichTextInput = (function () {
           // history never snapshot.
           stats: view().stats };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) || hasSecret(snap, 0))
           return { ok: false, error: "bad-snapshot" };
@@ -670,6 +718,7 @@ var RichTextInput = (function () {
         return { ok: true, length: len,
           runs: runs.length };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

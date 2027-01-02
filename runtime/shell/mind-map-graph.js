@@ -19,14 +19,20 @@ var MindMapGraph = (function () {
     green: 1, amber: 1, red: 1, pink: 1, grey: 1 };
   var SIDES = { left: 1, right: 1, auto: 1 };
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(v, depth) {
     if (!isObj(v) && !Array.isArray(v)) return false;
     if (depth > 8) return true;
@@ -38,16 +44,21 @@ var MindMapGraph = (function () {
     }
     return false;
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(/[\u0000-\u001f\u007f]/g, " ")
       .replace(/\s+/g, " ")
       .replace(/^\s+|\s+$/g, "").slice(0, cap);
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
 
+  // createMindMapGraph: creates the mind map graph model with validated
+  // state and intents.
   function createMindMapGraph(opts) {
     opts = isObj(opts) && !hasSecret(opts, 0)
       ? opts : {};
@@ -57,6 +68,7 @@ var MindMapGraph = (function () {
       removed: 0, invalid: 0 };
     var listeners = [];
 
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       return { ok: false, error: code,
@@ -66,6 +78,7 @@ var MindMapGraph = (function () {
             ? input.slice(0, 64) : null,
           atMs: num(nowMs) }] };
     }
+    // nodeOf: returns the node of.
     function nodeOf(m, id) {
       var found = null;
       m.nodes.forEach(function (n) {
@@ -73,6 +86,7 @@ var MindMapGraph = (function () {
       });
       return found;
     }
+    // childrenOf: returns the children of.
     function childrenOf(m, id) {
       return m.nodes.filter(function (n) {
         return n.parentId === id;
@@ -81,6 +95,7 @@ var MindMapGraph = (function () {
           (a.id < b.id ? -1 : 1);
       });
     }
+    // depthOf: returns the depth of.
     function depthOf(m, id) {
       var depth = 0, n = nodeOf(m, id);
       while (n && n.parentId) {
@@ -90,6 +105,7 @@ var MindMapGraph = (function () {
       }
       return depth;
     }
+    // subtreeIds: returns the subtree ids.
     function subtreeIds(m, id) {
       var out = [], stack = [id];
       while (stack.length) {
@@ -101,10 +117,12 @@ var MindMapGraph = (function () {
       }
       return out;
     }
+    // isDescendant: reports whether the descendant condition holds.
     function isDescendant(m, id, ancestorId) {
       return subtreeIds(m, ancestorId)
         .indexOf(id) >= 0;
     }
+    // sideOf: returns the side of.
     function sideOf(m, node) {
       if (node.parentId === null) return "root";
       var n = node;
@@ -123,6 +141,7 @@ var MindMapGraph = (function () {
     function layout(m) {
       var pos = Object.create(null);
       var row = { left: 0, right: 0 };
+      // place: places.
       function place(id) {
         var n = nodeOf(m, id);
         var kids = n.collapsed ? []
@@ -159,6 +178,7 @@ var MindMapGraph = (function () {
       });
       return pos;
     }
+    // cleanNode: returns the clean node.
     function cleanNode(m, raw, existing) {
       raw = isObj(raw) ? raw : {};
       var base = existing || {};
@@ -191,6 +211,7 @@ var MindMapGraph = (function () {
         note: cleanText(raw.note !== undefined
           ? raw.note : base.note, 500) };
     }
+    // defineMap: returns the define map.
     function defineMap(raw) {
       raw = isObj(raw) ? raw : {};
       if (!ID_RE.test(raw.id || "") ||
@@ -273,6 +294,7 @@ var MindMapGraph = (function () {
       return { ok: true, id: m.id,
         nodes: m.nodes.length, intents: [] };
     }
+    // cleanLink: links the clean.
     function cleanLink(m, raw) {
       raw = isObj(raw) ? raw : {};
       if (!ID_RE.test(raw.id || "") ||
@@ -288,9 +310,11 @@ var MindMapGraph = (function () {
         fromId: raw.fromId, toId: raw.toId,
         label: cleanText(raw.label, 80) };
     }
+    // mapOf: returns the map of.
     function mapOf(raw) {
       return byId[isObj(raw) ? raw.mapId : null];
     }
+    // addNode: adds the node.
     function addNode(raw) {
       raw = isObj(raw) ? raw : {};
       var m = mapOf(raw);
@@ -333,6 +357,7 @@ var MindMapGraph = (function () {
           depth: depthOf(m, n.id),
           atMs: num(raw.nowMs) }] };
     }
+    // addChild: adds the child.
     function addChild(raw) {
       raw = isObj(raw) ? raw : {};
       return addNode({ mapId: raw.mapId, id: raw.id,
@@ -340,6 +365,7 @@ var MindMapGraph = (function () {
         color: raw.color, side: raw.side,
         nowMs: raw.nowMs });
     }
+    // addSibling: adds the sibling.
     function addSibling(raw) {
       raw = isObj(raw) ? raw : {};
       var m = mapOf(raw);
@@ -352,6 +378,7 @@ var MindMapGraph = (function () {
         order: sib.order + 1, color: sib.color,
         nowMs: raw.nowMs });
     }
+    // moveNode: moves the node.
     function moveNode(raw) {
       raw = isObj(raw) ? raw : {};
       var m = mapOf(raw);
@@ -404,6 +431,7 @@ var MindMapGraph = (function () {
           fromParentId: fromParent, order: n.order,
           side: sideOf(m, n), atMs: num(raw.nowMs) }] };
     }
+    // removeNode: removes the node.
     function removeNode(raw) {
       raw = isObj(raw) ? raw : {};
       var m = mapOf(raw);
@@ -432,6 +460,7 @@ var MindMapGraph = (function () {
           removedLinks: linksBefore - m.links.length,
           atMs: num(raw.nowMs) }] };
     }
+    // addLink: adds the link.
     function addLink(raw) {
       raw = isObj(raw) ? raw : {};
       var m = mapOf(raw);
@@ -452,6 +481,7 @@ var MindMapGraph = (function () {
           action: "add", fromId: link.fromId,
           toId: link.toId, atMs: num(raw.nowMs) }] };
     }
+    // removeLink: removes the link.
     function removeLink(raw) {
       raw = isObj(raw) ? raw : {};
       var m = mapOf(raw);
@@ -472,6 +502,7 @@ var MindMapGraph = (function () {
           action: "remove", fromId: found.fromId,
           toId: found.toId, atMs: num(raw.nowMs) }] };
     }
+    // setCollapsed: sets the collapsed.
     function setCollapsed(raw) {
       raw = isObj(raw) ? raw : {};
       var m = mapOf(raw);
@@ -491,6 +522,7 @@ var MindMapGraph = (function () {
           selectedId: m.selectedId, visible: visible,
           atMs: num(raw.nowMs) }] };
     }
+    // selectNode: selects the node.
     function selectNode(raw) {
       raw = isObj(raw) ? raw : {};
       var m = mapOf(raw);
@@ -515,6 +547,7 @@ var MindMapGraph = (function () {
             }).length,
           atMs: num(raw.nowMs) }] };
     }
+    // navigate: navigates to a location.
     function navigate(raw) {
       raw = isObj(raw) ? raw : {};
       var m = mapOf(raw);
@@ -544,6 +577,7 @@ var MindMapGraph = (function () {
       r.moved = true;
       return r;
     }
+    // setSearch: sets the search.
     function setSearch(raw) {
       raw = isObj(raw) ? raw : {};
       var m = mapOf(raw);
@@ -559,6 +593,7 @@ var MindMapGraph = (function () {
       return { ok: true, mapId: m.id,
         query: m.search, hits: hits, intents: [] };
     }
+    // beginEdit: begins the edit.
     function beginEdit(raw) {
       raw = isObj(raw) ? raw : {};
       var m = mapOf(raw);
@@ -569,6 +604,7 @@ var MindMapGraph = (function () {
       return { ok: true, mapId: m.id, nodeId: n.id,
         text: n.text, intents: [] };
     }
+    // commitEdit: commits the edit.
     function commitEdit(raw) {
       raw = isObj(raw) ? raw : {};
       var m = mapOf(raw);
@@ -582,6 +618,7 @@ var MindMapGraph = (function () {
         text: raw.text, parentId: n.parentId,
         nowMs: raw.nowMs });
     }
+    // mapView: returns the map view.
     function mapView(m) {
       var pos = layout(m);
       var maxDepth = 0;
@@ -616,6 +653,8 @@ var MindMapGraph = (function () {
     (Array.isArray(opts.maps)
       ? opts.maps : []).forEach(defineMap);
 
+    // view: builds the read-only view of the current state.
+    // UI: mind map graph surface descriptor/view.
     function view() {
       return { maps: maps.map(mapView),
         stats: clone(stats) };
@@ -630,6 +669,8 @@ var MindMapGraph = (function () {
       selectNode: selectNode, navigate: navigate,
       setSearch: setSearch, beginEdit: beginEdit,
       commitEdit: commitEdit, view: view,
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: mind map graph surface descriptor/view.
       descriptor: function () {
         var kids = [];
         view().maps.forEach(function (m) {
@@ -652,6 +693,8 @@ var MindMapGraph = (function () {
           children: [{ kind: "col",
             children: kids }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1,
           maps: maps.map(function (m) {
@@ -661,6 +704,7 @@ var MindMapGraph = (function () {
               links: clone(m.links) };
           }), stats: clone(stats) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) || hasSecret(snap, 0) ||
             !Array.isArray(snap.maps))
@@ -684,6 +728,7 @@ var MindMapGraph = (function () {
           });
         return { ok: true, maps: maps.length };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

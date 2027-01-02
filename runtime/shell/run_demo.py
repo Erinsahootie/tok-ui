@@ -18,13 +18,15 @@ SHELL = os.path.dirname(os.path.abspath(__file__))
 RT = os.path.dirname(SHELL)
 TOKUI_DIR = os.path.dirname(RT)
 WORKSPACE = os.path.dirname(TOKUI_DIR)
-DAEMON_DIR = os.path.join(WORKSPACE, "infektedpc", "rustos",
+DAEMON_DIR = os.path.join(WORKSPACE, "example-owner", "rustos",
                           "rust-services")
 
 def run(cmd, **kw):
+    """Runs the program under test and returns its outputs."""
     return subprocess.run(cmd, capture_output=True, text=True, **kw)
 
 def main():
+    """Program entry point."""
     for cmd in (["sh", os.path.join(RT, "build.sh")],
                 ["sh", os.path.join(TOKUI_DIR, "build.sh")]):
         r = run(cmd, timeout=600)

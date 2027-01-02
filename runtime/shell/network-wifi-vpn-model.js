@@ -49,23 +49,33 @@ var NetworkWifiVpnModel = (function () {
   var KIND_PRIORITY = { ethernet: 0, wifi: 1,
     cellular: 2, vpn: 3, other: 4, loopback: 5 };
 
+  // clean: returns trimmed, control-character-free text capped in
+  // length, or null.
   function clean(s, cap) {
     if (typeof s !== "string") return null;
     s = s.replace(/[\x00-\x1f\x7f]/g, "")
       .replace(/^\s+|\s+$/g, "");
     return s ? s.slice(0, cap) : null;
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return (typeof v === "number" && isFinite(v)) ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return Math.max(lo, Math.min(hi, v));
   }
+  // inList: reports whether a value is in an allowed list.
   function inList(list, v) { return list.indexOf(v) >= 0; }
+  // clone: deep-clones a plain data value.
   function clone(v) { return JSON.parse(JSON.stringify(v)); }
+  // fieldKey: returns the normalised key used to spot secret fields.
   function fieldKey(k) {
     return String(k).toLowerCase().replace(/[^a-z0-9]/g, "");
   }
+  // secretFieldIn: reports whether an object carries a secret-named
+  // field.
   function secretFieldIn(raw) {
     if (!raw || typeof raw !== "object") return null;
     var keys = Object.keys(raw);
@@ -76,6 +86,7 @@ var NetworkWifiVpnModel = (function () {
         return keys[i];
     return null;
   }
+  // validIpv4: reports whether it is valid the ipv4.
   function validIpv4(s) {
     if (typeof s !== "string") return false;
     var parts = s.split(".");
@@ -87,12 +98,14 @@ var NetworkWifiVpnModel = (function () {
     }
     return true;
   }
+  // validIpv6: reports whether it is valid the ipv6.
   function validIpv6(s) {
     if (typeof s !== "string" || s.length > 45)
       return false;
     if (!/^[0-9a-fA-F:]+$/.test(s)) return false;
     var halves = s.split("::");
     if (halves.length > 2) return false;
+    // groups: returns the groups.
     function groups(part) {
       if (!part) return 0;
       var gs = part.split(":");
@@ -106,9 +119,11 @@ var NetworkWifiVpnModel = (function () {
     var right = groups(halves[1]);
     return right >= 0 && left + right < 8;
   }
+  // validIp: reports whether it is valid the ip.
   function validIp(s) {
     return validIpv4(s) || validIpv6(s);
   }
+  // validCidr: reports whether it is valid the cidr.
   function validCidr(s) {
     if (typeof s !== "string") return false;
     var at = s.lastIndexOf("/");
@@ -120,21 +135,25 @@ var NetworkWifiVpnModel = (function () {
     if (validIpv6(ip)) return n <= 128;
     return false;
   }
+  // validHostname: reports whether it is valid the hostname.
   function validHostname(s) {
     return typeof s === "string" && s.length <= 253 &&
       /^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?)*$/
         .test(s);
   }
+  // validMac: reports whether it is valid the mac.
   function validMac(s) {
     return typeof s === "string" &&
       /^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$/.test(s);
   }
+  // validSsid: reports whether it is valid the ssid.
   function validSsid(s) {
     // SSIDs are up to 32 bytes; model keeps printable
     // text only, control chars refuse the record.
     return typeof s === "string" && s.length >= 1 &&
       s.length <= 32 && !/[\x00-\x1f\x7f]/.test(s);
   }
+  // signalBars: returns the signal bars.
   function signalBars(pct) {
     if (pct === null) return null;
     if (pct >= 80) return 4;
@@ -144,6 +163,8 @@ var NetworkWifiVpnModel = (function () {
     return 0;
   }
 
+  // createNetwork: creates the network model with validated state and
+  // intents.
   function createNetwork(opts) {
     opts = opts || {};
     var settings = {
@@ -168,6 +189,7 @@ var NetworkWifiVpnModel = (function () {
     var seq = 0;
     var undoStack = [], redoStack = [], listeners = [];
 
+    // emit: notifies subscribers of a state change.
     function emit(kind, id) {
       for (var i = 0; i < listeners.length; i++) {
         try {
@@ -176,36 +198,43 @@ var NetworkWifiVpnModel = (function () {
         } catch (e) { /* host listener bug */ }
       }
     }
+    // state: returns the current state.
     function state() {
       return { settings: clone(settings),
         saved: clone(saved), vpns: clone(vpns), seq: seq };
     }
+    // applyState: applies a validated state object.
     function applyState(s) {
       settings = clone(s.settings);
       saved = clone(s.saved);
       vpns = clone(s.vpns);
       seq = Math.max(seq, s.seq || 0);
     }
+    // pushUndo: pushes the current state onto the undo stack.
     function pushUndo() {
       undoStack.push(state());
       if (undoStack.length > MAX_HISTORY) undoStack.shift();
       redoStack = [];
     }
+    // ifaceById: returns the iface by id.
     function ifaceById(id) {
       for (var i = 0; i < interfaces.length; i++)
         if (interfaces[i].id === id) return interfaces[i];
       return null;
     }
+    // savedById: returns the saved by id.
     function savedById(id) {
       for (var i = 0; i < saved.length; i++)
         if (saved[i].id === id) return saved[i];
       return null;
     }
+    // vpnById: returns the vpn by id.
     function vpnById(id) {
       for (var i = 0; i < vpns.length; i++)
         if (vpns[i].id === id) return vpns[i];
       return null;
     }
+    // validateInterface: validates the interface.
     function validateInterface(raw) {
       if (!raw || typeof raw !== "object")
         return { error: "not-an-object" };
@@ -272,6 +301,7 @@ var NetworkWifiVpnModel = (function () {
         rxBps: 0, txBps: 0, counterReset: false,
         metered: !!raw.metered } };
     }
+    // validateScanEntry: validates the scan entry.
     function validateScanEntry(raw) {
       if (!raw || typeof raw !== "object")
         return { error: "not-an-object" };
@@ -300,6 +330,7 @@ var NetworkWifiVpnModel = (function () {
         hidden: !!raw.hidden,
         enterprise: security.indexOf("enterprise") >= 0 } };
     }
+    // validateSaved: validates the saved.
     function validateSaved(raw, nowMs) {
       if (!raw || typeof raw !== "object")
         return { error: "not-an-object" };
@@ -326,6 +357,7 @@ var NetworkWifiVpnModel = (function () {
           Math.round(num(nowMs) || 0) :
           Math.round(raw.createdMs) } };
     }
+    // validateVpn: validates the vpn.
     function validateVpn(raw, nowMs) {
       if (!raw || typeof raw !== "object")
         return { error: "not-an-object" };
@@ -388,6 +420,7 @@ var NetworkWifiVpnModel = (function () {
           Math.round(num(nowMs) || 0) :
           Math.round(raw.createdMs) } };
     }
+    // ifaceView: returns the iface view.
     function ifaceView(i) {
       return { id: i.id, name: i.name, kind: i.kind,
         state: i.state, ssid: i.ssid, mac: i.mac,
@@ -400,6 +433,7 @@ var NetworkWifiVpnModel = (function () {
         counterReset: i.counterReset, metered: i.metered,
         pendingAction: pending["iface:" + i.id] || null };
     }
+    // savedView: returns the saved view.
     function savedView(n) {
       var connected = interfaces.some(function (i) {
         return i.kind === "wifi" &&
@@ -421,6 +455,7 @@ var NetworkWifiVpnModel = (function () {
         signalPct: seen ? seen.signalPct : null,
         bars: seen ? signalBars(seen.signalPct) : null };
     }
+    // vpnView: returns the vpn view.
     function vpnView(v, nowMs) {
       return { id: v.id, name: v.name,
         protocol: v.protocol, endpoint: v.endpoint,
@@ -437,6 +472,7 @@ var NetworkWifiVpnModel = (function () {
         rxBytes: v.rxBytes, txBytes: v.txBytes,
         pendingAction: pending["vpn:" + v.id] || null };
     }
+    // defaultInterface: returns the default interface.
     function defaultInterface() {
       var candidates = interfaces.filter(function (i) {
         return i.state === "connected" &&
@@ -466,6 +502,7 @@ var NetworkWifiVpnModel = (function () {
       });
       return candidates.length ? candidates[0] : null;
     }
+    // deriveConnectivity: derives the connectivity.
     function deriveConnectivity() {
       if (settings.airplaneMode) return "offline";
       var def = defaultInterface();
@@ -479,7 +516,9 @@ var NetworkWifiVpnModel = (function () {
     }
 
     var model = {
+      // settings: returns the current settings.
       settings: function () { return clone(settings); },
+      // setSettings: applies validated settings.
       setSettings: function (patch) {
         patch = patch || {};
         var secret = secretFieldIn(patch);
@@ -553,6 +592,7 @@ var NetworkWifiVpnModel = (function () {
             proxyHost: settings.proxyHost,
             proxyPort: settings.proxyPort } };
       },
+      // reportInterfaces: reports the interfaces.
       reportInterfaces: function (rawList, nowMs) {
         if (!(rawList instanceof Array))
           return { ok: false, error: "not-a-list" };
@@ -608,23 +648,28 @@ var NetworkWifiVpnModel = (function () {
           connectivity: connectivity,
           defaultInterface: model.defaultInterface() };
       },
+      // interfaces: returns the interfaces.
       interfaces: function () {
         return interfaces.map(ifaceView);
       },
+      // interfaceById: returns the interface by id.
       interfaceById: function (id) {
         var i = ifaceById(id);
         return i ? ifaceView(i) : null;
       },
+      // defaultInterface: returns the default interface.
       defaultInterface: function () {
         var def = defaultInterface();
         return def ? ifaceView(def) : null;
       },
+      // connectivity: returns the connectivity.
       connectivity: function () {
         return { state: connectivity,
           captivePortalUrl: captivePortalUrl,
           defaultInterface: model.defaultInterface(),
           stale: stale, lastReportMs: lastReportMs };
       },
+      // reportConnectivity: reports the connectivity.
       reportConnectivity: function (stateName, opts) {
         opts = opts || {};
         if (!inList(CONNECTIVITY, stateName))
@@ -636,6 +681,7 @@ var NetworkWifiVpnModel = (function () {
         return { ok: true, connectivity: connectivity,
           captivePortalUrl: captivePortalUrl };
       },
+      // requestScan: requests the scan.
       requestScan: function () {
         if (!settings.wifiEnabled ||
             settings.airplaneMode)
@@ -646,6 +692,7 @@ var NetworkWifiVpnModel = (function () {
         emit("scan-requested", null);
         return { ok: true, intent: { type: "wifi-scan" } };
       },
+      // reportScan: reports the scan.
       reportScan: function (rawList, nowMs) {
         if (!(rawList instanceof Array))
           return { ok: false, error: "not-a-list" };
@@ -671,6 +718,7 @@ var NetworkWifiVpnModel = (function () {
         return { ok: true, results: scan.length,
           scanAtMs: scanAtMs };
       },
+      // scanResults: scans the results.
       scanResults: function () {
         var groups = {}, order = [];
         scan.forEach(function (entry) {
@@ -701,6 +749,7 @@ var NetworkWifiVpnModel = (function () {
             }) };
         });
       },
+      // savedNetworks: returns the saved networks.
       savedNetworks: function () {
         return saved.slice(0).sort(function (a, b) {
           if (b.priority !== a.priority)
@@ -708,6 +757,7 @@ var NetworkWifiVpnModel = (function () {
           return a.ssid < b.ssid ? -1 : 1;
         }).map(savedView);
       },
+      // addSavedNetwork: adds the saved network.
       addSavedNetwork: function (raw, nowMs) {
         if (saved.length >= MAX_SAVED)
           return { ok: false, error: "saved-full" };
@@ -725,6 +775,7 @@ var NetworkWifiVpnModel = (function () {
         emit("saved-added", v.network.id);
         return { ok: true, network: savedView(v.network) };
       },
+      // updateSavedNetwork: updates the saved network.
       updateSavedNetwork: function (id, patch, nowMs) {
         var n = savedById(id);
         if (!n) return { ok: false, error: "unknown-network" };
@@ -748,6 +799,7 @@ var NetworkWifiVpnModel = (function () {
         emit("saved-updated", id);
         return { ok: true, network: savedView(v.network) };
       },
+      // requestConnectWifi: requests the connect wifi.
       requestConnectWifi: function (idOrSsid, opts) {
         opts = opts || {};
         if (!settings.wifiEnabled ||
@@ -783,6 +835,7 @@ var NetworkWifiVpnModel = (function () {
           hidden: network ? network.hidden :
             !!opts.hidden } };
       },
+      // reportWifiResult: reports the wifi result.
       reportWifiResult: function (ssid, ok, error, nowMs) {
         delete pending["wifi:" + ssid];
         if (ok) {
@@ -797,6 +850,7 @@ var NetworkWifiVpnModel = (function () {
           error: ok ? null :
             clean(error, 200) || "connect-failed" };
       },
+      // requestDisconnectWifi: requests the disconnect wifi.
       requestDisconnectWifi: function () {
         var wifi = interfaces.filter(function (i) {
           return i.kind === "wifi" &&
@@ -809,6 +863,7 @@ var NetworkWifiVpnModel = (function () {
           type: "wifi-disconnect", interfaceId: wifi.id,
           ssid: wifi.ssid } };
       },
+      // requestForgetNetwork: requests the forget network.
       requestForgetNetwork: function (id, opts) {
         opts = opts || {};
         var n = savedById(id);
@@ -823,11 +878,13 @@ var NetworkWifiVpnModel = (function () {
         return { ok: true, intent: {
           type: "wifi-forget", savedId: id, ssid: n.ssid } };
       },
+      // vpns: returns the vpns.
       vpns: function (nowMs) {
         return vpns.map(function (v) {
           return vpnView(v, nowMs);
         });
       },
+      // addVpn: adds the vpn.
       addVpn: function (raw, nowMs) {
         if (vpns.length >= MAX_VPNS)
           return { ok: false, error: "vpns-full" };
@@ -840,6 +897,7 @@ var NetworkWifiVpnModel = (function () {
         emit("vpn-added", v.vpn.id);
         return { ok: true, vpn: vpnView(v.vpn, nowMs) };
       },
+      // updateVpn: updates the vpn.
       updateVpn: function (id, patch, nowMs) {
         var current = vpnById(id);
         if (!current)
@@ -867,6 +925,7 @@ var NetworkWifiVpnModel = (function () {
         emit("vpn-updated", id);
         return { ok: true, vpn: vpnView(v.vpn, nowMs) };
       },
+      // removeVpn: removes the vpn.
       removeVpn: function (id, opts) {
         opts = opts || {};
         var v = vpnById(id);
@@ -884,6 +943,7 @@ var NetworkWifiVpnModel = (function () {
         return { ok: true, intent: {
           type: "vpn-remove", id: id, name: v.name } };
       },
+      // requestVpnConnect: requests the vpn connect.
       requestVpnConnect: function (id) {
         var v = vpnById(id);
         if (!v) return { ok: false, error: "unknown-vpn" };
@@ -906,6 +966,7 @@ var NetworkWifiVpnModel = (function () {
           dns: v.dns.slice(0),
           killSwitch: v.killSwitch } };
       },
+      // requestVpnDisconnect: requests the vpn disconnect.
       requestVpnDisconnect: function (id) {
         var v = vpnById(id);
         if (!v) return { ok: false, error: "unknown-vpn" };
@@ -919,6 +980,7 @@ var NetworkWifiVpnModel = (function () {
         return { ok: true, intent: {
           type: "vpn-disconnect", id: id, name: v.name } };
       },
+      // reportVpnState: reports the vpn state.
       reportVpnState: function (id, stateName, report,
           nowMs) {
         var v = vpnById(id);
@@ -949,6 +1011,7 @@ var NetworkWifiVpnModel = (function () {
           connectivity: connectivity,
           defaultInterface: model.defaultInterface() };
       },
+      // usage: prints usage for.
       usage: function (sinceMs) {
         var list = usageSamples.filter(function (s) {
           return sinceMs === undefined ||
@@ -972,6 +1035,7 @@ var NetworkWifiVpnModel = (function () {
           fromMs: list[0].atMs,
           toMs: list[list.length - 1].atMs };
       },
+      // requestDiagnostic: requests the diagnostic.
       requestDiagnostic: function (kind, target) {
         if (!inList(["ping", "dns", "traceroute"], kind))
           return { ok: false, error: "bad-kind" };
@@ -988,6 +1052,7 @@ var NetworkWifiVpnModel = (function () {
           type: "network-diagnostic", kind: kind,
           target: cleanTarget } };
       },
+      // reportDiagnostic: reports the diagnostic.
       reportDiagnostic: function (kind, target, result,
           nowMs) {
         result = result || {};
@@ -1006,9 +1071,11 @@ var NetworkWifiVpnModel = (function () {
         emit("diagnostic", entry.target);
         return { ok: true, diagnostic: clone(entry) };
       },
+      // diagnostics: returns the diagnostics.
       diagnostics: function () {
         return clone(diagnostics);
       },
+      // stats: returns counts summarising the model state.
       stats: function (nowMs) {
         return { interfaces: interfaces.length,
           connected: interfaces.filter(function (i) {
@@ -1024,6 +1091,8 @@ var NetworkWifiVpnModel = (function () {
           connectivity: connectivity, stale: stale,
           usage: model.usage() };
       },
+      // view: builds the read-only view of the current state.
+      // UI: network wifi vpn surface descriptor/view.
       view: function (nowMs) {
         return { settings: clone(settings),
           connectivity: model.connectivity(),
@@ -1035,8 +1104,11 @@ var NetworkWifiVpnModel = (function () {
           canUndo: model.canUndo(),
           canRedo: model.canRedo() };
       },
+      // canUndo: reports whether undo is available.
       canUndo: function () { return undoStack.length > 0; },
+      // canRedo: reports whether redo is available.
       canRedo: function () { return redoStack.length > 0; },
+      // undo: undoes the last change.
       undo: function () {
         if (!undoStack.length)
           return { ok: false, error: "nothing-to-undo" };
@@ -1045,6 +1117,7 @@ var NetworkWifiVpnModel = (function () {
         emit("undo", null);
         return { ok: true, settings: clone(settings) };
       },
+      // redo: redoes the last undone change.
       redo: function () {
         if (!redoStack.length)
           return { ok: false, error: "nothing-to-redo" };
@@ -1053,6 +1126,8 @@ var NetworkWifiVpnModel = (function () {
         emit("redo", null);
         return { ok: true, settings: clone(settings) };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { settings: clone(settings),
           saved: clone(saved),
@@ -1074,6 +1149,7 @@ var NetworkWifiVpnModel = (function () {
           connectivity: "unknown",
           seq: seq };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap, nowMs) {
         if (!snap || typeof snap !== "object" ||
             !(snap.saved instanceof Array) ||
@@ -1195,6 +1271,7 @@ var NetworkWifiVpnModel = (function () {
         emit("restore", null);
         return { ok: true, errors: [], stale: true };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         listeners.push(fn);
         return function () {

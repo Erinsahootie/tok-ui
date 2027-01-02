@@ -20,34 +20,44 @@ var MathGraphExplorer = (function () {
     atan: Math.atan, sinh: Math.sinh,
     cosh: Math.cosh, tanh: Math.tanh,
     exp: Math.exp, log: Math.log,
+    // log10: returns the log10.
     log10: function (v) {
       return Math.log(v) / Math.LN10;
     },
     sqrt: Math.sqrt, abs: Math.abs,
     floor: Math.floor, ceil: Math.ceil,
     round: Math.round,
+    // sign: returns the sign.
     sign: function (v) {
       return v > 0 ? 1 : v < 0 ? -1 : 0;
     }
   };
   var CONSTS = { pi: Math.PI, e: Math.E,
     tau: Math.PI * 2 };
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
   }
+  // intIn: returns an integer in an inclusive range, or null.
   function intIn(v, lo, hi, fallback) {
     var n = num(v);
     return n === null ? fallback
       : clamp(Math.floor(n), lo, hi);
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(
@@ -55,19 +65,24 @@ var MathGraphExplorer = (function () {
       .slice(0, cap).replace(/\s+/g, " ")
       .replace(/^\s+|\s+$/g, "");
   }
+  // slug: builds a slug id from display text.
   function slug(v) {
     return cleanText(v, 64).toLowerCase()
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-+|-+$/g, "");
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
+  // round: rounds a number to the model precision.
   function round(v, places) {
     if (!isFinite(v)) return null;
     var f = Math.pow(10, places);
     return Math.round(v * f) / f;
   }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(raw) {
     if (!isObj(raw)) return null;
     var keys = ["apiKey", "token", "password",
@@ -112,6 +127,7 @@ var MathGraphExplorer = (function () {
     tokens.push({ kind: "end", value: "" });
     return tokens;
   }
+  // parse: parses.
   function parse(src) {
     if (typeof src !== "string" ||
         !cleanText(src, MAX_EXPR) ||
@@ -119,13 +135,17 @@ var MathGraphExplorer = (function () {
       return { ok: false, error: "bad-expression" };
     try {
       var tokens = tokenize(src), pos = 0;
+      // peek: returns the peek.
       function peek() { return tokens[pos]; }
+      // next: returns the next entry.
       function next() { return tokens[pos++]; }
+      // expect: returns the expect.
       function expect(kind) {
         if (peek().kind !== kind)
           throw new Error("expected-" + kind);
         next();
       }
+      // expr: returns the expr.
       function expr(depth) {
         if (depth > MAX_DEPTH)
           throw new Error("too-deep");
@@ -138,6 +158,7 @@ var MathGraphExplorer = (function () {
         }
         return node;
       }
+      // term: returns the term.
       function term(depth) {
         var node = factor(depth);
         for (;;) {
@@ -154,6 +175,7 @@ var MathGraphExplorer = (function () {
           } else return node;
         }
       }
+      // factor: returns the factor.
       function factor(depth) {
         var node = unary(depth);
         if (peek().kind === "^") {
@@ -165,6 +187,7 @@ var MathGraphExplorer = (function () {
         }
         return node;
       }
+      // unary: returns the unary.
       function unary(depth) {
         if (peek().kind === "-") {
           next();
@@ -177,6 +200,7 @@ var MathGraphExplorer = (function () {
         }
         return primary(depth);
       }
+      // primary: returns the primary.
       function primary(depth) {
         var t = next();
         if (t.kind === "number")
@@ -216,6 +240,7 @@ var MathGraphExplorer = (function () {
         error: String(err && err.message || err) };
     }
   }
+  // evaluateAst: returns the evaluate ast.
   function evaluateAst(node, x, params) {
     switch (node.op) {
       case "number": return node.value;
@@ -252,6 +277,8 @@ var MathGraphExplorer = (function () {
     "logistic": "1/(1+exp(-x))"
   };
 
+  // createMathGraphExplorer: creates the math graph explorer model with
+  // validated state and intents.
   function createMathGraphExplorer(opts) {
     opts = isObj(opts) ? opts : {};
     var functions = [], seq = 0;
@@ -264,6 +291,7 @@ var MathGraphExplorer = (function () {
       invalid: 0, evaluations: 0 };
     var listeners = [];
 
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       return { ok: false, error: code,
@@ -273,6 +301,7 @@ var MathGraphExplorer = (function () {
             ? input.slice(0, 64) : null,
           atMs: num(nowMs) }] };
     }
+    // findFn: finds the fn.
     function findFn(id) {
       var key = slug(id), found = null;
       functions.forEach(function (f) {
@@ -280,11 +309,13 @@ var MathGraphExplorer = (function () {
       });
       return found;
     }
+    // fnView: returns the fn view.
     function fnView(f) {
       return { id: f.id, name: f.name,
         expression: f.expression,
         visible: f.visible, color: f.color };
     }
+    // addFunction: adds the function.
     function addFunction(raw) {
       if (!isObj(raw)) return null;
       var expression = cleanText(
@@ -302,12 +333,14 @@ var MathGraphExplorer = (function () {
       functions.push(f);
       return f;
     }
+    // valueAt: returns the value at.
     function valueAt(f, x) {
       stats.evaluations++;
       var v = evaluateAst(f.ast, x, params);
       return typeof v === "number" && isFinite(v)
         ? v : null;
     }
+    // rangeOf: returns the range of.
     function rangeOf(raw) {
       var xMin = num(raw.xMin) === null
         ? viewport.xMin : raw.xMin;
@@ -320,6 +353,7 @@ var MathGraphExplorer = (function () {
     addFunction({ id: "f", name: "f",
       expression: "sin(x)" });
 
+    // functionOp: returns the function op.
     function functionOp(raw) {
       raw = isObj(raw) ? raw : {};
       if (hasSecret(raw))
@@ -382,6 +416,7 @@ var MathGraphExplorer = (function () {
           functions: functions.length,
           atMs: num(raw.nowMs) }] };
     }
+    // sample: samples.
     function sample(f, range, points) {
       var segments = [], current = [];
       var prevY = null;
@@ -409,6 +444,7 @@ var MathGraphExplorer = (function () {
       if (current.length > 1) segments.push(current);
       return segments;
     }
+    // graphOp: returns the graph op.
     function graphOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = cleanText(raw.action, 32) ||
@@ -495,7 +531,9 @@ var MathGraphExplorer = (function () {
           xMax: viewport.xMax,
           atMs: num(raw.nowMs) }] };
     }
+    // bisect: returns the bisect.
     function bisect(f, g, lo, hi) {
+      // diff: returns the diff.
       function diff(x) {
         var a = valueAt(f, x);
         var b = g ? valueAt(g, x) : 0;
@@ -515,6 +553,7 @@ var MathGraphExplorer = (function () {
       }
       return (lo + hi) / 2;
     }
+    // analysisOp: returns the analysis op.
     function analysisOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = cleanText(raw.action, 32) ||
@@ -573,6 +612,7 @@ var MathGraphExplorer = (function () {
         var n = intIn(raw.intervals, 2, 100000,
           2000);
         if (n % 2) n++;
+        // step: steps.
         var step = (b - a) / n, sum = 0, bad = 0;
         for (var k = 0; k <= n; k++) {
           var v = valueAt(f, a + step * k);
@@ -671,6 +711,7 @@ var MathGraphExplorer = (function () {
         atMs: num(raw.nowMs) }];
       return result;
     }
+    // paramOp: returns the param op.
     function paramOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = cleanText(raw.action, 32) ||
@@ -698,6 +739,7 @@ var MathGraphExplorer = (function () {
           c: params.c, d: params.d,
           atMs: num(raw.nowMs) }] };
     }
+    // exportMath: exports the math.
     function exportMath(raw) {
       raw = isObj(raw) ? raw : {};
       var format = cleanText(raw.format, 16) ||
@@ -742,6 +784,8 @@ var MathGraphExplorer = (function () {
           length: text.length,
           atMs: num(raw.nowMs) }] };
     }
+    // view: builds the read-only view of the current state.
+    // UI: math graph explorer surface descriptor/view.
     function view() {
       return { functions: functions.length,
         visible: functions.filter(function (f) {
@@ -758,12 +802,16 @@ var MathGraphExplorer = (function () {
       functionOp: functionOp, graphOp: graphOp,
       analysisOp: analysisOp, paramOp: paramOp,
       exportMath: exportMath, view: view,
+      // parseExpression: parses the expression.
       parseExpression: function (src) {
         var p = parse(src);
         return { ok: p.ok,
           error: p.ok ? null : p.error };
       },
+      // stats: returns counts summarising the model state.
       stats: function () { return clone(stats); },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1, seq: seq,
           functions: functions.map(fnView),
@@ -771,6 +819,7 @@ var MathGraphExplorer = (function () {
           viewport: clone(viewport),
           counters: clone(stats) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) ||
             !Array.isArray(snap.functions) ||
@@ -819,6 +868,7 @@ var MathGraphExplorer = (function () {
         return { ok: true,
           functions: functions.length };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

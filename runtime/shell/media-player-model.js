@@ -12,18 +12,25 @@ var MediaPlayerModel = (function () {
   var MAX_DURATION = 86400000; // 24h
   var REPEATS = ["off", "all", "one"];
 
+  // clean: returns trimmed, control-character-free text capped in
+  // length, or null.
   function clean(s, cap) {
     if (typeof s !== "string") return null;
     s = s.replace(/[\x00-\x1f\x7f]/g, "").replace(/^\s+|\s+$/g, "");
     return s ? s.slice(0, cap) : null;
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return (typeof v === "number" && isFinite(v)) ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : (v > hi ? hi : v);
   }
 
+  // createMediaPlayer: creates the media player model with validated
+  // state and intents.
   function createMediaPlayer(opts) {
     opts = opts || {};
     var queue = [];      // items in queue order
@@ -40,16 +47,19 @@ var MediaPlayerModel = (function () {
     var muted = false, volumeBeforeMute = volume;
     var listeners = [];
 
+    // emit: notifies subscribers of a state change.
     function emit(kind) {
       for (var i = 0; i < listeners.length; i++)
         listeners[i]({ kind: kind, state: state,
           currentId: currentId, positionMs: positionMs });
     }
+    // item: returns the item.
     function item(id) {
       for (var i = 0; i < queue.length; i++)
         if (queue[i].id === id) return queue[i];
       return null;
     }
+    // validate: validates.
     function validate(raw) {
       if (!raw || typeof raw !== "object")
         return { error: "not-an-object" };
@@ -66,10 +76,12 @@ var MediaPlayerModel = (function () {
         kind: kind, durationMs: Math.round(dur),
         src: clean(raw.src, 512) || "" } };
     }
+    // rebuildOrder: orders the rebuild.
     function rebuildOrder() {
       order = queue.map(function (q) { return q.id; });
       if (!shuffle) return;
       var s = shuffleSeed >>> 0 || 1;
+      // rnd: returns the rnd.
       function rnd() { // LCG, deterministic
         s = (s * 1664525 + 1013904223) >>> 0;
         return s / 4294967296;
@@ -85,12 +97,14 @@ var MediaPlayerModel = (function () {
         if (at > 0) { order.splice(at, 1); order.unshift(currentId); }
       }
     }
+    // intent: returns the intent.
     function intent(action, extra) {
       var it = { type: "media", action: action,
         id: currentId, positionMs: Math.round(positionMs) };
       if (extra) for (var k in extra) it[k] = extra[k];
       return it;
     }
+    // load: loads state from the host or a snapshot.
     function load(id, autoplay) {
       currentId = id; positionMs = 0; bufferedMs = 0;
       lastTickMs = null;
@@ -100,6 +114,7 @@ var MediaPlayerModel = (function () {
         autoplay ? "play" : "load",
         { src: item(id) ? item(id).src : "" }) };
     }
+    // step: steps.
     function step(dir, autoplay) {
       if (!order.length) return { ok: false, error: "empty" };
       var at = order.indexOf(currentId);
@@ -118,6 +133,7 @@ var MediaPlayerModel = (function () {
         autoplay !== undefined ? autoplay :
           state === "playing");
     }
+    // ended: returns the ended.
     function ended() {
       var cur = item(currentId);
       if (cur) positionMs = cur.durationMs;
@@ -131,6 +147,7 @@ var MediaPlayerModel = (function () {
     }
 
     var model = {
+      // enqueue: returns the enqueue.
       enqueue: function (raw) {
         var v = validate(raw);
         if (v.error) return { ok: false, error: v.error };
@@ -141,6 +158,7 @@ var MediaPlayerModel = (function () {
         queue.push(v.item); rebuildOrder(); emit("queue");
         return { ok: true, id: v.item.id };
       },
+      // enqueueNext: returns the enqueue next.
       enqueueNext: function (raw) {
         var r = model.enqueue(raw);
         if (!r.ok) return r;
@@ -155,6 +173,7 @@ var MediaPlayerModel = (function () {
         rebuildOrder(); emit("queue");
         return r;
       },
+      // remove: removes.
       remove: function (id) {
         var at = -1, i;
         for (i = 0; i < queue.length; i++)
@@ -171,6 +190,7 @@ var MediaPlayerModel = (function () {
         return { ok: true, wasCurrent: wasCurrent,
           intent: wasCurrent ? intent("stop") : null };
       },
+      // move: moves.
       move: function (id, toIndex) {
         var at = -1, i;
         for (i = 0; i < queue.length; i++)
@@ -182,6 +202,7 @@ var MediaPlayerModel = (function () {
         queue.splice(to, 0, it); rebuildOrder(); emit("queue");
         return { ok: true, index: to };
       },
+      // clearUpcoming: clears the upcoming.
       clearUpcoming: function () {
         if (!currentId) { queue = []; }
         else queue = queue.filter(function (q) {
@@ -189,6 +210,7 @@ var MediaPlayerModel = (function () {
         rebuildOrder(); emit("queue");
         return { ok: true, kept: queue.length };
       },
+      // play: plays.
       play: function (id) {
         if (id !== undefined) {
           if (!item(id))
@@ -204,22 +226,27 @@ var MediaPlayerModel = (function () {
         state = "playing"; lastTickMs = null; emit("play");
         return { ok: true, intent: intent("play") };
       },
+      // pause: pauses.
       pause: function () {
         if (state !== "playing")
           return { ok: false, error: "not-playing" };
         state = "paused"; lastTickMs = null; emit("pause");
         return { ok: true, intent: intent("pause") };
       },
+      // toggle: toggles.
       toggle: function () {
         return state === "playing" ?
           model.pause() : model.play();
       },
+      // stop: stops.
       stop: function () {
         state = "stopped"; positionMs = 0; lastTickMs = null;
         emit("stop");
         return { ok: true, intent: intent("stop") };
       },
+      // next: returns the next entry.
       next: function () { return step(1); },
+      // previous: returns the previous.
       previous: function () {
         // Convention: >3s in, previous restarts the track.
         if (currentId && positionMs > 3000) {
@@ -229,10 +256,12 @@ var MediaPlayerModel = (function () {
         }
         return step(-1);
       },
+      // noteEnded: returns the note ended.
       noteEnded: function () {
         if (!currentId) return { ok: false, error: "idle" };
         return ended();
       },
+      // tick: advances time-based state to the caller-supplied time.
       tick: function (nowMs) {
         if (num(nowMs) === null)
           return { ok: false, error: "bad-time" };
@@ -251,6 +280,7 @@ var MediaPlayerModel = (function () {
         lastTickMs = nowMs;
         return { ok: true, positionMs: Math.round(positionMs) };
       },
+      // seekTo: seeks in the to.
       seekTo: function (ms) {
         var cur = item(currentId);
         if (!cur) return { ok: false, error: "idle" };
@@ -265,11 +295,13 @@ var MediaPlayerModel = (function () {
         return { ok: true, positionMs: positionMs,
           intent: intent("seek") };
       },
+      // seekBy: seeks in the by.
       seekBy: function (deltaMs) {
         if (num(deltaMs) === null)
           return { ok: false, error: "bad-position" };
         return model.seekTo(positionMs + deltaMs);
       },
+      // seekFraction: seeks in the fraction.
       seekFraction: function (f) {
         var cur = item(currentId);
         if (!cur || !cur.durationMs)
@@ -278,6 +310,7 @@ var MediaPlayerModel = (function () {
           return { ok: false, error: "bad-position" };
         return model.seekTo(clamp(f, 0, 1) * cur.durationMs);
       },
+      // setBuffered: sets the buffered.
       setBuffered: function (ms) {
         var cur = item(currentId);
         if (!cur || num(ms) === null)
@@ -286,6 +319,7 @@ var MediaPlayerModel = (function () {
           cur.durationMs || Math.round(ms));
         return { ok: true, bufferedMs: bufferedMs };
       },
+      // setRate: sets the rate.
       setRate: function (r) {
         if (num(r) === null || r < 0.25 || r > 2)
           return { ok: false, error: "bad-rate" };
@@ -293,16 +327,19 @@ var MediaPlayerModel = (function () {
         return { ok: true, rate: rate,
           intent: intent("rate", { rate: rate }) };
       },
+      // setRepeat: sets the repeat.
       setRepeat: function (r) {
         if (REPEATS.indexOf(r) < 0)
           return { ok: false, error: "bad-repeat" };
         repeat = r; emit("repeat");
         return { ok: true, repeat: repeat };
       },
+      // cycleRepeat: repeats the cycle.
       cycleRepeat: function () {
         return model.setRepeat(REPEATS[
           (REPEATS.indexOf(repeat) + 1) % REPEATS.length]);
       },
+      // setShuffle: sets the shuffle.
       setShuffle: function (on, seed) {
         shuffle = !!on;
         if (num(seed) !== null) shuffleSeed = seed >>> 0 || 1;
@@ -310,6 +347,7 @@ var MediaPlayerModel = (function () {
         return { ok: true, shuffle: shuffle,
           order: order.slice(0) };
       },
+      // setVolume: sets the volume.
       setVolume: function (v) {
         if (num(v) === null)
           return { ok: false, error: "bad-volume" };
@@ -320,6 +358,7 @@ var MediaPlayerModel = (function () {
           intent: intent("volume",
             { volume: muted ? 0 : volume }) };
       },
+      // toggleMute: toggles the mute.
       toggleMute: function () {
         if (muted) { muted = false; volume = volumeBeforeMute; }
         else { volumeBeforeMute = volume || 70; muted = true; }
@@ -328,6 +367,8 @@ var MediaPlayerModel = (function () {
           intent: intent("volume",
             { volume: muted ? 0 : volume }) };
       },
+      // view: builds the read-only view of the current state.
+      // UI: media player surface descriptor/view.
       view: function () {
         var cur = item(currentId);
         var dur = cur ? cur.durationMs : 0;
@@ -349,6 +390,8 @@ var MediaPlayerModel = (function () {
               isCurrent: q.id === currentId }; }),
           order: order.slice(0) };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { queue: queue.map(function (q) {
             return { id: q.id, title: q.title,
@@ -360,6 +403,7 @@ var MediaPlayerModel = (function () {
           shuffleSeed: shuffleSeed, volume: volume,
           muted: muted, rate: rate };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!snap || typeof snap !== "object")
           return { ok: false, errors: ["not-an-object"] };
@@ -387,6 +431,7 @@ var MediaPlayerModel = (function () {
         emit("restore");
         return { ok: errors.length === 0, errors: errors };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         listeners.push(fn);
         return function () {

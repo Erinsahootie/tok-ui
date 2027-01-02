@@ -28,29 +28,40 @@ var RssFeedReader = (function () {
     "utm_campaign", "utm_term", "utm_content",
     "fbclid", "gclid", "mc_cid", "mc_eid"];
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g,
       " ").slice(0, cap);
   }
+  // oneLine: collapses text to a single trimmed line.
   function oneLine(v, cap) {
     return cleanText(v, cap).replace(/\s+/g, " ")
       .replace(/^\s+|\s+$/g, "");
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(raw) {
     var keys = ["password", "passwd", "token",
       "apiKey", "api_key", "secret", "authorization",
@@ -108,6 +119,7 @@ var RssFeedReader = (function () {
     return scheme + "://" + host + path +
       (pairs.length ? "?" + pairs.join("&") : "");
   }
+  // stripHtml: returns the strip html.
   function stripHtml(v, cap) {
     var text = cleanText(v, cap * 2)
       .replace(/<script[\s\S]*?<\/script>/gi, " ")
@@ -124,6 +136,7 @@ var RssFeedReader = (function () {
       .replace(/\n{3,}/g, "\n\n");
     return text.replace(/^\s+|\s+$/g, "").slice(0, cap);
   }
+  // cleanTags: returns a cleaned, capped tag list.
   function cleanTags(raw) {
     if (!Array.isArray(raw)) return [];
     var out = [], seen = Object.create(null);
@@ -135,12 +148,15 @@ var RssFeedReader = (function () {
     });
     return out.sort();
   }
+  // xmlEscape: escapes the xml.
   function xmlEscape(v) {
     return String(v).replace(/&/g, "&amp;")
       .replace(/</g, "&lt;").replace(/>/g, "&gt;")
       .replace(/"/g, "&quot;");
   }
 
+  // createRssFeedReader: creates the rss feed reader model with
+  // validated state and intents.
   function createRssFeedReader(opts) {
     opts = isObj(opts) ? opts : {};
     var settings = {
@@ -156,6 +172,7 @@ var RssFeedReader = (function () {
       invalid: 0 };
     var listeners = [];
 
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       return { ok: false, error: code,
@@ -164,6 +181,7 @@ var RssFeedReader = (function () {
             ? input.slice(0, 64) : null,
           atMs: num(nowMs) }] };
     }
+    // findFeed: finds the feed.
     function findFeed(id) {
       var found = null;
       feeds.forEach(function (f) {
@@ -171,6 +189,7 @@ var RssFeedReader = (function () {
       });
       return found;
     }
+    // findEntry: finds the entry.
     function findEntry(id) {
       var found = null;
       entries.forEach(function (e) {
@@ -178,12 +197,14 @@ var RssFeedReader = (function () {
       });
       return found;
     }
+    // unreadOf: returns the unread of.
     function unreadOf(feedId) {
       return entries.filter(function (e) {
         return e.feedId === feedId && !e.read &&
           !e.archived;
       }).length;
     }
+    // publicFeed: returns the public feed.
     function publicFeed(f, withUrl) {
       var out = { id: f.id, title: f.title,
         folder: f.folder, tags: f.tags.slice(),
@@ -202,6 +223,7 @@ var RssFeedReader = (function () {
       if (withUrl && !f.isPrivate) out.url = f.url;
       return out;
     }
+    // publicEntry: returns the public entry.
     function publicEntry(e) {
       return { id: e.id, feedId: e.feedId,
         guid: e.guid, title: e.title, link: e.link,
@@ -210,6 +232,7 @@ var RssFeedReader = (function () {
         tags: e.tags.slice(), read: e.read,
         starred: e.starred, archived: e.archived };
     }
+    // subscribe: subscribes a listener to state changes.
     function subscribe(raw) {
       raw = isObj(raw) ? raw : {};
       if (hasSecret(raw))
@@ -251,6 +274,7 @@ var RssFeedReader = (function () {
           feeds: feeds.length,
           atMs: num(raw.nowMs) }] };
     }
+    // refreshPlan: refreshes the plan.
     function refreshPlan(raw) {
       raw = isObj(raw) ? raw : {};
       var now = num(raw.nowMs);
@@ -294,6 +318,7 @@ var RssFeedReader = (function () {
           due: due.length, feeds: feeds.length,
           forced: !!raw.force, atMs: now }] };
     }
+    // prune: returns the prune.
     function prune(feed) {
       var mine = entries.filter(function (e) {
         return e.feedId === feed.id;
@@ -316,6 +341,7 @@ var RssFeedReader = (function () {
       });
       return victims.length;
     }
+    // ingest: returns the ingest.
     function ingest(raw) {
       raw = isObj(raw) ? raw : {};
       var feed = findFeed(raw.feedId);
@@ -419,6 +445,7 @@ var RssFeedReader = (function () {
           updated: updated, pruned: pruned,
           state: "ok", atMs: now }] };
     }
+    // readOp: reads the op.
     function readOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "list";
@@ -501,6 +528,7 @@ var RssFeedReader = (function () {
           total: visible.length,
           atMs: num(raw.nowMs) }] };
     }
+    // organize: returns the organize.
     function organize(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "list";
@@ -585,6 +613,7 @@ var RssFeedReader = (function () {
           feeds: feeds.length,
           atMs: num(raw.nowMs) }] };
     }
+    // exportFeeds: exports the feeds.
     function exportFeeds(raw) {
       raw = isObj(raw) ? raw : {};
       var format = raw.format || "opml";
@@ -672,6 +701,8 @@ var RssFeedReader = (function () {
       readOp: readOp,
       organize: organize,
       exportFeeds: exportFeeds,
+      // view: builds the read-only view of the current state.
+      // UI: rss feed reader surface descriptor/view.
       view: function () {
         return { feeds: feeds.map(function (f) {
             return publicFeed(f, true);
@@ -685,6 +716,8 @@ var RssFeedReader = (function () {
           settings: clone(settings),
           counters: clone(stats) };
       },
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: rss feed reader surface descriptor/view.
       descriptor: function () {
         return { kind: "panel", id: "rss-feed-reader",
           children: [{ kind: "col", children: [
@@ -694,6 +727,8 @@ var RssFeedReader = (function () {
                   return !e.read && !e.archived;
                 }).length + " unread" }] }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1,
           feeds: feeds.map(function (f) {
@@ -706,6 +741,7 @@ var RssFeedReader = (function () {
           settings: clone(settings), seq: seq,
           counters: clone(stats) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) || !Array.isArray(snap.feeds) ||
             snap.feeds.length > MAX_FEEDS ||
@@ -789,6 +825,7 @@ var RssFeedReader = (function () {
         return { ok: true, feeds: feeds.length,
           entries: entries.length, needsUrl: needsUrl };
       },
+      // subscribeListener: subscribes to the listener.
       subscribeListener: function (fn) {
         if (typeof fn !== "function")
           return function () {};

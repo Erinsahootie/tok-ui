@@ -23,35 +23,47 @@ var MusicPractice = (function () {
     "viola", "cello", "flute", "clarinet", "voice",
     "drums", "other"];
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
   }
+  // intIn: returns an integer in an inclusive range, or null.
   function intIn(v, lo, hi, fallback) {
     var n = num(v);
     return n === null ? fallback
       : clamp(Math.floor(n), lo, hi);
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(
       /[\u0000-\u0008\u000b-\u001f\u007f]/g, " ")
       .slice(0, cap);
   }
+  // oneLine: collapses text to a single trimmed line.
   function oneLine(v, cap) {
     return cleanText(v, cap).replace(/\s+/g, " ")
       .replace(/^\s+|\s+$/g, "");
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(raw) {
     var keys = ["apiKey", "token", "password",
       "secret", "authorization", "cookie"];
@@ -61,6 +73,7 @@ var MusicPractice = (function () {
         return keys[i];
     return null;
   }
+  // parseNote: parses the note.
   function parseNote(v) {
     if (typeof v !== "string") return null;
     var m = /^([A-Ga-g])(#|b)?(-?\d)$/.exec(
@@ -68,21 +81,27 @@ var MusicPractice = (function () {
     if (!m) return null;
     var base = { C: 0, D: 2, E: 4, F: 5, G: 7,
       A: 9, B: 11 }[m[1].toUpperCase()];
+    // midi: returns the midi.
     var midi = (parseInt(m[3], 10) + 1) * 12 + base +
       (m[2] === "#" ? 1 : m[2] === "b" ? -1 : 0);
     return midi >= 12 && midi <= 127 ? midi : null;
   }
+  // noteName: returns the note name.
   function noteName(midi) {
     return NOTE_NAMES[((midi % 12) + 12) % 12] +
       (Math.floor(midi / 12) - 1);
   }
+  // freqForMidi: returns the freq for midi.
   function freqForMidi(midi, a4) {
     return a4 * Math.pow(2, (midi - 69) / 12);
   }
+  // round3: rounds a number to three decimal places.
   function round3(v) {
     return Math.round(v * 1000) / 1000;
   }
 
+  // createMusicPractice: creates the music practice model with validated
+  // state and intents.
   function createMusicPractice(opts) {
     opts = isObj(opts) ? opts : {};
     var settings = {
@@ -108,6 +127,7 @@ var MusicPractice = (function () {
       invalid: 0 };
     var listeners = [];
 
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       return { ok: false, error: code,
@@ -117,6 +137,7 @@ var MusicPractice = (function () {
             ? input.slice(0, 64) : null,
           atMs: num(nowMs) }] };
     }
+    // findPiece: finds the piece.
     function findPiece(id) {
       var found = null;
       pieces.forEach(function (p) {
@@ -124,6 +145,7 @@ var MusicPractice = (function () {
       });
       return found;
     }
+    // cleanSections: returns the clean sections.
     function cleanSections(raw, fallbackBpm) {
       if (!Array.isArray(raw)) return [];
       return raw.slice(0, MAX_SECTIONS)
@@ -137,6 +159,7 @@ var MusicPractice = (function () {
         });
     }
 
+    // pieceOp: returns the piece op.
     function pieceOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "list";
@@ -245,6 +268,7 @@ var MusicPractice = (function () {
           atMs: num(raw.nowMs) }] };
     }
 
+    // metroView: returns the metro view.
     function metroView() {
       return { state: metro.state, bpm: metro.bpm,
         beatsPerBar: metro.beatsPerBar,
@@ -259,9 +283,11 @@ var MusicPractice = (function () {
         beatsPlayed: metro.beatsPlayed,
         nextAtMs: metro.nextAtMs };
     }
+    // beatIntervalMs: returns the beat interval ms.
     function beatIntervalMs() {
       return 60000 / metro.bpm / metro.subdivision;
     }
+    // applyRampForBar: applies the ramp for bar.
     function applyRampForBar() {
       var r = metro.ramp;
       if (!r || metro.countInLeft > 0) return;
@@ -275,6 +301,7 @@ var MusicPractice = (function () {
         if (metro.bpm === r.endBpm) metro.ramp = null;
       }
     }
+    // metronomeOp: returns the metronome op.
     function metronomeOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "view";
@@ -435,6 +462,7 @@ var MusicPractice = (function () {
           atMs: num(raw.nowMs) }] };
     }
 
+    // tunerOp: returns the tuner op.
     function tunerOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "view";
@@ -534,6 +562,7 @@ var MusicPractice = (function () {
             : false,
           atMs: num(raw.nowMs) }] };
     }
+    // tunerView: returns the tuner view.
     function tunerView() {
       return { a4Hz: settings.a4Hz,
         inTuneCents: settings.inTuneCents,
@@ -544,6 +573,7 @@ var MusicPractice = (function () {
         readings: tunerHistory.length };
     }
 
+    // sessionView: returns the session view.
     function sessionView() {
       if (!session) return null;
       return { state: session.state,
@@ -554,6 +584,7 @@ var MusicPractice = (function () {
         attempts: session.attemptCount,
         bestBpm: session.bestBpm };
     }
+    // sessionOp: returns the session op.
     function sessionOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "view";
@@ -706,6 +737,7 @@ var MusicPractice = (function () {
           atMs: num(raw.nowMs) }] };
     }
 
+    // exportMusic: exports the music.
     function exportMusic(raw) {
       raw = isObj(raw) ? raw : {};
       var format = raw.format || "summary";
@@ -749,6 +781,8 @@ var MusicPractice = (function () {
       pieceOp: pieceOp, metronomeOp: metronomeOp,
       tunerOp: tunerOp, sessionOp: sessionOp,
       exportMusic: exportMusic,
+      // view: builds the read-only view of the current state.
+      // UI: music practice surface descriptor/view.
       view: function () {
         return { pieces: pieces.length,
           attempts: attempts.length,
@@ -757,6 +791,8 @@ var MusicPractice = (function () {
           settings: clone(settings),
           counters: clone(stats) };
       },
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: music practice surface descriptor/view.
       descriptor: function () {
         return { kind: "panel", id: "music-practice",
           children: [{ kind: "col", children: [
@@ -765,6 +801,8 @@ var MusicPractice = (function () {
               " bpm (" + metro.state + "), tuner " +
               noteName(tuner.targetMidi) }] }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         var snapMetro = clone(metro);
         if (snapMetro.state === "running")
@@ -786,6 +824,7 @@ var MusicPractice = (function () {
           settings: clone(settings), seq: seq,
           counters: clone(stats) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) || !Array.isArray(snap.pieces) ||
             snap.pieces.length > MAX_PIECES ||
@@ -911,6 +950,7 @@ var MusicPractice = (function () {
           metronomePaused: metroPaused,
           sessionPaused: sessionPaused };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

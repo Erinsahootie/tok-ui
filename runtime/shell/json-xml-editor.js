@@ -21,28 +21,37 @@ var JsonXmlEditor = (function () {
   var ID_RE = /^[a-z][a-z0-9-]{0,63}$/;
   var NAME_RE = /^[A-Za-z_][A-Za-z0-9_.-]*$/;
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(/[\u0000-\u001f\u007f]/g, " ")
       .replace(/\s+/g, " ")
       .replace(/^\s+|\s+$/g, "").slice(0, cap);
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
+  // lineCol: returns the line col.
   function lineCol(text, at) {
     var before = text.slice(0, at);
     return { line: before.split("\n").length,
       col: at - (before.lastIndexOf("\n") + 1) + 1 };
   }
+  // escXml: returns the esc xml.
   function escXml(s, attr) {
     var out = String(s).replace(/&/g, "&amp;")
       .replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -52,15 +61,18 @@ var JsonXmlEditor = (function () {
   // ---- JSON parser: values + positions + dup keys
   function parseJson(text) {
     var i = 0, nodes = 0;
+    // fail: builds a failure result with an error code.
     function fail(code) {
       var lc = lineCol(text, i);
       throw { code: code, line: lc.line,
         col: lc.col };
     }
+    // ws: returns the ws.
     function ws() {
       while (i < text.length &&
           " \t\n\r".indexOf(text.charAt(i)) >= 0) i++;
     }
+    // value: returns the value.
     function value(depth) {
       if (depth > MAX_DEPTH) fail("too-deep");
       if (++nodes > MAX_NODES) fail("too-many-nodes");
@@ -115,6 +127,7 @@ var JsonXmlEditor = (function () {
       if (m) { i += m[0].length; return +m[0]; }
       fail("unexpected-char");
     }
+    // string: returns the string.
     function string() {
       var start = i;
       i++;
@@ -190,13 +203,16 @@ var JsonXmlEditor = (function () {
     }
     return out;
   }
+  // parseXml: parses the xml.
   function parseXml(text) {
     var i = 0, nodes = 0;
+    // fail: builds a failure result with an error code.
     function fail(code, at) {
       var lc = lineCol(text, at === undefined ? i : at);
       throw { code: code, line: lc.line,
         col: lc.col };
     }
+    // skipMisc: returns the skip misc.
     function skipMisc() {
       while (true) {
         while (i < text.length &&
@@ -221,6 +237,7 @@ var JsonXmlEditor = (function () {
         } else return;
       }
     }
+    // element: returns the element.
     function element(depth) {
       if (depth > MAX_DEPTH) fail("too-deep");
       if (++nodes > MAX_NODES)
@@ -298,6 +315,7 @@ var JsonXmlEditor = (function () {
       throw e;
     }
   }
+  // xmlToJson: returns the xml to json.
   function xmlToJson(node) {
     var out = {};
     Object.keys(node.attrs).sort().forEach(
@@ -316,6 +334,7 @@ var JsonXmlEditor = (function () {
     }
     return out;
   }
+  // jsonToXml: returns the json to xml.
   function jsonToXml(name, value, indent, losses) {
     var pad = indent;
     if (value === null || typeof value !== "object")
@@ -347,6 +366,7 @@ var JsonXmlEditor = (function () {
         : "") + kids.join("\n") + "\n" + pad +
       "</" + name + ">";
   }
+  // formatXml: formats the xml.
   function formatXml(node, indentUnit, depth) {
     var pad = "";
     for (var d = 0; d < depth; d++) pad += indentUnit;
@@ -368,6 +388,7 @@ var JsonXmlEditor = (function () {
     lines.push(pad + "</" + node.name + ">");
     return lines.join("\n");
   }
+  // sortKeys: sorts the keys.
   function sortKeys(v) {
     if (Array.isArray(v)) return v.map(sortKeys);
     if (isObj(v)) {
@@ -379,8 +400,10 @@ var JsonXmlEditor = (function () {
     }
     return v;
   }
+  // treeOf: returns the tree of.
   function treeOf(doc, parsed) {
     var rows = [];
+    // walkJson: returns the walk json.
     function walkJson(v, path, depth) {
       if (rows.length >= MAX_RESULTS) return;
       var kind = v === null ? "null"
@@ -401,6 +424,7 @@ var JsonXmlEditor = (function () {
           walkJson(v[k], path + "." + k, depth + 1);
         });
     }
+    // walkXml: returns the walk xml.
     function walkXml(node, path, depth) {
       if (rows.length >= MAX_RESULTS) return;
       rows.push({ path: path, depth: depth,
@@ -427,6 +451,8 @@ var JsonXmlEditor = (function () {
     return rows;
   }
 
+  // createJsonXmlEditor: creates the json xml editor model with
+  // validated state and intents.
   function createJsonXmlEditor(opts) {
     opts = isObj(opts) ? opts : {};
     var docs = [], docById = Object.create(null);
@@ -435,6 +461,7 @@ var JsonXmlEditor = (function () {
       formats: 0, invalid: 0 };
     var listeners = [];
 
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs, extra) {
       stats.invalid++;
       var out = { ok: false, error: code,
@@ -448,10 +475,12 @@ var JsonXmlEditor = (function () {
       }
       return out;
     }
+    // parse: parses.
     function parse(doc) {
       return doc.format === "json"
         ? parseJson(doc.text) : parseXml(doc.text);
     }
+    // openDocument: opens the document.
     function openDocument(raw) {
       raw = isObj(raw) ? raw : {};
       if (!ID_RE.test(raw.id || ""))
@@ -495,10 +524,12 @@ var JsonXmlEditor = (function () {
           format: format, nodes: parsed.nodes,
           dirty: false, atMs: num(raw.nowMs) }] };
     }
+    // getDoc: returns the doc.
     function getDoc(raw) {
       return docById[raw.documentId || activeId] ||
         null;
     }
+    // setText: sets the text.
     function setText(doc, text, action, nowMs) {
       var probe = { format: doc.format, text: text };
       var parsed = parse(probe);
@@ -582,6 +613,7 @@ var JsonXmlEditor = (function () {
       if (!parts && raw.path !== "$")
         return invalid("bad-path", raw.path,
           raw.nowMs);
+      // keys: returns the keys.
       var keys = (parts || []).map(function (p) {
         return p.charAt(0) === "."
           ? p.slice(1) : +p.slice(1, -1);
@@ -643,6 +675,7 @@ var JsonXmlEditor = (function () {
         result.intents[0].path = raw.path;
       return result;
     }
+    // query: returns the query.
     function query(raw) {
       raw = isObj(raw) ? raw : {};
       var doc = getDoc(raw);
@@ -819,6 +852,7 @@ var JsonXmlEditor = (function () {
           results: results.length,
           atMs: num(raw.nowMs) }] };
     }
+    // format: formats a value for display.
     function format(raw) {
       raw = isObj(raw) ? raw : {};
       var doc = getDoc(raw);
@@ -987,6 +1021,8 @@ var JsonXmlEditor = (function () {
       query: query,
       format: format,
       validate: validate,
+      // view: builds the read-only view of the current state.
+      // UI: json xml editor surface descriptor/view.
       view: function () {
         return { documents: docs.map(function (d) {
             var p = parse(d);
@@ -1002,6 +1038,8 @@ var JsonXmlEditor = (function () {
           activeDocumentId: activeId,
           stats: clone(stats) };
       },
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: json xml editor surface descriptor/view.
       descriptor: function () {
         var kids = docs.map(function (d) {
           return { kind: "button", id: "data:" + d.id,
@@ -1016,6 +1054,8 @@ var JsonXmlEditor = (function () {
           children: [{ kind: "col",
             children: kids }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1,
           documents: docs.map(function (d) {
@@ -1026,6 +1066,7 @@ var JsonXmlEditor = (function () {
           activeDocumentId: activeId,
           stats: clone(stats) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) ||
             !Array.isArray(snap.documents))
@@ -1046,6 +1087,7 @@ var JsonXmlEditor = (function () {
           });
         return { ok: true, documents: docs.length };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

@@ -19,35 +19,47 @@ var SimulationParticle = (function () {
   var PRESETS = ["fountain", "rain", "snow",
     "orbit", "burst", "smoke"];
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
   }
+  // intIn: returns an integer in an inclusive range, or null.
   function intIn(v, lo, hi, fallback) {
     var n = num(v);
     return n === null ? fallback
       : clamp(Math.floor(n), lo, hi);
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(
       /[\u0000-\u0008\u000b-\u001f\u007f]/g, " ")
       .slice(0, cap);
   }
+  // oneLine: collapses text to a single trimmed line.
   function oneLine(v, cap) {
     return cleanText(v, cap).replace(/\s+/g, " ")
       .replace(/^\s+|\s+$/g, "");
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(raw) {
     var keys = ["apiKey", "token", "password",
       "secret", "authorization", "cookie"];
@@ -57,10 +69,13 @@ var SimulationParticle = (function () {
         return keys[i];
     return null;
   }
+  // round3: rounds a number to three decimal places.
   function round3(v) {
     return Math.round(v * 1000) / 1000;
   }
 
+  // createSimulationParticle: creates the simulation particle model with
+  // validated state and intents.
   function createSimulationParticle(opts) {
     opts = isObj(opts) ? opts : {};
     var scene = { width: intIn(opts.width, 64, 4096,
@@ -96,6 +111,7 @@ var SimulationParticle = (function () {
       invalid: 0 };
     var listeners = [];
 
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       return { ok: false, error: code,
@@ -110,6 +126,7 @@ var SimulationParticle = (function () {
       rngState = (rngState * 48271) % 2147483647;
       return rngState / 2147483647;
     }
+    // findEmitter: finds the emitter.
     function findEmitter(id) {
       var found = null;
       emitters.forEach(function (e) {
@@ -117,6 +134,7 @@ var SimulationParticle = (function () {
       });
       return found;
     }
+    // checksum: returns the checksum.
     function checksum() {
       var hash = 2166136261;
       particles.forEach(function (p) {
@@ -133,9 +151,11 @@ var SimulationParticle = (function () {
       });
       return (hash >>> 0).toString(16);
     }
+    // sceneView: returns the scene view.
     function sceneView() {
       return clone(scene);
     }
+    // simView: returns the sim view.
     function simView() {
       var speedSum = 0;
       particles.forEach(function (p) {
@@ -153,6 +173,7 @@ var SimulationParticle = (function () {
         checksum: checksum() };
     }
 
+    // sceneOp: returns the scene op.
     function sceneOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "view";
@@ -241,6 +262,7 @@ var SimulationParticle = (function () {
           atMs: num(raw.nowMs) }] };
     }
 
+    // cleanEmitter: returns the clean emitter.
     function cleanEmitter(raw, existing) {
       raw = isObj(raw) ? raw : {};
       var base = existing || { x: scene.width / 2,
@@ -250,6 +272,7 @@ var SimulationParticle = (function () {
         lifeSpreadMs: 500, size: 3, sizeEnd: 1,
         hue: 265, hueSpread: 30, gravityScale: 1000,
         enabled: true, name: "" };
+      // pickNum: picks the num.
       function pickNum(key, lo, hi) {
         return num(raw[key]) === null ? base[key]
           : clamp(raw[key], lo, hi);
@@ -279,6 +302,7 @@ var SimulationParticle = (function () {
           ? base.enabled : !!raw.enabled,
         emitAccumulator: base.emitAccumulator || 0 };
     }
+    // emitterOp: returns the emitter op.
     function emitterOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "list";
@@ -331,11 +355,13 @@ var SimulationParticle = (function () {
           atMs: num(raw.nowMs) }] };
     }
 
+    // spawnOne: returns the spawn one.
     function spawnOne(emitter) {
       if (particles.length >= scene.maxParticles) {
         sim.dropped++;
         return false;
       }
+      // angle: returns the angle.
       var angle = (emitter.angleDeg +
         (rand() * 2 - 1) * emitter.spreadDeg) *
         Math.PI / 180;
@@ -359,6 +385,7 @@ var SimulationParticle = (function () {
       sim.spawned++;
       return true;
     }
+    // stepOnce: steps the once.
     function stepOnce() {
       var dt = scene.stepMs / 1000;
       emitters.forEach(function (emitter) {
@@ -427,6 +454,7 @@ var SimulationParticle = (function () {
       sim.steps++;
       sim.simTimeMs += scene.stepMs;
     }
+    // particleDescriptors: returns the particle descriptors.
     function particleDescriptors(limit) {
       return particles.slice(0, limit).map(
         function (p) {
@@ -442,6 +470,7 @@ var SimulationParticle = (function () {
             lifeMs: p.lifeMs };
         });
     }
+    // simOp: applies one simulation operation.
     function simOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "view";
@@ -539,6 +568,7 @@ var SimulationParticle = (function () {
           atMs: num(raw.nowMs) }] };
     }
 
+    // presetOp: returns the preset op.
     function presetOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "list";
@@ -557,6 +587,7 @@ var SimulationParticle = (function () {
         sim.steps = 0; sim.simTimeMs = 0;
         sim.spawned = 0; sim.dropped = 0; sim.died = 0;
         sim.state = "paused";
+        // addEmitter: adds the emitter.
         function addEmitter(cfg) {
           var e = cleanEmitter(cfg, null);
           seq++;
@@ -636,6 +667,7 @@ var SimulationParticle = (function () {
           atMs: num(raw.nowMs) }] };
     }
 
+    // exportSimulation: exports the simulation.
     function exportSimulation(raw) {
       raw = isObj(raw) ? raw : {};
       var format = raw.format || "summary";
@@ -674,12 +706,16 @@ var SimulationParticle = (function () {
       sceneOp: sceneOp, emitterOp: emitterOp,
       simOp: simOp, presetOp: presetOp,
       exportSimulation: exportSimulation,
+      // view: builds the read-only view of the current state.
+      // UI: simulation particle surface descriptor/view.
       view: function () {
         return { scene: sceneView(),
           emitters: emitters.length,
           attractors: attractors.length,
           sim: simView(), counters: clone(stats) };
       },
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: simulation particle surface descriptor/view.
       descriptor: function () {
         return { kind: "panel",
           id: "simulation-particle",
@@ -688,6 +724,8 @@ var SimulationParticle = (function () {
               " particles, " + emitters.length +
               " emitters (" + sim.state + ")" }] }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         var snapSim = clone(sim);
         if (snapSim.state === "running")
@@ -700,6 +738,7 @@ var SimulationParticle = (function () {
           rngState: rngState, seq: seq,
           counters: clone(stats) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) || !isObj(snap.scene) ||
             !Array.isArray(snap.emitters) ||
@@ -804,6 +843,7 @@ var SimulationParticle = (function () {
           particles: particles.length, simPaused: paused,
           checksum: checksum() };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

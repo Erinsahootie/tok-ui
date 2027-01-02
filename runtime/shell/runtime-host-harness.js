@@ -33,6 +33,8 @@ var RuntimeHostHarness = (function () {
     "publish-dock": 1, "unpublish-dock": 1 };
   var APP_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object";
   }
@@ -54,6 +56,7 @@ var RuntimeHostHarness = (function () {
       unpublished: 0, refused: 0, unrouted: 0,
       clicks: 0, dispatched: 0, errors: 0 };
 
+    // refuse: returns the refuse.
     function refuse(source, action, reason) {
       stats.refused++;
       log.push({ source: source, action: action,
@@ -61,6 +64,7 @@ var RuntimeHostHarness = (function () {
       return { ok: false, source: source,
         action: action, reason: reason };
     }
+    // accept: accepts.
     function accept(source, action, extra) {
       var r = { ok: true, source: source,
         action: action };
@@ -70,6 +74,8 @@ var RuntimeHostHarness = (function () {
       return r;
     }
 
+    // handleShellAction: handles the shell action.
+    // UI: runtime host harness element events.
     function handleShellAction(source, action, target) {
       stats.actions++;
       if (typeof source !== "string" ||
@@ -148,6 +154,7 @@ var RuntimeHostHarness = (function () {
         entry.b.slice(0, tab), entry.b.slice(tab + 1),
         entry.c);
     }
+    // drain: drains.
     function drain(queue) {
       var out = [];
       if (!Array.isArray(queue)) return out;
@@ -193,18 +200,23 @@ var RuntimeHostHarness = (function () {
       handleQueued: handleQueued,
       drain: drain,
       clickDock: clickDock,
+      // setActive: sets the active.
       setActive: function (app) {
         return dock && dock.setActive
           ? dock.setActive(app) : null;
       },
+      // view: builds the read-only view of the current state.
+      // UI: runtime host harness surface descriptor/view.
       view: function () {
         return dock && dock.view ? dock.view() : null;
       },
+      // stats: returns counts summarising the model state.
       stats: function () {
         var out = {};
         for (var k in stats) out[k] = stats[k];
         return out;
       },
+      // log: logs.
       log: function () { return log.slice(0); }
     };
   }

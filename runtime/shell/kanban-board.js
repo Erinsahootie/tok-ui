@@ -18,17 +18,24 @@ var KanbanBoard = (function () {
   var PRIORITIES = { low: 1, normal: 1, high: 1,
     urgent: 1 };
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
   }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(v, depth) {
     if (!isObj(v) && !Array.isArray(v)) return false;
     if (depth > 8) return true;
@@ -40,15 +47,19 @@ var KanbanBoard = (function () {
     }
     return false;
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(/[\u0000-\u001f\u007f]/g, " ")
       .replace(/\s+/g, " ")
       .replace(/^\s+|\s+$/g, "").slice(0, cap);
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
+  // cleanList: returns a cleaned, capped text list.
   function cleanList(raw, cap, slug) {
     if (raw === undefined) return [];
     if (!Array.isArray(raw) || raw.length > cap * 4)
@@ -65,6 +76,8 @@ var KanbanBoard = (function () {
     return out;
   }
 
+  // createKanbanBoard: creates the kanban board model with validated
+  // state and intents.
   function createKanbanBoard(opts) {
     opts = isObj(opts) && !hasSecret(opts, 0)
       ? opts : {};
@@ -74,6 +87,7 @@ var KanbanBoard = (function () {
       updates: 0, removed: 0, invalid: 0 };
     var listeners = [];
 
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       return { ok: false, error: code,
@@ -83,6 +97,7 @@ var KanbanBoard = (function () {
             ? input.slice(0, 64) : null,
           atMs: num(nowMs) }] };
     }
+    // columnOf: returns the column of.
     function columnOf(board, columnId) {
       var found = null;
       board.columns.forEach(function (c) {
@@ -90,6 +105,7 @@ var KanbanBoard = (function () {
       });
       return found;
     }
+    // cardOf: returns the card of.
     function cardOf(board, cardId) {
       var found = null;
       board.cards.forEach(function (c) {
@@ -97,12 +113,14 @@ var KanbanBoard = (function () {
       });
       return found;
     }
+    // liveCards: returns the live cards.
     function liveCards(board, columnId) {
       return board.cards.filter(function (c) {
         return !c.archived &&
           c.columnId === columnId;
       });
     }
+    // cleanColumns: returns the clean columns.
     function cleanColumns(raw) {
       if (!Array.isArray(raw) || !raw.length ||
           raw.length > MAX_COLUMNS) return null;
@@ -125,6 +143,7 @@ var KanbanBoard = (function () {
       }
       return out;
     }
+    // cleanCard: returns the clean card.
     function cleanCard(board, raw, existing) {
       raw = isObj(raw) ? raw : {};
       var base = existing || {};
@@ -164,6 +183,7 @@ var KanbanBoard = (function () {
         archived: existing ? !!existing.archived
           : !!raw.archived };
     }
+    // defineBoard: returns the define board.
     function defineBoard(raw) {
       raw = isObj(raw) ? raw : {};
       var columns = cleanColumns(raw.columns);
@@ -199,6 +219,7 @@ var KanbanBoard = (function () {
       return { ok: true, id: board.id,
         cards: board.cards.length, intents: [] };
     }
+    // wipFull: returns the wip full.
     function wipFull(board, column, movingId) {
       if (column.wipLimit === null) return false;
       var count = liveCards(board, column.id)
@@ -207,6 +228,7 @@ var KanbanBoard = (function () {
         }).length;
       return count >= column.wipLimit;
     }
+    // addCard: adds the card.
     function addCard(raw) {
       raw = isObj(raw) ? raw : {};
       var board = boardById[raw.boardId];
@@ -302,6 +324,7 @@ var KanbanBoard = (function () {
           via: raw.via || "program",
           atMs: num(raw.nowMs) }] };
     }
+    // keyCard: returns the key card.
     function keyCard(raw) {
       raw = isObj(raw) ? raw : {};
       var board = boardById[raw.boardId];
@@ -342,6 +365,7 @@ var KanbanBoard = (function () {
       }
       return invalid("bad-key", raw.key, raw.nowMs);
     }
+    // beginDrag: begins the drag.
     function beginDrag(raw) {
       raw = isObj(raw) ? raw : {};
       var board = boardById[raw.boardId];
@@ -358,6 +382,7 @@ var KanbanBoard = (function () {
       return { ok: true, boardId: board.id,
         drag: clone(board.drag), intents: [] };
     }
+    // updateDrag: updates the drag.
     function updateDrag(raw) {
       raw = isObj(raw) ? raw : {};
       var board = boardById[raw.boardId];
@@ -377,6 +402,7 @@ var KanbanBoard = (function () {
           wipFull(board, to, board.drag.cardId),
         intents: [] };
     }
+    // dropCard: handles dropping the card.
     function dropCard(raw) {
       raw = isObj(raw) ? raw : {};
       var board = boardById[raw.boardId];
@@ -393,6 +419,7 @@ var KanbanBoard = (function () {
           ? drag.toIndex : raw.toIndex,
         via: "drag", nowMs: raw.nowMs });
     }
+    // cancelDrag: cancels the drag.
     function cancelDrag(raw) {
       raw = isObj(raw) ? raw : {};
       var board = boardById[raw.boardId];
@@ -404,6 +431,7 @@ var KanbanBoard = (function () {
       return { ok: true, boardId: board.id,
         cancelled: had, intents: [] };
     }
+    // updateCard: updates the card.
     function updateCard(raw) {
       raw = isObj(raw) ? raw : {};
       var board = boardById[raw.boardId];
@@ -430,6 +458,7 @@ var KanbanBoard = (function () {
           priority: next.priority,
           atMs: num(raw.nowMs) }] };
     }
+    // removeCard: removes the card.
     function removeCard(raw) {
       raw = isObj(raw) ? raw : {};
       var board = boardById[raw.boardId];
@@ -453,6 +482,7 @@ var KanbanBoard = (function () {
           columnId: card.columnId, action: action,
           atMs: num(raw.nowMs) }] };
     }
+    // updateColumn: updates the column.
     function updateColumn(raw) {
       raw = isObj(raw) ? raw : {};
       var board = boardById[raw.boardId];
@@ -510,6 +540,7 @@ var KanbanBoard = (function () {
           count: liveCards(board, column.id).length,
           atMs: num(raw.nowMs) }] };
     }
+    // setFilter: sets the active filter.
     function setFilter(raw) {
       raw = isObj(raw) ? raw : {};
       var board = boardById[raw.boardId];
@@ -525,6 +556,7 @@ var KanbanBoard = (function () {
       return { ok: true, boardId: board.id,
         filter: clone(board.filter), intents: [] };
     }
+    // matches: reports whether an entry matches a query.
     function matches(board, card) {
       var f = board.filter;
       if (!f) return true;
@@ -537,6 +569,7 @@ var KanbanBoard = (function () {
         return false;
       return true;
     }
+    // cardView: returns the card view.
     function cardView(card, nowMs) {
       return { id: card.id, columnId: card.columnId,
         title: card.title, priority: card.priority,
@@ -547,6 +580,7 @@ var KanbanBoard = (function () {
         overdue: card.dueMs !== null &&
           num(nowMs) !== null && card.dueMs < nowMs };
     }
+    // boardView: returns the board view.
     function boardView(board, nowMs) {
       var columns = board.columns.map(function (c) {
         var all = liveCards(board, c.id);
@@ -582,6 +616,8 @@ var KanbanBoard = (function () {
     (Array.isArray(opts.boards) ? opts.boards : [])
       .forEach(defineBoard);
 
+    // view: builds the read-only view of the current state.
+    // UI: kanban board surface descriptor/view.
     function view(nowMs) {
       return { boards: boards.map(function (b) {
           return boardView(b, nowMs);
@@ -596,6 +632,8 @@ var KanbanBoard = (function () {
       removeCard: removeCard,
       updateColumn: updateColumn,
       setFilter: setFilter, view: view,
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: kanban board surface descriptor/view.
       descriptor: function () {
         var kids = [];
         view().boards.forEach(function (b) {
@@ -619,6 +657,8 @@ var KanbanBoard = (function () {
           children: [{ kind: "col",
             children: kids }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1,
           boards: boards.map(function (b) {
@@ -627,6 +667,7 @@ var KanbanBoard = (function () {
               cards: clone(b.cards) };
           }), stats: clone(stats) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) || hasSecret(snap, 0) ||
             !Array.isArray(snap.boards))
@@ -650,6 +691,7 @@ var KanbanBoard = (function () {
           });
         return { ok: true, boards: boards.length };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

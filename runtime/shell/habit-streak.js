@@ -15,35 +15,46 @@ var HabitStreak = (function () {
   var MAX_REMINDERS = 128;
   var KINDS = ["build", "quit"];
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
   }
+  // intIn: returns an integer in an inclusive range, or null.
   function intIn(v, lo, hi, fallback) {
     var n = num(v);
     return n === null ? fallback
       : clamp(Math.floor(n), lo, hi);
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(
       /[\u0000-\u0008\u000b-\u001f\u007f]/g, " ")
       .slice(0, cap);
   }
+  // oneLine: collapses text to a single trimmed line.
   function oneLine(v, cap) {
     return cleanText(v, cap).replace(/\s+/g, " ")
       .replace(/^\s+|\s+$/g, "");
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
+  // daysFromCivil: returns the days from civil.
   function daysFromCivil(y, m, d) {
     y -= m <= 2 ? 1 : 0;
     var era = Math.floor((y >= 0 ? y : y - 399) /
@@ -55,6 +66,7 @@ var HabitStreak = (function () {
       Math.floor(yoe / 100) + doy;
     return era * 146097 + doe - 719468;
   }
+  // civilFromDays: converts a day count to a civil date.
   function civilFromDays(z) {
     z += 719468;
     var era = Math.floor((z >= 0 ? z : z - 146096) /
@@ -72,11 +84,13 @@ var HabitStreak = (function () {
     var m = mp + (mp < 10 ? 3 : -9);
     return { y: y + (m <= 2 ? 1 : 0), m: m, d: d };
   }
+  // pad: zero-pads a number to two digits.
   function pad(n, w) {
     var s = String(n);
     while (s.length < w) s = "0" + s;
     return s;
   }
+  // parseDate: parses the date.
   function parseDate(v) {
     if (typeof v !== "string") return null;
     var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
@@ -90,6 +104,7 @@ var HabitStreak = (function () {
       return null;
     return days;
   }
+  // formatDate: formats the date.
   function formatDate(days) {
     var c = civilFromDays(days);
     return pad(c.y, 4) + "-" + pad(c.m, 2) + "-" +
@@ -100,6 +115,8 @@ var HabitStreak = (function () {
     return ((days + 3) % 7 + 7) % 7;
   }
 
+  // createHabitStreak: creates the habit streak model with validated
+  // state and intents.
   function createHabitStreak(opts) {
     opts = isObj(opts) ? opts : {};
     var settings = {
@@ -114,6 +131,7 @@ var HabitStreak = (function () {
       invalid: 0 };
     var listeners = [];
 
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       return { ok: false, error: code,
@@ -123,6 +141,7 @@ var HabitStreak = (function () {
             ? input.slice(0, 64) : null,
           atMs: num(nowMs) }] };
     }
+    // findHabit: finds the habit.
     function findHabit(id) {
       var found = null;
       habits.forEach(function (h) {
@@ -130,6 +149,7 @@ var HabitStreak = (function () {
       });
       return found;
     }
+    // cleanWeekdays: returns the clean weekdays.
     function cleanWeekdays(raw) {
       if (!Array.isArray(raw) || !raw.length)
         return [0, 1, 2, 3, 4, 5, 6];
@@ -144,6 +164,7 @@ var HabitStreak = (function () {
       out.sort(function (a, b) { return a - b; });
       return out.length ? out : [0, 1, 2, 3, 4, 5, 6];
     }
+    // cleanHabit: returns the clean habit.
     function cleanHabit(raw) {
       raw = isObj(raw) ? raw : {};
       var name = oneLine(raw.name, 100);
@@ -165,6 +186,7 @@ var HabitStreak = (function () {
         archived: !!raw.archived,
         colour: oneLine(raw.colour, 30) } };
     }
+    // habitOp: returns the habit op.
     function habitOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "list";
@@ -227,6 +249,7 @@ var HabitStreak = (function () {
           atMs: num(raw.nowMs) }] };
     }
 
+    // entryFor: returns the entry for.
     function entryFor(habitId, date) {
       var found = null;
       checkins.forEach(function (c) {
@@ -235,12 +258,14 @@ var HabitStreak = (function () {
       });
       return found;
     }
+    // isDone: reports whether the done condition holds.
     function isDone(habit, entry) {
       if (!entry) return false;
       if (entry.state === "done") return true;
       return entry.state === "partial" &&
         entry.amount >= habit.targetPerDay;
     }
+    // checkinOp: returns the checkin op.
     function checkinOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "record";
@@ -327,6 +352,7 @@ var HabitStreak = (function () {
           atMs: num(raw.nowMs) }] };
     }
 
+    // scheduled: returns the scheduled.
     function scheduled(habit, days) {
       if (habit.weekdays.indexOf(weekdayOf(days)) < 0)
         return false;
@@ -335,6 +361,7 @@ var HabitStreak = (function () {
         return false;
       return true;
     }
+    // streakFor: returns the streak for.
     function streakFor(habit, asOfDays) {
       // Walk back over scheduled days. Today
       // pending does not break a streak; skipped
@@ -433,6 +460,7 @@ var HabitStreak = (function () {
         windowScheduled: windowScheduled,
         nextMilestone: next };
     }
+    // streakOp: returns the streak op.
     function streakOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "summary";
@@ -466,6 +494,7 @@ var HabitStreak = (function () {
           atMs: num(raw.nowMs) }] };
     }
 
+    // inQuiet: returns the in quiet.
     function inQuiet(minutes) {
       var start = settings.quietStartMinutes;
       var end = settings.quietEndMinutes;
@@ -474,6 +503,7 @@ var HabitStreak = (function () {
         return minutes >= start && minutes < end;
       return minutes >= start || minutes < end;
     }
+    // reminderOp: returns the reminder op.
     function reminderOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "list";
@@ -577,6 +607,7 @@ var HabitStreak = (function () {
           atMs: num(raw.nowMs) }] };
     }
 
+    // exportHabits: exports the habits.
     function exportHabits(raw) {
       raw = isObj(raw) ? raw : {};
       var format = raw.format || "summary";
@@ -622,6 +653,8 @@ var HabitStreak = (function () {
       habitOp: habitOp, checkinOp: checkinOp,
       streakOp: streakOp, reminderOp: reminderOp,
       exportHabits: exportHabits,
+      // view: builds the read-only view of the current state.
+      // UI: habit streak surface descriptor/view.
       view: function () {
         return { habits: clone(habits),
           checkins: checkins.length,
@@ -629,6 +662,8 @@ var HabitStreak = (function () {
           settings: clone(settings),
           counters: clone(stats) };
       },
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: habit streak surface descriptor/view.
       descriptor: function () {
         return { kind: "panel", id: "habit-streak",
           children: [{ kind: "col", children: [
@@ -636,6 +671,8 @@ var HabitStreak = (function () {
               " habits, " + checkins.length +
               " check-ins" }] }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1, habits: clone(habits),
           checkins: clone(checkins),
@@ -643,6 +680,7 @@ var HabitStreak = (function () {
           settings: clone(settings), seq: seq,
           counters: clone(stats) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) ||
             !Array.isArray(snap.habits) ||
@@ -709,6 +747,7 @@ var HabitStreak = (function () {
           checkins: checkins.length,
           reminders: reminders.length };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

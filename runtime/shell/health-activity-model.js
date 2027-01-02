@@ -26,22 +26,29 @@ var HealthActivityModel = (function () {
     tempC: { min: 25, max: 45, unit: "C" }
   };
 
+  // clean: returns trimmed, control-character-free text capped in
+  // length, or null.
   function clean(s, cap) {
     if (typeof s !== "string") return null;
     s = s.replace(/[\x00-\x1f\x7f]/g, "")
       .replace(/^\s+|\s+$/g, "");
     return s ? s.slice(0, cap) : null;
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return (typeof v === "number" && isFinite(v)) ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return Math.max(lo, Math.min(hi, v));
   }
+  // round: rounds a number to the model precision.
   function round(v, places) {
     var f = Math.pow(10, places || 0);
     return Math.round(v * f) / f;
   }
+  // pad: zero-pads a number to two digits.
   function pad(n) { return (n < 10 ? "0" : "") + n; }
   // Day key at a fixed offset, arithmetic only.
   function dayKey(epochMs, offsetMin) {
@@ -49,6 +56,7 @@ var HealthActivityModel = (function () {
     return d.getUTCFullYear() + "-" +
       pad(d.getUTCMonth() + 1) + "-" + pad(d.getUTCDate());
   }
+  // keyToMs: returns the key to ms.
   function keyToMs(key, offsetMin) {
     var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(key || "");
     if (!m) return null;
@@ -57,17 +65,21 @@ var HealthActivityModel = (function () {
     // Reject unreal dates (2026-02-31 rolls over).
     return dayKey(ms, offsetMin) === key ? ms : null;
   }
+  // shiftKey: returns the shift key.
   function shiftKey(key, days, offsetMin) {
     var ms = keyToMs(key, offsetMin);
     return ms === null ? null :
       dayKey(ms + days * DAY, offsetMin);
   }
+  // formatDuration: formats the duration.
   function formatDuration(minutes) {
     var m = Math.max(0, Math.round(num(minutes) || 0));
     if (m < 60) return m + "m";
     return Math.floor(m / 60) + "h " + pad(m % 60) + "m";
   }
 
+  // createHealthActivity: creates the health activity model with
+  // validated state and intents.
   function createHealthActivity(opts) {
     opts = opts || {};
     var offsetMin = clamp(Math.round(
@@ -83,15 +95,18 @@ var HealthActivityModel = (function () {
     var lastSyncAskMs = null;
     var listeners = [];
 
+    // emit: notifies subscribers of a state change.
     function emit(kind, id) {
       for (var i = 0; i < listeners.length; i++)
         listeners[i]({ kind: kind, id: id || null });
     }
+    // emptyDay: returns the empty day.
     function emptyDay(key) {
       return { date: key, steps: 0, distanceM: 0,
         activeMinutes: 0, caloriesKcal: 0,
         floors: 0, waterMl: 0, reportedMs: 0 };
     }
+    // dayView: returns the day view.
     function dayView(d) {
       var sleepMin = sleepMinutesFor(d.date);
       return { date: d.date, steps: d.steps,
@@ -113,12 +128,14 @@ var HealthActivityModel = (function () {
             goals.sleepMinutes) },
         reportedMs: d.reportedMs };
     }
+    // goalView: returns the goal view.
     function goalView(value, goal) {
       return { value: value, goal: goal,
         pct: goal > 0 ? clamp(Math.round(
           value / goal * 100), 0, 999) : 0,
         met: goal > 0 && value >= goal };
     }
+    // sleepMinutesFor: returns the sleep minutes for.
     function sleepMinutesFor(dateKey) {
       var total = 0;
       sleepOrder.forEach(function (id) {
@@ -128,6 +145,7 @@ var HealthActivityModel = (function () {
       });
       return total;
     }
+    // workoutView: returns the workout view.
     function workoutView(w) {
       return { id: w.id, kind: w.kind, startMs: w.startMs,
         endMs: w.endMs,
@@ -138,6 +156,7 @@ var HealthActivityModel = (function () {
         maxHeartRate: w.maxHeartRate, note: w.note,
         date: dayKey(w.startMs, offsetMin) };
     }
+    // sleepView: returns the sleep view.
     function sleepView(s) {
       return { id: s.id, startMs: s.startMs,
         endMs: s.endMs, minutes: s.minutes,
@@ -148,6 +167,7 @@ var HealthActivityModel = (function () {
         efficiencyPct: s.efficiencyPct,
         date: dayKey(s.endMs, offsetMin) };
     }
+    // pruneDays: returns the prune days.
     function pruneDays() {
       var keys = [];
       for (var k in days) keys.push(k);
@@ -157,6 +177,7 @@ var HealthActivityModel = (function () {
     }
 
     var model = {
+      // setUnits: sets the units.
       setUnits: function (units) {
         if (units !== "metric" && units !== "imperial")
           return { ok: false, error: "bad-units" };
@@ -164,6 +185,7 @@ var HealthActivityModel = (function () {
         emit("settings", null);
         return { ok: true, units: units };
       },
+      // setGoals: sets the goals.
       setGoals: function (patch) {
         patch = patch || {};
         var limits = { steps: 100000, distanceM: 200000,
@@ -179,6 +201,7 @@ var HealthActivityModel = (function () {
         emit("settings", null);
         return { ok: true, goals: model.goals() };
       },
+      // goals: returns the goals.
       goals: function () {
         return { steps: goals.steps,
           distanceM: goals.distanceM,
@@ -214,6 +237,7 @@ var HealthActivityModel = (function () {
         emit("day", key);
         return { ok: true, day: dayView(d) };
       },
+      // addWater: adds the water.
       addWater: function (ml, nowMs) {
         if (num(ml) === null || ml <= 0 || ml > 5000)
           return { ok: false, error: "bad-value" };
@@ -225,12 +249,14 @@ var HealthActivityModel = (function () {
         days[key] = d; emit("day", key);
         return { ok: true, day: dayView(d) };
       },
+      // day: returns the day.
       day: function (dateKey) {
         var key = dateKey ||
           dayKey(0, offsetMin);
         if (keyToMs(key, offsetMin) === null) return null;
         return dayView(days[key] || emptyDay(key));
       },
+      // today: returns the today.
       today: function (nowMs) {
         return model.day(dayKey(Math.round(num(nowMs) || 0),
           offsetMin));
@@ -250,6 +276,7 @@ var HealthActivityModel = (function () {
         }
         return { ok: true, days: out };
       },
+      // averages: returns the averages.
       averages: function (n, endKey, nowMs) {
         var h = model.history(n, endKey, nowMs);
         if (!h.ok) return h;
@@ -276,6 +303,7 @@ var HealthActivityModel = (function () {
           return { ok: false, error: "bad-metric" };
         var todayKey = dayKey(Math.round(num(nowMs) || 0),
           offsetMin);
+        // met: returns the met.
         function met(key) {
           var d = days[key] || emptyDay(key);
           var value = metric === "sleepMinutes" ?
@@ -309,6 +337,7 @@ var HealthActivityModel = (function () {
           "workout" + (++seq);
         if (workouts[id])
           return { ok: false, error: "duplicate-id" };
+        // opt: returns the opt.
         function opt(v, hi) {
           return num(v) === null ? null :
             clamp(Math.round(v), 0, hi);
@@ -325,6 +354,7 @@ var HealthActivityModel = (function () {
         return { ok: true,
           workout: workoutView(workouts[id]) };
       },
+      // removeWorkout: removes the workout.
       removeWorkout: function (id) {
         if (!workouts[id])
           return { ok: false, error: "unknown-id" };
@@ -333,6 +363,7 @@ var HealthActivityModel = (function () {
         emit("workout", id);
         return { ok: true };
       },
+      // workouts: returns the workouts.
       workouts: function (limit) {
         var n = clamp(Math.round(num(limit) || 50), 1,
           500);
@@ -342,6 +373,7 @@ var HealthActivityModel = (function () {
           return b.startMs - a.startMs;
         }).slice(0, n).map(workoutView);
       },
+      // workoutSummary: returns the workout summary.
       workoutSummary: function (daysBack, nowMs) {
         var span = clamp(Math.round(num(daysBack) || 7),
           1, 366) * DAY;
@@ -378,6 +410,7 @@ var HealthActivityModel = (function () {
           return { ok: false, error: "duplicate-id" };
         var inBed = Math.round(
           (raw.endMs - raw.startMs) / 60000);
+        // stage: stages.
         function stage(v) {
           return num(v) === null ? null :
             clamp(Math.round(v), 0, inBed);
@@ -397,6 +430,7 @@ var HealthActivityModel = (function () {
         sleepOrder.push(id); emit("sleep", id);
         return { ok: true, sleep: sleepView(sleeps[id]) };
       },
+      // sleeps: returns the sleeps.
       sleeps: function (limit) {
         var n = clamp(Math.round(num(limit) || 30), 1,
           366);
@@ -424,11 +458,13 @@ var HealthActivityModel = (function () {
         emit("vital", kind);
         return { ok: true, vital: entry };
       },
+      // latestVital: returns the latest vital.
       latestVital: function (kind) {
         for (var i = vitals.length - 1; i >= 0; i--)
           if (vitals[i].kind === kind) return vitals[i];
         return null;
       },
+      // vitalTrend: returns the vital trend.
       vitalTrend: function (kind, daysBack, nowMs) {
         if (!VITALS[kind])
           return { ok: false, error: "bad-kind" };
@@ -443,6 +479,7 @@ var HealthActivityModel = (function () {
           return v.kind === kind &&
             v.atMs > now - 2 * span && v.atMs <= now - span;
         });
+        // avg: returns the avg.
         function avg(list) {
           if (!list.length) return null;
           var sum = 0;
@@ -469,6 +506,8 @@ var HealthActivityModel = (function () {
           intent: { type: "health-sync", atMs: now,
             sinceMs: now - 7 * DAY } };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         var dayList = [];
         for (var k in days) dayList.push(days[k]);
@@ -502,6 +541,7 @@ var HealthActivityModel = (function () {
               awakeMinutes: s.awakeMinutes }; }),
           vitals: vitals.slice(0) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!snap || typeof snap !== "object")
           return { ok: false, errors: ["not-an-object"] };
@@ -543,6 +583,7 @@ var HealthActivityModel = (function () {
         emit("restore", null);
         return { ok: errors.length === 0, errors: errors };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         listeners.push(fn);
         return function () {

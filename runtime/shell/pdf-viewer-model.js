@@ -27,21 +27,30 @@ var PdfViewerModel = (function () {
   var COLOURS = ["violet", "turquoise", "blue", "yellow",
     "pink", "green", "red"];
 
+  // clean: returns trimmed, control-character-free text capped in
+  // length, or null.
   function clean(s, cap) {
     if (typeof s !== "string") return null;
     s = s.replace(/[\x00-\x1f\x7f]/g, "")
       .replace(/^\s+|\s+$/g, "");
     return s ? s.slice(0, cap) : null;
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return (typeof v === "number" && isFinite(v)) ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return Math.max(lo, Math.min(hi, v));
   }
+  // inList: reports whether a value is in an allowed list.
   function inList(list, v) { return list.indexOf(v) >= 0; }
+  // clone: deep-clones a plain data value.
   function clone(v) { return JSON.parse(JSON.stringify(v)); }
 
+  // createPdfViewer: creates the pdf viewer model with validated state
+  // and intents.
   function createPdfViewer(opts) {
     opts = opts || {};
     var doc = null; // {id,title,author,pageCount,pages}
@@ -53,6 +62,7 @@ var PdfViewerModel = (function () {
     var seq = 0, dirty = false, savedMs = null;
     var undoStack = [], redoStack = [], listeners = [];
 
+    // emit: notifies subscribers of a state change.
     function emit(kind, id) {
       for (var i = 0; i < listeners.length; i++) {
         try {
@@ -62,11 +72,14 @@ var PdfViewerModel = (function () {
         } catch (e) { /* host listener bug */ }
       }
     }
+    // pageCount: counts the page.
     function pageCount() { return doc ? doc.pageCount : 0; }
+    // clampPage: clamps the page.
     function clampPage(p) {
       return clamp(Math.round(num(p) || 0), 0,
         Math.max(0, pageCount() - 1));
     }
+    // state: returns the current state.
     function state() {
       return { doc: clone(doc), page: page, zoom: zoom,
         fit: fit, rotation: rotation, viewMode: viewMode,
@@ -75,6 +88,7 @@ var PdfViewerModel = (function () {
         bookmarks: clone(bookmarks), fields: clone(fields),
         seq: seq };
     }
+    // applyState: applies a validated state object.
     function applyState(s) {
       doc = clone(s.doc); page = s.page; zoom = s.zoom;
       fit = s.fit; rotation = s.rotation;
@@ -83,11 +97,13 @@ var PdfViewerModel = (function () {
       bookmarks = clone(s.bookmarks);
       fields = clone(s.fields); seq = s.seq || seq;
     }
+    // pushUndo: pushes the current state onto the undo stack.
     function pushUndo() {
       undoStack.push(state());
       if (undoStack.length > MAX_HISTORY) undoStack.shift();
       redoStack = []; dirty = true;
     }
+    // validateDocument: validates the document.
     function validateDocument(raw) {
       if (!raw || typeof raw !== "object")
         return { error: "not-an-object" };
@@ -115,6 +131,7 @@ var PdfViewerModel = (function () {
         canPrint: raw.canPrint !== false,
         canCopy: raw.canCopy !== false } };
     }
+    // validateOutline: validates the outline.
     function validateOutline(list) {
       if (!(list instanceof Array))
         return { error: "bad-outline" };
@@ -134,6 +151,7 @@ var PdfViewerModel = (function () {
       }
       return { outline: out };
     }
+    // validateAnnotation: validates the annotation.
     function validateAnnotation(raw) {
       if (!raw || typeof raw !== "object")
         return { error: "not-an-object" };
@@ -167,6 +185,7 @@ var PdfViewerModel = (function () {
         resolved: !!raw.resolved,
         createdMs: Math.round(num(raw.createdMs) || 0) } };
     }
+    // validateField: validates the field.
     function validateField(raw) {
       if (!raw || typeof raw !== "object")
         return { error: "not-an-object" };
@@ -196,6 +215,7 @@ var PdfViewerModel = (function () {
       field.value = v.value;
       return { field: field };
     }
+    // validateFieldValue: validates the field value.
     function validateFieldValue(field, value) {
       if (value === null || value === undefined || value === "")
         return { value: null };
@@ -214,9 +234,11 @@ var PdfViewerModel = (function () {
       return { value: value.replace(/\x00/g, "")
         .slice(0, 2000) };
     }
+    // needDoc: returns the need doc.
     function needDoc() {
       return doc ? null : { ok: false, error: "no-document" };
     }
+    // annotationIndex: indexes the annotation.
     function annotationIndex(id) {
       for (var i = 0; i < annotations.length; i++)
         if (annotations[i].id === id) return i;
@@ -224,6 +246,7 @@ var PdfViewerModel = (function () {
     }
 
     var model = {
+      // document: returns the document.
       document: function () { return clone(doc); },
       // Host parsed the file; model records what it was told.
       openDocument: function (raw, outlineList) {
@@ -248,6 +271,7 @@ var PdfViewerModel = (function () {
           intent: { type: "pdf-open", documentId: doc.id,
             title: doc.title, pageCount: doc.pageCount } };
       },
+      // closeDocument: closes the document.
       closeDocument: function (confirm) {
         var err = needDoc(); if (err) return err;
         if (dirty && confirm !== true)
@@ -260,6 +284,7 @@ var PdfViewerModel = (function () {
         emit("document", id);
         return { ok: true };
       },
+      // setOutline: sets the outline.
       setOutline: function (list) {
         var err = needDoc(); if (err) return err;
         var v = validateOutline(list);
@@ -267,10 +292,12 @@ var PdfViewerModel = (function () {
         outline = v.outline; emit("outline", null);
         return { ok: true, entries: outline.length };
       },
+      // outline: returns the outline.
       outline: function () { return clone(outline); },
 
       // ---- navigation / view ----
       page: function () { return page; },
+      // pageInfo: returns the page info.
       pageInfo: function (p) {
         var err = needDoc(); if (err) return null;
         var at = p === undefined ? page : clampPage(p);
@@ -281,6 +308,7 @@ var PdfViewerModel = (function () {
           return a.page === at; }).length;
         return info;
       },
+      // goToPage: returns the go to page.
       goToPage: function (p) {
         var err = needDoc(); if (err) return err;
         if (num(p) === null)
@@ -290,6 +318,7 @@ var PdfViewerModel = (function () {
           label: doc.pages[page].label,
           pct: Math.round((page + 1) / doc.pageCount * 100) };
       },
+      // goToLabel: labels the go to.
       goToLabel: function (label) {
         var err = needDoc(); if (err) return err;
         for (var i = 0; i < doc.pages.length; i++)
@@ -297,14 +326,17 @@ var PdfViewerModel = (function () {
             return model.goToPage(i);
         return { ok: false, error: "unknown-label" };
       },
+      // nextPage: returns the next page.
       nextPage: function () {
         var step = viewMode === "two-page" ? 2 : 1;
         return model.goToPage(page + step);
       },
+      // previousPage: returns the previous page.
       previousPage: function () {
         var step = viewMode === "two-page" ? 2 : 1;
         return model.goToPage(page - step);
       },
+      // visiblePages: reports whether it is visible the pages.
       visiblePages: function () {
         if (!doc) return [];
         if (viewMode === "two-page")
@@ -319,6 +351,7 @@ var PdfViewerModel = (function () {
         }
         return [page];
       },
+      // setZoom: sets the zoom.
       setZoom: function (pct) {
         if (num(pct) === null)
           return { ok: false, error: "bad-zoom" };
@@ -326,11 +359,13 @@ var PdfViewerModel = (function () {
         fit = "custom"; emit("view", null);
         return { ok: true, zoom: zoom, fit: fit };
       },
+      // zoomBy: zooms the by.
       zoomBy: function (factor) {
         if (num(factor) === null || factor <= 0)
           return { ok: false, error: "bad-zoom" };
         return model.setZoom(zoom * factor);
       },
+      // setFit: sets the fit.
       setFit: function (mode, viewport) {
         if (!inList(FIT_MODES, mode))
           return { ok: false, error: "bad-fit" };
@@ -348,6 +383,7 @@ var PdfViewerModel = (function () {
         emit("view", null);
         return { ok: true, fit: fit, zoom: zoom };
       },
+      // rotate: rotates.
       rotate: function (delta) {
         if (num(delta) === null ||
             Math.round(delta) % 90 !== 0)
@@ -357,6 +393,7 @@ var PdfViewerModel = (function () {
         emit("view", null);
         return { ok: true, rotation: rotation };
       },
+      // setViewMode: sets the view mode.
       setViewMode: function (mode) {
         if (!inList(VIEW_MODES, mode))
           return { ok: false, error: "bad-view-mode" };
@@ -364,6 +401,8 @@ var PdfViewerModel = (function () {
         return { ok: true, viewMode: viewMode,
           visiblePages: model.visiblePages() };
       },
+      // view: builds the read-only view of the current state.
+      // UI: pdf viewer surface descriptor/view.
       view: function () {
         return { document: clone(doc), page: page,
           pageInfo: model.pageInfo(), zoom: zoom, fit: fit,
@@ -396,6 +435,7 @@ var PdfViewerModel = (function () {
         return { ok: true, pagesIndexed:
           Object.keys(pageText).length };
       },
+      // findAll: finds the all.
       findAll: function (query, opts) {
         var err = needDoc(); if (err) return err;
         if (typeof query !== "string" || !query)
@@ -427,6 +467,7 @@ var PdfViewerModel = (function () {
         return { ok: true, hits: clone(hits),
           count: hits.length };
       },
+      // nextHit: returns the next hit.
       nextHit: function (delta) {
         if (!search.hits.length)
           return { ok: false, error: "no-hits" };
@@ -458,6 +499,7 @@ var PdfViewerModel = (function () {
         emit("annotation", v.annotation.id);
         return { ok: true, annotation: clone(v.annotation) };
       },
+      // updateAnnotation: updates the annotation.
       updateAnnotation: function (id, patch) {
         var at = annotationIndex(id);
         if (at < 0)
@@ -478,6 +520,7 @@ var PdfViewerModel = (function () {
         return { ok: true,
           annotation: clone(annotations[at]) };
       },
+      // deleteAnnotation: deletes the annotation.
       deleteAnnotation: function (id, confirm) {
         var at = annotationIndex(id);
         if (at < 0)
@@ -488,6 +531,7 @@ var PdfViewerModel = (function () {
         emit("annotation", id);
         return { ok: true };
       },
+      // annotations: returns the annotations.
       annotations: function (filter) {
         filter = filter || {};
         return clone(annotations.filter(function (a) {
@@ -500,6 +544,7 @@ var PdfViewerModel = (function () {
           return true;
         }));
       },
+      // exportAnnotations: exports the annotations.
       exportAnnotations: function () {
         var err = needDoc(); if (err) return err;
         return { ok: true, intent: {
@@ -507,6 +552,7 @@ var PdfViewerModel = (function () {
           documentId: doc.id, title: doc.title,
           annotations: clone(annotations) } };
       },
+      // toggleBookmark: toggles the bookmark.
       toggleBookmark: function (p, label) {
         var err = needDoc(); if (err) return err;
         var at = p === undefined ? page : clampPage(p);
@@ -530,7 +576,9 @@ var PdfViewerModel = (function () {
         return { ok: true, page: at, bookmarked: true,
           bookmarks: clone(bookmarks) };
       },
+      // bookmarks: returns the bookmarks.
       bookmarks: function () { return clone(bookmarks); },
+      // setFields: sets the fields.
       setFields: function (list) {
         var err = needDoc(); if (err) return err;
         if (!(list instanceof Array))
@@ -548,7 +596,9 @@ var PdfViewerModel = (function () {
         pushUndo(); fields = out; emit("form", null);
         return { ok: true, fields: fields.length };
       },
+      // fields: returns the fields.
       fields: function () { return clone(fields); },
+      // setFieldValue: sets the field value.
       setFieldValue: function (name, value) {
         var field = null;
         fields.forEach(function (f) {
@@ -564,6 +614,7 @@ var PdfViewerModel = (function () {
         return { ok: true, field: clone(field),
           missingRequired: model.missingRequired() };
       },
+      // missingRequired: returns the missing required.
       missingRequired: function () {
         return fields.filter(function (f) {
           return f.required && (f.value === null ||
@@ -588,6 +639,7 @@ var PdfViewerModel = (function () {
           copies: clamp(Math.round(num(opts.copies) || 1),
             1, 99) } };
       },
+      // requestSave: asks the host to persist a snapshot via an intent.
       requestSave: function (nowMs) {
         var err = needDoc(); if (err) return err;
         var missing = model.missingRequired();
@@ -600,12 +652,14 @@ var PdfViewerModel = (function () {
           missingRequired: missing,
           atMs: Math.round(num(nowMs) || 0) } };
       },
+      // reportSaved: records that the host persisted a snapshot.
       reportSaved: function (nowMs) {
         dirty = false;
         savedMs = Math.round(num(nowMs) || 0);
         emit("saved", null);
         return { ok: true, savedMs: savedMs };
       },
+      // requestCopySelection: requests the copy selection.
       requestCopySelection: function (text) {
         var err = needDoc(); if (err) return err;
         if (!doc.canCopy)
@@ -615,6 +669,7 @@ var PdfViewerModel = (function () {
         return { ok: true, intent: { type: "pdf-copy",
           documentId: doc.id, page: page, text: value } };
       },
+      // stats: returns counts summarising the model state.
       stats: function () {
         return { pageCount: pageCount(), page: page,
           annotations: annotations.length,
@@ -626,8 +681,11 @@ var PdfViewerModel = (function () {
           pagesIndexed: Object.keys(pageText).length,
           dirty: dirty, savedMs: savedMs };
       },
+      // canUndo: reports whether undo is available.
       canUndo: function () { return undoStack.length > 0; },
+      // canRedo: reports whether redo is available.
       canRedo: function () { return redoStack.length > 0; },
+      // undo: undoes the last change.
       undo: function () {
         if (!undoStack.length)
           return { ok: false, error: "nothing-to-undo" };
@@ -636,6 +694,7 @@ var PdfViewerModel = (function () {
         dirty = true; emit("undo", null);
         return { ok: true, annotations: annotations.length };
       },
+      // redo: redoes the last undone change.
       redo: function () {
         if (!redoStack.length)
           return { ok: false, error: "nothing-to-redo" };
@@ -644,9 +703,12 @@ var PdfViewerModel = (function () {
         dirty = true; emit("redo", null);
         return { ok: true, annotations: annotations.length };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         var s = state(); s.savedMs = savedMs; return s;
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!snap || typeof snap !== "object" ||
             !snap.doc)
@@ -718,6 +780,7 @@ var PdfViewerModel = (function () {
         emit("restore", null);
         return { ok: true, errors: [] };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         listeners.push(fn);
         return function () {

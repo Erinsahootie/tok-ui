@@ -29,22 +29,30 @@ var RoboticsArmSimulator = (function () {
       "-170:170,-150:150,-150:150,-170:170|" +
       "0.3,0.25,0.15,0.08|0.5"
   ];
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
   }
+  // intIn: returns an integer in an inclusive range, or null.
   function intIn(v, lo, hi, fallback) {
     var n = num(v);
     return n === null ? fallback
       : clamp(Math.floor(n), lo, hi);
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(
@@ -52,18 +60,23 @@ var RoboticsArmSimulator = (function () {
       .slice(0, cap).replace(/\s+/g, " ")
       .replace(/^\s+|\s+$/g, "");
   }
+  // slug: builds a slug id from display text.
   function slug(v) {
     return cleanText(v, 80).toLowerCase()
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-+|-+$/g, "").slice(0, 64);
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
+  // round: rounds a number to the model precision.
   function round(v, places) {
     var f = Math.pow(10, places);
     return Math.round(v * f) / f;
   }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(raw) {
     if (!isObj(raw)) return null;
     var keys = ["apiKey", "token", "password",
@@ -74,12 +87,14 @@ var RoboticsArmSimulator = (function () {
         return keys[i];
     return null;
   }
+  // normDeg: returns the norm deg.
   function normDeg(a) {
     var r = a % 360;
     if (r > 180) r -= 360;
     if (r <= -180) r += 360;
     return r;
   }
+  // parsePreset: parses the preset.
   function parsePreset(row) {
     var p = row.split("|");
     var lengths = p[2].split(",").map(parseFloat);
@@ -100,6 +115,8 @@ var RoboticsArmSimulator = (function () {
   }
   var PRESET_LIST = PRESETS.map(parsePreset);
 
+  // createRoboticsArmSimulator: creates the robotics arm simulator model
+  // with validated state and intents.
   function createRoboticsArmSimulator(opts) {
     opts = isObj(opts) ? opts : {};
     var arm = clone(PRESET_LIST[1]);
@@ -114,6 +131,7 @@ var RoboticsArmSimulator = (function () {
       programOps: 0, safetyOps: 0, exports: 0,
       invalid: 0 };
     var listeners = [];
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       return { ok: false, error: code,
@@ -123,6 +141,7 @@ var RoboticsArmSimulator = (function () {
             ? input.slice(0, 64) : null,
           atMs: num(nowMs) }] };
     }
+    // totalReach: returns the total reach.
     function totalReach() {
       var s = 0;
       arm.joints.forEach(function (j) {
@@ -130,6 +149,7 @@ var RoboticsArmSimulator = (function () {
       });
       return s;
     }
+    // cleanAngles: returns the clean angles.
     function cleanAngles(rawAngles, strict) {
       if (!Array.isArray(rawAngles) ||
           rawAngles.length !== arm.joints.length)
@@ -146,6 +166,7 @@ var RoboticsArmSimulator = (function () {
       }
       return out;
     }
+    // fk: returns the fk.
     function fk(rawAngles) {
       var points = [{ x: 0, y: 0 }];
       var x = 0, y = 0, heading = 0;
@@ -166,6 +187,7 @@ var RoboticsArmSimulator = (function () {
           reachM: round(Math.sqrt(x * x + y * y), 6),
           toolAngleDeg: round(normDeg(heading), 4) } };
     }
+    // armView: returns the arm view.
     function armView() {
       var pose = fk(angles);
       return { id: arm.id, name: arm.name,
@@ -188,6 +210,7 @@ var RoboticsArmSimulator = (function () {
           obstacles: MAX_OBSTACLES,
           samples: MAX_SAMPLES, ccdIterations: MAX_CCD } };
     }
+    // findPreset: finds the preset.
     function findPreset(key) {
       var text = cleanText(key, 64).toLowerCase();
       var found = null;
@@ -197,6 +220,7 @@ var RoboticsArmSimulator = (function () {
       });
       return found;
     }
+    // cleanJoint: returns the clean joint.
     function cleanJoint(rawJoint) {
       if (!isObj(rawJoint)) return null;
       var len = num(rawJoint.lengthM);
@@ -211,6 +235,7 @@ var RoboticsArmSimulator = (function () {
       return { lengthM: len, massKg: mass,
         minDeg: lo, maxDeg: hi };
     }
+    // armOp: returns the arm op.
     function armOp(raw) {
       raw = isObj(raw) ? raw : {};
       if (hasSecret(raw))
@@ -348,6 +373,7 @@ var RoboticsArmSimulator = (function () {
           joints: arm.joints.length,
           atMs: num(raw.nowMs) }] };
     }
+    // ikTwoLink: links the ik two.
     function ikTwoLink(x, y, elbow) {
       if (arm.joints.length !== 2) return null;
       var l1 = arm.joints[0].lengthM;
@@ -364,6 +390,7 @@ var RoboticsArmSimulator = (function () {
         l2 * Math.sin(a2), l1 + l2 * Math.cos(a2));
       return cleanAngles([a1 / DEG, a2 / DEG], true);
     }
+    // ikCcd: returns the ik ccd.
     function ikCcd(x, y, seedAngles) {
       var work = seedAngles.slice();
       var tolerance = 1e-6;
@@ -396,6 +423,7 @@ var RoboticsArmSimulator = (function () {
       return { anglesDeg: work, iterations: iterations,
         errorM: error, reached: error <= 1e-4 };
     }
+    // jacobian: returns the jacobian.
     function jacobian(rawAngles) {
       // Analytic planar Jacobian (metres per radian).
       var pose = fk(rawAngles);
@@ -418,6 +446,7 @@ var RoboticsArmSimulator = (function () {
         manipulability: round(Math.sqrt(det), 6),
         singular: Math.sqrt(det) < 1e-6 };
     }
+    // gravityTorques: returns the gravity torques.
     function gravityTorques(rawAngles, payloadKg) {
       var pose = fk(rawAngles);
       var torques = [];
@@ -436,6 +465,7 @@ var RoboticsArmSimulator = (function () {
       }
       return torques;
     }
+    // kinematicsOp: returns the kinematics op.
     function kinematicsOp(raw) {
       raw = isObj(raw) ? raw : {};
       if (hasSecret(raw))
@@ -555,6 +585,7 @@ var RoboticsArmSimulator = (function () {
         atMs: num(raw.nowMs) }];
       return result;
     }
+    // cleanWaypoint: returns the clean waypoint.
     function cleanWaypoint(rawWaypoint) {
       if (!isObj(rawWaypoint)) return null;
       var name = cleanText(rawWaypoint.name, 64) ||
@@ -585,6 +616,7 @@ var RoboticsArmSimulator = (function () {
         dwellSeconds: dwell === null ? 0 : dwell,
         endEffector: fk(wpAngles).endEffector };
     }
+    // trajectory: returns the trajectory.
     function trajectory(fromAngles, toAngles, raw) {
       var maxSpeed = num(raw.maxJointSpeedDegS);
       if (maxSpeed === null || maxSpeed <= 0 ||
@@ -629,6 +661,7 @@ var RoboticsArmSimulator = (function () {
               (easing === "smoothstep" ? 1.5 : 1), 4),
         samples: samples };
     }
+    // programOp: returns the program op.
     function programOp(raw) {
       raw = isObj(raw) ? raw : {};
       if (hasSecret(raw))
@@ -755,6 +788,7 @@ var RoboticsArmSimulator = (function () {
       });
       return result;
     }
+    // segmentDistance: returns the segment distance.
     function segmentDistance(px, py, ax, ay, bx, by) {
       var dx = bx - ax, dy = by - ay;
       var len2 = dx * dx + dy * dy;
@@ -765,6 +799,7 @@ var RoboticsArmSimulator = (function () {
       var ey = py - (ay + t * dy);
       return Math.sqrt(ex * ex + ey * ey);
     }
+    // safetyOp: returns the safety op.
     function safetyOp(raw) {
       raw = isObj(raw) ? raw : {};
       if (hasSecret(raw))
@@ -872,6 +907,7 @@ var RoboticsArmSimulator = (function () {
       });
       return result;
     }
+    // exportArm: exports the arm.
     function exportArm(raw) {
       raw = isObj(raw) ? raw : {};
       var format = cleanText(raw.format, 16) ||
@@ -908,6 +944,8 @@ var RoboticsArmSimulator = (function () {
           length: text.length,
           atMs: num(raw.nowMs) }] };
     }
+    // view: builds the read-only view of the current state.
+    // UI: robotics arm simulator surface descriptor/view.
     function view() {
       return { armId: arm.id, name: arm.name,
         joints: arm.joints.length,
@@ -923,7 +961,10 @@ var RoboticsArmSimulator = (function () {
       armOp: armOp, kinematicsOp: kinematicsOp,
       programOp: programOp, safetyOp: safetyOp,
       exportArm: exportArm, view: view,
+      // stats: returns counts summarising the model state.
       stats: function () { return clone(stats); },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         var savedProgram = clone(program);
         if (savedProgram.state === "running") {
@@ -938,6 +979,7 @@ var RoboticsArmSimulator = (function () {
           program: savedProgram,
           counters: clone(stats) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) || !isObj(snap.arm) ||
             !Array.isArray(snap.arm.joints) ||
@@ -1027,6 +1069,7 @@ var RoboticsArmSimulator = (function () {
           programPaused: program.state === "paused",
           program: clone(program) };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

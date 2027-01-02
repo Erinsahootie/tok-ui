@@ -121,17 +121,23 @@ var SettingsPermissionsModel = (function () {
       risk: "high", defaultState: "deny" }
   ];
 
+  // clean: returns trimmed, control-character-free text capped in
+  // length, or null.
   function clean(v, max) {
     var s = String(v == null ? "" : v)
       .replace(/[\u0000-\u001f\u007f]/g, " ")
       .replace(/^\s+|\s+$/g, "");
     return s.length > max ? s.slice(0, max) : s;
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v, fb) {
     var n = Number(v);
     return isFinite(n) ? n : fb;
   }
 
+  // createSettingsPermissions: creates the settings permissions model
+  // with validated state and intents.
   function createSettingsPermissions(opts) {
     opts = opts || {};
     // ---- settings defs ----
@@ -157,6 +163,7 @@ var SettingsPermissionsModel = (function () {
       values[def.id] = v.ok ? v.value : defaultFor(def);
       baseline[def.id] = values[def.id];
     }
+    // defaultFor: returns the default for.
     function defaultFor(def) {
       if (def.kind === "choice")
         return def.options && def.options.length
@@ -164,6 +171,7 @@ var SettingsPermissionsModel = (function () {
       if (def.kind === "range") return def.min || 0;
       return false;
     }
+    // validate: validates.
     function validate(def, value) {
       if (def.kind === "toggle") {
         if (typeof value !== "boolean")
@@ -189,6 +197,7 @@ var SettingsPermissionsModel = (function () {
       if (def.max != null && n > def.max) n = def.max;
       return { ok: true, value: n };
     }
+    // settingView: returns the setting view.
     function settingView(def) {
       return { id: def.id, title: def.title,
         category: def.category, desc: def.desc,
@@ -223,17 +232,20 @@ var SettingsPermissionsModel = (function () {
     var audit = [];
     var listeners = [];
 
+    // emit: notifies subscribers of a state change.
     function emit(ev) {
       for (var k = 0; k < listeners.length; k++) {
         try { listeners[k](ev); } catch (e) { /* host */ }
       }
     }
+    // log: logs.
     function log(kind, app, perm, detail, nowMs) {
       audit.push({ kind: kind, app: app || null,
         perm: perm || null, detail: detail || null,
         atMs: num(nowMs, 0) });
       while (audit.length > MAX_AUDIT) audit.shift();
     }
+    // appView: returns the app view.
     function appView(name) {
       var a = apps[name];
       if (!a) return null;
@@ -260,6 +272,7 @@ var SettingsPermissionsModel = (function () {
         }
         return out;
       },
+      // settings: returns the current settings.
       settings: function (category) {
         var out = [];
         for (var k = 0; k < order.length; k++) {
@@ -269,6 +282,7 @@ var SettingsPermissionsModel = (function () {
         }
         return out;
       },
+      // searchSettings: searches the settings.
       searchSettings: function (query, category) {
         var tokens = clean(query, 128).toLowerCase()
           .split(/\s+/).filter(function (t) {
@@ -304,9 +318,11 @@ var SettingsPermissionsModel = (function () {
           return v;
         });
       },
+      // get: returns.
       get: function (id) {
         return byId[id] ? values[id] : undefined;
       },
+      // set: sets.
       set: function (id, value) {
         var def = byId[id];
         if (!def)
@@ -319,12 +335,14 @@ var SettingsPermissionsModel = (function () {
           emit({ type: "setting", id: id, value: v.value });
         return { ok: true, value: v.value, changed: changed };
       },
+      // toggle: toggles.
       toggle: function (id) {
         var def = byId[id];
         if (!def || def.kind !== "toggle")
           return { ok: false, error: "not a toggle: " + id };
         return model.set(id, !values[id]);
       },
+      // cycle: returns the cycle.
       cycle: function (id) {
         var def = byId[id];
         if (!def || def.kind !== "choice" || !def.options)
@@ -333,15 +351,18 @@ var SettingsPermissionsModel = (function () {
         return model.set(id,
           def.options[(at + 1) % def.options.length]);
       },
+      // dirty: reports whether it needs repainting.
       dirty: function () {
         return order.filter(function (id) {
           return values[id] !== baseline[id];
         });
       },
+      // markSaved: returns the mark saved.
       markSaved: function () {
         for (var k = 0; k < order.length; k++)
           baseline[order[k]] = values[order[k]];
       },
+      // resetSettings: resets the settings.
       resetSettings: function () {
         for (var k = 0; k < order.length; k++)
           values[order[k]] = baseline[order[k]];
@@ -354,6 +375,7 @@ var SettingsPermissionsModel = (function () {
             risk: p.risk, defaultState: p.defaultState };
         });
       },
+      // searchPermissions: searches the permissions.
       searchPermissions: function (query) {
         var q = clean(query, 128).toLowerCase();
         return model.catalog().filter(function (p) {
@@ -361,6 +383,7 @@ var SettingsPermissionsModel = (function () {
             .toLowerCase().indexOf(q) >= 0;
         });
       },
+      // registerApp: registers the app.
       registerApp: function (name, title, requested, nowMs) {
         name = clean(name, 64);
         if (!name) return { ok: false, reason: "bad-name" };
@@ -388,6 +411,7 @@ var SettingsPermissionsModel = (function () {
         return { ok: true, app: appView(name),
           unknown: unknown };
       },
+      // unregisterApp: unregisters the app.
       unregisterApp: function (name, nowMs) {
         if (!apps[name])
           return { ok: false, reason: "unknown-app" };
@@ -414,6 +438,7 @@ var SettingsPermissionsModel = (function () {
         return { decision: a.states[permId],
           reason: "ledger" };
       },
+      // setPermission: sets the permission.
       setPermission: function (name, permId, state, nowMs) {
         var a = apps[name];
         if (!a) return { ok: false, reason: "unknown-app" };
@@ -460,6 +485,7 @@ var SettingsPermissionsModel = (function () {
           reason: "prompt-queued", prompt: promptView(pr),
           intent: intent };
       },
+      // resolvePrompt: resolves the prompt.
       resolvePrompt: function (id, choice, nowMs) {
         var at = -1;
         for (var k = 0; k < prompts.length; k++)
@@ -482,9 +508,11 @@ var SettingsPermissionsModel = (function () {
         emit(result);
         return { ok: true, result: result };
       },
+      // pendingPrompts: returns the pending prompts.
       pendingPrompts: function () {
         return prompts.map(promptView);
       },
+      // revokeAll: revokes the all.
       revokeAll: function (name, nowMs) {
         var a = apps[name];
         if (!a) return { ok: false, reason: "unknown-app" };
@@ -496,6 +524,7 @@ var SettingsPermissionsModel = (function () {
         log("revoke-all", name, null, null, nowMs);
         return { ok: true, app: appView(name) };
       },
+      // resetApp: resets the app.
       resetApp: function (name, nowMs) {
         var a = apps[name];
         if (!a) return { ok: false, reason: "unknown-app" };
@@ -505,16 +534,21 @@ var SettingsPermissionsModel = (function () {
         log("reset", name, null, null, nowMs);
         return { ok: true, app: appView(name) };
       },
+      // app: returns the app.
       app: function (name) { return appView(name); },
+      // apps: returns the apps.
       apps: function () {
         return appOrder.map(appView);
       },
+      // audit: audits.
       audit: function () {
         return audit.map(function (e) {
           return { kind: e.kind, app: e.app, perm: e.perm,
             detail: e.detail, atMs: e.atMs };
         });
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         var settings = {};
         for (var k = 0; k < order.length; k++)
@@ -528,6 +562,7 @@ var SettingsPermissionsModel = (function () {
         }
         return { settings: settings, apps: ledger };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap, nowMs) {
         if (!snap || typeof snap !== "object")
           return { ok: false, errors: ["not-an-object"] };
@@ -555,6 +590,7 @@ var SettingsPermissionsModel = (function () {
         prompts = []; // never resurrect an unseen prompt
         return { ok: errors.length === 0, errors: errors };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         listeners.push(fn);
         return function () {
@@ -563,6 +599,7 @@ var SettingsPermissionsModel = (function () {
         };
       }
     };
+    // promptView: returns the prompt view.
     function promptView(pr) {
       var perm = permById[pr.perm];
       return { id: pr.id, app: pr.app,

@@ -950,10 +950,13 @@ var IntentRegistry = (function () {
     "permission", "query", "reset", "restore",
     "setting", "settings-reset"];
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // kindOk: returns the kind ok.
   function kindOk(kind, v) {
     if (kind === "any") return v !== undefined;
     if (kind === "array") return Array.isArray(v);
@@ -962,16 +965,19 @@ var IntentRegistry = (function () {
       return typeof v === "number" && isFinite(v);
     return typeof v === kind;
   }
+  // cloneEntry: returns the clone entry.
   function cloneEntry(e) {
     return { type: e.type, owner: e.owner,
       hostMethod: e.hostMethod,
       required: JSON.parse(JSON.stringify(e.required)),
       optional: JSON.parse(JSON.stringify(e.optional)) };
   }
+  // sameEntry: returns the same entry.
   function sameEntry(a, b) {
     return JSON.stringify(cloneEntry(a)) ===
       JSON.stringify(cloneEntry(b));
   }
+  // cleanFields: returns the clean fields.
   function cleanFields(raw, errors, label) {
     var out = {};
     if (raw === undefined) return out;
@@ -990,10 +996,13 @@ var IntentRegistry = (function () {
     return out;
   }
 
+  // createIntentRegistry: creates the intent registry model with
+  // validated state and intents.
   function createIntentRegistry() {
     var entries = {}; // type -> entry
     var order = [];
 
+    // registerIntent: registers the intent.
     function registerIntent(raw) {
       var errors = [];
       if (!isObj(raw))
@@ -1031,6 +1040,7 @@ var IntentRegistry = (function () {
       return { ok: true, entry: cloneEntry(entry) };
     }
 
+    // validateIntent: validates the intent.
     function validateIntent(intent, opts) {
       opts = opts || {};
       if (!isObj(intent) ||
@@ -1078,6 +1088,7 @@ var IntentRegistry = (function () {
         extraFields: extra };
     }
 
+    // validateIntents: validates the intents.
     function validateIntents(intents, opts) {
       var results = [], ok = true, unknown = [];
       if (!Array.isArray(intents))
@@ -1147,6 +1158,7 @@ var IntentRegistry = (function () {
     function auditSources(sources) {
       var observed = {}; // type -> {owner: true}
       var events = {};
+      // note: returns the note.
       function note(type, owner) {
         if (!observed[type]) observed[type] = {};
         observed[type][owner] = true;
@@ -1226,16 +1238,20 @@ var IntentRegistry = (function () {
       validateIntent: validateIntent,
       validateIntents: validateIntents,
       auditHostRoutes: auditHostRoutes,
+      // has: reports whether it has .
       has: function (type) {
         return Object.prototype
           .hasOwnProperty.call(entries, type);
       },
+      // get: returns.
       get: function (type) {
         return Object.prototype
             .hasOwnProperty.call(entries, type)
           ? cloneEntry(entries[type]) : null;
       },
+      // types: returns the types.
       types: function () { return order.slice(0); },
+      // entries: returns the entries.
       entries: function () {
         return order.map(function (t) {
           return cloneEntry(entries[t]);

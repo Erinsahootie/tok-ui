@@ -18,22 +18,29 @@ var MapsPlacesModel = (function () {
   var MODES = ["walk", "bike", "drive", "transit"];
   var EARTH_M = 6371000;
 
+  // clean: returns trimmed, control-character-free text capped in
+  // length, or null.
   function clean(s, cap) {
     if (typeof s !== "string") return null;
     s = s.replace(/[\x00-\x1f\x7f]/g, "")
       .replace(/^\s+|\s+$/g, "");
     return s ? s.slice(0, cap) : null;
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return (typeof v === "number" && isFinite(v)) ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return Math.max(lo, Math.min(hi, v));
   }
+  // round: rounds a number to the model precision.
   function round(v, places) {
     var f = Math.pow(10, places || 0);
     return Math.round(v * f) / f;
   }
+  // validLatLon: reports whether it is valid the lat lon.
   function validLatLon(lat, lon) {
     return num(lat) !== null && num(lon) !== null &&
       lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180;
@@ -42,9 +49,12 @@ var MapsPlacesModel = (function () {
   function wrapLon(lon) {
     return ((lon + 540) % 360) - 180;
   }
+  // distanceM: returns the distance m.
   function distanceM(aLat, aLon, bLat, bLon) {
     var p = Math.PI / 180;
+    // dLat: returns the d lat.
     var dLat = (bLat - aLat) * p;
+    // dLon: returns the d lon.
     var dLon = (bLon - aLon) * p;
     var s = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
       Math.cos(aLat * p) * Math.cos(bLat * p) *
@@ -52,6 +62,7 @@ var MapsPlacesModel = (function () {
     return 2 * EARTH_M * Math.asin(Math.min(1,
       Math.sqrt(s)));
   }
+  // bearingDeg: returns the bearing deg.
   function bearingDeg(aLat, aLon, bLat, bLon) {
     var p = Math.PI / 180;
     var y = Math.sin((bLon - aLon) * p) *
@@ -61,12 +72,14 @@ var MapsPlacesModel = (function () {
       Math.cos((bLon - aLon) * p);
     return round((Math.atan2(y, x) / p + 360) % 360, 1);
   }
+  // compass: returns the compass.
   function compass(deg) {
     var names = ["N", "NE", "E", "SE", "S", "SW", "W",
       "NW"];
     return names[Math.round(((deg % 360) + 360) % 360 /
       45) % 8];
   }
+  // formatDistance: formats the distance.
   function formatDistance(m, imperial) {
     if (num(m) === null || m < 0) return "";
     if (imperial) {
@@ -79,6 +92,8 @@ var MapsPlacesModel = (function () {
     return round(m / 1000, m < 10000 ? 1 : 0) + " km";
   }
 
+  // createMapsPlaces: creates the maps places model with validated state
+  // and intents.
   function createMapsPlaces(opts) {
     opts = opts || {};
     var imperial = opts.units === "imperial";
@@ -94,10 +109,12 @@ var MapsPlacesModel = (function () {
     var seq = 0;
     var listeners = [];
 
+    // emit: notifies subscribers of a state change.
     function emit(kind, id) {
       for (var i = 0; i < listeners.length; i++)
         listeners[i]({ kind: kind, id: id || null });
     }
+    // placeView: places the view.
     function placeView(p, from) {
       var v = { id: p.id, name: p.name, lat: p.lat,
         lon: p.lon, category: p.category,
@@ -118,6 +135,7 @@ var MapsPlacesModel = (function () {
       }
       return v;
     }
+    // touchRecent: returns the touch recent.
     function touchRecent(id, nowMs) {
       var at = recents.indexOf(id);
       if (at >= 0) recents.splice(at, 1);
@@ -130,6 +148,7 @@ var MapsPlacesModel = (function () {
           Math.round(num(nowMs) || places[id].lastVisitMs);
       }
     }
+    // cleanTags: returns a cleaned, capped tag list.
     function cleanTags(raw) {
       var out = [], seen = {};
       if (!(raw instanceof Array)) return out;
@@ -162,6 +181,7 @@ var MapsPlacesModel = (function () {
     }
 
     var model = {
+      // setUnits: sets the units.
       setUnits: function (units) {
         if (units !== "metric" && units !== "imperial")
           return { ok: false, error: "bad-units" };
@@ -169,6 +189,7 @@ var MapsPlacesModel = (function () {
         emit("settings", null);
         return { ok: true, units: units };
       },
+      // units: returns the units.
       units: function () {
         return imperial ? "imperial" : "metric";
       },
@@ -215,6 +236,7 @@ var MapsPlacesModel = (function () {
         placeOrder.push(id); emit("place", id);
         return { ok: true, place: placeView(places[id]) };
       },
+      // updatePlace: updates the place.
       updatePlace: function (id, patch) {
         var p = places[id];
         if (!p) return { ok: false, error: "unknown-id" };
@@ -259,6 +281,7 @@ var MapsPlacesModel = (function () {
         emit("place", id);
         return { ok: true, place: placeView(p) };
       },
+      // removePlace: removes the place.
       removePlace: function (id) {
         if (!places[id])
           return { ok: false, error: "unknown-id" };
@@ -270,10 +293,12 @@ var MapsPlacesModel = (function () {
         emit("place", id);
         return { ok: true };
       },
+      // place: places.
       place: function (id, from) {
         return places[id] ? placeView(places[id],
           from || location) : null;
       },
+      // places: returns the places.
       places: function (filter) {
         filter = filter || {};
         return placeOrder.filter(function (id) {
@@ -332,6 +357,7 @@ var MapsPlacesModel = (function () {
               zoom: viewport.zoom },
             atMs: Math.round(num(nowMs) || 0) } };
       },
+      // nearby: returns the nearby.
       nearby: function (from, radiusM, limit) {
         var origin = resolvePoint(from || "current") ||
           viewport;
@@ -348,6 +374,7 @@ var MapsPlacesModel = (function () {
             (a.name < b.name ? -1 : 1);
         }).slice(0, n);
       },
+      // selectPlace: selects the place.
       selectPlace: function (id, nowMs) {
         if (id !== null && !places[id])
           return { ok: false, error: "unknown-id" };
@@ -366,12 +393,14 @@ var MapsPlacesModel = (function () {
             placeId: id, lat: places[id].lat,
             lon: places[id].lon } : null };
       },
+      // recents: returns the recents.
       recents: function () {
         return recents.filter(function (id) {
           return !!places[id];
         }).map(function (id) {
           return placeView(places[id], location); });
       },
+      // favourites: returns the favourites.
       favourites: function () {
         return model.places({ favourite: true });
       },
@@ -390,6 +419,7 @@ var MapsPlacesModel = (function () {
         return { ok: true,
           collection: { id: cid, title: t, count: 0 } };
       },
+      // deleteCollection: deletes the collection.
       deleteCollection: function (id) {
         if (!collections[id])
           return { ok: false, error: "unknown-id" };
@@ -403,6 +433,7 @@ var MapsPlacesModel = (function () {
         emit("collection", id);
         return { ok: true };
       },
+      // collections: returns the collections.
       collections: function () {
         return collectionOrder.map(function (id) {
           return { id: id, title: collections[id].title,
@@ -415,6 +446,7 @@ var MapsPlacesModel = (function () {
         return { lat: viewport.lat, lon: viewport.lon,
           zoom: viewport.zoom };
       },
+      // setViewport: sets the viewport.
       setViewport: function (lat, lon, zoom) {
         if (num(lat) === null || num(lon) === null ||
             lat < -90 || lat > 90)
@@ -426,11 +458,13 @@ var MapsPlacesModel = (function () {
         emit("viewport", null);
         return { ok: true, viewport: model.viewport() };
       },
+      // panBy: returns the pan by.
       panBy: function (dLat, dLon) {
         return model.setViewport(
           viewport.lat + (num(dLat) || 0),
           viewport.lon + (num(dLon) || 0), viewport.zoom);
       },
+      // zoomBy: zooms the by.
       zoomBy: function (delta) {
         viewport.zoom = clamp(viewport.zoom +
           Math.round(num(delta) || 0), 2, 20);
@@ -467,6 +501,7 @@ var MapsPlacesModel = (function () {
           intent: { type: "maps-location-request",
             atMs: now } };
       },
+      // reportLocation: reports the location.
       reportLocation: function (raw, nowMs) {
         raw = raw || {};
         if (!validLatLon(raw.lat, raw.lon))
@@ -483,6 +518,7 @@ var MapsPlacesModel = (function () {
         return { ok: true,
           location: model.location(nowMs) };
       },
+      // location: returns the location.
       location: function (nowMs) {
         if (!location) return null;
         var now = num(nowMs);
@@ -493,6 +529,7 @@ var MapsPlacesModel = (function () {
           stale: now === null ? false :
             now - location.atMs > 120000 };
       },
+      // clearLocation: clears the location.
       clearLocation: function () {
         location = null; emit("location", null);
         return { ok: true };
@@ -563,6 +600,7 @@ var MapsPlacesModel = (function () {
         return { ok: true, dropped: dropped,
           route: model.route(nowMs) };
       },
+      // route: routes.
       route: function (nowMs) {
         if (!routeReq) return null;
         var v = { from: routeReq.from, to: routeReq.to,
@@ -583,6 +621,7 @@ var MapsPlacesModel = (function () {
         }
         return v;
       },
+      // advanceStep: advances the step.
       advanceStep: function () {
         if (!route)
           return { ok: false, error: "no-route" };
@@ -593,11 +632,14 @@ var MapsPlacesModel = (function () {
         return { ok: true, stepIndex: route.stepIndex,
           step: route.steps[route.stepIndex] };
       },
+      // clearRoute: clears the route.
       clearRoute: function () {
         route = null; routeReq = null;
         emit("route", null);
         return { ok: true };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         // Location and route deliberately excluded.
         return { seq: seq, units: model.units(),
@@ -619,6 +661,7 @@ var MapsPlacesModel = (function () {
               lastVisitMs: p.lastVisitMs,
               visits: p.visits }; }) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!snap || typeof snap !== "object")
           return { ok: false, errors: ["not-an-object"] };
@@ -658,6 +701,7 @@ var MapsPlacesModel = (function () {
         emit("restore", null);
         return { ok: errors.length === 0, errors: errors };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         listeners.push(fn);
         return function () {

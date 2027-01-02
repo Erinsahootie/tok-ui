@@ -12,22 +12,30 @@
 var PhysicsMechanics = (function () {
   var MAX_BODIES = 64, MAX_SPRINGS = 128;
   var MAX_STEPS = 100000, MAX_MEASURES = 256;
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
   }
+  // intIn: returns an integer in an inclusive range, or null.
   function intIn(v, lo, hi, fallback) {
     var n = num(v);
     return n === null ? fallback
       : clamp(Math.floor(n), lo, hi);
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(
@@ -35,18 +43,23 @@ var PhysicsMechanics = (function () {
       .slice(0, cap).replace(/\s+/g, " ")
       .replace(/^\s+|\s+$/g, "");
   }
+  // slug: builds a slug id from display text.
   function slug(v) {
     return cleanText(v, 64).toLowerCase()
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-+|-+$/g, "");
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
+  // round: rounds a number to the model precision.
   function round(v, places) {
     var f = Math.pow(10, places);
     return Math.round(v * f) / f;
   }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(raw) {
     if (!isObj(raw)) return null;
     var keys = ["apiKey", "token", "password",
@@ -61,6 +74,8 @@ var PhysicsMechanics = (function () {
     "spring-oscillator", "bounce-box",
     "elastic-collision", "pendulum-bob"];
 
+  // createPhysicsMechanics: creates the physics mechanics model with
+  // validated state and intents.
   function createPhysicsMechanics(opts) {
     opts = isObj(opts) ? opts : {};
     var bodies = [], springs = [], measures = [];
@@ -74,6 +89,7 @@ var PhysicsMechanics = (function () {
       invalid: 0, collisions: 0, bounces: 0 };
     var listeners = [];
 
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       return { ok: false, error: code,
@@ -83,6 +99,7 @@ var PhysicsMechanics = (function () {
             ? input.slice(0, 64) : null,
           atMs: num(nowMs) }] };
     }
+    // findBody: finds the body.
     function findBody(id) {
       var key = slug(id), found = null;
       bodies.forEach(function (b) {
@@ -90,6 +107,7 @@ var PhysicsMechanics = (function () {
       });
       return found;
     }
+    // bodyView: returns the body view.
     function bodyView(b) {
       var speed = Math.sqrt(b.vx * b.vx +
         b.vy * b.vy);
@@ -103,6 +121,7 @@ var PhysicsMechanics = (function () {
           speed, 6), pinned: b.pinned,
         forceX: b.forceX, forceY: b.forceY };
     }
+    // energies: returns the energies.
     function energies() {
       var ke = 0, pe = 0, px = 0, py = 0;
       bodies.forEach(function (b) {
@@ -128,6 +147,7 @@ var PhysicsMechanics = (function () {
         momentumX: round(px, 6),
         momentumY: round(py, 6) };
     }
+    // addBody: adds the body.
     function addBody(raw) {
       if (!isObj(raw)) return null;
       var name = cleanText(raw.name || raw.id, 48);
@@ -154,6 +174,7 @@ var PhysicsMechanics = (function () {
       bodies.push(b);
       return b;
     }
+    // addSpring: adds the spring.
     function addSpring(raw) {
       if (!isObj(raw)) return null;
       var a = findBody(raw.aId), b = findBody(raw.bId);
@@ -173,6 +194,7 @@ var PhysicsMechanics = (function () {
       springs.push(s);
       return s;
     }
+    // stepOnce: steps the once.
     function stepOnce() {
       var dt = world.dtSec;
       var ax = {}, ay = {};
@@ -273,6 +295,7 @@ var PhysicsMechanics = (function () {
         }
       steps++;
     }
+    // loadPreset: loads the preset.
     function loadPreset(name) {
       bodies = []; springs = []; steps = 0;
       state = "paused"; preset = name;
@@ -324,6 +347,7 @@ var PhysicsMechanics = (function () {
     }
     loadPreset("projectile");
 
+    // bodyOp: returns the body op.
     function bodyOp(raw) {
       raw = isObj(raw) ? raw : {};
       if (hasSecret(raw))
@@ -398,6 +422,7 @@ var PhysicsMechanics = (function () {
           springs: springs.length,
           atMs: num(raw.nowMs) }] };
     }
+    // worldOp: returns the world op.
     function worldOp(raw) {
       raw = isObj(raw) ? raw : {};
       if (hasSecret(raw))
@@ -458,6 +483,7 @@ var PhysicsMechanics = (function () {
           gravityY: world.gravityY,
           atMs: num(raw.nowMs) }] };
     }
+    // simOp: applies one simulation operation.
     function simOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = cleanText(raw.action, 32) ||
@@ -496,6 +522,7 @@ var PhysicsMechanics = (function () {
           steps: steps, bodies: bodies.length,
           atMs: num(raw.nowMs) }] };
     }
+    // measureOp: measures the op.
     function measureOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = cleanText(raw.action, 32) ||
@@ -527,6 +554,7 @@ var PhysicsMechanics = (function () {
           totalJ: e.totalJ, steps: steps,
           atMs: num(raw.nowMs) }] };
     }
+    // exportPhys: exports the phys.
     function exportPhys(raw) {
       raw = isObj(raw) ? raw : {};
       var format = cleanText(raw.format, 16) ||
@@ -563,6 +591,8 @@ var PhysicsMechanics = (function () {
           steps: steps, length: text.length,
           atMs: num(raw.nowMs) }] };
     }
+    // view: builds the read-only view of the current state.
+    // UI: physics mechanics surface descriptor/view.
     function view() {
       return { preset: preset, state: state,
         steps: steps,
@@ -580,7 +610,10 @@ var PhysicsMechanics = (function () {
       bodyOp: bodyOp, worldOp: worldOp,
       simOp: simOp, measureOp: measureOp,
       exportPhys: exportPhys, view: view,
+      // stats: returns counts summarising the model state.
       stats: function () { return clone(stats); },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1, preset: preset,
           state: state === "running"
@@ -593,6 +626,7 @@ var PhysicsMechanics = (function () {
           measures: clone(measures),
           counters: clone(stats) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) ||
             !Array.isArray(snap.bodies) ||
@@ -652,6 +686,7 @@ var PhysicsMechanics = (function () {
           springs: springs.length,
           simPaused: true, steps: steps };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

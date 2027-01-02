@@ -14,22 +14,30 @@ var NotesTasksModel = (function () {
   var REPEATS = ["none", "daily", "weekly", "monthly"];
   var DAY = 86400000;
 
+  // clean: returns trimmed, control-character-free text capped in
+  // length, or null.
   function clean(s, cap) {
     if (typeof s !== "string") return null;
     s = s.replace(/[\x00-\x1f\x7f]/g, "")
       .replace(/^\s+|\s+$/g, "");
     return s ? s.slice(0, cap) : null;
   }
+  // cleanBody: returns control-character-free body text capped in
+  // length, or null.
   function cleanBody(s) {
     if (typeof s !== "string") return "";
     return s.replace(/\x00/g, "").slice(0, MAX_BODY);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return (typeof v === "number" && isFinite(v)) ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return Math.max(lo, Math.min(hi, v));
   }
+  // cleanTags: returns a cleaned, capped tag list.
   function cleanTags(list) {
     var out = [], i;
     if (!(list instanceof Array)) return out;
@@ -64,7 +72,7 @@ var NotesTasksModel = (function () {
     }
     return null;
   }
-  // Quick capture: "Call Joel #family !2 tomorrow",
+  // Quick capture: "Call Beta #family !2 tomorrow",
   // "Ship it +3d", "Water plants !high today".
   // Returns {title, tags, priority, dueMs} — due is
   // end-of-day UTC relative to the caller's nowMs.
@@ -103,16 +111,20 @@ var NotesTasksModel = (function () {
       dueMs: dueMs };
   }
 
+  // createNotesTasks: creates the notes tasks model with validated state
+  // and intents.
   function createNotesTasks() {
     var notes = {}, noteOrder = [];
     var tasks = {}, taskOrder = [];   // manual order
     var seq = 0;
     var listeners = [];
 
+    // emit: notifies subscribers of a state change.
     function emit(kind, id) {
       for (var i = 0; i < listeners.length; i++)
         listeners[i]({ kind: kind, id: id || null });
     }
+    // validateNote: validates the note.
     function validateNote(raw, nowMs) {
       if (!raw || typeof raw !== "object")
         return { error: "not-an-object" };
@@ -134,6 +146,7 @@ var NotesTasksModel = (function () {
         updatedMs: updated === null ?
           Math.round(num(nowMs) || 0) : Math.round(updated) } };
     }
+    // noteView: returns the note view.
     function noteView(n) {
       return { id: n.id, title: n.title, body: n.body,
         pinned: n.pinned, archived: n.archived,
@@ -146,6 +159,7 @@ var NotesTasksModel = (function () {
           return tasks[id].noteId === n.id &&
             !tasks[id].done; }).length };
     }
+    // validateTask: validates the task.
     function validateTask(raw, nowMs) {
       if (!raw || typeof raw !== "object")
         return { error: "not-an-object" };
@@ -177,6 +191,7 @@ var NotesTasksModel = (function () {
         createdMs: created === null ?
           Math.round(num(nowMs) || 0) : Math.round(created) } };
     }
+    // taskView: returns the task view.
     function taskView(t, nowMs) {
       var now = num(nowMs);
       var dayStart = now === null ? null :
@@ -193,6 +208,7 @@ var NotesTasksModel = (function () {
           dayStart !== null && t.dueMs >= dayStart &&
           t.dueMs < dayStart + DAY };
     }
+    // taskSort: sorts the task.
     function taskSort(nowMs) {
       // Open first: overdue, then due, priority, manual.
       return function (x, y) {
@@ -220,6 +236,7 @@ var NotesTasksModel = (function () {
         noteOrder.push(v.note.id); emit("note", v.note.id);
         return { ok: true, note: noteView(v.note) };
       },
+      // updateNote: updates the note.
       updateNote: function (id, patch, nowMs) {
         var n = notes[id];
         if (!n) return { ok: false, error: "unknown-id" };
@@ -244,9 +261,11 @@ var NotesTasksModel = (function () {
         emit("note", id);
         return { ok: true, note: noteView(n) };
       },
+      // note: returns the note.
       note: function (id) {
         return notes[id] ? noteView(notes[id]) : null;
       },
+      // notes: returns the notes.
       notes: function (kind) {
         var ids = noteOrder.filter(function (id) {
           var n = notes[id];
@@ -265,6 +284,7 @@ var NotesTasksModel = (function () {
         return ids.map(function (id) {
           return noteView(notes[id]); });
       },
+      // searchNotes: searches the notes.
       searchNotes: function (query) {
         var q = clean(query, MAX_TITLE);
         if (!q) return model.notes("active");
@@ -288,6 +308,7 @@ var NotesTasksModel = (function () {
         return scored.slice(0, 100).map(function (s) {
           return noteView(s.n); });
       },
+      // trashNote: returns the trash note.
       trashNote: function (id, trashed) {
         if (!notes[id])
           return { ok: false, error: "unknown-id" };
@@ -295,6 +316,7 @@ var NotesTasksModel = (function () {
         emit("note", id);
         return { ok: true, trashed: notes[id].trashed };
       },
+      // emptyNoteTrash: returns the empty note trash.
       emptyNoteTrash: function () {
         var gone = noteOrder.filter(function (id) {
           return notes[id].trashed; });
@@ -326,6 +348,7 @@ var NotesTasksModel = (function () {
         return { ok: true,
           task: taskView(v.task, nowMs) };
       },
+      // quickAdd: adds the quick.
       quickAdd: function (text, nowMs, list) {
         var p = parseQuick(text, nowMs);
         if (!p) return { ok: false, error: "empty-title" };
@@ -334,6 +357,7 @@ var NotesTasksModel = (function () {
           priority: p.priority, dueMs: p.dueMs,
           list: list }, nowMs);
       },
+      // updateTask: updates the task.
       updateTask: function (id, patch, nowMs) {
         var t = tasks[id];
         if (!t) return { ok: false, error: "unknown-id" };
@@ -363,6 +387,7 @@ var NotesTasksModel = (function () {
         emit("task", id);
         return { ok: true, task: taskView(t, nowMs) };
       },
+      // task: returns the task.
       task: function (id, nowMs) {
         return tasks[id] ? taskView(tasks[id], nowMs) : null;
       },
@@ -399,6 +424,7 @@ var NotesTasksModel = (function () {
         return { ok: true, task: taskView(t, nowMs),
           spawned: spawned };
       },
+      // deleteTask: deletes the task.
       deleteTask: function (id) {
         if (!tasks[id])
           return { ok: false, error: "unknown-id" };
@@ -407,6 +433,7 @@ var NotesTasksModel = (function () {
         emit("task", id);
         return { ok: true };
       },
+      // moveTask: moves the task.
       moveTask: function (id, toIndex) {
         var at = taskOrder.indexOf(id);
         if (at < 0) return { ok: false, error: "unknown-id" };
@@ -417,6 +444,7 @@ var NotesTasksModel = (function () {
         emit("task", id);
         return { ok: true, order: taskOrder.slice(0) };
       },
+      // clearCompleted: clears the completed.
       clearCompleted: function (list) {
         var gone = taskOrder.filter(function (id) {
           return tasks[id].done &&
@@ -429,6 +457,7 @@ var NotesTasksModel = (function () {
         emit("tasks", null);
         return { ok: true, removed: gone.length };
       },
+      // lists: returns the lists.
       lists: function () {
         var seen = {}, out = [], i;
         for (i = 0; i < taskOrder.length; i++) {
@@ -471,6 +500,7 @@ var NotesTasksModel = (function () {
         return ids.map(function (id) {
           return taskView(tasks[id], nowMs); });
       },
+      // searchTasks: searches the tasks.
       searchTasks: function (query, nowMs) {
         var q = clean(query, MAX_TITLE);
         if (!q) return model.tasks("open", nowMs);
@@ -481,6 +511,7 @@ var NotesTasksModel = (function () {
               t.tags.join(" ").indexOf(q) >= 0 ||
               t.list.toLowerCase().indexOf(q) >= 0; });
       },
+      // badgeCount: counts the badge.
       badgeCount: function (nowMs) {
         return model.tasks("overdue", nowMs).length +
           model.tasks("today", nowMs).length;
@@ -510,6 +541,7 @@ var NotesTasksModel = (function () {
         if (intents.length) emit("reminder", null);
         return { ok: true, intents: intents };
       },
+      // snoozeTask: snoozes the task.
       snoozeTask: function (id, minutes, nowMs) {
         var t = tasks[id];
         if (!t) return { ok: false, error: "unknown-id" };
@@ -523,6 +555,8 @@ var NotesTasksModel = (function () {
         return { ok: true,
           snoozedUntilMs: t.snoozedUntilMs };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { seq: seq,
           notes: noteOrder.map(function (id) {
@@ -544,6 +578,7 @@ var NotesTasksModel = (function () {
               snoozedUntilMs: t.snoozedUntilMs,
               createdMs: t.createdMs }; }) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!snap || typeof snap !== "object")
           return { ok: false, errors: ["not-an-object"] };
@@ -577,6 +612,7 @@ var NotesTasksModel = (function () {
         emit("restore", null);
         return { ok: errors.length === 0, errors: errors };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         listeners.push(fn);
         return function () {

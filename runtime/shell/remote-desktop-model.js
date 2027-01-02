@@ -47,6 +47,8 @@ var RemoteDesktopModel = (function () {
     "biometric", "fingerprint"];
   var MAX_TRANSFER_BYTES = 2147483648; // 2 GiB
 
+  // clean: returns trimmed, control-character-free text capped in
+  // length, or null.
   function clean(s, cap) {
     if (typeof s !== "string") return null;
     s = s.replace(/[\x00-\x1f\x7f]/g, " ")
@@ -54,23 +56,31 @@ var RemoteDesktopModel = (function () {
       .replace(/^\s+|\s+$/g, "");
     return s ? s.slice(0, cap) : null;
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return (typeof v === "number" && isFinite(v)) ?
       v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return Math.max(lo, Math.min(hi, v));
   }
+  // inList: reports whether a value is in an allowed list.
   function inList(list, v) {
     return list.indexOf(v) >= 0;
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
+  // fieldKey: returns the normalised key used to spot secret fields.
   function fieldKey(k) {
     return String(k).toLowerCase()
       .replace(/[^a-z0-9]/g, "");
   }
+  // secretFieldIn: reports whether an object carries a secret-named
+  // field.
   function secretFieldIn(raw, depth) {
     if (!raw || typeof raw !== "object") return null;
     depth = depth || 0;
@@ -88,6 +98,7 @@ var RemoteDesktopModel = (function () {
     }
     return null;
   }
+  // validId: reports whether an id is well-formed.
   function validId(id) {
     return typeof id === "string" &&
       /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/.test(id);
@@ -119,6 +130,7 @@ var RemoteDesktopModel = (function () {
     if (!hostRe.test(a)) return null;
     return a.toLowerCase();
   }
+  // cleanPermissions: returns the clean permissions.
   function cleanPermissions(raw) {
     if (!Array.isArray(raw)) return null;
     var out = [];
@@ -128,6 +140,7 @@ var RemoteDesktopModel = (function () {
     });
     return out;
   }
+  // defaultSettings: returns the default settings.
   function defaultSettings() {
     return { sharingEnabled: false, viewOnly: true,
       requireApproval: true, allowClipboard: false,
@@ -137,6 +150,8 @@ var RemoteDesktopModel = (function () {
       defaultQuality: "auto",
       outgoingClipboard: false };
   }
+  // validateSettings: validates a settings object, returning an error or
+  // null.
   function validateSettings(raw, base) {
     var s = clone(base || defaultSettings());
     var errors = [];
@@ -168,6 +183,7 @@ var RemoteDesktopModel = (function () {
       });
     return { settings: s, errors: errors };
   }
+  // validateHost: validates the host.
   function validateHost(raw, errors) {
     if (!raw || typeof raw !== "object") {
       errors.push("bad-host");
@@ -219,6 +235,8 @@ var RemoteDesktopModel = (function () {
         num(raw.connectCount) || 0)) };
   }
 
+  // createRemoteDesktop: creates the remote desktop model with validated
+  // state and intents.
   function createRemoteDesktop(opts) {
     opts = opts || {};
     var settings = validateSettings(
@@ -233,12 +251,14 @@ var RemoteDesktopModel = (function () {
     var undoStack = [], redoStack = [];
     var seq = 0;
 
+    // emit: notifies subscribers of a state change.
     function emit(type, detail) {
       var ev = { type: type, detail: detail || null };
       listeners.slice(0).forEach(function (fn) {
         try { fn(ev); } catch (e) { /* listener */ }
       });
     }
+    // record: records an entry or event.
     function record(action, subjectId, error, atMs) {
       history.push({ id: "hist-" + (++seq),
         action: action, subjectId: subjectId || null,
@@ -247,16 +267,19 @@ var RemoteDesktopModel = (function () {
       if (history.length > MAX_HISTORY)
         history = history.slice(-MAX_HISTORY);
     }
+    // hostById: returns the host by id.
     function hostById(id) {
       for (var i = 0; i < hosts.length; i++)
         if (hosts[i].id === id) return hosts[i];
       return null;
     }
+    // sessionById: returns the session by id.
     function sessionById(id) {
       for (var i = 0; i < incoming.length; i++)
         if (incoming[i].id === id) return incoming[i];
       return null;
     }
+    // pushUndo: pushes the current state onto the undo stack.
     function pushUndo() {
       undoStack.push({ settings: clone(settings),
         hosts: clone(hosts) });
@@ -264,11 +287,13 @@ var RemoteDesktopModel = (function () {
         undoStack.shift();
       redoStack = [];
     }
+    // activeIncoming: returns the active incoming.
     function activeIncoming() {
       return incoming.filter(function (s) {
         return s.state === "active";
       });
     }
+    // policyPermissions: returns the policy permissions.
     function policyPermissions() {
       var perms = ["view"];
       if (!settings.viewOnly) perms.push("control");
@@ -279,6 +304,7 @@ var RemoteDesktopModel = (function () {
       if (settings.allowAudio) perms.push("audio");
       return perms;
     }
+    // endSession: ends the session.
     function endSession(session, state, action,
         nowMs) {
       session.state = state;
@@ -288,7 +314,9 @@ var RemoteDesktopModel = (function () {
     }
 
     var model = {
+      // settings: returns the current settings.
       settings: function () { return clone(settings); },
+      // setSettings: applies validated settings.
       setSettings: function (patch, nowMs) {
         var v = validateSettings(patch || {}, settings);
         if (v.errors.length)
@@ -319,6 +347,7 @@ var RemoteDesktopModel = (function () {
         return { ok: true, settings: clone(settings),
           intents: intents };
       },
+      // undo: undoes the last change.
       undo: function () {
         if (!undoStack.length) return { ok: false };
         redoStack.push({ settings: clone(settings),
@@ -331,6 +360,7 @@ var RemoteDesktopModel = (function () {
         emit("remote-restore", null);
         return { ok: true };
       },
+      // redo: redoes the last undone change.
       redo: function () {
         if (!redoStack.length) return { ok: false };
         undoStack.push({ settings: clone(settings),
@@ -359,6 +389,7 @@ var RemoteDesktopModel = (function () {
             expiresMs: invite.expiresMs,
             permissions: policyPermissions() } };
       },
+      // revokeInvite: revokes the invite.
       revokeInvite: function (nowMs) {
         if (!invite)
           return { ok: false, error: "no-invite" };
@@ -367,6 +398,7 @@ var RemoteDesktopModel = (function () {
         return { ok: true,
           intent: { type: "remote-invite-revoke" } };
       },
+      // invite: invites.
       invite: function (nowMs) {
         if (!invite) return null;
         var now = num(nowMs);
@@ -375,6 +407,7 @@ var RemoteDesktopModel = (function () {
           expired: now !== null &&
             now >= invite.expiresMs };
       },
+      // reportIncomingRequest: reports the incoming request.
       reportIncomingRequest: function (raw, nowMs) {
         if (!raw || typeof raw !== "object" ||
             secretFieldIn(raw))
@@ -428,6 +461,7 @@ var RemoteDesktopModel = (function () {
         }
         return result;
       },
+      // approveSession: approves the session.
       approveSession: function (id, granted, nowMs) {
         var s = sessionById(id);
         if (!s) return { ok: false,
@@ -468,6 +502,7 @@ var RemoteDesktopModel = (function () {
           intent: { type: "remote-session-approve",
             sessionId: id, permissions: effective } };
       },
+      // denySession: denies the session.
       denySession: function (id, nowMs) {
         var s = sessionById(id);
         if (!s) return { ok: false,
@@ -481,6 +516,7 @@ var RemoteDesktopModel = (function () {
           intent: { type: "remote-session-deny",
             sessionId: id } };
       },
+      // endIncomingSession: ends the incoming session.
       endIncomingSession: function (id, nowMs) {
         var s = sessionById(id);
         if (!s) return { ok: false,
@@ -494,6 +530,7 @@ var RemoteDesktopModel = (function () {
           intent: { type: "remote-session-end",
             sessionId: id } };
       },
+      // reportSessionActivity: reports the session activity.
       reportSessionActivity: function (id, nowMs) {
         var s = sessionById(id);
         if (!s) return { ok: false,
@@ -505,9 +542,11 @@ var RemoteDesktopModel = (function () {
           Math.round(num(nowMs) || 0);
         return { ok: true };
       },
+      // incomingSessions: returns the incoming sessions.
       incomingSessions: function () {
         return clone(incoming);
       },
+      // tick: advances time-based state to the caller-supplied time.
       tick: function (nowMs) {
         var now = Math.round(num(nowMs) || 0);
         var events = [];
@@ -564,6 +603,7 @@ var RemoteDesktopModel = (function () {
         emit("remote-host", clone(h));
         return { ok: true, host: clone(h) };
       },
+      // patchHost: returns the patch host.
       patchHost: function (id, patch, nowMs) {
         var h = hostById(id);
         if (!h) return { ok: false,
@@ -587,6 +627,7 @@ var RemoteDesktopModel = (function () {
         emit("remote-host", clone(next));
         return { ok: true, host: clone(next) };
       },
+      // removeHost: removes the host.
       removeHost: function (id, nowMs) {
         var h = hostById(id);
         if (!h) return { ok: false,
@@ -602,6 +643,7 @@ var RemoteDesktopModel = (function () {
         emit("remote-host", { id: id, removed: true });
         return { ok: true };
       },
+      // hosts: returns the hosts.
       hosts: function (query) {
         query = query || {};
         var out = hosts.filter(function (h) {
@@ -628,10 +670,12 @@ var RemoteDesktopModel = (function () {
         });
         return out;
       },
+      // host: returns the host.
       host: function (id) {
         var h = hostById(id);
         return h ? clone(h) : null;
       },
+      // requestConnect: requests the connect.
       requestConnect: function (id, nowMs) {
         var h = hostById(id);
         if (!h) return { ok: false,
@@ -661,6 +705,7 @@ var RemoteDesktopModel = (function () {
             clipboard: settings.outgoingClipboard,
             credentialSetup: "host-prompt" } };
       },
+      // reportOutgoing: reports the outgoing.
       reportOutgoing: function (raw, nowMs) {
         raw = raw || {};
         if (secretFieldIn(raw))
@@ -688,6 +733,7 @@ var RemoteDesktopModel = (function () {
         emit("remote-outgoing", clone(outgoing));
         return { ok: true, outgoing: clone(outgoing) };
       },
+      // requestDisconnect: requests the disconnect.
       requestDisconnect: function (nowMs) {
         if (!outgoing ||
             outgoing.state === "disconnected" ||
@@ -703,9 +749,11 @@ var RemoteDesktopModel = (function () {
           intent: { type: "remote-disconnect",
             hostId: hostId } };
       },
+      // outgoing: returns the outgoing.
       outgoing: function () {
         return outgoing ? clone(outgoing) : null;
       },
+      // requestClipboardSync: requests the clipboard sync.
       requestClipboardSync: function (direction,
           nowMs) {
         if (!outgoing || outgoing.state !== "connected")
@@ -725,6 +773,7 @@ var RemoteDesktopModel = (function () {
             hostId: outgoing.hostId,
             direction: direction } };
       },
+      // requestFileTransfer: requests the file transfer.
       requestFileTransfer: function (opts, nowMs) {
         opts = opts || {};
         if (secretFieldIn(opts))
@@ -756,6 +805,7 @@ var RemoteDesktopModel = (function () {
             fileName: name,
             sizeBytes: Math.round(size) } };
       },
+      // requestSendKeys: requests the send keys.
       requestSendKeys: function (chord, nowMs) {
         if (!outgoing || outgoing.state !== "connected")
           return { ok: false, error: "not-connected" };
@@ -773,6 +823,7 @@ var RemoteDesktopModel = (function () {
             hostId: outgoing.hostId, chord: chord } };
       },
 
+      // health: returns a health summary of the model state.
       health: function (nowMs) {
         var issues = [];
         var score = 100;
@@ -820,13 +871,17 @@ var RemoteDesktopModel = (function () {
               return s.state === "pending";
             }).length };
       },
+      // history: returns the change history.
       history: function () { return clone(history); },
 
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1, settings: clone(settings),
           hosts: clone(hosts),
           history: clone(history), seq: seq };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap, nowMs) {
         if (!snap || typeof snap !== "object" ||
             secretFieldIn(snap))
@@ -887,6 +942,7 @@ var RemoteDesktopModel = (function () {
         emit("remote-restore", null);
         return { ok: true, errors: [] };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         listeners.push(fn);
         return function () {

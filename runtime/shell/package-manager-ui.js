@@ -21,17 +21,24 @@ var PackageManagerUi = (function () {
     "token|api[-_]?key|credential|private[-_]?key",
     "i");
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
   }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(v, depth) {
     if (!isObj(v) && !Array.isArray(v)) return false;
     if (depth > 8) return true;
@@ -43,15 +50,19 @@ var PackageManagerUi = (function () {
     }
     return false;
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(/[\u0000-\u001f\u007f]/g, " ")
       .replace(/\s+/g, " ")
       .replace(/^\s+|\s+$/g, "").slice(0, cap);
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
+  // cleanSourceUrl: returns the clean source url.
   function cleanSourceUrl(v) {
     if (typeof v !== "string" || !v ||
         v.length > 512 ||
@@ -74,6 +85,7 @@ var PackageManagerUi = (function () {
     a = String(a || "");
     b = String(b || "");
     if (a === b) return 0;
+    // tokens: returns the tokens.
     function tokens(s) {
       var out = [], cur = "", kind = "";
       for (var i = 0; i < s.length; i++) {
@@ -113,6 +125,8 @@ var PackageManagerUi = (function () {
     return 0;
   }
 
+  // createPackageManagerUi: creates the package manager ui model with
+  // validated state and intents.
   function createPackageManagerUi(opts) {
     opts = isObj(opts) && !hasSecret(opts, 0)
       ? opts : {};
@@ -131,6 +145,7 @@ var PackageManagerUi = (function () {
       transactions: 0, invalid: 0 };
     var listeners = [];
 
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       return { ok: false, error: code,
@@ -140,6 +155,7 @@ var PackageManagerUi = (function () {
             ? input.slice(0, 64) : null,
           atMs: num(nowMs) }] };
     }
+    // defineSource: returns the define source.
     function defineSource(raw) {
       raw = isObj(raw) ? raw : {};
       var url = cleanSourceUrl(raw.url);
@@ -168,6 +184,7 @@ var PackageManagerUi = (function () {
           url: url, enabled: src.enabled,
           atMs: num(raw.nowMs) }] };
     }
+    // sourceAction: returns the source action.
     function sourceAction(raw) {
       raw = isObj(raw) ? raw : {};
       var src = sourceById[raw.sourceId];
@@ -193,10 +210,12 @@ var PackageManagerUi = (function () {
           url: src.url, enabled: src.enabled,
           atMs: num(raw.nowMs) }] };
     }
+    // cleanPackage: returns the clean package.
     function cleanPackage(raw) {
       var p = isObj(raw) ? raw : {};
       if (!NAME_RE.test(p.name || ""))
         return null;
+      // names: returns the names.
       function names(v) {
         if (v === undefined) return [];
         if (!Array.isArray(v) || v.length > MAX_DEPS)
@@ -235,6 +254,7 @@ var PackageManagerUi = (function () {
         essential: !!p.essential,
         automatic: !!p.automatic };
     }
+    // applyCatalog: applies the catalog.
     function applyCatalog(raw) {
       raw = isObj(raw) ? raw : {};
       if (hasSecret(raw, 0) ||
@@ -271,6 +291,7 @@ var PackageManagerUi = (function () {
           return p.updateAvailable;
         }).length, intents: [] };
     }
+    // setView: sets the view.
     function setView(raw) {
       raw = isObj(raw) ? raw : {};
       if (raw.filter !== undefined) {
@@ -294,6 +315,7 @@ var PackageManagerUi = (function () {
         visible: visiblePackages().length,
         intents: [] };
     }
+    // visiblePackages: reports whether it is visible the packages.
     function visiblePackages() {
       var q = query.toLowerCase();
       var out = packages.filter(function (p) {
@@ -326,6 +348,7 @@ var PackageManagerUi = (function () {
       });
       return out;
     }
+    // select: selects an entry by id.
     function select(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action;
@@ -400,6 +423,7 @@ var PackageManagerUi = (function () {
           selected: Object.keys(selection).length,
           atMs: num(raw.nowMs) }] };
     }
+    // pinAction: pins the action.
     function pinAction(raw) {
       raw = isObj(raw) ? raw : {};
       if (!NAME_RE.test(raw.name || ""))
@@ -507,6 +531,7 @@ var PackageManagerUi = (function () {
       var order = [];
       var state = Object.create(null);
       var cycle = null;
+      // visit: returns the visit.
       function visit(n, stack) {
         if (state[n] === 2) return;
         if (state[n] === 1) {
@@ -579,6 +604,7 @@ var PackageManagerUi = (function () {
         atMs: num(raw.nowMs) }];
       return result;
     }
+    // transactionAction: returns the transaction action.
     function transactionAction(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action;
@@ -658,6 +684,7 @@ var PackageManagerUi = (function () {
         current: txn.current, droppedLog: dropped,
         intents: [] };
     }
+    // packageView: returns the package view.
     function packageView(p) {
       var v = clone(p);
       v.pin = pins[p.name] || null;
@@ -682,6 +709,8 @@ var PackageManagerUi = (function () {
       transactionAction: transactionAction,
       applyProgress: applyProgress,
       compareVersions: compareVersions,
+      // view: builds the read-only view of the current state.
+      // UI: package manager ui surface descriptor/view.
       view: function () {
         return { sources: clone(sources),
           query: query, filter: filter,
@@ -698,6 +727,8 @@ var PackageManagerUi = (function () {
           transaction: clone(txn),
           stats: clone(stats) };
       },
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: package manager ui surface descriptor/view.
       descriptor: function () {
         var kids = [{ kind: "label",
           label: packages.length + " packages, " +
@@ -718,6 +749,8 @@ var PackageManagerUi = (function () {
           children: [{ kind: "col",
             children: kids }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1,
           sources: clone(sources),
@@ -726,6 +759,7 @@ var PackageManagerUi = (function () {
           query: query, filter: filter,
           sortBy: sortBy, stats: clone(stats) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) || hasSecret(snap, 0) ||
             !Array.isArray(snap.sources))
@@ -770,6 +804,7 @@ var PackageManagerUi = (function () {
           sources: sources.length,
           selected: Object.keys(selection).length };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

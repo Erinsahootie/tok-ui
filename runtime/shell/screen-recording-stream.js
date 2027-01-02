@@ -28,29 +28,40 @@ var ScreenRecordingStream = (function () {
   var CONTAINERS = ["mp4", "mkv", "webm", "mov"];
   var PROTOCOLS = ["rtmps", "srt", "webrtc", "hls"];
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g,
       " ").slice(0, cap);
   }
+  // oneLine: collapses text to a single trimmed line.
   function oneLine(v, cap) {
     return cleanText(v, cap).replace(/\s+/g, " ")
       .replace(/^\s+|\s+$/g, "");
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(raw) {
     var keys = ["streamKey", "stream_key", "password",
       "passcode", "token", "apiKey", "secret",
@@ -61,14 +72,17 @@ var ScreenRecordingStream = (function () {
         return keys[i];
     return null;
   }
+  // fmtClock: returns the fmt clock.
   function fmtClock(ms) {
     var s = Math.max(0, Math.floor(ms / 1000));
     var h = Math.floor(s / 3600);
     var m = Math.floor((s % 3600) / 60);
     var r = s % 60;
+    // pad: zero-pads a number to two digits.
     function pad(n) { return (n < 10 ? "0" : "") + n; }
     return pad(h) + ":" + pad(m) + ":" + pad(r);
   }
+  // checkDestination: checks the destination.
   function checkDestination(raw, why) {
     var url = oneLine(raw, 2048);
     var m = /^([a-z][a-z0-9+.-]*):\/\/([^/?#]+)([^?#]*)(\?[^#]*)?/i
@@ -96,6 +110,8 @@ var ScreenRecordingStream = (function () {
     return url;
   }
 
+  // createScreenRecordingStream: creates the screen recording stream
+  // model with validated state and intents.
   function createScreenRecordingStream(opts) {
     opts = isObj(opts) ? opts : {};
     var settings = {
@@ -126,6 +142,7 @@ var ScreenRecordingStream = (function () {
       invalid: 0 };
     var listeners = [];
 
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       return { ok: false, error: code,
@@ -135,6 +152,7 @@ var ScreenRecordingStream = (function () {
             ? input.slice(0, 64) : null,
           atMs: num(nowMs) }] };
     }
+    // findSource: finds the source.
     function findSource(id) {
       var found = null;
       sources.forEach(function (s) {
@@ -142,6 +160,7 @@ var ScreenRecordingStream = (function () {
       });
       return found;
     }
+    // findScene: finds the scene.
     function findScene(id) {
       var found = null;
       scenes.forEach(function (s) {
@@ -149,10 +168,12 @@ var ScreenRecordingStream = (function () {
       });
       return found;
     }
+    // estimateBytesPerMinute: estimates the bytes per minute.
     function estimateBytesPerMinute() {
       return Math.floor((settings.videoKbps +
         settings.audioKbps) * 1000 / 8 * 60);
     }
+    // sourceOp: returns the source op.
     function sourceOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "list";
@@ -279,6 +300,7 @@ var ScreenRecordingStream = (function () {
           refused: excluded.length,
           atMs: num(raw.nowMs) }] };
     }
+    // checkLayers: checks the layers.
     function checkLayers(rawLayers) {
       if (!Array.isArray(rawLayers) ||
           rawLayers.length > MAX_LAYERS)
@@ -307,6 +329,7 @@ var ScreenRecordingStream = (function () {
       layers.sort(function (a, b) { return a.z - b.z; });
       return { layers: layers };
     }
+    // sceneOp: returns the scene op.
     function sceneOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "list";
@@ -375,6 +398,7 @@ var ScreenRecordingStream = (function () {
           scenes: scenes.length,
           atMs: num(raw.nowMs) }] };
     }
+    // sceneWarnings: returns the scene warnings.
     function sceneWarnings(scene) {
       var warnings = [];
       var kinds = scene.layers.filter(function (l) {
@@ -400,6 +424,7 @@ var ScreenRecordingStream = (function () {
       });
       return warnings;
     }
+    // elapsedOf: returns the elapsed of.
     function elapsedOf(now) {
       if (!recording) return 0;
       var ms = recording.accumulatedMs;
@@ -408,6 +433,7 @@ var ScreenRecordingStream = (function () {
         ms += Math.max(0, now - recording.startedAtMs);
       return ms;
     }
+    // recordOp: records the op.
     function recordOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "state";
@@ -573,6 +599,7 @@ var ScreenRecordingStream = (function () {
           elapsedMs: Math.floor(elapsedOf(now)),
           atMs: now }] };
     }
+    // recordingView: returns the recording view.
     function recordingView(now) {
       if (!recording) return null;
       var elapsed = Math.floor(elapsedOf(now));
@@ -587,6 +614,7 @@ var ScreenRecordingStream = (function () {
         interrupted: recording.interrupted,
         markers: markers.length };
     }
+    // streamOp: returns the stream op.
     function streamOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "state";
@@ -714,6 +742,7 @@ var ScreenRecordingStream = (function () {
             ? stream.health.grade : null,
           atMs: now }] };
     }
+    // streamView: returns the stream view.
     function streamView(now) {
       if (!stream) return null;
       return { id: stream.id, sceneId: stream.sceneId,
@@ -728,6 +757,7 @@ var ScreenRecordingStream = (function () {
         health: stream.health,
         interrupted: stream.interrupted };
     }
+    // exportCapture: exports the capture.
     function exportCapture(raw) {
       raw = isObj(raw) ? raw : {};
       var format = raw.format || "chapters";
@@ -793,6 +823,8 @@ var ScreenRecordingStream = (function () {
       recordOp: recordOp,
       streamOp: streamOp,
       exportCapture: exportCapture,
+      // view: builds the read-only view of the current state.
+      // UI: screen recording stream surface descriptor/view.
       view: function () {
         return { sources: clone(sources),
           scenes: clone(scenes),
@@ -802,6 +834,8 @@ var ScreenRecordingStream = (function () {
           settings: clone(settings),
           counters: clone(stats) };
       },
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: screen recording stream surface descriptor/view.
       descriptor: function () {
         return { kind: "panel",
           id: "screen-recording-stream",
@@ -812,6 +846,8 @@ var ScreenRecordingStream = (function () {
               ", stream " + (stream
                 ? stream.state : "idle") }] }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1,
           sources: clone(sources),
@@ -835,6 +871,7 @@ var ScreenRecordingStream = (function () {
           markers: clone(markers), seq: seq,
           counters: clone(stats) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) ||
             !Array.isArray(snap.sources) ||
@@ -975,6 +1012,7 @@ var ScreenRecordingStream = (function () {
             ? recording.state : null,
           streamState: stream ? stream.state : null };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

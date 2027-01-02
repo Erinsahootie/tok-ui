@@ -25,35 +25,47 @@ var LanguageLearning = (function () {
   var EXERCISE_KINDS = ["choice", "type",
     "listen-choice", "speak", "order"];
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
   }
+  // intIn: returns an integer in an inclusive range, or null.
   function intIn(v, lo, hi, fallback) {
     var n = num(v);
     return n === null ? fallback
       : clamp(Math.floor(n), lo, hi);
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(
       /[\u0000-\u0008\u000b-\u001f\u007f]/g, " ")
       .slice(0, cap);
   }
+  // oneLine: collapses text to a single trimmed line.
   function oneLine(v, cap) {
     return cleanText(v, cap).replace(/\s+/g, " ")
       .replace(/^\s+|\s+$/g, "");
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(raw) {
     var keys = ["apiKey", "token", "password",
       "secret", "authorization", "cookie"];
@@ -63,6 +75,7 @@ var LanguageLearning = (function () {
         return keys[i];
     return null;
   }
+  // foldAccents: returns the fold accents.
   function foldAccents(s) {
     return s
       .replace(/[àáâãäåā]/g, "a")
@@ -77,12 +90,14 @@ var LanguageLearning = (function () {
       .replace(/æ/g, "ae")
       .replace(/œ/g, "oe");
   }
+  // normalizeAnswer: normalizes the answer.
   function normalizeAnswer(v, strict) {
     var s = oneLine(v, 500).toLowerCase()
       .replace(/[.!?;:,\"\u00a1\u00bf]/g, "")
       .replace(/\s+/g, " ");
     return strict ? s : foldAccents(s);
   }
+  // daysFromCivil: returns the days from civil.
   function daysFromCivil(y, m, d) {
     y -= m <= 2 ? 1 : 0;
     var era = Math.floor((y >= 0 ? y : y - 399) /
@@ -94,6 +109,7 @@ var LanguageLearning = (function () {
       Math.floor(yoe / 100) + doy;
     return era * 146097 + doe - 719468;
   }
+  // civilFromDays: converts a day count to a civil date.
   function civilFromDays(z) {
     z += 719468;
     var era = Math.floor((z >= 0 ? z : z - 146096) /
@@ -111,11 +127,13 @@ var LanguageLearning = (function () {
     var m = mp + (mp < 10 ? 3 : -9);
     return { y: y + (m <= 2 ? 1 : 0), m: m, d: d };
   }
+  // pad: zero-pads a number to two digits.
   function pad(n, w) {
     var s = String(n);
     while (s.length < w) s = "0" + s;
     return s;
   }
+  // parseDate: parses the date.
   function parseDate(v) {
     if (typeof v !== "string") return null;
     var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
@@ -129,12 +147,15 @@ var LanguageLearning = (function () {
       return null;
     return days;
   }
+  // formatDate: formats the date.
   function formatDate(days) {
     var c = civilFromDays(days);
     return pad(c.y, 4) + "-" + pad(c.m, 2) + "-" +
       pad(c.d, 2);
   }
 
+  // createLanguageLearning: creates the language learning model with
+  // validated state and intents.
   function createLanguageLearning(opts) {
     opts = isObj(opts) ? opts : {};
     var settings = {
@@ -150,6 +171,7 @@ var LanguageLearning = (function () {
       invalid: 0 };
     var listeners = [];
 
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       return { ok: false, error: code,
@@ -159,6 +181,7 @@ var LanguageLearning = (function () {
             ? input.slice(0, 64) : null,
           atMs: num(nowMs) }] };
     }
+    // findCourse: finds the course.
     function findCourse(id) {
       var found = null;
       courses.forEach(function (c) {
@@ -166,6 +189,7 @@ var LanguageLearning = (function () {
       });
       return found;
     }
+    // findLesson: finds the lesson.
     function findLesson(id) {
       var found = null;
       lessons.forEach(function (l) {
@@ -173,6 +197,7 @@ var LanguageLearning = (function () {
       });
       return found;
     }
+    // totalExercises: returns the total exercises.
     function totalExercises() {
       var total = 0;
       lessons.forEach(function (l) {
@@ -180,6 +205,7 @@ var LanguageLearning = (function () {
       });
       return total;
     }
+    // courseOp: returns the course op.
     function courseOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "list";
@@ -275,6 +301,7 @@ var LanguageLearning = (function () {
           atMs: num(raw.nowMs) }] };
     }
 
+    // cleanExercise: returns the clean exercise.
     function cleanExercise(raw) {
       raw = isObj(raw) ? raw : {};
       var kind = EXERCISE_KINDS.indexOf(raw.kind) >= 0
@@ -313,6 +340,7 @@ var LanguageLearning = (function () {
         explanation: oneLine(raw.explanation, 1000),
         xp: intIn(raw.xp, 1, 50, 10) } };
     }
+    // lessonUnlocked: returns the lesson unlocked.
     function lessonUnlocked(lesson) {
       return lesson.prerequisites.every(
         function (id) {
@@ -320,6 +348,7 @@ var LanguageLearning = (function () {
           return pre && pre.completed;
         });
     }
+    // lessonOp: returns the lesson op.
     function lessonOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "list";
@@ -420,6 +449,7 @@ var LanguageLearning = (function () {
           atMs: num(raw.nowMs) }] };
     }
 
+    // awardXp: returns the award xp.
     function awardXp(id, baseXp, date) {
       // Anti-farming: first correct answer of the
       // day pays full, second half, then nothing.
@@ -432,12 +462,14 @@ var LanguageLearning = (function () {
         xpByDay[date] = (xpByDay[date] || 0) + xp;
       return xp;
     }
+    // noteMastery: returns the note mastery.
     function noteMastery(skill, correct) {
       if (!mastery[skill])
         mastery[skill] = { attempts: 0, correct: 0 };
       mastery[skill].attempts++;
       if (correct) mastery[skill].correct++;
     }
+    // notePracticeDay: returns the note practice day.
     function notePracticeDay(date) {
       if (practiceDays.indexOf(date) < 0) {
         practiceDays.push(date);
@@ -446,6 +478,7 @@ var LanguageLearning = (function () {
           practiceDays.shift();
       }
     }
+    // sessionView: returns the session view.
     function sessionView() {
       if (!session) return null;
       var current = session.queue.length
@@ -464,6 +497,7 @@ var LanguageLearning = (function () {
           needsHostScore: current.kind === "speak"
         } : null };
     }
+    // practiceOp: returns the practice op.
     function practiceOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "view";
@@ -740,6 +774,7 @@ var LanguageLearning = (function () {
       return invalid("bad-action", action, raw.nowMs);
     }
 
+    // progressOp: returns the progress op.
     function progressOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "summary";
@@ -826,6 +861,7 @@ var LanguageLearning = (function () {
           atMs: num(raw.nowMs) }] };
     }
 
+    // exportLanguage: exports the language.
     function exportLanguage(raw) {
       raw = isObj(raw) ? raw : {};
       var format = raw.format || "summary";
@@ -872,6 +908,8 @@ var LanguageLearning = (function () {
       courseOp: courseOp, lessonOp: lessonOp,
       practiceOp: practiceOp, progressOp: progressOp,
       exportLanguage: exportLanguage,
+      // view: builds the read-only view of the current state.
+      // UI: language learning surface descriptor/view.
       view: function () {
         return { courses: clone(courses),
           lessons: lessons.length,
@@ -881,6 +919,8 @@ var LanguageLearning = (function () {
           settings: clone(settings),
           counters: clone(stats) };
       },
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: language learning surface descriptor/view.
       descriptor: function () {
         return { kind: "panel",
           id: "language-learning",
@@ -890,6 +930,8 @@ var LanguageLearning = (function () {
               " lessons, " + vocab.length +
               " words" }] }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         var snapSession = null;
         if (session && session.state !== "done") {
@@ -919,6 +961,7 @@ var LanguageLearning = (function () {
           settings: clone(settings), seq: seq,
           counters: clone(stats) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) ||
             !Array.isArray(snap.courses) ||
@@ -1033,6 +1076,7 @@ var LanguageLearning = (function () {
           vocab: vocab.length,
           sessionPaused: sessionPaused };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

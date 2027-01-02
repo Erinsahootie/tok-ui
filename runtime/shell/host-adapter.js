@@ -65,9 +65,12 @@ var HostAdapter = (function () {
       return [!!i.dnd]; }]
   };
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object";
   }
+  // validateHost: validates the host.
   function validateHost(host) {
     var missing = [], present = [];
     var all = REQUIRED.concat(OPTIONAL);
@@ -84,6 +87,8 @@ var HostAdapter = (function () {
       optional: OPTIONAL.slice(0) };
   }
 
+  // createHostAdapter: creates the host adapter model with validated
+  // state and intents.
   function createHostAdapter(opts) {
     opts = opts || {};
     var host = isObj(opts.host) ? opts.host : {};
@@ -95,6 +100,7 @@ var HostAdapter = (function () {
     var stats = { dispatched: 0, handled: 0,
       intents: 0, routed: 0, unrouted: 0, errors: 0 };
 
+    // callHost: returns the call host.
     function callHost(method, args, errors) {
       if (typeof host[method] !== "function")
         return false;
@@ -109,6 +115,8 @@ var HostAdapter = (function () {
       }
     }
 
+    // handleIntents: handles the intents.
+    // UI: host adapter element events.
     function handleIntents(intents) {
       var out = { routed: [], unrouted: [],
         errors: [] };
@@ -144,6 +152,7 @@ var HostAdapter = (function () {
       return out;
     }
 
+    // finish: finishes.
     function finish(result, reason) {
       var exec = handleIntents(result.intents);
       if (result.handled)
@@ -157,9 +166,12 @@ var HostAdapter = (function () {
     }
 
     return {
+      // validate: validates.
       validate: function () {
         return validateHost(host);
       },
+      // dispatch: dispatches.
+      // UI: host adapter element events.
       dispatch: function (event) {
         stats.dispatched++;
         if (!controller ||
@@ -200,6 +212,7 @@ var HostAdapter = (function () {
           intents: [intent] }, "dock-click");
       },
       handleIntents: handleIntents,
+      // stats: returns counts summarising the model state.
       stats: function () {
         return { dispatched: stats.dispatched,
           handled: stats.handled,
@@ -220,15 +233,18 @@ var HostAdapter = (function () {
       dockClicks: [], notificationActions: [],
       dockPinned: null, dnd: null, repaints: 0,
       otherIntents: [] };
+    // rec: returns the rec.
     function rec(name, args) {
       calls.push({ method: name, args: args });
     }
     return {
       calls: calls, state: state,
+      // applyRect: applies the rect.
       applyRect: function (id, rect) {
         rec("applyRect", [id, rect]);
         if (id && rect) state.rects[id] = rect;
       },
+      // setVisibility: sets the visibility.
       setVisibility: function (active, visible,
           hidden) {
         rec("setVisibility", [active, visible, hidden]);
@@ -236,33 +252,41 @@ var HostAdapter = (function () {
         state.visible = visible.slice(0);
         state.hidden = hidden.slice(0);
       },
+      // focusWindow: focuses the window.
       focusWindow: function (id) {
         rec("focusWindow", [id]);
         state.focused = id;
       },
+      // dockClick: handles a click on the dock.
       dockClick: function (app, id, dispatchId) {
         rec("dockClick", [app, id, dispatchId]);
         state.dockClicks.push({ app: app, id: id,
           dispatchId: dispatchId });
       },
+      // notificationAction: returns the notification action.
       notificationAction: function (app, id,
           actionId) {
         rec("notificationAction", [app, id, actionId]);
         state.notificationActions.push({ app: app,
           id: id, actionId: actionId });
       },
+      // setDockPinned: sets the dock pinned.
       setDockPinned: function (pinned) {
         rec("setDockPinned", [pinned]);
         state.dockPinned = pinned;
       },
+      // setDnd: sets the dnd.
       setDnd: function (dnd) {
         rec("setDnd", [dnd]);
         state.dnd = dnd;
       },
+      // repaint: returns the repaint.
       repaint: function (reason) {
         rec("repaint", [reason]);
         state.repaints++;
       },
+      // onIntent: returns the on intent.
+      // UI: host adapter element events.
       onIntent: function (intent) {
         rec("onIntent", [intent]);
         state.otherIntents.push(intent);

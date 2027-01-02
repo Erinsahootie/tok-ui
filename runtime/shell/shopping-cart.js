@@ -24,29 +24,40 @@ var ShoppingCart = (function () {
     "shipped", "delivered", "cancelled",
     "returned"];
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g,
       " ").slice(0, cap);
   }
+  // oneLine: collapses text to a single trimmed line.
   function oneLine(v, cap) {
     return cleanText(v, cap).replace(/\s+/g, " ")
       .replace(/^\s+|\s+$/g, "");
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(raw) {
     var keys = ["cardNumber", "card_number", "cvv",
       "cvc", "password", "passcode", "token",
@@ -58,6 +69,7 @@ var ShoppingCart = (function () {
         return keys[i];
     return null;
   }
+  // money: returns the money.
   function money(cents, currency) {
     var sign = cents < 0 ? "-" : "";
     var abs = Math.abs(cents);
@@ -66,6 +78,7 @@ var ShoppingCart = (function () {
     return sign + currency + " " + whole + "." +
       (frac < 10 ? "0" : "") + frac;
   }
+  // checkProduct: checks the product.
   function checkProduct(r) {
     if (!isObj(r) || !oneLine(r.sku, 64) ||
         !oneLine(r.title, 200))
@@ -96,6 +109,8 @@ var ShoppingCart = (function () {
           }).filter(Boolean) : [] };
   }
 
+  // createShoppingCart: creates the shopping cart model with validated
+  // state and intents.
   function createShoppingCart(opts) {
     opts = isObj(opts) ? opts : {};
     var settings = {
@@ -125,6 +140,7 @@ var ShoppingCart = (function () {
       invalid: 0 };
     var listeners = [];
 
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       return { ok: false, error: code,
@@ -134,6 +150,7 @@ var ShoppingCart = (function () {
             ? input.slice(0, 64) : null,
           atMs: num(nowMs) }] };
     }
+    // findProduct: finds the product.
     function findProduct(sku) {
       var found = null;
       products.forEach(function (p) {
@@ -141,6 +158,7 @@ var ShoppingCart = (function () {
       });
       return found;
     }
+    // findLine: finds the line.
     function findLine(sku) {
       var found = null;
       cart.forEach(function (l) {
@@ -148,6 +166,7 @@ var ShoppingCart = (function () {
       });
       return found;
     }
+    // totals: returns the totals.
     function totals(shippingMethod, nowMs) {
       var subtotal = 0, items = 0, warnings = [];
       var lines = cart.map(function (l) {
@@ -230,6 +249,7 @@ var ShoppingCart = (function () {
         currency: settings.currency,
         warnings: warnings };
     }
+    // catalogOp: returns the catalog op.
     function catalogOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "search";
@@ -301,6 +321,7 @@ var ShoppingCart = (function () {
           shown: shown.length,
           atMs: num(raw.nowMs) }] };
     }
+    // cartOp: returns the cart op.
     function cartOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "view";
@@ -413,6 +434,7 @@ var ShoppingCart = (function () {
           wishlist: wishlist.length,
           atMs: num(raw.nowMs) }] };
     }
+    // checkoutOp: returns the checkout op.
     function checkoutOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "plan";
@@ -524,6 +546,7 @@ var ShoppingCart = (function () {
       }
       return invalid("bad-action", action, raw.nowMs);
     }
+    // orderOp: orders the op.
     function orderOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "list";
@@ -633,11 +656,13 @@ var ShoppingCart = (function () {
           state: order.state, orders: orders.length,
           atMs: num(raw.nowMs) }] };
     }
+    // exportShop: exports the shop.
     function exportShop(raw) {
       raw = isObj(raw) ? raw : {};
       var format = raw.format || "cart-text";
       var t = totals(raw.shippingMethod, raw.nowMs);
       var text;
+      // csvCell: returns the csv cell.
       function csvCell(v) {
         v = String(v === null || v === undefined
           ? "" : v);
@@ -693,6 +718,8 @@ var ShoppingCart = (function () {
       catalogOp: catalogOp, cartOp: cartOp,
       checkoutOp: checkoutOp, orderOp: orderOp,
       exportShop: exportShop,
+      // view: builds the read-only view of the current state.
+      // UI: shopping cart surface descriptor/view.
       view: function () {
         return { products: products.length,
           totals: totals(null, null),
@@ -702,6 +729,8 @@ var ShoppingCart = (function () {
           settings: clone(settings),
           counters: clone(stats) };
       },
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: shopping cart surface descriptor/view.
       descriptor: function () {
         var t = totals(null, null);
         return { kind: "panel", id: "shopping-cart",
@@ -710,6 +739,8 @@ var ShoppingCart = (function () {
               " items, " + t.totalDisplay + ", " +
               orders.length + " orders" }] }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1,
           products: clone(products),
@@ -724,6 +755,7 @@ var ShoppingCart = (function () {
           settings: clone(settings), seq: seq,
           counters: clone(stats) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) ||
             !Array.isArray(snap.products) ||
@@ -806,6 +838,7 @@ var ShoppingCart = (function () {
           orders: orders.length,
           needsHostCheck: !!snap.checkoutPending };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

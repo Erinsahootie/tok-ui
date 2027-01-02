@@ -28,6 +28,8 @@ var APPS = [
 
 var state = { query: "" };
 
+// matches: reports whether an entry matches a query.
+// UI: links to search-input, launch-, no-matches.
 function matches() {
   var q = state.query.toLowerCase();
   var out = [];
@@ -42,6 +44,8 @@ function matches() {
   return out;
 }
 
+// configImage: returns the configured image for an application.
+// UI: links to search-input, launch-, no-matches.
 function configImage() {
   try {
     var cfg = ui.config();
@@ -50,6 +54,8 @@ function configImage() {
   return null;
 }
 
+// render: renders the interface source for the current state.
+// UI: links to search-input, launch-, no-matches.
 function render() {
   var found = matches();
   var out = 'window "Apps" {\n  col gap=2 pad=1 grow=1 {\n';
@@ -94,6 +100,7 @@ for (var ai = 0; ai < APPS.length; ai++)
             { label: "Open " + APPS[ai].title, kind: "button" });
 ui.template(render);
 
+// launchClick: handles a launcher icon click.
 function launchClick(name) {
   return function () { shell.open(name); };
 }

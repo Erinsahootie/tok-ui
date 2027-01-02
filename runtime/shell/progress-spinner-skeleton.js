@@ -20,17 +20,24 @@ var ProgressSpinnerSkeleton = (function () {
   var BLOCK_KINDS = { text: 1, title: 1, avatar: 1,
     image: 1, rect: 1, button: 1 };
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
   }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(v, depth) {
     if (!isObj(v) && !Array.isArray(v)) return false;
     if (depth > 8) return true;
@@ -42,19 +49,25 @@ var ProgressSpinnerSkeleton = (function () {
     }
     return false;
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(/[\u0000-\u001f\u007f]/g, " ")
       .replace(/\s+/g, " ")
       .replace(/^\s+|\s+$/g, "").slice(0, cap);
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
+  // tidy: returns the tidy.
   function tidy(v) {
     return Math.round(v * 1000) / 1000;
   }
 
+  // createProgressSpinnerSkeleton: creates the progress spinner skeleton
+  // model with validated state and intents.
   function createProgressSpinnerSkeleton(opts) {
     opts = isObj(opts) && !hasSecret(opts, 0)
       ? opts : {};
@@ -66,6 +79,7 @@ var ProgressSpinnerSkeleton = (function () {
       errors: 0, timeouts: 0, invalid: 0 };
     var listeners = [];
 
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       return { ok: false, error: code,
@@ -75,6 +89,7 @@ var ProgressSpinnerSkeleton = (function () {
             ? input.slice(0, 64) : null,
           atMs: num(nowMs) }] };
     }
+    // upsert: inserts or updates an entry after validation.
     function upsert(list, byId, row) {
       if (byId[row.id]) {
         for (var i = 0; i < list.length; i++)
@@ -119,6 +134,7 @@ var ProgressSpinnerSkeleton = (function () {
       return { ok: true, id: raw.id, value: value,
         state: state, intents: [] };
     }
+    // barView: returns the bar view.
     function barView(r, now) {
       var pct = r.indeterminate ? null
         : tidy(r.value / r.max * 100);
@@ -142,6 +158,7 @@ var ProgressSpinnerSkeleton = (function () {
           : Math.floor(pct) + "%",
         ratePerSec: rate, etaMs: etaMs };
     }
+    // updateProgress: updates the progress.
     function updateProgress(raw) {
       raw = isObj(raw) ? raw : {};
       var row = barById[raw.id];
@@ -244,6 +261,7 @@ var ProgressSpinnerSkeleton = (function () {
       return { ok: true, id: raw.id,
         active: row.active, intents: [] };
     }
+    // spinAngle: returns the spin angle.
     function spinAngle(r, now) {
       if (!r.visible || r.reducedMotion ||
           r.startedAtMs === null || now === null)
@@ -253,6 +271,7 @@ var ProgressSpinnerSkeleton = (function () {
       return Math.floor(elapsed % r.periodMs /
         r.periodMs * 360);
     }
+    // setSpinner: sets the spinner.
     function setSpinner(raw) {
       raw = isObj(raw) ? raw : {};
       var row = spinById[raw.id];
@@ -313,6 +332,7 @@ var ProgressSpinnerSkeleton = (function () {
       }
       return out;
     }
+    // defineSkeleton: returns the define skeleton.
     function defineSkeleton(raw) {
       raw = isObj(raw) ? raw : {};
       var blocks = !hasSecret(raw, 0) &&
@@ -339,6 +359,7 @@ var ProgressSpinnerSkeleton = (function () {
       return { ok: true, id: raw.id, state: row.state,
         blocks: blocks.length, intents: [] };
     }
+    // setSkeleton: sets the skeleton.
     function setSkeleton(raw) {
       raw = isObj(raw) ? raw : {};
       var row = skelById[raw.id];
@@ -412,6 +433,8 @@ var ProgressSpinnerSkeleton = (function () {
     (Array.isArray(opts.skeletons) ? opts.skeletons
       : []).forEach(defineSkeleton);
 
+    // view: builds the read-only view of the current state.
+    // UI: progress spinner skeleton surface descriptor/view.
     function view(nowMs) {
       var now = num(nowMs);
       return {
@@ -453,6 +476,8 @@ var ProgressSpinnerSkeleton = (function () {
       defineSkeleton: defineSkeleton,
       setSkeleton: setSkeleton,
       tick: tick, view: view,
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: progress spinner skeleton surface descriptor/view.
       descriptor: function () {
         var v = view(), kids = [];
         v.progress.forEach(function (p) {
@@ -482,6 +507,8 @@ var ProgressSpinnerSkeleton = (function () {
           children: [{ kind: "col",
             children: kids }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1,
           progress: bars.map(function (r) {
@@ -507,6 +534,7 @@ var ProgressSpinnerSkeleton = (function () {
           // clocks/angles/shimmer never snapshot.
           stats: view().stats };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) || hasSecret(snap, 0) ||
             !Array.isArray(snap.progress) ||
@@ -535,6 +563,7 @@ var ProgressSpinnerSkeleton = (function () {
           spinners: spinners.length,
           skeletons: skeletons.length };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

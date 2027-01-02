@@ -38,22 +38,30 @@ var MarineNavigationModel = (function () {
     "YOK|Yokohama|35.444|139.650|1.5",
     "REK|Reykjavik|64.150|-21.940|4.0"
   ];
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
   }
+  // intIn: returns an integer in an inclusive range, or null.
   function intIn(v, lo, hi, fallback) {
     var n = num(v);
     return n === null ? fallback
       : clamp(Math.floor(n), lo, hi);
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(
@@ -61,18 +69,23 @@ var MarineNavigationModel = (function () {
       .slice(0, cap).replace(/\s+/g, " ")
       .replace(/^\s+|\s+$/g, "");
   }
+  // slug: builds a slug id from display text.
   function slug(v) {
     return cleanText(v, 80).toLowerCase()
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-+|-+$/g, "").slice(0, 64);
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
+  // round: rounds a number to the model precision.
   function round(v, places) {
     var f = Math.pow(10, places);
     return Math.round(v * f) / f;
   }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(raw) {
     if (!isObj(raw)) return null;
     var keys = ["apiKey", "token", "password",
@@ -83,10 +96,12 @@ var MarineNavigationModel = (function () {
         return keys[i];
     return null;
   }
+  // norm360: returns the norm360.
   function norm360(a) {
     var r = a % 360;
     return r < 0 ? r + 360 : r;
   }
+  // compassPoint: returns the compass point.
   function compassPoint(deg) {
     return POINTS[Math.floor(
       (norm360(deg) + 11.25) / 22.5) % 16];
@@ -98,9 +113,12 @@ var MarineNavigationModel = (function () {
       tidalRangeM: parseFloat(p[4]),
       snapshotData: true };
   });
+  // legMath: returns the leg math.
   function legMath(a, b) {
     var lat1 = a.lat * DEG, lat2 = b.lat * DEG;
+    // dLat: returns the d lat.
     var dLat = (b.lat - a.lat) * DEG;
+    // dLon: returns the d lon.
     var dLon = (b.lon - a.lon) * DEG;
     var h = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
       Math.cos(lat1) * Math.cos(lat2) *
@@ -114,6 +132,7 @@ var MarineNavigationModel = (function () {
     return { distanceNm: dist,
       bearingDeg: norm360(Math.atan2(y, x) / DEG) };
   }
+  // destination: returns the destination.
   function destination(lat, lon, bearingDeg, distNm) {
     var delta = distNm / R_NM;
     var theta = bearingDeg * DEG;
@@ -131,6 +150,7 @@ var MarineNavigationModel = (function () {
     return { lat: round(lat2 / DEG, 6),
       lon: round(lonDeg, 6) };
   }
+  // currentMath: returns the current math.
   function currentMath(courseDeg, boatKt,
       setDeg, driftKt) {
     // Set is the direction the current flows toward.
@@ -157,6 +177,8 @@ var MarineNavigationModel = (function () {
       alongCurrentKt: round(along, 3) };
   }
 
+  // createMarineNavigationModel: creates the marine navigation model
+  // model with validated state and intents.
   function createMarineNavigationModel(opts) {
     opts = isObj(opts) ? opts : {};
     var voyages = [], seq = 0, activeVoyageId = null;
@@ -164,6 +186,7 @@ var MarineNavigationModel = (function () {
       voyageOps: 0, tideOps: 0, exports: 0,
       invalid: 0 };
     var listeners = [];
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       return { ok: false, error: code,
@@ -173,6 +196,7 @@ var MarineNavigationModel = (function () {
             ? input.slice(0, 64) : null,
           atMs: num(nowMs) }] };
     }
+    // findPort: finds the port.
     function findPort(key) {
       var text = cleanText(key, 64).toLowerCase();
       var found = null;
@@ -182,6 +206,7 @@ var MarineNavigationModel = (function () {
       });
       return found;
     }
+    // findVoyage: finds the voyage.
     function findVoyage(key) {
       var text = slug(key);
       var found = null;
@@ -190,6 +215,7 @@ var MarineNavigationModel = (function () {
       });
       return found;
     }
+    // voyageView: returns the voyage view.
     function voyageView(voyage) {
       var totalNm = 0, totalHours = 0;
       voyage.legs.forEach(function (leg) {
@@ -219,6 +245,7 @@ var MarineNavigationModel = (function () {
               fuel * (1 + voyage.reserveFraction),
         active: voyage.id === activeVoyageId };
     }
+    // portOp: returns the port op.
     function portOp(raw) {
       raw = isObj(raw) ? raw : {};
       if (hasSecret(raw))
@@ -296,6 +323,7 @@ var MarineNavigationModel = (function () {
       });
       return result;
     }
+    // routeOp: routes the op.
     function routeOp(raw) {
       raw = isObj(raw) ? raw : {};
       if (hasSecret(raw))
@@ -443,6 +471,7 @@ var MarineNavigationModel = (function () {
         atMs: num(raw.nowMs) }];
       return result;
     }
+    // buildLegs: builds the legs.
     function buildLegs(codes, boatKt, setDeg, driftKt) {
       var legs = [];
       for (var i = 0; i + 1 < codes.length; i++) {
@@ -463,6 +492,7 @@ var MarineNavigationModel = (function () {
       }
       return legs;
     }
+    // voyageOp: returns the voyage op.
     function voyageOp(raw) {
       raw = isObj(raw) ? raw : {};
       if (hasSecret(raw))
@@ -565,12 +595,14 @@ var MarineNavigationModel = (function () {
             : voyages.length,
           atMs: num(raw.nowMs) }] };
     }
+    // tideHeight: returns the tide height.
     function tideHeight(meanM, rangeM, periodHours,
         phaseHours, atHours) {
       return meanM + rangeM / 2 * Math.cos(
         2 * Math.PI * (atHours - phaseHours) /
         periodHours);
     }
+    // tideOp: returns the tide op.
     function tideOp(raw) {
       raw = isObj(raw) ? raw : {};
       if (hasSecret(raw))
@@ -704,6 +736,7 @@ var MarineNavigationModel = (function () {
         atMs: num(raw.nowMs) }];
       return result;
     }
+    // exportVoyage: exports the voyage.
     function exportVoyage(raw) {
       raw = isObj(raw) ? raw : {};
       var format = cleanText(raw.format, 16) ||
@@ -742,6 +775,8 @@ var MarineNavigationModel = (function () {
           length: text.length,
           atMs: num(raw.nowMs) }] };
     }
+    // view: builds the read-only view of the current state.
+    // UI: marine navigation surface descriptor/view.
     function view() {
       var active = findVoyage(activeVoyageId);
       return { ports: PORTS.length,
@@ -755,7 +790,10 @@ var MarineNavigationModel = (function () {
       portOp: portOp, routeOp: routeOp,
       voyageOp: voyageOp, tideOp: tideOp,
       exportVoyage: exportVoyage, view: view,
+      // stats: returns counts summarising the model state.
       stats: function () { return clone(stats); },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1, seq: seq,
           activeVoyageId: activeVoyageId,
@@ -769,6 +807,7 @@ var MarineNavigationModel = (function () {
           }),
           counters: clone(stats) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) ||
             !Array.isArray(snap.voyages) ||
@@ -845,6 +884,7 @@ var MarineNavigationModel = (function () {
           pausedVoyages: paused,
           activeVoyageId: activeVoyageId };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

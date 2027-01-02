@@ -7,7 +7,7 @@
 // mimetypes and symbolic only for tray/status
 // (never mixed in one area -- a violating style
 // request is coerced and named, not honoured).
-// Window controls carry Erin's settled glyphs
+// Window controls carry the maintainer's settled glyphs
 // (blue rocket minimize, double-ring maximize,
 // double-ring restore, pixel-delete close).
 // Capped catalog + host-added icons (relative
@@ -82,14 +82,20 @@ var IconPicker = (function () {
     "i");
   var ID_RE = /^[a-z][a-z0-9-]{0,63}$/;
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(v, depth) {
     if (!isObj(v) && !Array.isArray(v)) return false;
     if (depth > 6) return true;
@@ -101,6 +107,7 @@ var IconPicker = (function () {
     }
     return false;
   }
+  // validPath: reports whether it is valid the path.
   function validPath(p) {
     if (p === undefined || p === null) return null;
     if (typeof p !== "string" || !p ||
@@ -111,6 +118,7 @@ var IconPicker = (function () {
       return false;
     return /\.(svg|png)$/i.test(p) ? p : false;
   }
+  // cleanIcon: returns the clean icon.
   function cleanIcon(raw, custom) {
     if (!isObj(raw) || hasSecret(raw, 0)) return null;
     var id = typeof raw.id === "string" ? raw.id : "";
@@ -140,12 +148,14 @@ var IconPicker = (function () {
       category: category, glyph: glyph, path: path,
       keywords: keywords, custom: !!custom };
   }
+  // cloneIcon: returns the clone icon.
   function cloneIcon(icon) {
     return { id: icon.id, label: icon.label,
       category: icon.category, glyph: icon.glyph,
       path: icon.path, keywords: icon.keywords.slice(),
       custom: icon.custom };
   }
+  // resolveStyle: resolves the style.
   function resolveStyle(category, requested) {
     var pinned = PINNED[category];
     if (pinned)
@@ -157,6 +167,8 @@ var IconPicker = (function () {
       coercedFrom: null };
   }
 
+  // createIconPicker: creates the icon picker model with validated state
+  // and intents.
   function createIconPicker(opts) {
     opts = isObj(opts) && !hasSecret(opts, 0)
       ? opts : {};
@@ -174,6 +186,7 @@ var IconPicker = (function () {
       invalid: 0, coerced: 0 };
     var listeners = [];
 
+    // addIcon: adds the icon.
     function addIcon(icon) {
       if (!icon || byId[icon.id] ||
           icons.length >= MAX_ICONS) return false;
@@ -190,6 +203,7 @@ var IconPicker = (function () {
       .forEach(function (raw) {
         addIcon(cleanIcon(raw, true));
       });
+    // seedIds: returns the seed ids.
     function seedIds(list, cap) {
       var out = [];
       (Array.isArray(list) ? list : [])
@@ -205,6 +219,7 @@ var IconPicker = (function () {
     if (byId[opts.selectedId])
       selectedId = opts.selectedId;
 
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       return { ok: false, error: code,
@@ -213,6 +228,7 @@ var IconPicker = (function () {
             ? input.slice(0, 64) : null,
           atMs: num(nowMs) }] };
     }
+    // present: returns the present.
     function present(icon) {
       var resolved = resolveStyle(icon.category,
         style);
@@ -230,6 +246,7 @@ var IconPicker = (function () {
       c.selected = icon.id === selectedId;
       return c;
     }
+    // categories: returns the categories.
     function categories() {
       var seen = Object.create(null), out = [];
       icons.forEach(function (icon) {
@@ -244,6 +261,7 @@ var IconPicker = (function () {
           pinnedStyle: PINNED[c] || null };
       });
     }
+    // filtered: returns the filtered.
     function filtered() {
       var tokens = query.toLowerCase()
         .split(/\s+/).filter(Boolean).slice(0, 8);
@@ -278,6 +296,7 @@ var IconPicker = (function () {
         return present(r.icon);
       });
     }
+    // select: selects an entry by id.
     function select(raw) {
       raw = isObj(raw) ? raw : {};
       var icon = byId[raw.id];
@@ -320,6 +339,7 @@ var IconPicker = (function () {
           orbitDot: shown.orbitDot,
           atMs: num(raw.nowMs) }] };
     }
+    // setAppearance: sets the appearance.
     function setAppearance(raw) {
       raw = isObj(raw) ? raw : {};
       if (raw.size !== undefined &&
@@ -344,6 +364,7 @@ var IconPicker = (function () {
           selectedId: selectedId,
           atMs: num(raw.nowMs) }] };
     }
+    // setQuery: sets the search query.
     function setQuery(raw) {
       raw = isObj(raw) ? raw : {};
       if (raw.category !== undefined &&
@@ -362,6 +383,7 @@ var IconPicker = (function () {
       return { ok: true, count: rows.length,
         icons: rows, intents: [] };
     }
+    // toggleFavorite: toggles the favorite.
     function toggleFavorite(raw) {
       raw = isObj(raw) ? raw : {};
       if (!byId[raw.id])
@@ -384,6 +406,7 @@ var IconPicker = (function () {
           count: favorites.length,
           atMs: num(raw.nowMs) }] };
     }
+    // libraryOp: returns the library op.
     function libraryOp(raw) {
       raw = isObj(raw) ? raw : {};
       if (raw.action === "remove") {
@@ -422,6 +445,7 @@ var IconPicker = (function () {
           count: icons.length,
           atMs: num(raw.nowMs) }] };
     }
+    // setOpen: sets whether the surface is open.
     function setOpen(raw) {
       raw = isObj(raw) ? raw : {};
       open = raw.open === undefined ? !open
@@ -430,6 +454,8 @@ var IconPicker = (function () {
         intents: [{ type: "icon-open", open: open,
           atMs: num(raw.nowMs) }] };
     }
+    // view: builds the read-only view of the current state.
+    // UI: icon picker surface descriptor/view.
     function view() {
       return { open: open, query: query,
         category: category, size: size,
@@ -452,16 +478,20 @@ var IconPicker = (function () {
       setQuery: setQuery,
       toggleFavorite: toggleFavorite,
       libraryOp: libraryOp,
+      // addIcon: adds the icon.
       addIcon: function (raw) {
         raw = isObj(raw) ? raw : {};
         raw.action = "add"; return libraryOp(raw);
       },
+      // removeIcon: removes the icon.
       removeIcon: function (raw) {
         raw = isObj(raw) ? raw : {};
         raw.action = "remove"; return libraryOp(raw);
       },
       setOpen: setOpen, icons: filtered,
       categories: categories, view: view,
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: icon picker surface descriptor/view.
       descriptor: function () {
         var kids = [{ kind: "label",
           label: "Bright & Cool icons (" +
@@ -479,6 +509,8 @@ var IconPicker = (function () {
           children: [{ kind: "col",
             children: kids }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1, selectedId: selectedId,
           size: size, style: style, variant: variant,
@@ -490,6 +522,7 @@ var IconPicker = (function () {
           // query/category/open never snapshot.
           stats: view().stats };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) || hasSecret(snap, 0))
           return { ok: false, error: "bad-snapshot" };
@@ -525,6 +558,7 @@ var IconPicker = (function () {
         return { ok: true, total: icons.length,
           selectedId: selectedId };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

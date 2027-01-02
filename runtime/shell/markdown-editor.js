@@ -19,31 +19,41 @@ var MarkdownEditor = (function () {
   var ID_RE = /^[a-z][a-z0-9-]{0,63}$/;
   var MODES = ["editor", "split", "preview"];
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(/[\u0000-\u001f\u007f]/g, " ")
       .replace(/\s+/g, " ")
       .replace(/^\s+|\s+$/g, "").slice(0, cap);
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
+  // escHtml: returns the esc html.
   function escHtml(s) {
     return String(s).replace(/&/g, "&amp;")
       .replace(/</g, "&lt;").replace(/>/g, "&gt;")
       .replace(/"/g, "&quot;");
   }
+  // slugify: returns the slugify.
   function slugify(text, seen) {
     var base = text.toLowerCase()
       .replace(/[^a-z0-9]+/g, "-")
@@ -53,6 +63,7 @@ var MarkdownEditor = (function () {
     seen[slug] = 1;
     return slug;
   }
+  // safeUrl: returns the safe url.
   function safeUrl(url) {
     if (typeof url !== "string" || !url ||
         url.length > 2048 ||
@@ -127,11 +138,13 @@ var MarkdownEditor = (function () {
     }
     return spans;
   }
+  // plainText: returns the plain text.
   function plainText(spans) {
     return spans.map(function (s) {
       return s.text;
     }).join("");
   }
+  // spansHtml: returns the spans html.
   function spansHtml(spans) {
     return spans.map(function (s) {
       if (s.kind === "code")
@@ -157,6 +170,7 @@ var MarkdownEditor = (function () {
     }).join("");
   }
 
+  // parseDocument: parses the document.
   function parseDocument(text) {
     var lines = text.split("\n");
     var blocks = [], outline = [], links = [];
@@ -186,6 +200,7 @@ var MarkdownEditor = (function () {
       }
     }
     var prevHeading = 0;
+    // addBlock: adds the block.
     function addBlock(block) {
       if (blocks.length < MAX_BLOCKS)
         blocks.push(block);
@@ -244,6 +259,7 @@ var MarkdownEditor = (function () {
       if (/^\|.*\|\s*$/.test(line) && i + 1 <
           lines.length &&
           /^\|[\s:|-]+\|\s*$/.test(lines[i + 1])) {
+        // splitRow: splits the row.
         var splitRow = function (row) {
           return row.replace(/^\||\|\s*$/g, "")
             .split("|").map(function (c) {
@@ -338,6 +354,7 @@ var MarkdownEditor = (function () {
       tasks: tasks, lines: lines.length,
       readingMinutes: Math.ceil(words / 200) };
   }
+  // blocksHtml: returns the blocks html.
   function blocksHtml(parsed) {
     return parsed.blocks.map(function (b) {
       if (b.kind === "heading")
@@ -377,6 +394,8 @@ var MarkdownEditor = (function () {
     }).join("\n");
   }
 
+  // createMarkdownEditor: creates the markdown editor model with
+  // validated state and intents.
   function createMarkdownEditor(opts) {
     opts = isObj(opts) ? opts : {};
     var docs = [], docById = Object.create(null);
@@ -385,6 +404,7 @@ var MarkdownEditor = (function () {
       exports: 0, invalid: 0 };
     var listeners = [];
 
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       return { ok: false, error: code,
@@ -393,6 +413,7 @@ var MarkdownEditor = (function () {
             ? input.slice(0, 64) : null,
           atMs: num(nowMs) }] };
     }
+    // checkText: checks the text.
     function checkText(text) {
       if (typeof text !== "string") return "bad-text";
       if (text.length > MAX_TEXT) return "text-full";
@@ -400,6 +421,7 @@ var MarkdownEditor = (function () {
         return "lines-full";
       return null;
     }
+    // openDocument: opens the document.
     function openDocument(raw) {
       raw = isObj(raw) ? raw : {};
       if (!ID_RE.test(raw.id || ""))
@@ -435,16 +457,19 @@ var MarkdownEditor = (function () {
           blocks: parsed.blocks.length,
           atMs: num(raw.nowMs) }] };
     }
+    // getDoc: returns the doc.
     function getDoc(raw) {
       return docById[raw.documentId || activeId] ||
         null;
     }
+    // pushUndo: pushes the current state onto the undo stack.
     function pushUndo(doc) {
       doc.undo.push(doc.text);
       if (doc.undo.length > MAX_UNDO)
         doc.undo.shift();
       doc.redo = [];
     }
+    // editResult: returns the edit result.
     function editResult(doc, action, nowMs) {
       stats.edits++;
       var parsed = parseDocument(doc.text);
@@ -562,6 +587,7 @@ var MarkdownEditor = (function () {
       doc.cursor = clamp(cursor, 0, next.length);
       return editResult(doc, action, raw.nowMs);
     }
+    // preview: previews.
     function preview(raw) {
       raw = isObj(raw) ? raw : {};
       var doc = getDoc(raw);
@@ -602,6 +628,7 @@ var MarkdownEditor = (function () {
           syncBlock: syncBlock,
           atMs: num(raw.nowMs) }] };
     }
+    // exportDocument: exports the document.
     function exportDocument(raw) {
       raw = isObj(raw) ? raw : {};
       var doc = getDoc(raw);
@@ -645,6 +672,7 @@ var MarkdownEditor = (function () {
           length: text.length,
           atMs: num(raw.nowMs) }] };
     }
+    // navigate: navigates to a location.
     function navigate(raw) {
       raw = isObj(raw) ? raw : {};
       var doc = getDoc(raw);
@@ -670,6 +698,7 @@ var MarkdownEditor = (function () {
           documentId: doc.id, slug: entry.slug,
           line: entry.line, atMs: num(raw.nowMs) }] };
     }
+    // closeDocument: closes the document.
     function closeDocument(raw) {
       raw = isObj(raw) ? raw : {};
       var doc = getDoc(raw);
@@ -699,6 +728,8 @@ var MarkdownEditor = (function () {
       exportDocument: exportDocument,
       closeDocument: closeDocument,
       navigate: navigate,
+      // view: builds the read-only view of the current state.
+      // UI: markdown editor surface descriptor/view.
       view: function () {
         return { documents: docs.map(function (d) {
             var p = parseDocument(d.text);
@@ -715,6 +746,8 @@ var MarkdownEditor = (function () {
           activeDocumentId: activeId,
           stats: clone(stats) };
       },
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: markdown editor surface descriptor/view.
       descriptor: function () {
         var kids = docs.map(function (d) {
           return { kind: "button",
@@ -731,6 +764,8 @@ var MarkdownEditor = (function () {
           children: [{ kind: "col",
             children: kids }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1,
           documents: docs.map(function (d) {
@@ -741,6 +776,7 @@ var MarkdownEditor = (function () {
           activeDocumentId: activeId,
           stats: clone(stats) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) ||
             !Array.isArray(snap.documents))
@@ -761,6 +797,7 @@ var MarkdownEditor = (function () {
           });
         return { ok: true, documents: docs.length };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

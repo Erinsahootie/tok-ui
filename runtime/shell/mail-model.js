@@ -17,18 +17,24 @@ var MailModel = (function () {
     "spam", "trash"];
   var EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+  // clean: returns trimmed, control-character-free text capped in
+  // length, or null.
   function clean(s, cap) {
     if (typeof s !== "string") return null;
     s = s.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "")
       .replace(/^\s+|\s+$/g, "");
     return s ? s.slice(0, cap) : null;
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return (typeof v === "number" && isFinite(v)) ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return Math.max(lo, Math.min(hi, v));
   }
+  // validEmail: reports whether it is valid the email.
   function validEmail(s) {
     return typeof s === "string" && s.length <= 254 &&
       EMAIL.test(s);
@@ -54,6 +60,7 @@ var MailModel = (function () {
     s = s.toLowerCase();
     return validEmail(s) ? { name: null, email: s } : null;
   }
+  // formatAddress: formats the address.
   function formatAddress(a) {
     return a.name ? a.name + " <" + a.email + ">" :
       a.email;
@@ -70,6 +77,7 @@ var MailModel = (function () {
     s = s.replace(/\s+/g, " ").replace(/^\s+|\s+$/g, "");
     return s || "(no subject)";
   }
+  // cleanList: returns a cleaned, capped text list.
   function cleanList(raw, cap, itemCap) {
     var out = [], seen = {};
     if (!(raw instanceof Array)) return out;
@@ -83,6 +91,7 @@ var MailModel = (function () {
     return out;
   }
 
+  // createMail: creates the mail model with validated state and intents.
   function createMail(opts) {
     opts = opts || {};
     var me = parseAddress(opts.me) ||
@@ -98,10 +107,12 @@ var MailModel = (function () {
       folderOrder.push(id);
     });
 
+    // emit: notifies subscribers of a state change.
     function emit(kind, id) {
       for (var i = 0; i < listeners.length; i++)
         listeners[i]({ kind: kind, id: id || null });
     }
+    // parseList: parses the list.
     function parseList(raw) {
       var out = [], seen = {}, bad = [];
       var list = raw instanceof Array ? raw :
@@ -117,6 +128,7 @@ var MailModel = (function () {
       }
       return { list: out, bad: bad };
     }
+    // cleanAttachments: returns the clean attachments.
     function cleanAttachments(raw) {
       var out = [], dropped = 0, total = 0;
       var list = raw instanceof Array ? raw : [];
@@ -138,6 +150,8 @@ var MailModel = (function () {
       return { list: out, dropped: dropped,
         totalBytes: total };
     }
+    // view: builds the read-only view of the current state.
+    // UI: mail surface descriptor/view.
     function view(m, full) {
       var v = { id: m.id, folderId: m.folderId,
         from: m.from, to: m.to.slice(0),
@@ -157,23 +171,28 @@ var MailModel = (function () {
       }
       return v;
     }
+    // sorted: returns the sorted.
     function sorted(list) {
       return list.sort(function (a, b) {
         return b.atMs - a.atMs ||
           (a.id < b.id ? -1 : 1); });
     }
+    // inFolder: returns the in folder.
     function inFolder(folderId) {
       return sorted(messageOrder.filter(function (id) {
         return messages[id].folderId === folderId;
       }).map(function (id) { return messages[id]; }));
     }
+    // store: returns the store.
     function store(m) {
       messages[m.id] = m; messageOrder.push(m.id);
     }
+    // newId: returns the new id.
     function newId(prefix, rawId) {
       var id = clean(rawId, MAX_ID) || prefix + (++seq);
       return messages[id] ? null : id;
     }
+    // sendIntent: sends the intent.
     function sendIntent(m) {
       return { type: "mail-send", messageId: m.id,
         from: me, to: m.to.slice(0), cc: m.cc.slice(0),
@@ -183,6 +202,7 @@ var MailModel = (function () {
     }
 
     var model = {
+      // me: returns the me.
       me: function () { return me; },
       // ---- folders ----
       folders: function () {
@@ -194,6 +214,7 @@ var MailModel = (function () {
             unread: list.filter(function (m) {
               return !m.read; }).length }; });
       },
+      // addFolder: adds the folder.
       addFolder: function (id, title) {
         var fid = clean(id, MAX_ID);
         var t = clean(title, MAX_NAME);
@@ -210,6 +231,7 @@ var MailModel = (function () {
         return { ok: true, folder: { id: fid, title: t,
           system: false, count: 0, unread: 0 } };
       },
+      // deleteFolder: deletes the folder.
       deleteFolder: function (id) {
         if (!folders[id])
           return { ok: false, error: "unknown-id" };
@@ -226,6 +248,7 @@ var MailModel = (function () {
         emit("folder", id);
         return { ok: true, moved: moved };
       },
+      // badgeCount: counts the badge.
       badgeCount: function () {
         return inFolder("inbox").filter(function (m) {
           return !m.read; }).length;
@@ -265,10 +288,12 @@ var MailModel = (function () {
         return { ok: true, message: view(m),
           droppedAttachments: att.dropped };
       },
+      // message: returns the message.
       message: function (id) {
         return messages[id] ? view(messages[id], true) :
           null;
       },
+      // list: builds a descriptor list node.
       list: function (folderId, limit) {
         if (!folders[folderId])
           return { ok: false, error: "unknown-folder" };
@@ -306,6 +331,7 @@ var MailModel = (function () {
         });
         return { ok: true, threads: order };
       },
+      // thread: returns the thread.
       thread: function (key) {
         var list = sorted(messageOrder.filter(
           function (id) {
@@ -315,6 +341,7 @@ var MailModel = (function () {
           .reverse(); // oldest first for reading
         return list.map(function (m) { return view(m); });
       },
+      // search: searches entries by query text.
       search: function (query, limit) {
         var q = clean(query, MAX_SUBJECT);
         var n = clamp(Math.round(num(limit) || 50), 1,
@@ -349,6 +376,7 @@ var MailModel = (function () {
         return { ok: true, message: view(m),
           badge: model.badgeCount() };
       },
+      // setStarred: sets the starred.
       setStarred: function (id, starred) {
         var m = messages[id];
         if (!m) return { ok: false, error: "unknown-id" };
@@ -356,6 +384,7 @@ var MailModel = (function () {
         emit("message", id);
         return { ok: true, message: view(m) };
       },
+      // setLabels: sets the labels.
       setLabels: function (id, labels) {
         var m = messages[id];
         if (!m) return { ok: false, error: "unknown-id" };
@@ -363,6 +392,7 @@ var MailModel = (function () {
         emit("message", id);
         return { ok: true, message: view(m) };
       },
+      // move: moves.
       move: function (id, folderId) {
         var m = messages[id];
         if (!m) return { ok: false, error: "unknown-id" };
@@ -375,10 +405,13 @@ var MailModel = (function () {
         return { ok: true, message: view(m),
           badge: model.badgeCount() };
       },
+      // archive: archives.
       archive: function (id) { return model.move(id,
         "archive"); },
+      // trash: returns the trash.
       trash: function (id) { return model.move(id,
         "trash"); },
+      // markSpam: returns the mark spam.
       markSpam: function (id) { return model.move(id,
         "spam"); },
       // Permanent delete only from trash.
@@ -393,6 +426,7 @@ var MailModel = (function () {
         emit("message", id);
         return { ok: true };
       },
+      // emptyTrash: returns the empty trash.
       emptyTrash: function () {
         var ids = inFolder("trash").map(function (m) {
           return m.id; });
@@ -402,6 +436,7 @@ var MailModel = (function () {
           intent: { type: "mail-empty-trash",
             messageIds: ids } };
       },
+      // select: selects an entry by id.
       select: function (id, on) {
         if (!messages[id])
           return { ok: false, error: "unknown-id" };
@@ -410,14 +445,17 @@ var MailModel = (function () {
         return { ok: true,
           selected: model.selectedIds() };
       },
+      // selectedIds: returns the selected ids.
       selectedIds: function () {
         return messageOrder.filter(function (id) {
           return !!selected[id]; });
       },
+      // clearSelection: clears the selection.
       clearSelection: function () {
         selected = {};
         return { ok: true, selected: [] };
       },
+      // batch: returns the batch.
       batch: function (action, folderId) {
         var ids = model.selectedIds(), done = 0, i, r;
         for (i = 0; i < ids.length; i++) {
@@ -470,6 +508,7 @@ var MailModel = (function () {
           badRecipients: to.bad.concat(cc.bad, bcc.bad),
           droppedAttachments: att.dropped };
       },
+      // updateDraft: updates the draft.
       updateDraft: function (id, patch, nowMs) {
         var m = messages[id];
         if (!m) return { ok: false, error: "unknown-id" };
@@ -501,6 +540,7 @@ var MailModel = (function () {
         return { ok: true, draft: view(m, true),
           badRecipients: bad };
       },
+      // discardDraft: returns the discard draft.
       discardDraft: function (id) {
         var m = messages[id];
         if (!m) return { ok: false, error: "unknown-id" };
@@ -512,7 +552,9 @@ var MailModel = (function () {
         emit("draft", id);
         return { ok: true };
       },
+      // quote: returns the quote.
       quote: function (m) {
+        // lines: returns the lines.
         var lines = (m.body || "").split("\n")
           .slice(0, 200).map(function (line) {
             return "> " + line; });
@@ -520,6 +562,7 @@ var MailModel = (function () {
           ", " + formatAddress(m.from) + " wrote:\n" +
           lines.join("\n");
       },
+      // reply: returns the reply.
       reply: function (id, all, nowMs) {
         var m = messages[id];
         if (!m) return { ok: false, error: "unknown-id" };
@@ -541,6 +584,7 @@ var MailModel = (function () {
           body: "\n\n" + model.quote(m),
           inReplyTo: m.id }, nowMs);
       },
+      // forward: returns the forward.
       forward: function (id, nowMs) {
         var m = messages[id];
         if (!m) return { ok: false, error: "unknown-id" };
@@ -571,6 +615,7 @@ var MailModel = (function () {
         return { ok: true, message: view(m, true),
           intent: sendIntent(m) };
       },
+      // reportSend: reports the send.
       reportSend: function (id, outcome, nowMs) {
         var m = messages[id];
         if (!m) return { ok: false, error: "unknown-id" };
@@ -589,6 +634,7 @@ var MailModel = (function () {
           retryable: m.state === "failed" &&
             m.attempts < MAX_ATTEMPTS };
       },
+      // outbox: returns the outbox.
       outbox: function () {
         return messageOrder.filter(function (id) {
           var s = messages[id].state;
@@ -597,6 +643,8 @@ var MailModel = (function () {
         }).map(function (id) {
           return view(messages[id]); });
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { seq: seq, me: me,
           folders: folderOrder.filter(function (id) {
@@ -614,6 +662,7 @@ var MailModel = (function () {
               state: m.state, attempts: m.attempts,
               inReplyTo: m.inReplyTo }; }) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!snap || typeof snap !== "object")
           return { ok: false, errors: ["not-an-object"] };
@@ -671,6 +720,7 @@ var MailModel = (function () {
         emit("restore", null);
         return { ok: errors.length === 0, errors: errors };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         listeners.push(fn);
         return function () {

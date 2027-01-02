@@ -11,9 +11,13 @@ var state = {
   principals: null, grants: null, audit: null,
   pending: null, errors: {}, status: "loading", pendingCalls: 0
 };
+// errText: returns display text for an error.
+// UI: links to settings-agent.
 function errText(e) {
   return (e && e.message) ? e.message : String(e);
 }
+// expiryText: returns display text for an expiry time.
+// UI: links to settings-agent, revoke-.
 function expiryText(v) {
   if (!v) return "session";
   var left = v - Math.floor(Date.now() / 1000);
@@ -22,6 +26,8 @@ function expiryText(v) {
   if (left < 7200) return "exp " + Math.floor(left / 60) + "m";
   return "exp " + Math.floor(left / 3600) + "h";
 }
+// grantLine: builds one grant row for display.
+// UI: links to settings-agent, revoke-.
 function grantLine(g) {
   var s = g.grant || g.name || "?";
   s += " [" + (g.source || "config") + "]";
@@ -30,6 +36,8 @@ function grantLine(g) {
   else s += " " + expiryText(g.expires_at);
   return s;
 }
+// render: renders the interface source for the current state.
+// UI: links to settings-agent, revoke-.
 function render() {
   var st = {};
   try { st = shell.state() || {}; } catch (e) { st = {}; }
@@ -138,6 +146,7 @@ for (var ai = 0; ai < 5; ai++) {
               kind: "button" });
 }
 ui.template(render);
+// settled: reports whether pending work has settled.
 function settled() {
   state.pendingCalls--;
   if (state.pendingCalls <= 0) {
@@ -151,6 +160,7 @@ function settled() {
   }
   ui.update();
 }
+// load: loads state from the host or a snapshot.
 function load() {
   state.status = "loading...";
   state.pendingCalls = 4;
@@ -169,6 +179,7 @@ function load() {
   var grantWait = setInterval(function () {
     if (!state.principals && !state.errors.identity) return;
     clearInterval(grantWait);
+    // names: returns the names.
     var names = (state.principals || []).map(function (p) {
       return p.principal;
     });
@@ -216,6 +227,7 @@ function load() {
     settled();
   });
 }
+// revokePrincipal: revokes all grants for a principal.
 function revokePrincipal(i) {
   return function () {
     var p = state.principals && state.principals[i];
@@ -232,6 +244,7 @@ function revokePrincipal(i) {
     });
   };
 }
+// revokeGrant: revokes one grant.
 function revokeGrant(j) {
   return function () {
     var g = state.grants && state.grants[j];

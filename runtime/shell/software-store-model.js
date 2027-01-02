@@ -12,20 +12,26 @@ var SoftwareStoreModel = (function () {
   var MAX_TITLE = 80, MAX_ID = 64, MAX_DEPS = 16;
   var PHASES = ["downloading", "installing", "verifying"];
 
+  // clean: returns trimmed, control-character-free text capped in
+  // length, or null.
   function clean(s, cap) {
     if (typeof s !== "string") return null;
     s = s.replace(/[\x00-\x1f\x7f]/g, "").replace(/^\s+|\s+$/g, "");
     return s ? s.slice(0, cap) : null;
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return (typeof v === "number" && isFinite(v)) ? v : null;
   }
+  // parseVersion: parses a dotted version into numeric parts.
   function parseVersion(v) {
     if (typeof v !== "string") return null;
     var m = /^(\d+)\.(\d+)\.(\d+)$/.exec(v.replace(/^\s+|\s+$/g, ""));
     return m ? [Number(m[1]), Number(m[2]), Number(m[3])] :
       null;
   }
+  // compareVersions: compares two dotted versions.
   function compareVersions(a, b) {
     var pa = parseVersion(a), pb = parseVersion(b), i;
     if (!pa || !pb) return null;
@@ -34,6 +40,8 @@ var SoftwareStoreModel = (function () {
     return 0;
   }
 
+  // createSoftwareStore: creates the software store model with validated
+  // state and intents.
   function createSoftwareStore() {
     var apps = {};       // id -> catalog entry + install state
     var order = [];
@@ -42,10 +50,12 @@ var SoftwareStoreModel = (function () {
     var seq = 0;
     var listeners = [];
 
+    // emit: notifies subscribers of a state change.
     function emit(kind, id) {
       for (var i = 0; i < listeners.length; i++)
         listeners[i]({ kind: kind, id: id || null });
     }
+    // validateApp: validates the app.
     function validateApp(raw) {
       if (!raw || typeof raw !== "object")
         return { error: "not-an-object" };
@@ -81,6 +91,7 @@ var SoftwareStoreModel = (function () {
         installedVersion: raw.installedVersion || null,
         previousVersion: null, held: false } };
     }
+    // appView: returns the app view.
     function appView(a) {
       var update = a.installedVersion &&
         compareVersions(a.version, a.installedVersion) > 0;
@@ -95,6 +106,7 @@ var SoftwareStoreModel = (function () {
         canRollback: !!a.previousVersion &&
           a.previousVersion !== a.installedVersion };
     }
+    // jobView: returns the job view.
     function jobView(j) {
       return { id: j.id, appId: j.appId, action: j.action,
         fromVersion: j.fromVersion, toVersion: j.toVersion,
@@ -106,17 +118,20 @@ var SoftwareStoreModel = (function () {
           (j.state === "done" ? 100 : 0),
         error: j.error || null };
     }
+    // activeJob: returns the active job.
     function activeJob() {
       for (var i = 0; i < jobs.length; i++)
         if (jobs[i].state === "active" ||
             jobs[i].state === "cancelling") return jobs[i];
       return null;
     }
+    // queuedFor: returns the queued for.
     function queuedFor(appId) {
       for (var i = 0; i < jobs.length; i++)
         if (jobs[i].appId === appId) return jobs[i];
       return null;
     }
+    // finish: finishes.
     function finish(job, state, error) {
       job.state = state; job.error = error || null;
       jobs.splice(jobs.indexOf(job), 1);
@@ -124,6 +139,7 @@ var SoftwareStoreModel = (function () {
       if (history.length > MAX_HISTORY) history.shift();
       emit("job", job.appId);
     }
+    // enqueue: returns the enqueue.
     function enqueue(app, action, toVersion, nowMs) {
       if (jobs.length >= MAX_QUEUE)
         return { ok: false, error: "queue-full" };
@@ -159,6 +175,7 @@ var SoftwareStoreModel = (function () {
     }
 
     var model = {
+      // setCatalog: sets the catalog.
       setCatalog: function (list) {
         if (!(list instanceof Array))
           return { ok: false, errors: ["not-an-array"] };
@@ -185,9 +202,11 @@ var SoftwareStoreModel = (function () {
         return { ok: errors.length === 0, errors: errors,
           count: order.length };
       },
+      // app: returns the app.
       app: function (id) {
         return apps[id] ? appView(apps[id]) : null;
       },
+      // browse: returns the browse.
       browse: function (category, sort) {
         var out = order.map(function (id) {
           return appView(apps[id]); });
@@ -203,6 +222,7 @@ var SoftwareStoreModel = (function () {
         });
         return out;
       },
+      // categories: returns the categories.
       categories: function () {
         var seen = {}, out = [], i;
         for (i = 0; i < order.length; i++) {
@@ -211,6 +231,7 @@ var SoftwareStoreModel = (function () {
         }
         return out.sort();
       },
+      // search: searches entries by query text.
       search: function (query) {
         var q = clean(query, MAX_TITLE);
         if (!q) return model.browse();
@@ -232,16 +253,19 @@ var SoftwareStoreModel = (function () {
         return scored.slice(0, 50).map(function (s) {
           return appView(s.a); });
       },
+      // updatesAvailable: returns the updates available.
       updatesAvailable: function () {
         return order.map(function (id) {
           return appView(apps[id]); })
           .filter(function (a) { return a.updateAvailable; });
       },
+      // holdUpdate: updates the hold.
       holdUpdate: function (id, held) {
         if (!apps[id]) return { ok: false, error: "unknown-id" };
         apps[id].held = !!held; emit("app", id);
         return { ok: true, held: apps[id].held };
       },
+      // install: returns the install.
       install: function (id, nowMs) {
         var a = apps[id];
         if (!a) return { ok: false, error: "unknown-id" };
@@ -254,6 +278,7 @@ var SoftwareStoreModel = (function () {
         if (err) return { ok: false, error: err };
         return enqueue(a, "install", a.version, nowMs);
       },
+      // update: updates.
       update: function (id, nowMs) {
         var a = apps[id];
         if (!a) return { ok: false, error: "unknown-id" };
@@ -269,6 +294,7 @@ var SoftwareStoreModel = (function () {
         if (err) return { ok: false, error: err };
         return enqueue(a, "update", a.version, nowMs);
       },
+      // updateAll: updates the all.
       updateAll: function (nowMs) {
         var queued = [], skippedHeld = [], i;
         var ups = model.updatesAvailable();
@@ -281,6 +307,7 @@ var SoftwareStoreModel = (function () {
           skippedHeld: skippedHeld,
           totalBytes: model.queuedBytes() };
       },
+      // uninstall: returns the uninstall.
       uninstall: function (id, nowMs) {
         var a = apps[id];
         if (!a) return { ok: false, error: "unknown-id" };
@@ -298,6 +325,7 @@ var SoftwareStoreModel = (function () {
         }
         return enqueue(a, "uninstall", null, nowMs);
       },
+      // rollback: returns the rollback.
       rollback: function (id, nowMs) {
         var a = apps[id];
         if (!a) return { ok: false, error: "unknown-id" };
@@ -309,6 +337,7 @@ var SoftwareStoreModel = (function () {
         return enqueue(a, "rollback", a.previousVersion,
           nowMs);
       },
+      // queuedBytes: returns the queued bytes.
       queuedBytes: function () {
         var n = 0, i;
         for (i = 0; i < jobs.length; i++)
@@ -316,15 +345,18 @@ var SoftwareStoreModel = (function () {
             jobs[i].progressBytes);
         return n;
       },
+      // jobs: returns the jobs.
       jobs: function () {
         return jobs.map(jobView);
       },
+      // history: returns the change history.
       history: function () {
         return history.map(function (h) {
           var copy = {}, k;
           for (k in h) copy[k] = h[k];
           return copy; });
       },
+      // startNext: starts the next.
       startNext: function () {
         if (activeJob())
           return { ok: false, error: "job-active" };
@@ -343,6 +375,7 @@ var SoftwareStoreModel = (function () {
         }
         return { ok: false, error: "queue-empty" };
       },
+      // progress: returns the progress.
       progress: function (jobId, phase, bytes) {
         var j = activeJob();
         if (!j || j.id !== jobId)
@@ -358,6 +391,7 @@ var SoftwareStoreModel = (function () {
         emit("job", j.appId);
         return { ok: true, job: jobView(j) };
       },
+      // complete: completes.
       complete: function (jobId) {
         var j = activeJob();
         if (!j || j.id !== jobId)
@@ -382,6 +416,7 @@ var SoftwareStoreModel = (function () {
         return { ok: true, job: view,
           app: a ? appView(a) : null };
       },
+      // fail: builds a failure result with an error code.
       fail: function (jobId, reason) {
         var j = activeJob();
         if (!j || j.id !== jobId)
@@ -390,6 +425,7 @@ var SoftwareStoreModel = (function () {
         finish(j, "failed", clean(reason, 120) || "failed");
         return { ok: true };
       },
+      // cancel: cancels.
       cancel: function (jobId) {
         for (var i = 0; i < jobs.length; i++) {
           if (jobs[i].id !== jobId) continue;
@@ -408,6 +444,7 @@ var SoftwareStoreModel = (function () {
         }
         return { ok: false, error: "unknown-job" };
       },
+      // noteCancelled: returns the note cancelled.
       noteCancelled: function (jobId) {
         var j = activeJob();
         if (!j || j.id !== jobId || j.state !== "cancelling")
@@ -415,6 +452,8 @@ var SoftwareStoreModel = (function () {
         finish(j, "cancelled", null);
         return { ok: true };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { seq: seq,
           apps: order.map(function (id) {
@@ -432,6 +471,7 @@ var SoftwareStoreModel = (function () {
               toVersion: j.toVersion }; }),
           history: model.history() };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!snap || typeof snap !== "object")
           return { ok: false, errors: ["not-an-object"] };
@@ -475,6 +515,7 @@ var SoftwareStoreModel = (function () {
         emit("restore", null);
         return { ok: errors.length === 0, errors: errors };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         listeners.push(fn);
         return function () {

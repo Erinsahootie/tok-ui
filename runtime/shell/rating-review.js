@@ -22,17 +22,24 @@ var RatingReview = (function () {
   var SORTS = { helpful: 1, newest: 1, oldest: 1,
     highest: 1, lowest: 1 };
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
   }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(v, depth) {
     if (!isObj(v) && !Array.isArray(v)) return false;
     if (depth > 8) return true;
@@ -44,12 +51,15 @@ var RatingReview = (function () {
     }
     return false;
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(/[\u0000-\u001f\u007f]/g, " ")
       .replace(/\s+/g, " ")
       .replace(/^\s+|\s+$/g, "").slice(0, cap);
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
@@ -62,6 +72,8 @@ var RatingReview = (function () {
     return Math.round(s * 10) / 10;
   }
 
+  // createRatingReview: creates the rating review model with validated
+  // state and intents.
   function createRatingReview(opts) {
     opts = isObj(opts) && !hasSecret(opts, 0)
       ? opts : {};
@@ -73,6 +85,7 @@ var RatingReview = (function () {
       helpfulVotes: 0, flagged: 0, invalid: 0 };
     var listeners = [];
 
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       return { ok: false, error: code,
@@ -82,6 +95,7 @@ var RatingReview = (function () {
             ? input.slice(0, 64) : null,
           atMs: num(nowMs) }] };
     }
+    // upsert: inserts or updates an entry after validation.
     function upsert(list, byId, row) {
       if (byId[row.id]) {
         for (var i = 0; i < list.length; i++)
@@ -118,6 +132,7 @@ var RatingReview = (function () {
       return { ok: true, id: row.id,
         value: row.value, intents: [] };
     }
+    // ratingView: returns the rating view.
     function ratingView(r) {
       var shown = r.hover !== null ? r.hover
         : r.value;
@@ -135,6 +150,7 @@ var RatingReview = (function () {
         allowClear: r.allowClear,
         readOnly: r.readOnly, disabled: r.disabled };
     }
+    // setRating: sets the rating.
     function setRating(raw, via) {
       raw = isObj(raw) ? raw : {};
       var row = ratingById[raw.id];
@@ -166,6 +182,7 @@ var RatingReview = (function () {
           max: row.max, via: via || "program",
           atMs: num(raw.nowMs) }] };
     }
+    // hoverRating: handles hover over the rating.
     function hoverRating(raw) {
       raw = isObj(raw) ? raw : {};
       var row = ratingById[raw.id];
@@ -186,6 +203,7 @@ var RatingReview = (function () {
           value: row.value, max: row.max,
           atMs: num(raw.nowMs) }] };
     }
+    // keyRating: returns the key rating.
     function keyRating(raw) {
       raw = isObj(raw) ? raw : {};
       var row = ratingById[raw.id];
@@ -232,6 +250,7 @@ var RatingReview = (function () {
         helpful: 0, voters: [], flagged: false,
         flagReason: "" };
     }
+    // addReview: adds the review.
     function addReview(raw) {
       var row = cleanReview(raw);
       if (!row)
@@ -280,6 +299,7 @@ var RatingReview = (function () {
         errors: errors, rating: rating,
         bodyLength: body.length };
     }
+    // submitDraft: returns the submit draft.
     function submitDraft(raw) {
       raw = isObj(raw) ? raw : {};
       var v = validateDraft(raw);
@@ -291,6 +311,7 @@ var RatingReview = (function () {
       }
       return addReview(raw);
     }
+    // voteHelpful: returns the vote helpful.
     function voteHelpful(raw) {
       raw = isObj(raw) ? raw : {};
       var row = reviewById[raw.id];
@@ -315,6 +336,7 @@ var RatingReview = (function () {
           helpful: row.helpful,
           atMs: num(raw.nowMs) }] };
     }
+    // flagReview: reviews the flag.
     function flagReview(raw) {
       raw = isObj(raw) ? raw : {};
       var row = reviewById[raw.id];
@@ -333,12 +355,14 @@ var RatingReview = (function () {
           reason: row.flagReason || null,
           atMs: num(raw.nowMs) }] };
     }
+    // visibleReviews: reports whether it is visible the reviews.
     function visibleReviews(targetId) {
       return reviews.filter(function (r) {
         return r.targetId === targetId &&
           !r.flagged;
       });
     }
+    // summary: returns a summary of the current state.
     function summary(targetId) {
       var list = visibleReviews(targetId);
       var dist = [0, 0, 0, 0, 0];
@@ -361,6 +385,7 @@ var RatingReview = (function () {
           return r.targetId === targetId && r.flagged;
         }).length };
     }
+    // listReviews: returns the list reviews.
     function listReviews(raw) {
       raw = isObj(raw) ? raw : {};
       var sort = SORTS[raw.sort] ? raw.sort
@@ -406,6 +431,8 @@ var RatingReview = (function () {
     (Array.isArray(opts.reviews) ? opts.reviews : [])
       .forEach(addReview);
 
+    // view: builds the read-only view of the current state.
+    // UI: rating review surface descriptor/view.
     function view() {
       var targets = {};
       reviews.forEach(function (r) {
@@ -427,6 +454,8 @@ var RatingReview = (function () {
       flagReview: flagReview,
       listReviews: listReviews, summary: summary,
       view: view,
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: rating review surface descriptor/view.
       descriptor: function () {
         var v = view(), kids = [];
         v.ratings.forEach(function (r) {
@@ -453,6 +482,8 @@ var RatingReview = (function () {
           children: [{ kind: "col",
             children: kids }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1,
           ratings: ratings.map(function (r) {
@@ -468,6 +499,7 @@ var RatingReview = (function () {
           }),
           seq: seq, stats: clone(stats) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) || hasSecret(snap, 0) ||
             !Array.isArray(snap.ratings) ||
@@ -515,6 +547,7 @@ var RatingReview = (function () {
         return { ok: true, ratings: ratings.length,
           reviews: reviews.length };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

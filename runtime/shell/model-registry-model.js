@@ -285,6 +285,8 @@ var ModelRegistryModel = (function () {
     "privatekey", "token", "accesstoken", "apikey",
     "credential", "credentials", "pin", "otp"];
 
+  // clean: returns trimmed, control-character-free text capped in
+  // length, or null.
   function clean(s, cap) {
     if (typeof s !== "string") return null;
     s = s.replace(/[\x00-\x1f\x7f]/g, " ")
@@ -292,20 +294,27 @@ var ModelRegistryModel = (function () {
       .replace(/^\s+|\s+$/g, "");
     return s ? s.slice(0, cap) : null;
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return (typeof v === "number" && isFinite(v)) ?
       v : null;
   }
+  // inList: reports whether a value is in an allowed list.
   function inList(list, v) {
     return list.indexOf(v) >= 0;
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
+  // fieldKey: returns the normalised key used to spot secret fields.
   function fieldKey(k) {
     return String(k).toLowerCase()
       .replace(/[^a-z0-9]/g, "");
   }
+  // secretFieldIn: reports whether an object carries a secret-named
+  // field.
   function secretFieldIn(raw, depth) {
     if (!raw || typeof raw !== "object") return null;
     depth = depth || 0;
@@ -323,6 +332,7 @@ var ModelRegistryModel = (function () {
     }
     return null;
   }
+  // parseVersion: parses a dotted version into numeric parts.
   function parseVersion(v) {
     if (typeof v !== "string") return null;
     var m = /^(\d+)\.(\d+)\.(\d+)$/.exec(v.trim());
@@ -330,6 +340,7 @@ var ModelRegistryModel = (function () {
     return { major: +m[1], minor: +m[2],
       patch: +m[3] };
   }
+  // packedVersion: returns the packed version.
   function packedVersion(v) {
     var p = parseVersion(v);
     if (!p) return null;
@@ -338,6 +349,7 @@ var ModelRegistryModel = (function () {
     // finding: there is no 0.100.0 in this scheme.
     return p.major * 10000 + p.minor * 100 + p.patch;
   }
+  // validateEntry: validates the entry.
   function validateEntry(raw, errors) {
     if (!raw || typeof raw !== "object") {
       errors.push("bad-entry");
@@ -404,9 +416,11 @@ var ModelRegistryModel = (function () {
       problems.push("no-global");
     return problems;
   }
+  // auditEntries: audits the entries.
   function auditEntries(entries, observations) {
     observations = observations || {};
     var checks = [];
+    // check: checks.
     function check(id, ok, detail) {
       checks.push({ id: id, ok: !!ok,
         detail: detail || null });
@@ -526,10 +540,12 @@ var ModelRegistryModel = (function () {
           }).length };
       }) };
   }
+  // readiness: returns the readiness.
   function readiness(entries, observations) {
     observations = observations || {};
     var audit = auditEntries(entries, observations);
     var items = [];
+    // item: returns the item.
     function item(id, status, detail) {
       items.push({ id: id, status: status,
         detail: detail || null });
@@ -566,12 +582,12 @@ var ModelRegistryModel = (function () {
       "executed, not just emitted");
     item("on-box-proof",
       observations.onBoxProof ? "pass" : "owed",
-      "seen working on Joel's box (HD 4600), " +
-      "Erin's verdict");
+      "seen working on the reference machine's box (HD 4600), " +
+      "the maintainer's verdict");
     item("api-stability-commitment",
       observations.apiFrozen ? "pass" : "owed",
       "1.0 means the public API is frozen for 1.x; " +
-      "that promise is Erin's to make");
+      "that promise is the maintainer's to make");
     var blockers = items.filter(function (i) {
       return i.status !== "pass";
     });
@@ -590,6 +606,8 @@ var ModelRegistryModel = (function () {
         "(itself a breaking change)" };
   }
 
+  // createRegistry: creates the registry model with validated state and
+  // intents.
   function createRegistry(opts) {
     opts = opts || {};
     var entries = CATALOG.map(clone);
@@ -597,12 +615,14 @@ var ModelRegistryModel = (function () {
     var history = [];
     var listeners = [];
     var seq = 0;
+    // emit: notifies subscribers of a state change.
     function emit(type, detail) {
       var ev = { type: type, detail: detail || null };
       listeners.slice(0).forEach(function (fn) {
         try { fn(ev); } catch (e) { /* listener */ }
       });
     }
+    // record: records an entry or event.
     function record(action, subject, atMs) {
       history.push({ id: "hist-" + (++seq),
         action: action, subject: subject || null,
@@ -611,23 +631,28 @@ var ModelRegistryModel = (function () {
         history = history.slice(-MAX_HISTORY);
     }
     var model = {
+      // entries: returns the entries.
       entries: function () { return clone(entries); },
+      // byRound: returns the by round.
       byRound: function (round) {
         return clone(entries.filter(function (e) {
           return e.round === round;
         }));
       },
+      // byFile: returns the by file.
       byFile: function (file) {
         var found = entries.filter(function (e) {
           return e.file === file;
         })[0];
         return found ? clone(found) : null;
       },
+      // byCategory: returns the by category.
       byCategory: function (category) {
         return clone(entries.filter(function (e) {
           return e.category === category;
         }));
       },
+      // search: searches entries by query text.
       search: function (text) {
         var t = String(text || "").toLowerCase();
         if (!t) return clone(entries);
@@ -638,6 +663,7 @@ var ModelRegistryModel = (function () {
           return hay.indexOf(t) >= 0;
         }));
       },
+      // register: registers.
       register: function (raw, nowMs) {
         var errors = [];
         var entry = validateEntry(raw, errors);
@@ -660,17 +686,23 @@ var ModelRegistryModel = (function () {
         emit("registry-entry", clone(entry));
         return { ok: true, entry: clone(entry) };
       },
+      // audit: audits.
       audit: function (observations) {
         return auditEntries(entries, observations);
       },
+      // readiness: returns the readiness.
       readiness: function (observations) {
         return readiness(entries, observations);
       },
+      // history: returns the change history.
       history: function () { return clone(history); },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1, custom: clone(custom),
           history: clone(history), seq: seq };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap, nowMs) {
         if (!snap || typeof snap !== "object" ||
             secretFieldIn(snap))
@@ -724,6 +756,7 @@ var ModelRegistryModel = (function () {
         emit("registry-restore", null);
         return { ok: true, errors: [] };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         listeners.push(fn);
         return function () {
@@ -739,9 +772,11 @@ var ModelRegistryModel = (function () {
     CATALOG: CATALOG.map(clone),
     NON_MODEL_ROUNDS: clone(NON_MODEL_ROUNDS),
     CATEGORIES: CATEGORIES.slice(0),
+    // auditCatalog: audits the catalog.
     auditCatalog: function (observations) {
       return auditEntries(CATALOG, observations);
     },
+    // readiness: returns the readiness.
     readiness: function (observations) {
       return readiness(CATALOG, observations);
     },

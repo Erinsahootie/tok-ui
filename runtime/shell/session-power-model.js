@@ -54,19 +54,25 @@ var SessionPowerModel = (function () {
     logout: 1 };
   var CONFIRM_ACTIONS = { restart: 1, shutdown: 1,
     logout: 1 };
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v, fallback) {
     var n = Number(v);
     return isFinite(n) ? n : fallback;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : (v > hi ? hi : v);
   }
+  // clampIdle: clamps the idle.
   function clampIdle(v, fallback) {
     var n = num(v, fallback);
     if (n <= 0) return 0;
     return clamp(Math.floor(n), 30000, 4 * 3600000);
   }
 
+  // createSessionPower: creates the session power model with validated
+  // state and intents.
   function createSessionPower(opts) {
     opts = opts || {};
     var verify = typeof opts.verify === "function"
@@ -88,6 +94,7 @@ var SessionPowerModel = (function () {
     var pending = null;      // {action, expiresAt}
     var listeners = [];
 
+    // emit: notifies subscribers of a state change.
     function emit(type, extra) {
       var ev = { type: type, locked: locked };
       if (extra) for (var k in extra) ev[k] = extra[k];
@@ -95,11 +102,13 @@ var SessionPowerModel = (function () {
         try { listeners[i](ev); } catch (e) { /* host bug */ }
       }
     }
+    // backoffFor: returns the backoff for.
     function backoffFor(fails) {
       if (fails < 3) return 0;
       return Math.min(30000,
         1000 * Math.pow(2, fails - 3));
     }
+    // doLock: locks the do.
     function doLock(now, why) {
       locked = true;
       pending = null;
@@ -107,6 +116,7 @@ var SessionPowerModel = (function () {
       return { ok: true, locked: true,
         intent: { type: "lock-session", why: why } };
     }
+    // doUnlock: unlocks the do.
     function doUnlock(now) {
       locked = false;
       failures = 0;
@@ -117,6 +127,7 @@ var SessionPowerModel = (function () {
       return { ok: true, locked: false,
         intent: { type: "unlock-session" } };
     }
+    // doFail: records a failure for the do.
     function doFail(now) {
       failures++;
       var wait = backoffFor(failures);
@@ -128,7 +139,9 @@ var SessionPowerModel = (function () {
     }
 
     var model = {
+      // locked: returns the locked.
       locked: function () { return locked; },
+      // lock: locks.
       lock: function (nowMs) {
         if (locked)
           return { ok: false, reason: "already-locked" };
@@ -153,11 +166,13 @@ var SessionPowerModel = (function () {
         catch (e) { ok = false; }
         return ok ? doUnlock(now) : doFail(now);
       },
+      // unlockVerified: unlocks the verified.
       unlockVerified: function (nowMs) {
         if (!locked)
           return { ok: false, reason: "not-locked" };
         return doUnlock(num(nowMs, 0));
       },
+      // unlockFailed: unlocks the failed.
       unlockFailed: function (nowMs) {
         if (!locked)
           return { ok: false, reason: "not-locked" };
@@ -170,6 +185,7 @@ var SessionPowerModel = (function () {
         idleFired = false;
         return model.view(lastActivity);
       },
+      // setIdle: sets the idle.
       setIdle: function (prefs) {
         prefs = prefs || {};
         if (prefs.idleTimeoutMs !== undefined)
@@ -205,6 +221,7 @@ var SessionPowerModel = (function () {
             action: action,
             expiresAt: pending.expiresAt } };
       },
+      // confirmPower: confirms the power.
       confirmPower: function (nowMs) {
         var now = num(nowMs, 0);
         if (!pending)
@@ -221,6 +238,7 @@ var SessionPowerModel = (function () {
         return { ok: true,
           intent: { type: "power", action: action } };
       },
+      // cancelPower: cancels the power.
       cancelPower: function () {
         if (!pending)
           return { ok: false, reason: "no-pending" };
@@ -254,6 +272,8 @@ var SessionPowerModel = (function () {
         return { intents: intents, view: model.view(now) };
       },
 
+      // view: builds the read-only view of the current state.
+      // UI: session power surface descriptor/view.
       view: function (nowMs) {
         var now = num(nowMs,
           lastActivity === null ? 0 : lastActivity);
@@ -279,12 +299,15 @@ var SessionPowerModel = (function () {
             expiresAt: pending.expiresAt } : null
         };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { idleTimeoutMs: idleTimeoutMs,
           idleAction: idleAction,
           warnBeforeMs: warnBeforeMs,
           confirmTimeoutMs: confirmTimeoutMs };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!snap || typeof snap !== "object")
           return { ok: false, reason: "bad-snapshot" };
@@ -295,6 +318,7 @@ var SessionPowerModel = (function () {
             5000, 120000);
         return { ok: true, snapshot: model.snapshot() };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         listeners.push(fn);
         return function () {

@@ -24,35 +24,48 @@ var PresentationModel = (function () {
   var TRANSITIONS = ["none", "fade", "slide", "zoom"];
   var EXPORT_FORMATS = ["pdf", "pptx", "odp", "html"];
 
+  // clean: returns trimmed, control-character-free text capped in
+  // length, or null.
   function clean(s, cap) {
     if (typeof s !== "string") return null;
     s = s.replace(/[\x00-\x1f\x7f]/g, "")
       .replace(/^\s+|\s+$/g, "");
     return s ? s.slice(0, cap) : null;
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(s, cap) {
     if (typeof s !== "string") return "";
     return s.replace(/\x00/g, "").slice(0, cap);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return (typeof v === "number" && isFinite(v)) ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return Math.max(lo, Math.min(hi, v));
   }
+  // inList: reports whether a value is in an allowed list.
   function inList(list, v) { return list.indexOf(v) >= 0; }
+  // clone: deep-clones a plain data value.
   function clone(v) { return JSON.parse(JSON.stringify(v)); }
+  // cleanColour: returns the clean colour.
   function cleanColour(v) {
     if (typeof v !== "string") return null;
     var s = v.replace(/^\s+|\s+$/g, "");
     return /^#[0-9a-fA-F]{6}$/.test(s) ?
       s.toUpperCase() : null;
   }
+  // countWords: counts the words.
   function countWords(text) {
     var m = String(text || "").match(/\S+/g);
     return m ? m.length : 0;
   }
 
+  // createPresentation: creates the presentation model with validated
+  // state and intents.
   function createPresentation(opts) {
     opts = opts || {};
     var title = clean(opts.title, MAX_TITLE) || "Untitled deck";
@@ -65,7 +78,9 @@ var PresentationModel = (function () {
     var undoStack = [], redoStack = [], listeners = [];
     var presenting = null; // {index, startedMs, slideSinceMs}
 
+    // slideH: slides the h.
     function slideH() { return SIZES[size]; }
+    // applyTheme: applies the theme.
     function applyTheme(raw) {
       ["background", "foreground", "accent", "accent2"]
         .forEach(function (k) {
@@ -73,6 +88,7 @@ var PresentationModel = (function () {
           if (c) theme[k] = c;
         });
     }
+    // emit: notifies subscribers of a state change.
     function emit(kind, id) {
       for (var i = 0; i < listeners.length; i++) {
         try {
@@ -82,26 +98,31 @@ var PresentationModel = (function () {
         } catch (e) { /* host listener bug */ }
       }
     }
+    // slideIndex: slides the index.
     function slideIndex(id) {
       for (var i = 0; i < slides.length; i++)
         if (slides[i].id === id) return i;
       return -1;
     }
+    // state: returns the current state.
     function state() {
       return { title: title, size: size, theme: clone(theme),
         slides: clone(slides), seq: seq };
     }
+    // applyState: applies a validated state object.
     function applyState(s) {
       title = s.title; size = s.size; theme = clone(s.theme);
       slides = clone(s.slides); seq = s.seq || seq;
       presenting = null;
     }
+    // pushUndo: pushes the current state onto the undo stack.
     function pushUndo() {
       undoStack.push(state());
       if (undoStack.length > MAX_HISTORY)
         undoStack.shift();
       redoStack = []; dirty = true;
     }
+    // validateElement: validates the element.
     function validateElement(raw) {
       if (!raw || typeof raw !== "object")
         return { error: "not-an-object" };
@@ -151,8 +172,10 @@ var PresentationModel = (function () {
           raw.align) ? raw.align :
           (kind === "title" ? "center" : "left") } };
     }
+    // layoutElements: lays out the elements.
     function layoutElements(layout, heading, body) {
       var els = [];
+      // el: returns the el.
       function el(raw) {
         var v = validateElement(raw);
         if (v.element) els.push(v.element);
@@ -185,6 +208,7 @@ var PresentationModel = (function () {
       }
       return els;
     }
+    // validateSlide: validates the slide.
     function validateSlide(raw) {
       raw = raw || {};
       if (typeof raw !== "object")
@@ -224,6 +248,7 @@ var PresentationModel = (function () {
           0), 0, 3600000),
         background: cleanColour(raw.background) } };
     }
+    // slideTitle: slides the title.
     function slideTitle(s) {
       for (var i = 0; i < s.elements.length; i++)
         if (s.elements[i].kind === "title" &&
@@ -235,6 +260,7 @@ var PresentationModel = (function () {
             .slice(0, 80);
       return "Untitled slide";
     }
+    // slideView: slides the view.
     function slideView(s, index) {
       return { id: s.id, index: index, layout: s.layout,
         title: slideTitle(s), hidden: s.hidden,
@@ -243,6 +269,7 @@ var PresentationModel = (function () {
         background: s.background || theme.background,
         elements: clone(s.elements) };
     }
+    // visibleIndexes: reports whether it is visible the indexes.
     function visibleIndexes() {
       var out = [];
       slides.forEach(function (s, i) {
@@ -251,16 +278,20 @@ var PresentationModel = (function () {
     }
 
     var model = {
+      // title: returns the title.
       title: function () { return title; },
+      // setTitle: sets the title.
       setTitle: function (next) {
         var t = clean(next, MAX_TITLE);
         if (!t) return { ok: false, error: "bad-title" };
         pushUndo(); title = t; emit("title", null);
         return { ok: true, title: title };
       },
+      // size: returns the size.
       size: function () {
         return { name: size, w: SLIDE_W, h: slideH() };
       },
+      // setSize: sets the size.
       setSize: function (next) {
         if (!SIZES[next])
           return { ok: false, error: "bad-size" };
@@ -274,7 +305,9 @@ var PresentationModel = (function () {
         emit("size", null);
         return { ok: true, size: model.size() };
       },
+      // theme: returns the theme.
       theme: function () { return clone(theme); },
+      // setTheme: sets the theme.
       setTheme: function (patch) {
         patch = patch || {};
         var keys = ["background", "foreground", "accent",
@@ -287,13 +320,16 @@ var PresentationModel = (function () {
         pushUndo(); applyTheme(patch); emit("theme", null);
         return { ok: true, theme: clone(theme) };
       },
+      // slides: returns the slides.
       slides: function () {
         return slides.map(slideView);
       },
+      // slide: slides.
       slide: function (id) {
         var i = slideIndex(id);
         return i < 0 ? null : slideView(slides[i], i);
       },
+      // addSlide: adds the slide.
       addSlide: function (raw, atIndex) {
         var v = validateSlide(raw || {});
         if (v.error) return { ok: false, error: v.error };
@@ -308,6 +344,7 @@ var PresentationModel = (function () {
         emit("slide", v.slide.id);
         return { ok: true, slide: slideView(v.slide, at) };
       },
+      // updateSlide: updates the slide.
       updateSlide: function (id, patch) {
         var i = slideIndex(id);
         if (i < 0) return { ok: false, error: "unknown-id" };
@@ -346,6 +383,7 @@ var PresentationModel = (function () {
         emit("slide", id);
         return { ok: true, slide: slideView(s, i) };
       },
+      // deleteSlide: deletes the slide.
       deleteSlide: function (id) {
         var i = slideIndex(id);
         if (i < 0) return { ok: false, error: "unknown-id" };
@@ -357,6 +395,7 @@ var PresentationModel = (function () {
         emit("slide", id);
         return { ok: true };
       },
+      // duplicateSlide: slides the duplicate.
       duplicateSlide: function (id) {
         var i = slideIndex(id);
         if (i < 0) return { ok: false, error: "unknown-id" };
@@ -366,6 +405,7 @@ var PresentationModel = (function () {
           e.id = "el" + (++seq); });
         return model.addSlide(copy, i + 1);
       },
+      // moveSlide: moves the slide.
       moveSlide: function (id, toIndex) {
         var i = slideIndex(id);
         if (i < 0) return { ok: false, error: "unknown-id" };
@@ -396,6 +436,7 @@ var PresentationModel = (function () {
         return { ok: true, element: clone(v.element),
           z: slides[i].elements.length - 1 };
       },
+      // updateElement: updates the element.
       updateElement: function (slideId, elementId, patch) {
         var i = slideIndex(slideId);
         if (i < 0) return { ok: false, error: "unknown-id" };
@@ -419,6 +460,7 @@ var PresentationModel = (function () {
         emit("element", elementId);
         return { ok: true, element: clone(v.element) };
       },
+      // deleteElement: deletes the element.
       deleteElement: function (slideId, elementId) {
         var i = slideIndex(slideId);
         if (i < 0) return { ok: false, error: "unknown-id" };
@@ -432,6 +474,7 @@ var PresentationModel = (function () {
         emit("element", elementId);
         return { ok: true };
       },
+      // reorderElement: returns the reorder element.
       reorderElement: function (slideId, elementId,
           direction) {
         var i = slideIndex(slideId);
@@ -451,6 +494,7 @@ var PresentationModel = (function () {
         emit("element", elementId);
         return { ok: true, z: to };
       },
+      // alignElements: aligns the elements.
       alignElements: function (slideId, ids, mode) {
         var i = slideIndex(slideId);
         if (i < 0) return { ok: false, error: "unknown-id" };
@@ -487,11 +531,13 @@ var PresentationModel = (function () {
         return { ok: true, aligned: els.length };
       },
 
+      // outline: returns the outline.
       outline: function () {
         return slides.map(function (s, i) {
           return { id: s.id, index: i, title: slideTitle(s),
             hidden: s.hidden, notes: !!s.notes }; });
       },
+      // search: searches entries by query text.
       search: function (query) {
         var q = clean(query, 200);
         if (!q) return [];
@@ -507,6 +553,7 @@ var PresentationModel = (function () {
         });
         return out;
       },
+      // stats: returns counts summarising the model state.
       stats: function () {
         var words = 0, elements = 0, hidden = 0, timed = 0;
         slides.forEach(function (s) {
@@ -545,6 +592,7 @@ var PresentationModel = (function () {
             index: start, total: visible.length },
           view: model.presenterView(now) };
       },
+      // presenterView: returns the presenter view.
       presenterView: function (nowMs) {
         if (!presenting) return null;
         var visible = visibleIndexes();
@@ -564,6 +612,7 @@ var PresentationModel = (function () {
             now - presenting.slideSinceMs),
           isLast: nextIndex === null };
       },
+      // nextSlide: slides the next.
       nextSlide: function (nowMs) {
         if (!presenting)
           return { ok: false, error: "not-presenting" };
@@ -581,6 +630,7 @@ var PresentationModel = (function () {
             transition: slides[presenting.index].transition },
           view: model.presenterView(nowMs) };
       },
+      // previousSlide: slides the previous.
       previousSlide: function (nowMs) {
         if (!presenting)
           return { ok: false, error: "not-presenting" };
@@ -595,6 +645,7 @@ var PresentationModel = (function () {
         return { ok: true, moved: true,
           view: model.presenterView(nowMs) };
       },
+      // goToSlide: slides the go to.
       goToSlide: function (index, nowMs) {
         if (!presenting)
           return { ok: false, error: "not-presenting" };
@@ -608,6 +659,7 @@ var PresentationModel = (function () {
         return { ok: true, moved: true,
           view: model.presenterView(nowMs) };
       },
+      // tick: advances time-based state to the caller-supplied time.
       tick: function (nowMs) {
         if (!presenting) return { ok: true, advanced: false };
         var duration = slides[presenting.index].durationMs;
@@ -621,6 +673,7 @@ var PresentationModel = (function () {
         return { ok: true, advanced: false,
           view: model.presenterView(now) };
       },
+      // endPresenting: ends the presenting.
       endPresenting: function (nowMs) {
         if (!presenting)
           return { ok: false, error: "not-presenting" };
@@ -632,6 +685,7 @@ var PresentationModel = (function () {
           intent: { type: "presentation-end",
             elapsedMs: elapsed } };
       },
+      // isPresenting: reports whether the presenting condition holds.
       isPresenting: function () { return !!presenting; },
 
       // ---- save seam / undo / snapshot ----
@@ -641,12 +695,14 @@ var PresentationModel = (function () {
           slides: slides.length,
           atMs: Math.round(num(nowMs) || 0) } };
       },
+      // reportSaved: records that the host persisted a snapshot.
       reportSaved: function (nowMs) {
         dirty = false;
         savedMs = Math.round(num(nowMs) || 0);
         emit("saved", null);
         return { ok: true, savedMs: savedMs };
       },
+      // requestExport: asks the host to export data via an intent.
       requestExport: function (format) {
         var f = String(format || "pdf").toLowerCase();
         if (!inList(EXPORT_FORMATS, f))
@@ -655,8 +711,11 @@ var PresentationModel = (function () {
           type: "presentation-export", format: f,
           title: title, slides: model.stats().visible } };
       },
+      // canUndo: reports whether undo is available.
       canUndo: function () { return undoStack.length > 0; },
+      // canRedo: reports whether redo is available.
       canRedo: function () { return redoStack.length > 0; },
+      // undo: undoes the last change.
       undo: function () {
         if (!undoStack.length)
           return { ok: false, error: "nothing-to-undo" };
@@ -665,6 +724,7 @@ var PresentationModel = (function () {
         dirty = true; emit("undo", null);
         return { ok: true, slides: slides.length };
       },
+      // redo: redoes the last undone change.
       redo: function () {
         if (!redoStack.length)
           return { ok: false, error: "nothing-to-redo" };
@@ -673,6 +733,8 @@ var PresentationModel = (function () {
         dirty = true; emit("redo", null);
         return { ok: true, slides: slides.length };
       },
+      // view: builds the read-only view of the current state.
+      // UI: presentation surface descriptor/view.
       view: function () {
         return { title: title, size: model.size(),
           theme: clone(theme), slides: model.slides(),
@@ -680,9 +742,12 @@ var PresentationModel = (function () {
           presenting: !!presenting,
           canUndo: model.canUndo(), canRedo: model.canRedo() };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         var s = state(); s.savedMs = savedMs; return s;
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!snap || typeof snap !== "object" ||
             !(snap.slides instanceof Array) ||
@@ -720,6 +785,7 @@ var PresentationModel = (function () {
         emit("restore", null);
         return { ok: true, errors: [] };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         listeners.push(fn);
         return function () {
