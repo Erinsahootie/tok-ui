@@ -44,6 +44,8 @@ var UsersAccountsModel = (function () {
     "fingerprinttemplate", "facetemplate",
     "answer", "securityanswer"];
 
+  // clean: returns trimmed, control-character-free text capped in
+  // length, or null.
   function clean(s, cap) {
     if (typeof s !== "string") return null;
     s = s.replace(/[\x00-\x1f\x7f]/g, " ")
@@ -51,23 +53,31 @@ var UsersAccountsModel = (function () {
       .replace(/^\s+|\s+$/g, "");
     return s ? s.slice(0, cap) : null;
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return (typeof v === "number" && isFinite(v)) ?
       v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return Math.max(lo, Math.min(hi, v));
   }
+  // inList: reports whether a value is in an allowed list.
   function inList(list, v) {
     return list.indexOf(v) >= 0;
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
+  // fieldKey: returns the normalised key used to spot secret fields.
   function fieldKey(k) {
     return String(k).toLowerCase()
       .replace(/[^a-z0-9]/g, "");
   }
+  // secretFieldIn: reports whether an object carries a secret-named
+  // field.
   function secretFieldIn(raw, depth) {
     if (!raw || typeof raw !== "object") return null;
     depth = depth || 0;
@@ -85,14 +95,17 @@ var UsersAccountsModel = (function () {
     }
     return null;
   }
+  // validId: reports whether an id is well-formed.
   function validId(id) {
     return typeof id === "string" &&
       /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/.test(id);
   }
+  // validUsername: reports whether it is valid the username.
   function validUsername(name) {
     return typeof name === "string" &&
       /^[a-z_][a-z0-9_-]{0,31}$/.test(name);
   }
+  // defaultPolicy: returns the default policy.
   function defaultPolicy() {
     return { guestEnabled: false,
       autologinUserId: null,
@@ -103,6 +116,7 @@ var UsersAccountsModel = (function () {
       sessionIdleLockMinutes: 15,
       requireTwoFactorForAdmins: false };
   }
+  // validatePolicy: validates the policy.
   function validatePolicy(raw, prior, users) {
     raw = raw || {};
     var next = clone(prior);
@@ -145,6 +159,8 @@ var UsersAccountsModel = (function () {
     return { policy: next };
   }
 
+  // createUsers: creates the users model with validated state and
+  // intents.
   function createUsers(opts) {
     opts = opts || {};
     var users = []; // host-reported metadata
@@ -157,6 +173,7 @@ var UsersAccountsModel = (function () {
     var seq = 0;
     var undoStack = [], redoStack = [], listeners = [];
 
+    // emit: notifies subscribers of a state change.
     function emit(kind, id) {
       for (var i = 0; i < listeners.length; i++) {
         try {
@@ -167,6 +184,7 @@ var UsersAccountsModel = (function () {
         } catch (e) { /* host listener bug */ }
       }
     }
+    // userById: returns the user by id.
     function userById(id) {
       var found = null;
       users.forEach(function (u) {
@@ -174,6 +192,7 @@ var UsersAccountsModel = (function () {
       });
       return found;
     }
+    // userByName: returns the user by name.
     function userByName(username) {
       var found = null;
       users.forEach(function (u) {
@@ -181,6 +200,7 @@ var UsersAccountsModel = (function () {
       });
       return found;
     }
+    // groupById: groups the by id.
     function groupById(id) {
       var found = null;
       groups.forEach(function (g) {
@@ -188,11 +208,13 @@ var UsersAccountsModel = (function () {
       });
       return found;
     }
+    // admins: returns the admins.
     function admins() {
       return users.filter(function (u) {
         return u.kind === "admin" && !u.disabled;
       });
     }
+    // logAudit: logs the audit.
     function logAudit(action, userId, nowMs, detail) {
       seq++;
       audit.push({ id: "audit-" + seq, action: action,
@@ -202,6 +224,7 @@ var UsersAccountsModel = (function () {
       if (audit.length > MAX_AUDIT)
         audit = audit.slice(-MAX_AUDIT);
     }
+    // userView: returns the user view.
     function userView(u, nowMs) {
       var v = clone(u);
       v.isCurrent = u.id === currentUserId;
@@ -216,6 +239,7 @@ var UsersAccountsModel = (function () {
         u.kind === "admin" && !u.twoFactorEnabled;
       return v;
     }
+    // validateUser: validates the user.
     function validateUser(raw) {
       raw = raw || {};
       if (!validId(raw.id)) return { error: "bad-id" };
@@ -282,6 +306,7 @@ var UsersAccountsModel = (function () {
           raw.lastLoginMs === null ? null :
           Math.round(num(raw.lastLoginMs) || 0) } };
     }
+    // validateGroup: validates the group.
     function validateGroup(raw) {
       raw = raw || {};
       if (!validId(raw.id)) return { error: "bad-id" };
@@ -297,6 +322,7 @@ var UsersAccountsModel = (function () {
         system: !!raw.system,
         description: clean(raw.description, MAX_NAME) } };
     }
+    // validateSession: validates the session.
     function validateSession(raw) {
       raw = raw || {};
       if (!validId(raw.id)) return { error: "bad-id" };
@@ -318,6 +344,7 @@ var UsersAccountsModel = (function () {
     }
 
     var model = {
+      // reportUsers: reports the users.
       reportUsers: function (list, nowMs) {
         if (!(list instanceof Array))
           return { ok: false, error: "not-a-list" };
@@ -352,6 +379,7 @@ var UsersAccountsModel = (function () {
         return { ok: true, users: users.length,
           admins: admins().length };
       },
+      // reportGroups: reports the groups.
       reportGroups: function (list) {
         if (!(list instanceof Array))
           return { ok: false, error: "not-a-list" };
@@ -375,15 +403,18 @@ var UsersAccountsModel = (function () {
         emit("groups", null);
         return { ok: true, groups: groups.length };
       },
+      // users: returns the users.
       users: function (kind) {
         return users.filter(function (u) {
           return !kind || u.kind === kind;
         }).map(function (u) { return userView(u); });
       },
+      // user: returns the user.
       user: function (id) {
         var u = userById(id) || userByName(id);
         return u ? userView(u) : null;
       },
+      // groups: returns the groups.
       groups: function () {
         return groups.map(function (g) {
           var v = clone(g);
@@ -394,6 +425,7 @@ var UsersAccountsModel = (function () {
           return v;
         });
       },
+      // searchUsers: searches the users.
       searchUsers: function (query) {
         var q = (clean(query, MAX_NAME) || "")
           .toLowerCase();
@@ -454,6 +486,7 @@ var UsersAccountsModel = (function () {
             groups: userGroups.slice(0),
             credentialSetup: "host-prompt" } };
       },
+      // reportCreateResult: reports the create result.
       reportCreateResult: function (operationId, result,
           nowMs) {
         result = result || {};
@@ -495,6 +528,7 @@ var UsersAccountsModel = (function () {
           user: userByName(op.username) ?
             userView(userByName(op.username)) : null };
       },
+      // requestDeleteUser: requests the delete user.
       requestDeleteUser: function (id, opts, nowMs) {
         opts = opts || {};
         var secret = secretFieldIn(opts);
@@ -535,6 +569,7 @@ var UsersAccountsModel = (function () {
             username: u.username,
             removeHome: op.removeHome } };
       },
+      // reportDeleteResult: reports the delete result.
       reportDeleteResult: function (operationId, result,
           nowMs) {
         result = result || {};
@@ -564,6 +599,7 @@ var UsersAccountsModel = (function () {
         emit("deleted", op.id);
         return { ok: true, deleted: true };
       },
+      // pendingOperations: returns the pending operations.
       pendingOperations: function () {
         return clone(pending);
       },
@@ -663,6 +699,7 @@ var UsersAccountsModel = (function () {
           credentialSetup: "host-prompt",
           minLength: policy.passwordMinLength } };
       },
+      // reportSessions: reports the sessions.
       reportSessions: function (list, currentId) {
         if (!(list instanceof Array))
           return { ok: false, error: "not-a-list" };
@@ -693,6 +730,7 @@ var UsersAccountsModel = (function () {
         return { ok: true, sessions: sessions.length,
           currentUserId: currentUserId };
       },
+      // sessions: returns the sessions.
       sessions: function () {
         return sessions.map(function (s) {
           var v = clone(s);
@@ -702,6 +740,7 @@ var UsersAccountsModel = (function () {
           return v;
         });
       },
+      // currentUser: returns the current user.
       currentUser: function () {
         var u = currentUserId ?
           userById(currentUserId) : null;
@@ -727,6 +766,7 @@ var UsersAccountsModel = (function () {
             return s.userId === u.id;
           }) } };
       },
+      // requestLockSession: requests the lock session.
       requestLockSession: function (sessionId) {
         var s = null;
         sessions.forEach(function (x) {
@@ -740,6 +780,7 @@ var UsersAccountsModel = (function () {
           type: "session-lock", sessionId: s.id,
           userId: s.userId } };
       },
+      // requestLogout: requests the logout.
       requestLogout: function (sessionId, opts) {
         opts = opts || {};
         var s = null;
@@ -755,7 +796,9 @@ var UsersAccountsModel = (function () {
           type: "session-logout", sessionId: s.id,
           userId: s.userId } };
       },
+      // policy: returns the policy.
       policy: function () { return clone(policy); },
+      // setPolicy: sets the policy.
       setPolicy: function (patch, nowMs) {
         if (!patch || typeof patch !== "object")
           return { ok: false, error: "not-an-object" };
@@ -805,16 +848,21 @@ var UsersAccountsModel = (function () {
           autologinUserId: policy.autologinUserId,
           issues: issues };
       },
+      // auditLog: audits the log.
       auditLog: function (limit) {
         var n = num(limit) === null ? 50 :
           clamp(Math.round(limit), 1, MAX_AUDIT);
         return clone(audit.slice(-n).reverse());
       },
+      // health: returns a health summary of the model state.
       health: function () { return model.accountHealth(); },
+      // stats: returns counts summarising the model state.
       stats: function () {
         return { health: model.accountHealth(),
           policy: clone(policy) };
       },
+      // view: builds the read-only view of the current state.
+      // UI: users accounts surface descriptor/view.
       view: function () {
         return { users: model.users(),
           groups: model.groups(),
@@ -826,8 +874,11 @@ var UsersAccountsModel = (function () {
           canUndo: model.canUndo(),
           canRedo: model.canRedo() };
       },
+      // canUndo: reports whether undo is available.
       canUndo: function () { return undoStack.length > 0; },
+      // canRedo: reports whether redo is available.
       canRedo: function () { return redoStack.length > 0; },
+      // undo: undoes the last change.
       undo: function () {
         if (!undoStack.length)
           return { ok: false, error: "nothing-to-undo" };
@@ -836,6 +887,7 @@ var UsersAccountsModel = (function () {
         emit("undo", null);
         return { ok: true, policy: clone(policy) };
       },
+      // redo: redoes the last undone change.
       redo: function () {
         if (!redoStack.length)
           return { ok: false, error: "nothing-to-redo" };
@@ -844,11 +896,14 @@ var UsersAccountsModel = (function () {
         emit("redo", null);
         return { ok: true, policy: clone(policy) };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { users: clone(users),
           groups: clone(groups), policy: clone(policy),
           audit: clone(audit), seq: seq };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap, nowMs) {
         if (!snap || typeof snap !== "object")
           return { ok: false, errors: ["not-an-object"] };
@@ -928,6 +983,7 @@ var UsersAccountsModel = (function () {
         emit("restore", null);
         return { ok: true, errors: [] };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         listeners.push(fn);
         return function () {

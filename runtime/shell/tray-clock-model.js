@@ -57,26 +57,35 @@ var TrayClockModel = (function () {
     "Sat"];
   var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May",
     "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v, fallback) {
     var n = Number(v);
     return isFinite(n) ? n : fallback;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : (v > hi ? hi : v);
   }
+  // clean: returns trimmed, control-character-free text capped in
+  // length, or null.
   function clean(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(/[\x00-\x1f\x7f]/g, "")
       .slice(0, cap);
   }
+  // cleanId: returns the clean id.
   function cleanId(v) {
     var s = clean(v, 64).trim();
     return s ? s : null;
   }
+  // pad2: zero-pads a number to two digits.
   function pad2(n) { return (n < 10 ? "0" : "") + n; }
+  // daysInMonth: returns the days in month.
   function daysInMonth(y, m) { // m 1..12
     return new Date(Date.UTC(y, m, 0)).getUTCDate();
   }
+  // validDate: reports whether it is valid the date.
   function validDate(y, m, d) {
     return y >= 1970 && y <= 2100 && m >= 1 && m <= 12 &&
       d >= 1 && d <= daysInMonth(y, m);
@@ -93,6 +102,8 @@ var TrayClockModel = (function () {
       second: d.getUTCSeconds() };
   }
 
+  // createTrayClock: creates the tray clock model with validated state
+  // and intents.
   function createTrayClock(opts) {
     opts = opts || {};
     var maxVisible = clamp(Math.floor(
@@ -113,6 +124,7 @@ var TrayClockModel = (function () {
     var cal = null;     // {year, month, selected}
     var listeners = [];
 
+    // emit: notifies subscribers of a state change.
     function emit(type, extra) {
       var ev = { type: type };
       if (extra) for (var k in extra) ev[k] = extra[k];
@@ -120,6 +132,7 @@ var TrayClockModel = (function () {
         try { listeners[i](ev); } catch (e) { /* host bug */ }
       }
     }
+    // sortedItems: returns the sorted items.
     function sortedItems() {
       return order.map(function (id) { return items[id]; })
         .sort(function (a, b) {
@@ -128,6 +141,7 @@ var TrayClockModel = (function () {
         });
     }
     var seq = 0;
+    // upsert: inserts or updates an entry after validation.
     function upsert(item) {
       var existing = items[item.id];
       if (existing) {
@@ -141,6 +155,7 @@ var TrayClockModel = (function () {
       items[item.id] = item;
       return { ok: true, id: item.id };
     }
+    // pubItem: returns the pub item.
     function pubItem(it) {
       return { id: it.id, kind: it.kind, label: it.label,
         state: it.state, priority: it.priority,
@@ -164,6 +179,7 @@ var TrayClockModel = (function () {
         if (r.ok) emit("tray-item", { id: id });
         return r;
       },
+      // removeItem: removes the item.
       removeItem: function (id) {
         id = cleanId(id);
         if (!id || !items[id]) return false;
@@ -201,12 +217,14 @@ var TrayClockModel = (function () {
         emit("battery", { state: state });
         return { ok: true, battery: model.battery() };
       },
+      // battery: returns the battery.
       battery: function () {
         return { present: battery.present,
           percent: battery.percent,
           charging: battery.charging,
           state: battery.state, level: battery.level };
       },
+      // setNetwork: sets the network.
       setNetwork: function (input) {
         input = input || {};
         if (!NET_STATES[input.state])
@@ -225,11 +243,13 @@ var TrayClockModel = (function () {
         emit("network", { state: network.state });
         return { ok: true, network: model.network() };
       },
+      // network: returns the network.
       network: function () {
         return { state: network.state,
           ssid: network.ssid, signal: network.signal,
           level: network.level };
       },
+      // setVolume: sets the volume.
       setVolume: function (input) {
         input = input || {};
         var pct = input.percent === undefined
@@ -251,10 +271,12 @@ var TrayClockModel = (function () {
           intent: { type: "set-volume", percent: pct,
             muted: muted } };
       },
+      // volume: returns the volume.
       volume: function () {
         return { percent: volume.percent,
           muted: volume.muted, state: volume.state };
       },
+      // stepVolume: steps the volume.
       stepVolume: function (delta) {
         var d = clamp(Math.round(num(delta, 0)),
           -100, 100);
@@ -276,11 +298,13 @@ var TrayClockModel = (function () {
           (showSeconds ? ":" + pad2(p.second) : "") +
           suffix;
       },
+      // dateLabel: labels the date.
       dateLabel: function (epochMs, tzOffsetMin) {
         var p = parts(epochMs, tzOffsetMin);
         return DAYS[p.weekday] + " " + p.year + "-" +
           pad2(p.month) + "-" + pad2(p.day);
       },
+      // setClockPrefs: sets the clock prefs.
       setClockPrefs: function (prefs) {
         prefs = prefs || {};
         if (prefs.hour12 !== undefined)
@@ -307,6 +331,7 @@ var TrayClockModel = (function () {
         var today = gridOpts.today || null;
         var firstWeekday =
           new Date(Date.UTC(y, m - 1, 1)).getUTCDay();
+        // lead: returns the lead.
         var lead = (firstWeekday - ws + 7) % 7;
         var cells = [];
         for (var i = 0; i < 42; i++) {
@@ -340,6 +365,7 @@ var TrayClockModel = (function () {
           selected: cal ? cal.selected : null };
         return model.calendarView();
       },
+      // stepMonth: steps the month.
       stepMonth: function (delta) {
         if (!cal) return null;
         var d = delta < 0 ? -1 : 1;
@@ -350,6 +376,7 @@ var TrayClockModel = (function () {
         cal.year = y; cal.month = m;
         return model.calendarView();
       },
+      // selectDay: selects the day.
       selectDay: function (year, month, day) {
         var y = Math.floor(num(year, 0));
         var m = Math.floor(num(month, 0));
@@ -364,6 +391,7 @@ var TrayClockModel = (function () {
           intent: { type: "calendar-select",
             year: y, month: m, day: d } };
       },
+      // calendarView: returns the calendar view.
       calendarView: function (today) {
         if (!cal) return null;
         var grid = model.monthGrid(cal.year, cal.month,
@@ -389,10 +417,12 @@ var TrayClockModel = (function () {
         emit("popover-open", { id: id });
         return { ok: true, popover: popover };
       },
+      // togglePopover: toggles the popover.
       togglePopover: function (id, epochMs, tzOffsetMin) {
         if (popover === id) return model.closePopover();
         return model.openPopover(id, epochMs, tzOffsetMin);
       },
+      // closePopover: closes the popover.
       closePopover: function () {
         var was = popover;
         popover = null;
@@ -405,10 +435,13 @@ var TrayClockModel = (function () {
           return model.closePopover();
         return null;
       },
+      // outsideClick: handles a click on the outside.
       outsideClick: function () {
         return popover ? model.closePopover() : null;
       },
 
+      // view: builds the read-only view of the current state.
+      // UI: tray clock surface descriptor/view.
       view: function (epochMs, tzOffsetMin) {
         var sorted = sortedItems();
         return {
@@ -430,16 +463,20 @@ var TrayClockModel = (function () {
             : null
         };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { weekStart: weekStart, hour12: hour12,
           seconds: showSeconds };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!snap || typeof snap !== "object")
           return { ok: false, reason: "bad-snapshot" };
         model.setClockPrefs(snap);
         return { ok: true, snapshot: model.snapshot() };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         listeners.push(fn);
         return function () {

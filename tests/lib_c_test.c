@@ -9,10 +9,12 @@
 #include "../tokui.h"
 
 static int passed = 0, failed = 0;
+/* check: records one test check result. */
 static void check(const char *name, int ok) {
     if (ok) passed++;
     else { failed++; fprintf(stderr, "libctest FAIL %s\n", name); }
 }
+/* out_has: reports whether the output buffer contains text. */
 static int out_has(const char *needle, long n) {
     const char *buf = (const char *)tokui_out_addr();
     long m = (long)strlen(needle);
@@ -24,6 +26,7 @@ static int out_has(const char *needle, long n) {
 /* Host glyph provider callback fixture: supplies a
  * solid 10x20 bitmap for U+4E2D, declines the rest. */
 static unsigned char prov_alpha[200];
+/* test_glyph_provider: returns the test glyph provider. */
 static tokui_i64 test_glyph_provider(void *ctx, tokui_i64 cp,
                                      tokui_i64 scale,
                                      tokui_glyph_bitmap *out) {
@@ -36,6 +39,7 @@ static tokui_i64 test_glyph_provider(void *ctx, tokui_i64 cp,
     return 1;
 }
 
+/* main: program entry point. */
 int main(void) {
     tokui_init();
     const char *src = "window \"Cee\" { col pad=4 { label \"from C\" } }";
@@ -658,6 +662,20 @@ int main(void) {
               tokui_popover_open("pop", 3) == 1 &&
               tokui_escape() == 1 &&
               tokui_popover_open("pop", 3) == 0);
+        st = tokui_compile(
+            "window \"D\" { row pad=0 gap=0 grow=1 {"
+            " panel inset w=200 drawer-under=600 id=side"
+            " { label \"Nav\" } col grow=1 { label \"Main\" } } }",
+            (long)strlen("window \"D\" { row pad=0 gap=0 grow=1 { panel inset w=200 drawer-under=600 id=side { label \"Nav\" } col grow=1 { label \"Main\" } } }"), "drawer.tui", 10, 390, 700);
+        check("resp-drawer", st == 0 &&
+              tokui_drawer_open("side", 4) == 0 &&
+              tokui_drawer_toggle("side", 4) == 1 &&
+              tokui_drawer_open("side", 4) == 1 &&
+              tokui_escape() == 1 &&
+              tokui_drawer_open("side", 4) == 0);
+        st = tokui_compile(portal_src,
+                           (long)strlen(portal_src),
+                           "portal.tui", 10, 400, 400);
         check("portal-select", tokui_select_open("theme", 5) == 0 &&
               tokui_select_index("theme", 5) == 0 &&
               tokui_select_pick("theme", 5, 1) == 1 &&
@@ -714,7 +732,7 @@ int main(void) {
                          "\"dir\":\"vertical\"}", n));
         n = tokui_draw_json();
         check("fx-effects-draw-lowering",
-              out_has("#10101407", n)
+              out_has("#05070A07", n)
               && out_has("#2563E97F", n)
               && !out_has("\"op\":\"shadow\"", n)
               && !out_has("gradient", n));

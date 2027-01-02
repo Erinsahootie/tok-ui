@@ -51,22 +51,30 @@ var WeatherSimulationLab = (function () {
     [28.5, "storm"], [32.7, "violent storm"],
     [1e9, "hurricane force"]
   ];
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
   }
+  // intIn: returns an integer in an inclusive range, or null.
   function intIn(v, lo, hi, fallback) {
     var n = num(v);
     return n === null ? fallback
       : clamp(Math.floor(n), lo, hi);
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(
@@ -74,18 +82,23 @@ var WeatherSimulationLab = (function () {
       .slice(0, cap).replace(/\s+/g, " ")
       .replace(/^\s+|\s+$/g, "");
   }
+  // slug: builds a slug id from display text.
   function slug(v) {
     return cleanText(v, 80).toLowerCase()
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-+|-+$/g, "").slice(0, 64);
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
+  // round: rounds a number to the model precision.
   function round(v, places) {
     var f = Math.pow(10, places);
     return Math.round(v * f) / f;
   }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(raw) {
     if (!isObj(raw)) return null;
     var keys = ["apiKey", "token", "password",
@@ -98,6 +111,7 @@ var WeatherSimulationLab = (function () {
   }
   // Seeded LCG: same seed, same sky, every host.
   function rng(seed) {
+    // state: returns the current state.
     var state = (Math.floor(Math.abs(seed)) %
       2147483647) || 1;
     return function () {
@@ -114,6 +128,8 @@ var WeatherSimulationLab = (function () {
       approximate: true };
   });
 
+  // createWeatherSimulationLab: creates the weather simulation lab model
+  // with validated state and intents.
   function createWeatherSimulationLab(opts) {
     opts = isObj(opts) ? opts : {};
     var scenarios = [], sim = null, seq = 0;
@@ -121,6 +137,7 @@ var WeatherSimulationLab = (function () {
       simOps: 0, forecastOps: 0, exports: 0,
       invalid: 0 };
     var listeners = [];
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       return { ok: false, error: code,
@@ -130,12 +147,14 @@ var WeatherSimulationLab = (function () {
             ? input.slice(0, 64) : null,
           atMs: num(nowMs) }] };
     }
+    // dewPointC: returns the dew point c.
     function dewPointC(tempC, rh) {
       var a = 17.27, b = 237.7;
       var alpha = Math.log(clamp(rh, 0.1, 100) /
         100) + a * tempC / (b + tempC);
       return b * alpha / (a - alpha);
     }
+    // atmosphereOp: returns the atmosphere op.
     function atmosphereOp(raw) {
       raw = isObj(raw) ? raw : {};
       if (hasSecret(raw))
@@ -252,6 +271,7 @@ var WeatherSimulationLab = (function () {
         atMs: num(raw.nowMs) }];
       return result;
     }
+    // frontOp: returns the front op.
     function frontOp(raw) {
       raw = isObj(raw) ? raw : {};
       if (hasSecret(raw))
@@ -306,6 +326,7 @@ var WeatherSimulationLab = (function () {
           : tempC <= 12 ? "P"
           : tempC <= 24 ? "T" : "E";
         if (thermal === "E" && !moist) thermal = "T";
+        // code: returns the code.
         var code = (moist ? "m" : "c") + thermal;
         result.airMass = code;
         result.description = AIR_MASSES[code] ||
@@ -320,6 +341,7 @@ var WeatherSimulationLab = (function () {
         if (system !== "high" && system !== "low")
           return invalid("unknown-system", system,
             raw.nowMs);
+        // clockwise: returns the clockwise.
         var clockwise = (system === "high") ===
           (hemi !== "south");
         result.system = system;
@@ -342,6 +364,7 @@ var WeatherSimulationLab = (function () {
         atMs: num(raw.nowMs) }];
       return result;
     }
+    // simView: returns the sim view.
     function simView() {
       if (!sim) return null;
       var min = 1e9, max = -1e9, sum = 0,
@@ -367,6 +390,7 @@ var WeatherSimulationLab = (function () {
         meanTempC: round(sum / cells, 2),
         rainingCells: rain, checksum: checksum };
     }
+    // simOp: applies one simulation operation.
     function simOp(raw) {
       raw = isObj(raw) ? raw : {};
       if (hasSecret(raw))
@@ -462,12 +486,14 @@ var WeatherSimulationLab = (function () {
           for (var yy = 0; yy < sim.height; yy++) {
             var rowT = [], rowM = [];
             for (var xx = 0; xx < sim.width; xx++) {
+              // at: returns the at.
               function at(grid, gx, gy) {
                 return grid[clamp(gy, 0,
                   sim.height - 1)][clamp(gx, 0,
                   sim.width - 1)];
               }
               var here = sim.temp[yy][xx];
+              // mean: returns the mean.
               var mean = (at(sim.temp, xx - 1, yy) +
                 at(sim.temp, xx + 1, yy) +
                 at(sim.temp, xx, yy - 1) +
@@ -480,6 +506,7 @@ var WeatherSimulationLab = (function () {
               rowT.push(round(clamp(value, -80, 70),
                 4));
               var mHere = sim.moisture[yy][xx];
+              // mMean: returns the m mean.
               var mMean = (at(sim.moisture,
                   xx - 1, yy) +
                 at(sim.moisture, xx + 1, yy) +
@@ -536,6 +563,7 @@ var WeatherSimulationLab = (function () {
           checksum: view ? view.checksum : null,
           atMs: num(raw.nowMs) }] };
     }
+    // forecastOp: forecasts the op.
     function forecastOp(raw) {
       raw = isObj(raw) ? raw : {};
       if (hasSecret(raw))
@@ -566,8 +594,10 @@ var WeatherSimulationLab = (function () {
         sumX += idx; sumY += t;
         sumXX += idx * idx; sumXY += idx * t;
       });
+      // slope: returns the slope.
       var slope = (n * sumXY - sumX * sumY) /
         Math.max(1e-9, n * sumXX - sumX * sumX);
+      // intercept: returns the intercept.
       var intercept = (sumY - slope * sumX) / n;
       var horizon = intIn(raw.horizon, 1, 72, 6);
       var result = { ok: true, action: action,
@@ -620,6 +650,7 @@ var WeatherSimulationLab = (function () {
         atMs: num(raw.nowMs) }];
       return result;
     }
+    // exportWx: exports the wx.
     function exportWx(raw) {
       raw = isObj(raw) ? raw : {};
       var format = cleanText(raw.format, 16) ||
@@ -655,6 +686,8 @@ var WeatherSimulationLab = (function () {
           length: text.length,
           atMs: num(raw.nowMs) }] };
     }
+    // view: builds the read-only view of the current state.
+    // UI: weather simulation lab surface descriptor/view.
     function view() {
       return { layers: LAYERS.length,
         fronts: Object.keys(FRONTS).length,
@@ -669,7 +702,10 @@ var WeatherSimulationLab = (function () {
       atmosphereOp: atmosphereOp, frontOp: frontOp,
       simOp: simOp, forecastOp: forecastOp,
       exportWx: exportWx, view: view,
+      // stats: returns counts summarising the model state.
       stats: function () { return clone(stats); },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1, seq: seq,
           scenarios: clone(scenarios),
@@ -685,6 +721,7 @@ var WeatherSimulationLab = (function () {
             lift: clone(sim.lift) } : null,
           counters: clone(stats) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) ||
             !Array.isArray(snap.scenarios) ||
@@ -702,6 +739,7 @@ var WeatherSimulationLab = (function () {
             snap.sim.temp[0].length <= MAX_GRID) {
           var height = snap.sim.temp.length;
           var width = snap.sim.temp[0].length;
+          // gridOf: returns the grid of.
           function gridOf(rawGrid, fallback) {
             var out = [];
             for (var y = 0; y < height; y++) {
@@ -742,6 +780,7 @@ var WeatherSimulationLab = (function () {
           scenarios: scenarios.length,
           sim: simView() };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

@@ -93,17 +93,22 @@ var WmModel = (function () {
     "resize-nw": "nwse-resize", "resize-se": "nwse-resize"
   };
 
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v, fallback) {
     var n = Number(v);
     return isFinite(n) ? n : fallback;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : (v > hi ? hi : v);
   }
+  // copyRect: copies the rect.
   function copyRect(r) {
     return { x: r.x, y: r.y, w: r.w, h: r.h };
   }
 
+  // round3: rounds a number to three decimal places.
   function round3(v) {
     var r = Math.round(v * 1000) / 1000;
     return r === 0 ? 0 : r; // never -0 in a frame
@@ -173,6 +178,7 @@ var WmModel = (function () {
         var px = PIXEL_DELETE_B[i];
         var cx = px.x + 1, cy = px.y + 1;
         var len = Math.sqrt(cx * cx + cy * cy) || 1;
+        // vanish: returns the vanish.
         var vanish = (i + 1) / (PIXEL_DELETE_B.length + 1);
         var local = clamp(p / vanish, 0, 1);
         frame.pixels.push({ x: px.x, y: px.y,
@@ -196,10 +202,12 @@ var WmModel = (function () {
   // "maximize" for hit-testing; action/shape say restore
   // when maximized.
   function controlRects(win, titlebarH) {
+    // opts: returns the opts.
     var opts = (titlebarH && typeof titlebarH === "object")
       ? titlebarH : { titlebarH: titlebarH };
     var th = num(opts.titlebarH, DEFAULTS.titlebarH);
     var maximized = !!(opts.maximized || win.maximized);
+    // anim: returns the anim.
     function anim(kind) {
       var a = CONTROL_ANIM[kind];
       return { name: a.name, durationMs: a.durationMs,
@@ -257,6 +265,7 @@ var WmModel = (function () {
     return kinds;
   }
 
+  // createWM: creates the wm model with validated state and intents.
   function createWM(opts) {
     opts = opts || {};
     var work = opts.workArea
@@ -279,6 +288,7 @@ var WmModel = (function () {
     var drag = null;  // active pointer session
     var listeners = [];
 
+    // emit: notifies subscribers of a state change.
     function emit(type, id, extra) {
       var ev = { type: type, id: id || null };
       if (extra) for (var k in extra) ev[k] = extra[k];
@@ -286,7 +296,9 @@ var WmModel = (function () {
         try { listeners[i](ev); } catch (e) { /* listener's bug */ }
       }
     }
+    // workRight: returns the work right.
     function workRight() { return work.x + work.w; }
+    // workBottom: returns the work bottom.
     function workBottom() { return work.y + work.h; }
 
     // Keep the titlebar reachable: never above the work area,
@@ -298,8 +310,11 @@ var WmModel = (function () {
         workRight() - minVisible);
       return win;
     }
+    // raise: returns the raise.
     function raise(win) { win.z = ++zTop; }
+    // visible: reports whether it is visible.
     function visible(win) { return win.open && !win.minimized; }
+    // topmostVisible: reports whether it is visible the topmost.
     function topmostVisible() {
       var best = null;
       for (var i = 0; i < order.length; i++) {
@@ -308,22 +323,27 @@ var WmModel = (function () {
       }
       return best;
     }
+    // focusFallback: focuses the fallback.
     function focusFallback() {
       var top = topmostVisible();
       focused = top ? top.id : null;
       return focused;
     }
+    // setFocus: sets the focus.
     function setFocus(win) {
       raise(win);
       focused = win.id;
     }
+    // saveRestore: saves the restore.
     function saveRestore(win) {
       if (!win.maximized && !win.snapped)
         win.restore = copyRect(win);
     }
+    // applyRect: applies the rect.
     function applyRect(win, r) {
       win.x = r.x; win.y = r.y; win.w = r.w; win.h = r.h;
     }
+    // snapRect: snaps the rect.
     function snapRect(side) {
       var half = Math.floor(work.w / 2);
       if (side === "left")
@@ -332,6 +352,7 @@ var WmModel = (function () {
         w: work.w - half, h: work.h };
     }
 
+    // pub: publishes a state-change notification.
     function pub(win) {
       return { id: win.id, name: win.id, title: win.title,
         x: win.x, y: win.y, w: win.w, h: win.h, z: win.z,
@@ -342,7 +363,9 @@ var WmModel = (function () {
     }
 
     var wm = {
+      // workArea: returns the work area.
       workArea: function () { return copyRect(work); },
+      // setWorkArea: sets the work area.
       setWorkArea: function (r) {
         work = { x: num(r.x, work.x), y: num(r.y, work.y),
           w: num(r.w, work.w), h: num(r.h, work.h) };
@@ -395,9 +418,11 @@ var WmModel = (function () {
         emit("open", id);
         return pub(win);
       },
+      // get: returns.
       get: function (id) {
         return wins[id] ? pub(wins[id]) : null;
       },
+      // windows: returns the windows.
       windows: function () {
         var out = [];
         for (var i = 0; i < order.length; i++)
@@ -405,8 +430,10 @@ var WmModel = (function () {
         out.sort(function (a, b) { return a.z - b.z; });
         return out;
       },
+      // focusedId: returns the focused id.
       focusedId: function () { return focused; },
 
+      // focus: focuses.
       focus: function (id) {
         var win = wins[id];
         if (!win || !win.open) return false;
@@ -415,6 +442,7 @@ var WmModel = (function () {
         emit("focus", id);
         return true;
       },
+      // close: closes.
       close: function (id) {
         var win = wins[id];
         if (!win || !win.open) return false;
@@ -431,6 +459,7 @@ var WmModel = (function () {
         emit("close", id);
         return true;
       },
+      // minimize: returns the minimize.
       minimize: function (id) {
         var win = wins[id];
         if (!win || !win.open || win.minimized) return false;
@@ -551,6 +580,7 @@ var WmModel = (function () {
         emit("restore", idOrSnap);
         return true;
       },
+      // maximize: returns the maximize.
       maximize: function (id) {
         var win = wins[id];
         if (!win || !win.open) return false;
@@ -564,6 +594,7 @@ var WmModel = (function () {
         emit("maximize", id);
         return true;
       },
+      // unmaximize: returns the unmaximize.
       unmaximize: function (id) {
         var win = wins[id];
         if (!win || !win.maximized) return false;
@@ -574,12 +605,14 @@ var WmModel = (function () {
         emit("unmaximize", id);
         return true;
       },
+      // toggleMaximize: toggles the maximize.
       toggleMaximize: function (id) {
         var win = wins[id];
         if (!win || !win.open) return false;
         return win.maximized ? wm.unmaximize(id)
                              : wm.maximize(id);
       },
+      // snap: snaps.
       snap: function (id, side) {
         var win = wins[id];
         if (!win || !win.open) return false;
@@ -594,6 +627,7 @@ var WmModel = (function () {
         emit("snap", id, { side: side });
         return true;
       },
+      // unsnap: returns the unsnap.
       unsnap: function (id) {
         var win = wins[id];
         if (!win || !win.snapped) return false;
@@ -749,6 +783,7 @@ var WmModel = (function () {
         }
         return { type: "body-press", id: win.id };
       },
+      // pointerMove: moves the pointer.
       pointerMove: function (x, y) {
         if (!drag) return null;
         var win = wins[drag.id];
@@ -791,6 +826,7 @@ var WmModel = (function () {
         return { type: "drag", id: win.id,
           rect: copyRect(win), preview: drag.preview };
       },
+      // pointerUp: returns the pointer up.
       pointerUp: function (x, y) {
         if (!drag) return null;
         var session = drag;
@@ -821,6 +857,7 @@ var WmModel = (function () {
             ? "resize-end" : "drag-end",
           id: win.id, rect: copyRect(win) };
       },
+      // dblClick: handles a click on the dbl.
       dblClick: function (x, y) {
         var hit = wm.hitTest(x, y);
         if (!hit || hit.zone !== "titlebar") return null;
@@ -828,6 +865,7 @@ var WmModel = (function () {
         return { type: "toggle-maximize", id: hit.id,
           maximized: wins[hit.id].maximized };
       },
+      // dragPreview: handles dragging the preview.
       dragPreview: function () {
         return drag && drag.preview ? drag.preview : null;
       },
@@ -861,6 +899,7 @@ var WmModel = (function () {
           workArea: copyRect(work),
           components: comps };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         listeners.push(fn);
         return function () {

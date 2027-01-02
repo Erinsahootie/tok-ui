@@ -29,25 +29,35 @@ var VideoEditorModel = (function () {
     "gif"];
   var FPS_CHOICES = [12, 24, 25, 30, 50, 60];
 
+  // clean: returns trimmed, control-character-free text capped in
+  // length, or null.
   function clean(s, cap) {
     if (typeof s !== "string") return null;
     s = s.replace(/[\x00-\x1f\x7f]/g, "")
       .replace(/^\s+|\s+$/g, "");
     return s ? s.slice(0, cap) : null;
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return (typeof v === "number" && isFinite(v)) ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return Math.max(lo, Math.min(hi, v));
   }
+  // inList: reports whether a value is in an allowed list.
   function inList(list, v) { return list.indexOf(v) >= 0; }
+  // clone: deep-clones a plain data value.
   function clone(v) { return JSON.parse(JSON.stringify(v)); }
+  // ms: returns the ms.
   function ms(v, fallback) {
     return clamp(Math.round(num(v) === null ?
       (fallback || 0) : v), 0, MAX_DURATION_MS);
   }
 
+  // createVideoEditor: creates the video editor model with validated
+  // state and intents.
   function createVideoEditor(opts) {
     opts = opts || {};
     var title = clean(opts.title, 200) || "Untitled video";
@@ -63,6 +73,7 @@ var VideoEditorModel = (function () {
     var seq = 0, dirty = false, savedMs = null;
     var undoStack = [], redoStack = [], listeners = [];
 
+    // emit: notifies subscribers of a state change.
     function emit(kind, id) {
       for (var i = 0; i < listeners.length; i++) {
         try {
@@ -72,26 +83,31 @@ var VideoEditorModel = (function () {
         } catch (e) { /* host listener bug */ }
       }
     }
+    // assetById: returns the asset by id.
     function assetById(id) {
       var found = null;
       assets.forEach(function (a) {
         if (a.id === id) found = a; });
       return found;
     }
+    // trackIndex: tracks the index.
     function trackIndex(id) {
       for (var i = 0; i < tracks.length; i++)
         if (tracks[i].id === id) return i;
       return -1;
     }
+    // trackById: tracks the by id.
     function trackById(id) {
       var i = trackIndex(id);
       return i < 0 ? null : tracks[i];
     }
+    // totalClips: returns the total clips.
     function totalClips() {
       var n = 0;
       tracks.forEach(function (t) { n += t.clips.length; });
       return n;
     }
+    // durationMs: returns the duration ms.
     function durationMs() {
       var end = 0;
       tracks.forEach(function (t) {
@@ -101,6 +117,7 @@ var VideoEditorModel = (function () {
       });
       return end;
     }
+    // state: returns the current state.
     function state() {
       return { title: title, fps: fps, width: width,
         height: height, assets: clone(assets),
@@ -109,6 +126,7 @@ var VideoEditorModel = (function () {
         inMs: inMs, outMs: outMs, loopRange: loopRange,
         snapMs: snapMs, seq: seq };
     }
+    // applyState: applies a validated state object.
     function applyState(s) {
       title = s.title; fps = s.fps; width = s.width;
       height = s.height; assets = clone(s.assets);
@@ -118,11 +136,13 @@ var VideoEditorModel = (function () {
       loopRange = s.loopRange; snapMs = s.snapMs;
       seq = s.seq || seq; playing = false;
     }
+    // pushUndo: pushes the current state onto the undo stack.
     function pushUndo() {
       undoStack.push(state());
       if (undoStack.length > MAX_HISTORY) undoStack.shift();
       redoStack = []; dirty = true;
     }
+    // validateAsset: validates the asset.
     function validateAsset(raw) {
       if (!raw || typeof raw !== "object")
         return { error: "not-an-object" };
@@ -143,6 +163,7 @@ var VideoEditorModel = (function () {
         height: raw.height === undefined ? null :
           clamp(Math.round(num(raw.height) || 0), 0, 4320) } };
     }
+    // validateClip: validates the clip.
     function validateClip(raw, track) {
       if (!raw || typeof raw !== "object")
         return { error: "not-an-object" };
@@ -200,6 +221,7 @@ var VideoEditorModel = (function () {
         text: typeof raw.text === "string" ?
           raw.text.replace(/\x00/g, "").slice(0, 1000) : "" } };
     }
+    // overlaps: reports whether two ranges or rectangles overlap.
     function overlaps(track, clip, ignoreId) {
       return track.clips.some(function (c) {
         return c.id !== ignoreId &&
@@ -207,12 +229,14 @@ var VideoEditorModel = (function () {
           c.startMs < clip.startMs + clip.durationMs;
       });
     }
+    // sortClips: sorts the clips.
     function sortClips(track) {
       track.clips.sort(function (a, b) {
         return a.startMs - b.startMs ||
           (a.id < b.id ? -1 : 1);
       });
     }
+    // findClip: finds the clip.
     function findClip(clipId) {
       for (var i = 0; i < tracks.length; i++)
         for (var j = 0; j < tracks[i].clips.length; j++)
@@ -221,6 +245,7 @@ var VideoEditorModel = (function () {
               clip: tracks[i].clips[j], index: j };
       return null;
     }
+    // trackView: tracks the view.
     function trackView(t, index) {
       return { id: t.id, index: index, name: t.name,
         kind: t.kind, muted: t.muted, locked: t.locked,
@@ -229,6 +254,7 @@ var VideoEditorModel = (function () {
           return Math.max(end, c.startMs + c.durationMs);
         }, 0) };
     }
+    // editableTrack: tracks the editable.
     function editableTrack(id) {
       var t = trackById(id);
       if (!t) return { error: "unknown-track" };
@@ -237,12 +263,15 @@ var VideoEditorModel = (function () {
     }
 
     var model = {
+      // title: returns the title.
       title: function () { return title; },
+      // project: projects.
       project: function () {
         return { title: title, fps: fps, width: width,
           height: height, durationMs: durationMs(),
           frames: Math.round(durationMs() / 1000 * fps) };
       },
+      // setProject: sets the project.
       setProject: function (patch) {
         patch = patch || {};
         if (patch.fps !== undefined &&
@@ -264,7 +293,9 @@ var VideoEditorModel = (function () {
         emit("project", null);
         return { ok: true, project: model.project() };
       },
+      // frameMs: returns the frame ms.
       frameMs: function () { return 1000 / fps; },
+      // snap: snaps.
       snap: function (atMs) {
         var target = ms(atMs, 0), best = target;
         var bestDist = snapMs + 1;
@@ -285,6 +316,7 @@ var VideoEditorModel = (function () {
         });
         return best;
       },
+      // setSnapMs: sets the snap ms.
       setSnapMs: function (value) {
         snapMs = clamp(Math.round(num(value) || 0), 0, 5000);
         return { ok: true, snapMs: snapMs };
@@ -292,6 +324,7 @@ var VideoEditorModel = (function () {
 
       // ---- assets / tracks ----
       assets: function () { return clone(assets); },
+      // addAsset: adds the asset.
       addAsset: function (raw) {
         var v = validateAsset(raw);
         if (v.error) return { ok: false, error: v.error };
@@ -303,6 +336,7 @@ var VideoEditorModel = (function () {
         emit("asset", v.asset.id);
         return { ok: true, asset: clone(v.asset) };
       },
+      // removeAsset: removes the asset.
       removeAsset: function (id, confirm) {
         var asset = assetById(id);
         if (!asset) return { ok: false, error: "unknown-asset" };
@@ -319,7 +353,9 @@ var VideoEditorModel = (function () {
         emit("asset", id);
         return { ok: true };
       },
+      // tracks: returns the tracks.
       tracks: function () { return tracks.map(trackView); },
+      // track: tracks.
       track: function (id) {
         var i = trackIndex(id);
         if (i < 0) return null;
@@ -327,6 +363,7 @@ var VideoEditorModel = (function () {
         view.clipList = clone(tracks[i].clips);
         return view;
       },
+      // addTrack: adds the track.
       addTrack: function (raw) {
         raw = raw || {};
         if (raw.kind !== undefined &&
@@ -348,6 +385,7 @@ var VideoEditorModel = (function () {
         return { ok: true,
           track: trackView(track, tracks.length - 1) };
       },
+      // updateTrack: updates the track.
       updateTrack: function (id, patch) {
         var t = trackById(id);
         if (!t) return { ok: false, error: "unknown-track" };
@@ -364,6 +402,7 @@ var VideoEditorModel = (function () {
         emit("track", id);
         return { ok: true, track: model.track(id) };
       },
+      // deleteTrack: deletes the track.
       deleteTrack: function (id, confirm) {
         var i = trackIndex(id);
         if (i < 0) return { ok: false, error: "unknown-track" };
@@ -373,6 +412,7 @@ var VideoEditorModel = (function () {
         emit("track", id);
         return { ok: true };
       },
+      // moveTrack: moves the track.
       moveTrack: function (id, toIndex) {
         var i = trackIndex(id);
         if (i < 0) return { ok: false, error: "unknown-track" };
@@ -408,10 +448,12 @@ var VideoEditorModel = (function () {
         return { ok: true, clip: clone(v.clip),
           trackId: trackId, durationMs: durationMs() };
       },
+      // clip: returns the clip.
       clip: function (clipId) {
         var found = findClip(clipId);
         return found ? clone(found.clip) : null;
       },
+      // moveClip: moves the clip.
       moveClip: function (clipId, startMs, toTrackId, opts) {
         var found = findClip(clipId);
         if (!found) return { ok: false, error: "unknown-clip" };
@@ -437,6 +479,7 @@ var VideoEditorModel = (function () {
         return { ok: true, clip: clone(moved),
           trackId: target.track.id };
       },
+      // trimClip: trims the clip.
       trimClip: function (clipId, edge, deltaMs) {
         var found = findClip(clipId);
         if (!found) return { ok: false, error: "unknown-clip" };
@@ -473,6 +516,7 @@ var VideoEditorModel = (function () {
         emit("clip", clipId);
         return { ok: true, clip: clone(clip) };
       },
+      // splitClip: splits the clip.
       splitClip: function (clipId, atMs) {
         var found = findClip(clipId);
         if (!found) return { ok: false, error: "unknown-clip" };
@@ -500,6 +544,7 @@ var VideoEditorModel = (function () {
         return { ok: true, left: clone(clip),
           right: clone(right) };
       },
+      // duplicateClip: returns the duplicate clip.
       duplicateClip: function (clipId, startMs) {
         var found = findClip(clipId);
         if (!found) return { ok: false, error: "unknown-clip" };
@@ -510,6 +555,7 @@ var VideoEditorModel = (function () {
           ms(startMs, 0);
         return model.addClip(found.track.id, copy);
       },
+      // deleteClip: deletes the clip.
       deleteClip: function (clipId, opts) {
         var found = findClip(clipId);
         if (!found) return { ok: false, error: "unknown-clip" };
@@ -530,6 +576,7 @@ var VideoEditorModel = (function () {
         emit("clip", clipId);
         return { ok: true, durationMs: durationMs() };
       },
+      // updateClip: updates the clip.
       updateClip: function (clipId, patch) {
         var found = findClip(clipId);
         if (!found) return { ok: false, error: "unknown-clip" };
@@ -554,6 +601,7 @@ var VideoEditorModel = (function () {
         emit("clip", clipId);
         return { ok: true, clip: clone(v.clip) };
       },
+      // clipsAt: returns the clips at.
       clipsAt: function (atMs) {
         var at = atMs === undefined ? playheadMs : ms(atMs, 0);
         var out = [];
@@ -569,6 +617,7 @@ var VideoEditorModel = (function () {
         });
         return out;
       },
+      // gaps: returns the gaps.
       gaps: function (trackId) {
         var checked = trackById(trackId);
         if (!checked) return null;
@@ -584,6 +633,7 @@ var VideoEditorModel = (function () {
 
       // ---- playhead / range / playback seam ----
       playhead: function () { return playheadMs; },
+      // seek: seeks in.
       seek: function (atMs) {
         if (num(atMs) === null)
           return { ok: false, error: "bad-time" };
@@ -593,6 +643,7 @@ var VideoEditorModel = (function () {
         return { ok: true, playheadMs: playheadMs,
           clips: model.clipsAt(playheadMs) };
       },
+      // setRange: sets the range.
       setRange: function (nextIn, nextOut) {
         if (nextIn !== null && num(nextIn) === null)
           return { ok: false, error: "bad-range" };
@@ -606,13 +657,16 @@ var VideoEditorModel = (function () {
         return { ok: true, inMs: inMs, outMs: outMs,
           rangeMs: a !== null && b !== null ? b - a : null };
       },
+      // range: returns the range.
       range: function () {
         return { inMs: inMs, outMs: outMs, loop: loopRange };
       },
+      // setLoopRange: sets the loop range.
       setLoopRange: function (on) {
         loopRange = !!on;
         return { ok: true, loop: loopRange };
       },
+      // play: plays.
       play: function () {
         if (!durationMs())
           return { ok: false, error: "empty-timeline" };
@@ -622,11 +676,13 @@ var VideoEditorModel = (function () {
           playheadMs: playheadMs, inMs: inMs, outMs: outMs,
           loop: loopRange } };
       },
+      // pause: pauses.
       pause: function () {
         playing = false; emit("playback", null);
         return { ok: true, intent: { type: "video-pause",
           playheadMs: playheadMs } };
       },
+      // isPlaying: reports whether the playing condition holds.
       isPlaying: function () { return playing; },
       // Caller-driven clock: advance by elapsed ms.
       tick: function (elapsedMs) {
@@ -670,6 +726,7 @@ var VideoEditorModel = (function () {
         emit("marker", marker.id);
         return { ok: true, marker: clone(marker) };
       },
+      // deleteMarker: deletes the marker.
       deleteMarker: function (id) {
         var at = -1;
         markers.forEach(function (m, i) {
@@ -680,10 +737,12 @@ var VideoEditorModel = (function () {
         emit("marker", id);
         return { ok: true };
       },
+      // markers: returns the markers.
       markers: function (chaptersOnly) {
         return clone(markers.filter(function (m) {
           return !chaptersOnly || m.chapter; }));
       },
+      // addCue: adds the cue.
       addCue: function (raw) {
         raw = raw || {};
         var text = clean(raw.text, 500);
@@ -708,6 +767,7 @@ var VideoEditorModel = (function () {
         emit("cue", cue.id);
         return { ok: true, cue: clone(cue) };
       },
+      // deleteCue: deletes the cue.
       deleteCue: function (id) {
         var at = -1;
         cues.forEach(function (c, i) {
@@ -716,7 +776,9 @@ var VideoEditorModel = (function () {
         pushUndo(); cues.splice(at, 1); emit("cue", id);
         return { ok: true };
       },
+      // cues: returns the cues.
       cues: function () { return clone(cues); },
+      // cueAt: returns the cue at.
       cueAt: function (atMs) {
         var at = atMs === undefined ? playheadMs : ms(atMs, 0);
         var found = null;
@@ -743,6 +805,7 @@ var VideoEditorModel = (function () {
           clips: totalClips(), chapters: model.markers(true)
             .length, cues: cues.length } };
       },
+      // reportRenderProgress: reports the render progress.
       reportRenderProgress: function (pct, stateName) {
         if (!inList(["rendering", "done", "failed",
             "cancelled"], stateName || "rendering"))
@@ -754,19 +817,23 @@ var VideoEditorModel = (function () {
         emit("render", null);
         return { ok: true, render: clone(render) };
       },
+      // renderState: renders the state.
       renderState: function () { return clone(render); },
+      // requestSave: asks the host to persist a snapshot via an intent.
       requestSave: function (nowMs) {
         return { ok: true, intent: { type: "video-save",
           title: title, tracks: tracks.length,
           clips: totalClips(), durationMs: durationMs(),
           atMs: Math.round(num(nowMs) || 0) } };
       },
+      // reportSaved: records that the host persisted a snapshot.
       reportSaved: function (nowMs) {
         dirty = false;
         savedMs = Math.round(num(nowMs) || 0);
         emit("saved", null);
         return { ok: true, savedMs: savedMs };
       },
+      // stats: returns counts summarising the model state.
       stats: function () {
         return { assets: assets.length, tracks: tracks.length,
           clips: totalClips(), markers: markers.length,
@@ -776,8 +843,11 @@ var VideoEditorModel = (function () {
           playheadMs: playheadMs, playing: playing,
           dirty: dirty, savedMs: savedMs };
       },
+      // canUndo: reports whether undo is available.
       canUndo: function () { return undoStack.length > 0; },
+      // canRedo: reports whether redo is available.
       canRedo: function () { return redoStack.length > 0; },
+      // undo: undoes the last change.
       undo: function () {
         if (!undoStack.length)
           return { ok: false, error: "nothing-to-undo" };
@@ -787,6 +857,7 @@ var VideoEditorModel = (function () {
         return { ok: true, clips: totalClips(),
           durationMs: durationMs() };
       },
+      // redo: redoes the last undone change.
       redo: function () {
         if (!redoStack.length)
           return { ok: false, error: "nothing-to-redo" };
@@ -796,6 +867,8 @@ var VideoEditorModel = (function () {
         return { ok: true, clips: totalClips(),
           durationMs: durationMs() };
       },
+      // view: builds the read-only view of the current state.
+      // UI: video editor surface descriptor/view.
       view: function () {
         return { project: model.project(),
           tracks: model.tracks(), assets: clone(assets),
@@ -804,9 +877,12 @@ var VideoEditorModel = (function () {
           stats: model.stats(),
           canUndo: model.canUndo(), canRedo: model.canRedo() };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         var s = state(); s.savedMs = savedMs; return s;
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!snap || typeof snap !== "object" ||
             !(snap.tracks instanceof Array))
@@ -916,6 +992,7 @@ var VideoEditorModel = (function () {
         emit("restore", null);
         return { ok: true, errors: [] };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         listeners.push(fn);
         return function () {

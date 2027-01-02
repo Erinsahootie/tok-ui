@@ -22,29 +22,40 @@ var VideoCallMeeting = (function () {
   var ROLES = ["host", "cohost", "participant"];
   var LAYOUTS = ["grid", "speaker", "sidebar"];
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g,
       " ").slice(0, cap);
   }
+  // oneLine: collapses text to a single trimmed line.
   function oneLine(v, cap) {
     return cleanText(v, cap).replace(/\s+/g, " ")
       .replace(/^\s+|\s+$/g, "");
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(raw) {
     var keys = ["password", "passcode", "pin",
       "token", "apiKey", "secret", "authorization",
@@ -55,6 +66,7 @@ var VideoCallMeeting = (function () {
         return keys[i];
     return null;
   }
+  // checkJoinUrl: checks the join url.
   function checkJoinUrl(raw, why) {
     var url = oneLine(raw, 2048);
     var m = /^https:\/\/([^/?#]+)([^?#]*)(\?[^#]*)?/i
@@ -79,6 +91,8 @@ var VideoCallMeeting = (function () {
     return url;
   }
 
+  // createVideoCallMeeting: creates the video call meeting model with
+  // validated state and intents.
   function createVideoCallMeeting(opts) {
     opts = isObj(opts) ? opts : {};
     var settings = {
@@ -96,6 +110,7 @@ var VideoCallMeeting = (function () {
       invalid: 0 };
     var listeners = [];
 
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       return { ok: false, error: code,
@@ -105,6 +120,7 @@ var VideoCallMeeting = (function () {
             ? input.slice(0, 64) : null,
           atMs: num(nowMs) }] };
     }
+    // findMeeting: finds the meeting.
     function findMeeting(id) {
       var found = null;
       meetings.forEach(function (m) {
@@ -112,6 +128,7 @@ var VideoCallMeeting = (function () {
       });
       return found;
     }
+    // publicMeeting: returns the public meeting.
     function publicMeeting(m) {
       return { id: m.id, title: m.title,
         startMs: m.startMs, durationMinutes:
@@ -123,6 +140,7 @@ var VideoCallMeeting = (function () {
         state: session && session.meetingId === m.id
           ? session.state : m.state };
     }
+    // occurrences: returns the occurrences.
     function occurrences(m, fromMs, count) {
       var out = [];
       var step = m.recurrence === "daily"
@@ -142,6 +160,7 @@ var VideoCallMeeting = (function () {
       }
       return out;
     }
+    // schedule: schedules a callback on the host clock.
     function schedule(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "create";
@@ -239,6 +258,7 @@ var VideoCallMeeting = (function () {
           meetings: meetings.length,
           atMs: num(raw.nowMs) }] };
     }
+    // newSession: returns the new session.
     function newSession(meeting, selfId, selfName) {
       return { meetingId: meeting.id, state: "joining",
         selfId: selfId, joinedAtMs: null,
@@ -253,6 +273,7 @@ var VideoCallMeeting = (function () {
         recordingConsents: Object.create(null),
         quality: null, needsRejoin: false };
     }
+    // findParticipant: finds the participant.
     function findParticipant(id) {
       if (!session) return null;
       var found = null;
@@ -261,14 +282,17 @@ var VideoCallMeeting = (function () {
       });
       return found;
     }
+    // self: returns the self.
     function self() {
       return session ? findParticipant(session.selfId)
         : null;
     }
+    // isModerator: reports whether the moderator condition holds.
     function isModerator(p) {
       return p && (p.role === "host" ||
         p.role === "cohost");
     }
+    // sessionOp: returns the session op.
     function sessionOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "state";
@@ -359,6 +383,7 @@ var VideoCallMeeting = (function () {
           participants: session.participants.length,
           atMs: num(raw.nowMs) }] };
     }
+    // summaryOf: returns the summary of.
     function summaryOf(nowMs) {
       if (!session) return null;
       return { meetingId: session.meetingId,
@@ -372,6 +397,7 @@ var VideoCallMeeting = (function () {
           : null,
         quality: session.quality };
     }
+    // sessionView: returns the session view.
     function sessionView() {
       if (!session) return null;
       return { meetingId: session.meetingId,
@@ -385,6 +411,7 @@ var VideoCallMeeting = (function () {
         quality: session.quality,
         chat: clone(session.chat) };
     }
+    // roster: returns the roster.
     function roster(raw) {
       raw = isObj(raw) ? raw : {};
       if (!session || session.state !== "live")
@@ -540,9 +567,11 @@ var VideoCallMeeting = (function () {
           waiting: session.waiting.length,
           atMs: num(raw.nowMs) }] };
     }
+    // layoutTiles: lays out the tiles.
     function layoutTiles(page) {
       var ordered = session.participants.slice()
         .sort(function (a, b) {
+          // rank: ranks.
           function rank(p) {
             if (p.id === session.sharerId) return 0;
             if (p.id === session.spotlightId) return 1;
@@ -576,6 +605,7 @@ var VideoCallMeeting = (function () {
         rows: Math.ceil(tiles.length / cols) || 1,
         tiles: tiles };
     }
+    // media: returns the media.
     function media(raw) {
       raw = isObj(raw) ? raw : {};
       if (!session || session.state !== "live")
@@ -708,6 +738,7 @@ var VideoCallMeeting = (function () {
           recording: session.recording,
           atMs: num(raw.nowMs) }] };
     }
+    // chat: returns the chat.
     function chat(raw) {
       raw = isObj(raw) ? raw : {};
       if (!session || session.state !== "live")
@@ -780,12 +811,16 @@ var VideoCallMeeting = (function () {
       roster: roster,
       media: media,
       chat: chat,
+      // view: builds the read-only view of the current state.
+      // UI: video call meeting surface descriptor/view.
       view: function () {
         return { meetings: meetings.map(publicMeeting),
           session: sessionView(),
           settings: clone(settings),
           counters: clone(stats) };
       },
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: video call meeting surface descriptor/view.
       descriptor: function () {
         return { kind: "panel",
           id: "video-call-meeting",
@@ -796,6 +831,8 @@ var VideoCallMeeting = (function () {
                   session.participants.length
                 : "no session") }] }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         var meeting = session
           ? findMeeting(session.meetingId) : null;
@@ -814,6 +851,7 @@ var VideoCallMeeting = (function () {
           settings: clone(settings), seq: seq,
           counters: clone(stats) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) ||
             !Array.isArray(snap.meetings) ||
@@ -919,6 +957,7 @@ var VideoCallMeeting = (function () {
           needsRejoin: needsRejoin,
           sessionState: session ? session.state : null };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

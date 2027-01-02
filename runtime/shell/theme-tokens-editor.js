@@ -2,7 +2,7 @@
 // (tok-ui 0.99.16): pure JS, ES5, require()s
 // nothing. The Bright & Cool tokens live as a
 // SPEC table + CSS vars in tokui.tok; a settings
-// surface that lets Erin tweak them needs a
+// surface that lets Alpha tweak them needs a
 // model first: named tokens with dark/light base
 // values (exactly the SPEC table), per-mode
 // overrides, undo/redo, dirty tracking, WCAG
@@ -14,7 +14,7 @@
 // audit warnings for the edited mode, audit()
 // lists every failing pair with its ratio.
 //
-// Rules carried from SPEC (Erin, 2026-12-18):
+// Rules carried from SPEC (Alpha, 2026-12-18):
 // white text on dark colours, dark #101014 text
 // on light colours; active = Vibrant Indigo fill,
 // hover = Violet; outline grey is border/UI only
@@ -99,10 +99,13 @@ var ThemeTokensEditor = (function () {
     ];
   }
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // normalizeHex: normalizes the hex.
   function normalizeHex(v) {
     if (typeof v !== "string") return null;
     var m = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/
@@ -113,12 +116,14 @@ var ThemeTokensEditor = (function () {
       h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
     return "#" + h;
   }
+  // channel: returns the channel.
   function channel(hex, i) {
     var c = parseInt(hex.slice(1 + i * 2, 3 + i * 2),
       16) / 255;
     return c <= 0.03928 ? c / 12.92
       : Math.pow((c + 0.055) / 1.055, 2.4);
   }
+  // luminance: returns the luminance.
   function luminance(hex) {
     var h = normalizeHex(hex);
     if (!h) return null;
@@ -136,6 +141,8 @@ var ThemeTokensEditor = (function () {
     return (hi + 0.05) / (lo + 0.05);
   }
 
+  // createThemeEditor: creates the theme editor model with validated
+  // state and intents.
   function createThemeEditor(opts) {
     opts = isObj(opts) ? opts : {};
     var mode = opts.mode === "light" ? "light" : "dark";
@@ -143,19 +150,23 @@ var ThemeTokensEditor = (function () {
     var undoStack = [], redoStack = [];
     var listeners = [];
 
+    // emit: notifies subscribers of a state change.
     function emit(event) {
       listeners.slice().forEach(function (fn) {
         try { fn(event); } catch (e) { /* host bug */ }
       });
     }
+    // baseValue: returns the base value.
     function baseValue(name, m) {
       return BASE[name][m === "light" ? 1 : 0];
     }
+    // get: returns.
     function get(name, m) {
       m = m === "light" || m === "dark" ? m : mode;
       if (!BASE[name]) return null;
       return overrides[m][name] || baseValue(name, m);
     }
+    // tokens: returns the tokens.
     function tokens(m) {
       m = m === "light" || m === "dark" ? m : mode;
       var out = {};
@@ -164,6 +175,7 @@ var ThemeTokensEditor = (function () {
       });
       return out;
     }
+    // dirty: reports whether it needs repainting.
     function dirty(m) {
       var modes = m ? [m] : ["dark", "light"];
       var out = [];
@@ -176,6 +188,7 @@ var ThemeTokensEditor = (function () {
       });
       return out;
     }
+    // audit: audits.
     function audit(m) {
       m = m === "light" || m === "dark" ? m : mode;
       var results = pairs(m).map(function (p) {
@@ -193,12 +206,14 @@ var ThemeTokensEditor = (function () {
       return { ok: !failing.length, mode: m,
         pairs: results, failing: failing };
     }
+    // pushUndo: pushes the current state onto the undo stack.
     function pushUndo() {
       undoStack.push(JSON.stringify(overrides));
       if (undoStack.length > MAX_UNDO)
         undoStack.shift();
       redoStack = [];
     }
+    // set: sets.
     function set(name, value, m) {
       m = m === "light" || m === "dark" ? m : mode;
       if (!BASE[name])
@@ -218,6 +233,7 @@ var ThemeTokensEditor = (function () {
       return { ok: true, name: name, mode: m,
         value: hex, warnings: warnings };
     }
+    // reset: resets.
     function reset(name, m) {
       pushUndo();
       if (name && BASE[name]) {
@@ -235,6 +251,7 @@ var ThemeTokensEditor = (function () {
       emit({ event: "token-reset", name: name || null });
       return { ok: true, dirty: dirty() };
     }
+    // undo: undoes the last change.
     function undo() {
       if (!undoStack.length)
         return { ok: false, errors: ["nothing-to-undo"] };
@@ -243,6 +260,7 @@ var ThemeTokensEditor = (function () {
       emit({ event: "undo" });
       return { ok: true, dirty: dirty() };
     }
+    // redo: redoes the last undone change.
     function redo() {
       if (!redoStack.length)
         return { ok: false, errors: ["nothing-to-redo"] };
@@ -251,7 +269,9 @@ var ThemeTokensEditor = (function () {
       emit({ event: "redo" });
       return { ok: true, dirty: dirty() };
     }
+    // exportCss: exports the css.
     function exportCss() {
+      // block: blocks.
       function block(selector, m) {
         var vars = NAMES.map(function (n) {
           return "--" + n + ":" + get(n, m);
@@ -262,6 +282,7 @@ var ThemeTokensEditor = (function () {
         "@media (prefers-color-scheme:light){" +
         block(":root", "light") + "}\n";
     }
+    // exportJson: exports the json.
     function exportJson() {
       return JSON.stringify({
         theme: "bright-cool", version: 1,
@@ -317,6 +338,8 @@ var ThemeTokensEditor = (function () {
               overrides.light[n] !== undefined };
         }) };
     }
+    // descriptor: builds the interface descriptor for the current state.
+    // UI: theme tokens editor surface descriptor/view.
     function descriptor() {
       return { kind: "panel", id: "theme-tokens",
         children: [{ kind: "col", children:
@@ -333,11 +356,14 @@ var ThemeTokensEditor = (function () {
                 tooltip: BASE[n][2] };
             })) }] };
     }
+    // snapshot: returns a serialisable snapshot of the state for the host
+    // to persist.
     function snapshot() {
       return { mode: mode,
         overrides: JSON.parse(
           JSON.stringify(overrides)) };
     }
+    // restore: restores state from a snapshot, validating every field.
     function restore(snap) {
       if (!isObj(snap) || !isObj(snap.overrides))
         return { ok: false, errors: ["bad-snapshot"] };
@@ -356,6 +382,7 @@ var ThemeTokensEditor = (function () {
       descriptor: descriptor,
       exportCss: exportCss, exportJson: exportJson,
       importJson: importJson,
+      // setMode: sets the mode.
       setMode: function (m) {
         if (m !== "dark" && m !== "light")
           return { ok: false, errors: ["bad-mode"] };
@@ -363,7 +390,9 @@ var ThemeTokensEditor = (function () {
         emit({ event: "mode", mode: mode });
         return { ok: true, mode: mode };
       },
+      // mode: returns the mode.
       mode: function () { return mode; },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn === "function")
           listeners.push(fn);

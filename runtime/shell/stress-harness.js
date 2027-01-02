@@ -21,7 +21,7 @@
 // elapsedMs/eventsPerSec report null -- never a
 // fabricated number. Sandbox timing is sandbox
 // timing; on-box numbers come from running
-// examples/stress-harness-demo.mjs on Joel's box.
+// examples/stress-harness-demo.mjs on the reference machine's box.
 var StressHarness = (function () {
   var MAX_EVENTS = 1000000;
   var DEFAULT_EVENTS = 10000;
@@ -30,6 +30,8 @@ var StressHarness = (function () {
   var PRIORITIES = ["low", "normal", "high",
     "critical"];
 
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v, fallback) {
     var n = Number(v);
     return isFinite(n) ? n : fallback;
@@ -37,12 +39,14 @@ var StressHarness = (function () {
   // Seeded LCG (Numerical Recipes constants): the
   // same sequence on every engine, no Math.random.
   function rng(seed) {
+    // state: returns the current state.
     var state = (Math.floor(num(seed, 1)) >>> 0) || 1;
     return function () {
       state = (state * 1664525 + 1013904223) >>> 0;
       return state / 4294967296;
     };
   }
+  // checksum: returns the checksum.
   function checksum(text) {
     var hash = 0x811c9dc5;
     for (var i = 0; i < text.length; i++) {
@@ -53,6 +57,7 @@ var StressHarness = (function () {
     while (hex.length < 8) hex = "0" + hex;
     return hex;
   }
+  // has: reports whether it has .
   function has(model, method) {
     return !!model && typeof model === "object" &&
       typeof model[method] === "function";
@@ -74,9 +79,11 @@ var StressHarness = (function () {
     var seed = Math.floor(num(opts.seed, 1)) || 1;
     var rand = rng(seed);
     var ops = {}, errors = [], skipped = 0;
+    // count: counts.
     function count(name) {
       ops[name] = (ops[name] || 0) + 1;
     }
+    // icons: returns the icons.
     function icons(n, tag) {
       var out = [];
       for (var i = 0; i < n; i++)
@@ -199,6 +206,7 @@ var StressHarness = (function () {
     // a model with smaller caps passes opts.caps).
     var capsIn = opts.caps || {};
     var caps = [];
+    // cap: returns the cap.
     function cap(name, limit, observed) {
       caps.push({ name: name, limit: limit,
         observed: observed,

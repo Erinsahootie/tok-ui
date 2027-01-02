@@ -44,6 +44,8 @@ var UpdatesFirmwareModel = (function () {
     "totp", "seed", "salt", "recoverycode",
     "biometric", "fingerprint"];
 
+  // clean: returns trimmed, control-character-free text capped in
+  // length, or null.
   function clean(s, cap) {
     if (typeof s !== "string") return null;
     s = s.replace(/[\x00-\x1f\x7f]/g, " ")
@@ -51,23 +53,31 @@ var UpdatesFirmwareModel = (function () {
       .replace(/^\s+|\s+$/g, "");
     return s ? s.slice(0, cap) : null;
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return (typeof v === "number" && isFinite(v)) ?
       v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return Math.max(lo, Math.min(hi, v));
   }
+  // inList: reports whether a value is in an allowed list.
   function inList(list, v) {
     return list.indexOf(v) >= 0;
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
+  // fieldKey: returns the normalised key used to spot secret fields.
   function fieldKey(k) {
     return String(k).toLowerCase()
       .replace(/[^a-z0-9]/g, "");
   }
+  // secretFieldIn: reports whether an object carries a secret-named
+  // field.
   function secretFieldIn(raw, depth) {
     if (!raw || typeof raw !== "object") return null;
     depth = depth || 0;
@@ -85,6 +95,7 @@ var UpdatesFirmwareModel = (function () {
     }
     return null;
   }
+  // validId: reports whether an id is well-formed.
   function validId(id) {
     return typeof id === "string" &&
       /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/.test(id);
@@ -102,6 +113,7 @@ var UpdatesFirmwareModel = (function () {
         return parseInt(p, 10);
       }), suffix: m[2] || null };
   }
+  // compareVersions: compares two dotted versions.
   function compareVersions(a, b) {
     var pa = parseVersion(a), pb = parseVersion(b);
     if (!pa || !pb) return null;
@@ -115,6 +127,7 @@ var UpdatesFirmwareModel = (function () {
     if (pb.suffix === null) return -1;
     return pa.suffix < pb.suffix ? -1 : 1;
   }
+  // defaultSettings: returns the default settings.
   function defaultSettings() {
     return { channel: "stable", autoCheck: true,
       checkIntervalMs: 86400000,
@@ -125,6 +138,8 @@ var UpdatesFirmwareModel = (function () {
       installWindowEndHour: 5,
       deferDays: 0 };
   }
+  // validateSettings: validates a settings object, returning an error or
+  // null.
   function validateSettings(raw, prior) {
     raw = raw || {};
     var next = clone(prior);
@@ -179,6 +194,8 @@ var UpdatesFirmwareModel = (function () {
     return { settings: next };
   }
 
+  // createUpdates: creates the updates model with validated state and
+  // intents.
   function createUpdates(opts) {
     opts = opts || {};
     var system = { osName: null, osVersion: null,
@@ -196,6 +213,7 @@ var UpdatesFirmwareModel = (function () {
     var seq = 0;
     var undoStack = [], redoStack = [], listeners = [];
 
+    // emit: notifies subscribers of a state change.
     function emit(kind, id) {
       for (var i = 0; i < listeners.length; i++) {
         try {
@@ -209,6 +227,7 @@ var UpdatesFirmwareModel = (function () {
         } catch (e) { /* host listener bug */ }
       }
     }
+    // componentById: returns the component by id.
     function componentById(id) {
       var found = null;
       components.forEach(function (c) {
@@ -216,6 +235,7 @@ var UpdatesFirmwareModel = (function () {
       });
       return found;
     }
+    // updateById: updates the by id.
     function updateById(id) {
       var found = null;
       updates.forEach(function (u) {
@@ -223,20 +243,24 @@ var UpdatesFirmwareModel = (function () {
       });
       return found;
     }
+    // state: returns the current state.
     function state() {
       return { settings: clone(settings),
         holds: clone(holds) };
     }
+    // applyState: applies a validated state object.
     function applyState(s) {
       settings = clone(s.settings);
       holds = clone(s.holds);
     }
+    // pushUndo: pushes the current state onto the undo stack.
     function pushUndo() {
       undoStack.push(state());
       if (undoStack.length > MAX_SETTINGS_HISTORY)
         undoStack.shift();
       redoStack = [];
     }
+    // pushHistory: pushes the history.
     function pushHistory(entry, nowMs) {
       seq++;
       entry.id = "hist-" + seq;
@@ -245,6 +269,7 @@ var UpdatesFirmwareModel = (function () {
       if (history.length > MAX_HISTORY)
         history = history.slice(-MAX_HISTORY);
     }
+    // validateComponent: validates the component.
     function validateComponent(raw) {
       raw = raw || {};
       if (!validId(raw.id)) return { error: "bad-id" };
@@ -268,6 +293,7 @@ var UpdatesFirmwareModel = (function () {
           raw.previousVersion.trim() : null,
         critical: !!raw.critical } };
     }
+    // validateUpdate: validates the update.
     function validateUpdate(raw) {
       raw = raw || {};
       if (!validId(raw.id)) return { error: "bad-id" };
@@ -321,6 +347,7 @@ var UpdatesFirmwareModel = (function () {
         error: null, deferredUntilMs: null,
         queuedMs: null } };
     }
+    // updateView: updates the view.
     function updateView(u, nowMs) {
       var c = componentById(u.componentId);
       var v = clone(u);
@@ -339,13 +366,16 @@ var UpdatesFirmwareModel = (function () {
           u.sizeBytes), 0, 100) : u.progressPct;
       return v;
     }
+    // channelRank: ranks the channel.
     function channelRank(ch) {
       return { stable: 0, beta: 1, dev: 2 }[ch];
     }
+    // visibleUpdate: reports whether it is visible the update.
     function visibleUpdate(u) {
       return channelRank(u.channel) <=
         channelRank(settings.channel);
     }
+    // powerGate: returns the power gate.
     function powerGate(u) {
       if (!u.requiresPower) return null;
       if (power.onAc === true) return null;
@@ -359,6 +389,7 @@ var UpdatesFirmwareModel = (function () {
     }
 
     var model = {
+      // reportSystem: reports the system.
       reportSystem: function (raw, nowMs) {
         raw = raw || {};
         var secret = secretFieldIn(raw);
@@ -396,7 +427,9 @@ var UpdatesFirmwareModel = (function () {
         emit("system", null);
         return { ok: true, system: clone(system) };
       },
+      // system: returns the system.
       system: function () { return clone(system); },
+      // reportPower: reports the power.
       reportPower: function (raw) {
         raw = raw || {};
         var secret = secretFieldIn(raw);
@@ -421,7 +454,9 @@ var UpdatesFirmwareModel = (function () {
         emit("power", null);
         return { ok: true, power: clone(power) };
       },
+      // power: returns the power.
       power: function () { return clone(power); },
+      // reportComponents: reports the components.
       reportComponents: function (list) {
         if (!(list instanceof Array))
           return { ok: false, error: "not-a-list" };
@@ -447,6 +482,7 @@ var UpdatesFirmwareModel = (function () {
         return { ok: true,
           components: components.length };
       },
+      // components: returns the components.
       components: function () {
         return components.map(function (c) {
           var v = clone(c);
@@ -462,6 +498,7 @@ var UpdatesFirmwareModel = (function () {
           return v;
         });
       },
+      // component: returns the component.
       component: function (id) {
         var c = componentById(id);
         if (!c) return null;
@@ -517,11 +554,13 @@ var UpdatesFirmwareModel = (function () {
           available: model.availableUpdates(nowMs)
             .length };
       },
+      // updates: returns the updates.
       updates: function (nowMs) {
         return updates.map(function (u) {
           return updateView(u, nowMs);
         });
       },
+      // update: updates.
       update: function (id, nowMs) {
         var u = updateById(id);
         return u ? updateView(u, nowMs) : null;
@@ -550,6 +589,7 @@ var UpdatesFirmwareModel = (function () {
           return updateView(u, nowMs);
         });
       },
+      // requestCheck: requests the check.
       requestCheck: function (nowMs, opts) {
         opts = opts || {};
         if (checking)
@@ -572,6 +612,7 @@ var UpdatesFirmwareModel = (function () {
           type: "update-check",
           channel: settings.channel } };
       },
+      // reportCheckResult: reports the check result.
       reportCheckResult: function (result, nowMs) {
         result = result || {};
         var secret = secretFieldIn(result);
@@ -610,14 +651,18 @@ var UpdatesFirmwareModel = (function () {
         return { ok: true, checked: true,
           lastCheckMs: now, autoPlan: plan };
       },
+      // isChecking: reports whether the checking condition holds.
       isChecking: function () { return !!checking; },
+      // nextCheckMs: returns the next check ms.
       nextCheckMs: function () {
         if (!settings.autoCheck ||
             system.lastCheckMs === null) return null;
         return system.lastCheckMs +
           settings.checkIntervalMs;
       },
+      // settings: returns the current settings.
       settings: function () { return clone(settings); },
+      // setSettings: applies validated settings.
       setSettings: function (patch) {
         if (!patch || typeof patch !== "object")
           return { ok: false, error: "not-an-object" };
@@ -633,6 +678,7 @@ var UpdatesFirmwareModel = (function () {
           intent: { type: "update-settings",
             settings: clone(settings) } };
       },
+      // setHold: sets the hold.
       setHold: function (componentId, held) {
         if (!componentById(componentId))
           return { ok: false,
@@ -644,6 +690,7 @@ var UpdatesFirmwareModel = (function () {
         return { ok: true, componentId: componentId,
           held: !!held };
       },
+      // deferUpdate: updates the defer.
       deferUpdate: function (id, days, nowMs) {
         var u = updateById(id);
         if (!u) return { ok: false,
@@ -713,6 +760,7 @@ var UpdatesFirmwareModel = (function () {
             version: u.version, sizeBytes: u.sizeBytes,
             channel: u.channel } };
       },
+      // reportProgress: reports the progress.
       reportProgress: function (id, raw, nowMs) {
         raw = raw || {};
         var secret = secretFieldIn(raw);
@@ -754,6 +802,7 @@ var UpdatesFirmwareModel = (function () {
         return { ok: true,
           update: updateView(u, nowMs) };
       },
+      // pauseUpdate: pauses the update.
       pauseUpdate: function (id) {
         var u = updateById(id);
         if (!u) return { ok: false,
@@ -766,6 +815,7 @@ var UpdatesFirmwareModel = (function () {
           intent: { type: "update-pause",
             updateId: id } };
       },
+      // resumeUpdate: resumes the update.
       resumeUpdate: function (id, nowMs) {
         var u = updateById(id);
         if (!u) return { ok: false,
@@ -782,6 +832,7 @@ var UpdatesFirmwareModel = (function () {
             version: u.version, sizeBytes: u.sizeBytes,
             resume: true } };
       },
+      // cancelUpdate: cancels the update.
       cancelUpdate: function (id, nowMs) {
         var u = updateById(id);
         if (!u) return { ok: false,
@@ -837,6 +888,7 @@ var UpdatesFirmwareModel = (function () {
             version: u.version,
             requiresReboot: u.requiresReboot } };
       },
+      // reportInstallResult: reports the install result.
       reportInstallResult: function (id, result, nowMs) {
         result = result || {};
         var secret = secretFieldIn(result);
@@ -884,6 +936,7 @@ var UpdatesFirmwareModel = (function () {
           update: updateView(u, now),
           rebootRequired: system.rebootRequired };
       },
+      // requestReboot: requests the reboot.
       requestReboot: function (opts) {
         opts = opts || {};
         if (!system.rebootRequired)
@@ -899,6 +952,7 @@ var UpdatesFirmwareModel = (function () {
         return { ok: true, intent: {
           type: "update-reboot" } };
       },
+      // requestRollback: requests the rollback.
       requestRollback: function (componentId, opts,
           nowMs) {
         opts = opts || {};
@@ -918,6 +972,7 @@ var UpdatesFirmwareModel = (function () {
           fromVersion: c.currentVersion,
           toVersion: c.previousVersion } };
       },
+      // queue: queues.
       queue: function (nowMs) {
         return updates.filter(function (u) {
           return inList(ACTIVE_PHASES, u.phase);
@@ -927,11 +982,13 @@ var UpdatesFirmwareModel = (function () {
           return updateView(u, nowMs);
         });
       },
+      // history: returns the change history.
       history: function (limit) {
         var n = num(limit) === null ? 50 :
           clamp(Math.round(limit), 1, MAX_HISTORY);
         return clone(history.slice(-n).reverse());
       },
+      // health: returns a health summary of the model state.
       health: function (nowMs) {
         var available = model.availableUpdates(nowMs);
         var security = available.filter(function (u) {
@@ -963,10 +1020,13 @@ var UpdatesFirmwareModel = (function () {
           checkOverdue: !!overdue,
           checking: !!checking };
       },
+      // stats: returns counts summarising the model state.
       stats: function (nowMs) {
         return { health: model.health(nowMs),
           settings: clone(settings) };
       },
+      // view: builds the read-only view of the current state.
+      // UI: updates firmware surface descriptor/view.
       view: function (nowMs) {
         return { system: clone(system),
           components: model.components(),
@@ -980,8 +1040,11 @@ var UpdatesFirmwareModel = (function () {
           canUndo: model.canUndo(),
           canRedo: model.canRedo() };
       },
+      // canUndo: reports whether undo is available.
       canUndo: function () { return undoStack.length > 0; },
+      // canRedo: reports whether redo is available.
       canRedo: function () { return redoStack.length > 0; },
+      // undo: undoes the last change.
       undo: function () {
         if (!undoStack.length)
           return { ok: false, error: "nothing-to-undo" };
@@ -990,6 +1053,7 @@ var UpdatesFirmwareModel = (function () {
         emit("undo", null);
         return { ok: true, settings: clone(settings) };
       },
+      // redo: redoes the last undone change.
       redo: function () {
         if (!redoStack.length)
           return { ok: false, error: "nothing-to-redo" };
@@ -998,6 +1062,8 @@ var UpdatesFirmwareModel = (function () {
         emit("redo", null);
         return { ok: true, settings: clone(settings) };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { system: clone(system),
           components: clone(components),
@@ -1005,6 +1071,7 @@ var UpdatesFirmwareModel = (function () {
           settings: clone(settings), holds: clone(holds),
           history: clone(history), seq: seq };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap, nowMs) {
         if (!snap || typeof snap !== "object")
           return { ok: false, errors: ["not-an-object"] };
@@ -1140,6 +1207,7 @@ var UpdatesFirmwareModel = (function () {
         emit("restore", null);
         return { ok: true, errors: [] };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         listeners.push(fn);
         return function () {

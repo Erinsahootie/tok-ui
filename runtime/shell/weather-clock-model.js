@@ -22,18 +22,24 @@ var WeatherClockModel = (function () {
     sleet: "Sleet", thunder: "Thunderstorms",
     wind: "Windy", unknown: "Unknown" };
 
+  // clean: returns trimmed, control-character-free text capped in
+  // length, or null.
   function clean(s, cap) {
     if (typeof s !== "string") return null;
     s = s.replace(/[\x00-\x1f\x7f]/g, "")
       .replace(/^\s+|\s+$/g, "");
     return s ? s.slice(0, cap) : null;
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return (typeof v === "number" && isFinite(v)) ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return Math.max(lo, Math.min(hi, v));
   }
+  // pad2: zero-pads a number to two digits.
   function pad2(n) { return (n < 10 ? "0" : "") + n; }
   // Local wall-clock parts for epoch+fixed offset.
   function parts(epochMs, offsetMin) {
@@ -43,9 +49,11 @@ var WeatherClockModel = (function () {
       hour: d.getUTCHours(), minute: d.getUTCMinutes(),
       second: d.getUTCSeconds(), weekday: d.getUTCDay() };
   }
+  // dateKey: returns the date key.
   function dateKey(p) {
     return p.year + "-" + pad2(p.month) + "-" + pad2(p.day);
   }
+  // formatTime: formats the time.
   function formatTime(epochMs, offsetMin, hour12) {
     var p = parts(epochMs, offsetMin);
     if (!hour12)
@@ -54,15 +62,21 @@ var WeatherClockModel = (function () {
     return h + ":" + pad2(p.minute) +
       (p.hour < 12 ? " AM" : " PM");
   }
+  // cToF: returns the c to f.
   function cToF(c) { return c * 9 / 5 + 32; }
+  // fToC: returns the f to c.
   function fToC(f) { return (f - 32) * 5 / 9; }
+  // conditionLabel: labels the condition.
   function conditionLabel(cond) {
     return CONDITIONS[cond] || CONDITIONS.unknown;
   }
+  // validCond: reports whether it is valid the cond.
   function validCond(cond) {
     return CONDITIONS[cond] ? cond : "unknown";
   }
 
+  // createWeatherClock: creates the weather clock model with validated
+  // state and intents.
   function createWeatherClock(opts) {
     opts = opts || {};
     var units = opts.units === "imperial" ?
@@ -76,10 +90,12 @@ var WeatherClockModel = (function () {
     var lastRefreshAskMs = null;
     var listeners = [];
 
+    // emit: notifies subscribers of a state change.
     function emit(kind, id) {
       for (var i = 0; i < listeners.length; i++)
         listeners[i]({ kind: kind, id: id || null });
     }
+    // validateLocation: validates the location.
     function validateLocation(raw) {
       if (!raw || typeof raw !== "object")
         return { error: "not-an-object" };
@@ -105,15 +121,18 @@ var WeatherClockModel = (function () {
           clamp(Math.round(sunset), 0, 1439),
         forecast: null } };
     }
+    // tempOut: returns the temp out.
     function tempOut(c) {
       if (c === null) return null;
       return Math.round(units === "imperial" ? cToF(c) : c);
     }
+    // windOut: returns the wind out.
     function windOut(kph) {
       if (kph === null) return null;
       return Math.round(units === "imperial" ?
         kph * 0.621371 : kph);
     }
+    // readingView: returns the reading view.
     function readingView(r) {
       if (!r) return null;
       return { atMs: r.atMs, temp: tempOut(r.tempC),
@@ -121,6 +140,7 @@ var WeatherClockModel = (function () {
         label: conditionLabel(r.cond),
         precipPct: r.precipPct };
     }
+    // locationView: returns the location view.
     function locationView(loc, nowMs) {
       var f = loc.forecast;
       var now = num(nowMs);
@@ -149,6 +169,7 @@ var WeatherClockModel = (function () {
             cond: d.cond, label: conditionLabel(d.cond),
             precipPct: d.precipPct }; }) : [] };
     }
+    // validateReading: validates the reading.
     function validateReading(raw, isDaily) {
       if (!raw || typeof raw !== "object") return null;
       var at = num(raw.atMs);
@@ -170,6 +191,7 @@ var WeatherClockModel = (function () {
       }
       return base;
     }
+    // dedupeSort: deduplicates the sort.
     function dedupeSort(list, cap) {
       var seen = {}, out = [], i;
       list.sort(function (a, b) { return a.atMs - b.atMs; });
@@ -181,17 +203,21 @@ var WeatherClockModel = (function () {
     }
 
     var model = {
+      // setUnits: sets the units.
       setUnits: function (u) {
         if (u !== "metric" && u !== "imperial")
           return { ok: false, error: "bad-units" };
         units = u; emit("units", null);
         return { ok: true, units: units };
       },
+      // units: returns the units.
       units: function () { return units; },
+      // setHour12: sets the hour12.
       setHour12: function (on) {
         hour12 = !!on; emit("clock", null);
         return { ok: true, hour12: hour12 };
       },
+      // addLocation: adds the location.
       addLocation: function (raw) {
         var v = validateLocation(raw);
         if (v.error) return { ok: false, error: v.error };
@@ -207,6 +233,7 @@ var WeatherClockModel = (function () {
         return { ok: true,
           location: locationView(v.loc, null) };
       },
+      // removeLocation: removes the location.
       removeLocation: function (id) {
         if (!locations[id])
           return { ok: false, error: "unknown-id" };
@@ -217,13 +244,16 @@ var WeatherClockModel = (function () {
         emit("location", id);
         return { ok: true, homeId: homeId };
       },
+      // setHome: sets the home.
       setHome: function (id) {
         if (!locations[id])
           return { ok: false, error: "unknown-id" };
         homeId = id; emit("location", id);
         return { ok: true, homeId: homeId };
       },
+      // homeId: returns the home id.
       homeId: function () { return homeId; },
+      // moveLocation: moves the location.
       moveLocation: function (id, toIndex) {
         var at = locOrder.indexOf(id);
         if (at < 0) return { ok: false, error: "unknown-id" };
@@ -276,10 +306,12 @@ var WeatherClockModel = (function () {
         return { ok: true, dropped: dropped,
           location: locationView(loc, nowMs) };
       },
+      // location: returns the location.
       location: function (id, nowMs) {
         return locations[id] ?
           locationView(locations[id], nowMs) : null;
       },
+      // locations: returns the locations.
       locations: function (nowMs) {
         return locOrder.map(function (id) {
           return locationView(locations[id], nowMs); });
@@ -294,6 +326,7 @@ var WeatherClockModel = (function () {
           return r.atMs >= now - 3600000; })
           .slice(0, n).map(readingView);
       },
+      // staleLocations: returns the stale locations.
       staleLocations: function (nowMs) {
         var now = num(nowMs) || 0;
         return locOrder.filter(function (id) {
@@ -347,6 +380,7 @@ var WeatherClockModel = (function () {
           isDay: daylight, dayApprox: approx,
           offsetMinutes: loc.tzOffsetMinutes };
       },
+      // worldClock: returns the world clock.
       worldClock: function (epochMs) {
         return locOrder.map(function (id) {
           return model.timeAt(id, epochMs); });
@@ -384,6 +418,7 @@ var WeatherClockModel = (function () {
         alarmOrder.push(id); emit("alarm", id);
         return { ok: true, alarm: alarmView(alarms[id]) };
       },
+      // setAlarmEnabled: sets the alarm enabled.
       setAlarmEnabled: function (id, on) {
         if (!alarms[id])
           return { ok: false, error: "unknown-id" };
@@ -392,6 +427,7 @@ var WeatherClockModel = (function () {
         emit("alarm", id);
         return { ok: true, alarm: alarmView(alarms[id]) };
       },
+      // deleteAlarm: deletes the alarm.
       deleteAlarm: function (id) {
         if (!alarms[id])
           return { ok: false, error: "unknown-id" };
@@ -400,6 +436,7 @@ var WeatherClockModel = (function () {
         emit("alarm", id);
         return { ok: true };
       },
+      // alarms: returns the alarms.
       alarms: function () {
         return alarmOrder.map(function (id) {
           return alarmView(alarms[id]); });
@@ -428,6 +465,7 @@ var WeatherClockModel = (function () {
         }
         return null;
       },
+      // nextAlarm: returns the next alarm.
       nextAlarm: function (nowMs) {
         var best = null, i;
         for (i = 0; i < alarmOrder.length; i++) {
@@ -438,6 +476,7 @@ var WeatherClockModel = (function () {
         }
         return best;
       },
+      // snoozeAlarm: snoozes the alarm.
       snoozeAlarm: function (id, minutes, nowMs) {
         if (!alarms[id])
           return { ok: false, error: "unknown-id" };
@@ -461,10 +500,12 @@ var WeatherClockModel = (function () {
         emit("timer", null);
         return { ok: true, timer: model.timerState(nowMs) };
       },
+      // cancelTimer: cancels the timer.
       cancelTimer: function () {
         timer = null; emit("timer", null);
         return { ok: true };
       },
+      // timerState: returns the timer state.
       timerState: function (nowMs) {
         if (!timer) return null;
         var now = num(nowMs) || 0;
@@ -519,6 +560,8 @@ var WeatherClockModel = (function () {
         if (intents.length) emit("tick", null);
         return { ok: true, intents: intents };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { units: units, hour12: hour12, seq: seq,
           homeId: homeId,
@@ -539,6 +582,7 @@ var WeatherClockModel = (function () {
         // Timer + snoozes do not restore: a restart must
         // not fire stale alarms/timers unasked.
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap, nowMs) {
         if (!snap || typeof snap !== "object")
           return { ok: false, errors: ["not-an-object"] };
@@ -581,6 +625,7 @@ var WeatherClockModel = (function () {
         emit("restore", null);
         return { ok: errors.length === 0, errors: errors };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         listeners.push(fn);
         return function () {
@@ -589,6 +634,7 @@ var WeatherClockModel = (function () {
         };
       }
     };
+    // alarmView: returns the alarm view.
     function alarmView(a) {
       return { id: a.id, label: a.label, hour: a.hour,
         minute: a.minute, days: a.days.slice(0),

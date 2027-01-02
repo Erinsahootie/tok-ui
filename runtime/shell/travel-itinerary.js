@@ -25,29 +25,40 @@ var TravelItinerary = (function () {
     "checked-in", "delayed", "cancelled",
     "completed"];
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g,
       " ").slice(0, cap);
   }
+  // oneLine: collapses text to a single trimmed line.
   function oneLine(v, cap) {
     return cleanText(v, cap).replace(/\s+/g, " ")
       .replace(/^\s+|\s+$/g, "");
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(raw) {
     var keys = ["passport", "passportNumber",
       "cardNumber", "cvv", "password", "passcode",
@@ -59,18 +70,22 @@ var TravelItinerary = (function () {
         return keys[i];
     return null;
   }
+  // pad: zero-pads a number to two digits.
   function pad(n) { return (n < 10 ? "0" : "") + n; }
+  // dayKey: returns the day key.
   function dayKey(ms, offsetMinutes) {
     var d = new Date(ms + offsetMinutes * 60000);
     return d.getUTCFullYear() + "-" +
       pad(d.getUTCMonth() + 1) + "-" +
       pad(d.getUTCDate());
   }
+  // clock: returns the clock.
   function clock(ms, offsetMinutes) {
     var d = new Date(ms + offsetMinutes * 60000);
     return pad(d.getUTCHours()) + ":" +
       pad(d.getUTCMinutes());
   }
+  // icsStamp: returns the ics stamp.
   function icsStamp(ms) {
     var d = new Date(ms);
     return d.getUTCFullYear() +
@@ -79,12 +94,15 @@ var TravelItinerary = (function () {
       pad(d.getUTCHours()) + pad(d.getUTCMinutes()) +
       pad(d.getUTCSeconds()) + "Z";
   }
+  // icsEscape: escapes the ics.
   function icsEscape(v) {
     return String(v).replace(/\\/g, "\\\\")
       .replace(/;/g, "\\;").replace(/,/g, "\\,")
       .replace(/\n/g, "\\n");
   }
 
+  // createTravelItinerary: creates the travel itinerary model with
+  // validated state and intents.
   function createTravelItinerary(opts) {
     opts = isObj(opts) ? opts : {};
     var settings = {
@@ -103,6 +121,7 @@ var TravelItinerary = (function () {
       invalid: 0 };
     var listeners = [];
 
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       return { ok: false, error: code,
@@ -112,6 +131,7 @@ var TravelItinerary = (function () {
             ? input.slice(0, 64) : null,
           atMs: num(nowMs) }] };
     }
+    // findTrip: finds the trip.
     function findTrip(id) {
       var found = null;
       trips.forEach(function (t) {
@@ -119,6 +139,7 @@ var TravelItinerary = (function () {
       });
       return found;
     }
+    // findSegment: finds the segment.
     function findSegment(id) {
       var found = null;
       segments.forEach(function (s) {
@@ -126,6 +147,7 @@ var TravelItinerary = (function () {
       });
       return found;
     }
+    // tripSegments: returns the trip segments.
     function tripSegments(tripId) {
       return segments.filter(function (s) {
         return s.tripId === tripId;
@@ -134,6 +156,7 @@ var TravelItinerary = (function () {
           (a.id < b.id ? -1 : 1);
       });
     }
+    // segmentWarnings: returns the segment warnings.
     function segmentWarnings(tripId) {
       var list = tripSegments(tripId)
         .filter(function (s) {
@@ -169,6 +192,7 @@ var TravelItinerary = (function () {
       });
       return warnings;
     }
+    // budgetOf: budgets the of.
     function budgetOf(tripId) {
       var trip = findTrip(tripId);
       var byKind = {}, spent = 0;
@@ -190,6 +214,7 @@ var TravelItinerary = (function () {
           ? Math.floor(spent * 1000 / budget) : null,
         byKind: byKind, currency: settings.currency };
     }
+    // tripOp: returns the trip op.
     function tripOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "list";
@@ -284,6 +309,7 @@ var TravelItinerary = (function () {
           segments: segments.length,
           atMs: num(raw.nowMs) }] };
     }
+    // segmentOp: returns the segment op.
     function segmentOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "list";
@@ -386,6 +412,7 @@ var TravelItinerary = (function () {
             .length,
           atMs: num(raw.nowMs) }] };
     }
+    // bookingOp: returns the booking op.
     function bookingOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "alerts";
@@ -496,6 +523,7 @@ var TravelItinerary = (function () {
           segmentId: null, status: null,
           alerts: alerts.length, atMs: now }] };
     }
+    // checklistOp: returns the checklist op.
     function checklistOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "list";
@@ -601,6 +629,7 @@ var TravelItinerary = (function () {
           done: done, total: items.length,
           atMs: num(raw.nowMs) }] };
     }
+    // exportTravel: exports the travel.
     function exportTravel(raw) {
       raw = isObj(raw) ? raw : {};
       var format = raw.format || "text";
@@ -665,6 +694,8 @@ var TravelItinerary = (function () {
       bookingOp: bookingOp,
       checklistOp: checklistOp,
       exportTravel: exportTravel,
+      // view: builds the read-only view of the current state.
+      // UI: travel itinerary surface descriptor/view.
       view: function () {
         return { trips: clone(trips),
           segments: segments.length,
@@ -672,6 +703,8 @@ var TravelItinerary = (function () {
           settings: clone(settings),
           counters: clone(stats) };
       },
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: travel itinerary surface descriptor/view.
       descriptor: function () {
         return { kind: "panel",
           id: "travel-itinerary",
@@ -680,6 +713,8 @@ var TravelItinerary = (function () {
               " trips, " + segments.length +
               " segments" }] }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1, trips: clone(trips),
           segments: segments.map(function (s) {
@@ -699,6 +734,7 @@ var TravelItinerary = (function () {
           settings: clone(settings), seq: seq,
           counters: clone(stats) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) ||
             !Array.isArray(snap.trips) ||
@@ -796,6 +832,7 @@ var TravelItinerary = (function () {
           segments: segments.length,
           needsHostCheck: needsHostCheck };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

@@ -29,6 +29,7 @@ var state = {
   pending: 0
 };
 
+// fmtValue: formats a value for display.
 function fmtValue(v) {
   if (v === null || v === undefined) return "(none)";
   if (typeof v === "object") {
@@ -65,6 +66,8 @@ function fieldPairs(obj) {
   return pairs;
 }
 
+// panelLines: builds the display lines for a panel.
+// UI: links to refresh-btn, sys-status, sys-clock.
 function panelLines(title, obj, error, maxFields, grow) {
   var out = '    panel' + (grow ? ' grow=1' : '') + ' {\n' +
     '      label "' + title + '" bold\n';
@@ -95,6 +98,8 @@ function panelLines(title, obj, error, maxFields, grow) {
   return out;
 }
 
+// render: renders the interface source for the current state.
+// UI: links to refresh-btn, sys-status, sys-clock.
 function render() {
   return 'window "System" {\n  col gap=2 pad=2 grow=1 {\n' +
     panelLines("System", state.sys, state.sysError, MAX_SYS_FIELDS, true) +
@@ -113,6 +118,7 @@ ui.action("refresh-btn", { label: "Refresh system info",
                            kind: "button" });
 ui.template(render);
 
+// settled: reports whether pending work has settled.
 function settled() {
   state.pending--;
   if (state.pending <= 0) {
@@ -124,6 +130,7 @@ function settled() {
   ui.update();
 }
 
+// load: loads state from the host or a snapshot.
 function load() {
   state.status = "loading...";
   state.pending = 2;

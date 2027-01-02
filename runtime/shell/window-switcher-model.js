@@ -28,17 +28,22 @@
 // truncated, never throws.
 var WindowSwitcherModel = (function () {
   var MAX_WINDOWS = 32;
+  // cleanId: returns the clean id.
   function cleanId(v) {
     if (typeof v !== "string") return null;
     var s = v.replace(/[\x00-\x1f\x7f]/g, "").trim();
     return s && s.length <= 64 ? s : null;
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(/[\x00-\x1f\x7f]/g, "")
       .slice(0, cap);
   }
 
+  // createWindowSwitcher: creates the window switcher model with
+  // validated state and intents.
   function createWindowSwitcher(opts) {
     opts = opts || {};
     var maxWindows = Math.max(1, Math.min(MAX_WINDOWS,
@@ -48,12 +53,14 @@ var WindowSwitcherModel = (function () {
     var cycle = null; // {items:[ids], index, originalId}
     var listeners = [];
 
+    // emit: notifies subscribers of a state change.
     function emit(type, id) {
       var ev = { type: type, id: id || null };
       for (var i = 0; i < listeners.length; i++) {
         try { listeners[i](ev); } catch (e) { /* host bug */ }
       }
     }
+    // meta: returns the meta.
     function meta(id, m) {
       m = m || {};
       var prev = wins[id] || {};
@@ -65,6 +72,7 @@ var WindowSwitcherModel = (function () {
           ? !!m.minimized : !!prev.minimized
       };
     }
+    // drop: handles dropping.
     function drop(id) {
       delete wins[id];
       var at = mru.indexOf(id);
@@ -79,10 +87,12 @@ var WindowSwitcherModel = (function () {
         }
       }
     }
+    // trim: trims.
     function trim() {
       while (mru.length > maxWindows)
         drop(mru[mru.length - 1]);
     }
+    // pub: publishes a state-change notification.
     function pub(id, selected) {
       var w = wins[id];
       return { id: id, title: w ? w.title : id,
@@ -128,23 +138,28 @@ var WindowSwitcherModel = (function () {
           model.noteFocus(focusedId);
         return true;
       },
+      // remove: removes.
       remove: function (id) {
         id = cleanId(id);
         if (!id || !wins[id]) return false;
         drop(id);
         return true;
       },
+      // setMinimized: sets the minimized.
       setMinimized: function (id, minimized) {
         id = cleanId(id);
         if (!id || !wins[id]) return false;
         wins[id].minimized = !!minimized;
         return true;
       },
+      // mru: returns the mru.
       mru: function () { return mru.slice(); },
+      // currentId: returns the current id.
       currentId: function () {
         return mru.length ? mru[0] : null;
       },
 
+      // begin: begins.
       begin: function (dir) {
         if (cycle) return model.cycle(dir);
         if (mru.length === 0) return null;
@@ -156,6 +171,7 @@ var WindowSwitcherModel = (function () {
         emit("switch-begin", items[index]);
         return model.view();
       },
+      // cycle: returns the cycle.
       cycle: function (dir) {
         if (!cycle) return model.begin(dir);
         var n = cycle.items.length;
@@ -166,10 +182,12 @@ var WindowSwitcherModel = (function () {
           cycle.items[cycle.index] || null);
         return model.view();
       },
+      // selectedId: returns the selected id.
       selectedId: function () {
         return cycle && cycle.items.length
           ? cycle.items[cycle.index] : null;
       },
+      // commit: commits.
       commit: function () {
         if (!cycle) return null;
         var id = model.selectedId();
@@ -182,6 +200,7 @@ var WindowSwitcherModel = (function () {
         return { type: "focus-window", id: id,
           restore: restore };
       },
+      // cancel: cancels.
       cancel: function () {
         if (!cycle) return null;
         var originalId = cycle.originalId;
@@ -189,7 +208,10 @@ var WindowSwitcherModel = (function () {
         emit("switch-cancel", originalId);
         return { type: "switch-cancel", id: originalId };
       },
+      // active: returns the active entry.
       active: function () { return !!cycle; },
+      // view: builds the read-only view of the current state.
+      // UI: window switcher surface descriptor/view.
       view: function () {
         var items = cycle ? cycle.items : mru;
         var out = [];
@@ -206,6 +228,8 @@ var WindowSwitcherModel = (function () {
           items: out
         };
       },
+      // handleKey: handles the key.
+      // UI: window switcher element events.
       handleKey: function (name) {
         if (name === "alt-tab")
           return cycle ? model.cycle(1) : model.begin(1);
@@ -230,6 +254,7 @@ var WindowSwitcherModel = (function () {
         return { maxWindows: maxWindows,
           mru: mru.slice(), windows: list };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!snap || typeof snap !== "object" ||
             Array.isArray(snap) ||
@@ -264,6 +289,7 @@ var WindowSwitcherModel = (function () {
         return { ok: true, snapshot: model.snapshot(),
           view: model.view() };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         listeners.push(fn);
         return function () {

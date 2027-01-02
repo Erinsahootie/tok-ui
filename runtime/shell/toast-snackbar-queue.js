@@ -29,17 +29,24 @@ var ToastSnackbarQueue = (function () {
   var DEFAULT_MS = { info: 4000, success: 4000,
     warning: 6000, error: 8000 };
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
   }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(v, depth) {
     if (!isObj(v) && !Array.isArray(v)) return false;
     if (depth > 8) return true;
@@ -51,16 +58,21 @@ var ToastSnackbarQueue = (function () {
     }
     return false;
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(/[\u0000-\u001f\u007f]/g, " ")
       .replace(/\s+/g, " ")
       .replace(/^\s+|\s+$/g, "").slice(0, cap);
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
 
+  // createToastSnackbarQueue: creates the toast snackbar queue model
+  // with validated state and intents.
   function createToastSnackbarQueue(opts) {
     opts = isObj(opts) && !hasSecret(opts, 0)
       ? opts : {};
@@ -82,6 +94,7 @@ var ToastSnackbarQueue = (function () {
       dropped: 0, invalid: 0 };
     var listeners = [];
 
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       return { ok: false, error: code,
@@ -91,11 +104,13 @@ var ToastSnackbarQueue = (function () {
             ? input.slice(0, 64) : null,
           atMs: num(nowMs) }] };
     }
+    // find: finds an entry by id.
     function find(id) {
       for (var i = 0; i < items.length; i++)
         if (items[i].id === id) return items[i];
       return null;
     }
+    // visibleItems: reports whether it is visible the items.
     function visibleItems() {
       return items.filter(function (t) {
         return t.state === "visible";
@@ -104,6 +119,7 @@ var ToastSnackbarQueue = (function () {
           a.seq - b.seq;
       });
     }
+    // queuedItems: returns the queued items.
     function queuedItems() {
       return items.filter(function (t) {
         return t.state === "queued";
@@ -112,6 +128,7 @@ var ToastSnackbarQueue = (function () {
           a.seq - b.seq;
       });
     }
+    // showIntent: shows the intent.
     function showIntent(t, nowMs) {
       return { type: "toast-show", id: t.id,
         kind: t.kind, message: t.message,
@@ -140,12 +157,14 @@ var ToastSnackbarQueue = (function () {
       }
       return out;
     }
+    // remove: removes.
     function remove(t) {
       items = items.filter(function (x) {
         return x !== t;
       });
     }
 
+    // push: pushes.
     function push(raw) {
       raw = isObj(raw) ? raw : {};
       var message = cleanText(raw.message, 240);
@@ -248,6 +267,7 @@ var ToastSnackbarQueue = (function () {
         intents: intents };
     }
 
+    // dismiss: dismisses.
     function dismiss(raw) {
       raw = isObj(raw) ? raw : {};
       var t = find(raw.id);
@@ -269,6 +289,7 @@ var ToastSnackbarQueue = (function () {
       return { ok: true, id: t.id, intents: intents };
     }
 
+    // act: returns the act.
     function act(raw) {
       raw = isObj(raw) ? raw : {};
       var t = find(raw.id);
@@ -321,6 +342,7 @@ var ToastSnackbarQueue = (function () {
         remainingMs: t.remainingMs, intents: [] };
     }
 
+    // tick: advances time-based state to the caller-supplied time.
     function tick(nowMs) {
       if (num(nowMs) === null)
         return { ok: false, error: "bad-clock",
@@ -350,6 +372,7 @@ var ToastSnackbarQueue = (function () {
         intents: intents };
     }
 
+    // clear: clears.
     function clear(raw) {
       raw = isObj(raw) ? raw : {};
       var n = items.length;
@@ -360,6 +383,7 @@ var ToastSnackbarQueue = (function () {
           atMs: num(raw.nowMs) }] : [] };
     }
 
+    // itemView: returns the item view.
     function itemView(t, nowMs) {
       var remaining = t.paused ? t.remainingMs
         : t.expiresAtMs !== null &&
@@ -376,6 +400,8 @@ var ToastSnackbarQueue = (function () {
         action: t.action ? clone(t.action) : null,
         dedupeKey: t.dedupeKey };
     }
+    // view: builds the read-only view of the current state.
+    // UI: toast snackbar queue surface descriptor/view.
     function view(nowMs) {
       return { mode: mode, position: position,
         maxVisible: maxVisible, maxQueue: maxQueue,
@@ -392,6 +418,8 @@ var ToastSnackbarQueue = (function () {
       push: push, show: push, dismiss: dismiss,
       act: act, setPaused: setPaused, tick: tick,
       clear: clear, view: view,
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: toast snackbar queue surface descriptor/view.
       descriptor: function () {
         var v = view(lastNow), kids = [];
         v.visible.forEach(function (t) {
@@ -420,6 +448,8 @@ var ToastSnackbarQueue = (function () {
           children: [{ kind: "col",
             children: kids }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1, mode: mode,
           position: position, maxVisible: maxVisible,
@@ -432,6 +462,7 @@ var ToastSnackbarQueue = (function () {
           }),
           stats: clone(stats) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) || hasSecret(snap, 0) ||
             !Array.isArray(snap.items) ||
@@ -498,6 +529,7 @@ var ToastSnackbarQueue = (function () {
           visible: visibleItems().length,
           queued: queuedItems().length };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

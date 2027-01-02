@@ -37,20 +37,27 @@ var TerminalTabsModel = (function () {
   var MAX_TABS = 16, MAX_PANES = 8, MAX_LINES = 500;
   var DIVIDER = 4;
 
+  // clean: returns trimmed, control-character-free text capped in
+  // length, or null.
   function clean(v, max) {
     var s = String(v == null ? "" : v)
       .replace(/[\u0000-\u001f\u007f]/g, " ")
       .replace(/^\s+|\s+$/g, "");
     return s.length > max ? s.slice(0, max) : s;
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v, fb) {
     var n = Number(v);
     return isFinite(n) ? n : fb;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : (v > hi ? hi : v);
   }
 
+  // createTerminalTabs: creates the terminal tabs model with validated
+  // state and intents.
   function createTerminalTabs(opts) {
     opts = opts || {};
     var maxLines = clamp(Math.floor(
@@ -62,11 +69,13 @@ var TerminalTabsModel = (function () {
     var searchState = null; // {query, matches, index}
     var listeners = [];
 
+    // emit: notifies subscribers of a state change.
     function emit(ev) {
       for (var i = 0; i < listeners.length; i++) {
         try { listeners[i](ev); } catch (e) { /* host */ }
       }
     }
+    // newPane: returns the new pane.
     function newPane(title, cwd) {
       paneSeq++;
       return { kind: "pane", id: "pane-" + paneSeq,
@@ -74,17 +83,20 @@ var TerminalTabsModel = (function () {
         cwd: clean(cwd || "", 256), lines: [],
         activity: false, bell: false, exited: null };
     }
+    // findTab: finds the tab.
     function findTab(id) {
       for (var i = 0; i < tabs.length; i++)
         if (tabs[i].id === id) return tabs[i];
       return null;
     }
+    // leaves: returns the leaves.
     function leaves(node, out) {
       out = out || [];
       if (node.kind === "pane") out.push(node);
       else { leaves(node.a, out); leaves(node.b, out); }
       return out;
     }
+    // findPane: finds the pane.
     function findPane(paneId) {
       for (var i = 0; i < tabs.length; i++) {
         var ls = leaves(tabs[i].root);
@@ -110,6 +122,7 @@ var TerminalTabsModel = (function () {
       }
       return false;
     }
+    // findSplit: finds the split.
     function findSplit(tab, splitId) {
       var stack = [tab.root];
       while (stack.length) {
@@ -120,6 +133,7 @@ var TerminalTabsModel = (function () {
       }
       return null;
     }
+    // parentSplit: splits the parent.
     function parentSplit(tab, paneId) {
       var stack = [tab.root];
       while (stack.length) {
@@ -130,6 +144,7 @@ var TerminalTabsModel = (function () {
       }
       return null;
     }
+    // layoutNode: lays out the node.
     function layoutNode(node, x, y, w, h, panes, dividers) {
       if (node.kind === "pane") {
         panes.push({ paneId: node.id, x: x, y: y, w: w, h: h,
@@ -158,6 +173,7 @@ var TerminalTabsModel = (function () {
           h - ah - DIVIDER, panes, dividers);
       }
     }
+    // tabView: returns the tab view.
     function tabView(tab) {
       var ls = leaves(tab.root);
       return { id: tab.id, title: tab.title,
@@ -174,6 +190,7 @@ var TerminalTabsModel = (function () {
             exited: p.exited, lineCount: p.lines.length };
         }) };
     }
+    // focusPane: focuses the pane.
     function focusPane(tab, paneId) {
       tab.focusPaneId = paneId;
       var found = findPane(paneId);
@@ -184,6 +201,7 @@ var TerminalTabsModel = (function () {
     }
 
     var model = {
+      // openTab: opens the tab.
       openTab: function (title, cwd) {
         if (tabs.length >= MAX_TABS)
           return { ok: false, reason: "tab-cap" };
@@ -199,6 +217,7 @@ var TerminalTabsModel = (function () {
         emit(intent);
         return { ok: true, tab: tabView(tab), intent: intent };
       },
+      // closeTab: closes the tab.
       closeTab: function (id) {
         var tab = findTab(id || activeId);
         if (!tab) return { ok: false, reason: "unknown-tab" };
@@ -216,6 +235,7 @@ var TerminalTabsModel = (function () {
         return { ok: true, closed: tab.id,
           activeId: activeId, intents: intents };
       },
+      // selectTab: selects the tab.
       selectTab: function (id) {
         var tab = findTab(id);
         if (!tab) return { ok: false, reason: "unknown-tab" };
@@ -223,6 +243,7 @@ var TerminalTabsModel = (function () {
         focusPane(tab, tab.focusPaneId);
         return { ok: true, tab: tabView(tab) };
       },
+      // nextTab: returns the next tab.
       nextTab: function (delta) {
         if (!tabs.length) return null;
         var at = 0;
@@ -233,6 +254,7 @@ var TerminalTabsModel = (function () {
           tabs.length;
         return model.selectTab(tabs[at].id).tab;
       },
+      // moveTab: moves the tab.
       moveTab: function (id, toIndex) {
         var tab = findTab(id);
         if (!tab) return { ok: false, reason: "unknown-tab" };
@@ -243,6 +265,7 @@ var TerminalTabsModel = (function () {
         return { ok: true,
           order: tabs.map(function (t) { return t.id; }) };
       },
+      // renameTab: renames the tab.
       renameTab: function (id, title) {
         var tab = findTab(id);
         if (!tab) return { ok: false, reason: "unknown-tab" };
@@ -281,6 +304,7 @@ var TerminalTabsModel = (function () {
           paneId: fresh.id, intent: intent,
           tab: tabView(found.tab) };
       },
+      // closePane: closes the pane.
       closePane: function (paneId) {
         var found = findPane(paneId);
         if (!found) return { ok: false, reason: "unknown-pane" };
@@ -304,6 +328,7 @@ var TerminalTabsModel = (function () {
           focusPaneId: tab.focusPaneId, intents: [intent],
           tab: tabView(tab) };
       },
+      // resizeSplit: resizes the split.
       resizeSplit: function (splitId, ratio) {
         for (var i = 0; i < tabs.length; i++) {
           var node = findSplit(tabs[i], splitId);
@@ -316,6 +341,7 @@ var TerminalTabsModel = (function () {
         }
         return { ok: false, reason: "unknown-split" };
       },
+      // focusPane: focuses the pane.
       focusPane: function (paneId) {
         var found = findPane(paneId);
         if (!found) return { ok: false, reason: "unknown-pane" };
@@ -324,6 +350,7 @@ var TerminalTabsModel = (function () {
         return { ok: true, tabId: found.tab.id,
           paneId: paneId };
       },
+      // layout: lays out.
       layout: function (tabId, w, h) {
         var tab = findTab(tabId || activeId);
         if (!tab) return null;
@@ -370,6 +397,7 @@ var TerminalTabsModel = (function () {
         if (!best) return { ok: false, reason: "no-neighbour" };
         return model.focusPane(best.paneId);
       },
+      // setPaneTitle: sets the pane title.
       setPaneTitle: function (paneId, title, cwd) {
         var found = findPane(paneId);
         if (!found) return { ok: false, reason: "unknown-pane" };
@@ -380,6 +408,7 @@ var TerminalTabsModel = (function () {
         return { ok: true, paneId: paneId,
           title: found.pane.title, cwd: found.pane.cwd };
       },
+      // noteActivity: returns the note activity.
       noteActivity: function (paneId, bell) {
         var found = findPane(paneId);
         if (!found) return { ok: false, reason: "unknown-pane" };
@@ -390,6 +419,7 @@ var TerminalTabsModel = (function () {
         return { ok: true, activity: found.pane.activity,
           bell: found.pane.bell };
       },
+      // noteExit: returns the note exit.
       noteExit: function (paneId, code) {
         var found = findPane(paneId);
         if (!found) return { ok: false, reason: "unknown-pane" };
@@ -398,6 +428,7 @@ var TerminalTabsModel = (function () {
         return { ok: true, paneId: paneId,
           exited: found.pane.exited };
       },
+      // feedLines: returns the feed lines.
       feedLines: function (paneId, lines) {
         var found = findPane(paneId);
         if (!found) return { ok: false, reason: "unknown-pane" };
@@ -462,6 +493,7 @@ var TerminalTabsModel = (function () {
           index: searchState.index,
           current: matches[0] || null };
       },
+      // stepMatch: steps the match.
       stepMatch: function (delta) {
         if (!searchState || !searchState.matches.length)
           return { ok: false, reason: "no-matches" };
@@ -474,10 +506,13 @@ var TerminalTabsModel = (function () {
         return { ok: true, index: searchState.index,
           count: n, current: cur };
       },
+      // clearSearch: clears the search.
       clearSearch: function () {
         searchState = null;
         return { ok: true };
       },
+      // view: builds the read-only view of the current state.
+      // UI: terminal tabs surface descriptor/view.
       view: function () {
         return { activeId: activeId,
           tabs: tabs.map(tabView),
@@ -486,7 +521,10 @@ var TerminalTabsModel = (function () {
             count: searchState.matches.length,
             index: searchState.index } : null };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
+        // pack: returns the pack.
         function pack(node) {
           if (node.kind === "pane")
             return { kind: "pane", title: node.title,
@@ -503,12 +541,14 @@ var TerminalTabsModel = (function () {
             return { title: t.title, root: pack(t.root) };
           }) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!snap || typeof snap !== "object" ||
             !Array.isArray(snap.tabs))
           return { ok: false, errors: ["not-an-object"] };
         tabs = []; activeId = null; searchState = null;
         var errors = [];
+        // unpack: returns the unpack.
         function unpack(node, depth) {
           if (!node || depth > 8) return null;
           if (node.kind === "pane")
@@ -548,6 +588,7 @@ var TerminalTabsModel = (function () {
         return { ok: errors.length === 0, errors: errors,
           view: model.view() };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         listeners.push(fn);
         return function () {

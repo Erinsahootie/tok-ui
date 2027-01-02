@@ -16,35 +16,46 @@ var StudyFlashcards = (function () {
   var MAX_HISTORY = 1024, MAX_QUEUE = 500;
   var GRADES = ["again", "hard", "good", "easy"];
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
   }
+  // intIn: returns an integer in an inclusive range, or null.
   function intIn(v, lo, hi, fallback) {
     var n = num(v);
     return n === null ? fallback
       : clamp(Math.floor(n), lo, hi);
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(
       /[\u0000-\u0008\u000b-\u001f\u007f]/g, " ")
       .slice(0, cap);
   }
+  // oneLine: collapses text to a single trimmed line.
   function oneLine(v, cap) {
     return cleanText(v, cap).replace(/\s+/g, " ")
       .replace(/^\s+|\s+$/g, "");
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
+  // tagList: tags the list.
   function tagList(raw, cap) {
     var out = [], seen = Object.create(null);
     if (!Array.isArray(raw)) return out;
@@ -57,6 +68,7 @@ var StudyFlashcards = (function () {
     });
     return out;
   }
+  // daysFromCivil: returns the days from civil.
   function daysFromCivil(y, m, d) {
     y -= m <= 2 ? 1 : 0;
     var era = Math.floor((y >= 0 ? y : y - 399) /
@@ -68,6 +80,7 @@ var StudyFlashcards = (function () {
       Math.floor(yoe / 100) + doy;
     return era * 146097 + doe - 719468;
   }
+  // civilFromDays: converts a day count to a civil date.
   function civilFromDays(z) {
     z += 719468;
     var era = Math.floor((z >= 0 ? z : z - 146096) /
@@ -85,11 +98,13 @@ var StudyFlashcards = (function () {
     var m = mp + (mp < 10 ? 3 : -9);
     return { y: y + (m <= 2 ? 1 : 0), m: m, d: d };
   }
+  // pad: zero-pads a number to two digits.
   function pad(n, w) {
     var s = String(n);
     while (s.length < w) s = "0" + s;
     return s;
   }
+  // parseDate: parses the date.
   function parseDate(v) {
     if (typeof v !== "string") return null;
     var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
@@ -103,12 +118,15 @@ var StudyFlashcards = (function () {
       return null;
     return days;
   }
+  // formatDate: formats the date.
   function formatDate(days) {
     var c = civilFromDays(days);
     return pad(c.y, 4) + "-" + pad(c.m, 2) + "-" +
       pad(c.d, 2);
   }
 
+  // createStudyFlashcards: creates the study flashcards model with
+  // validated state and intents.
   function createStudyFlashcards(opts) {
     opts = isObj(opts) ? opts : {};
     var settings = {
@@ -126,6 +144,7 @@ var StudyFlashcards = (function () {
       invalid: 0 };
     var listeners = [];
 
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       return { ok: false, error: code,
@@ -135,6 +154,7 @@ var StudyFlashcards = (function () {
             ? input.slice(0, 64) : null,
           atMs: num(nowMs) }] };
     }
+    // findDeck: finds the deck.
     function findDeck(id) {
       var found = null;
       decks.forEach(function (d) {
@@ -142,6 +162,7 @@ var StudyFlashcards = (function () {
       });
       return found;
     }
+    // findCard: finds the card.
     function findCard(id) {
       var found = null;
       cards.forEach(function (c) {
@@ -149,6 +170,7 @@ var StudyFlashcards = (function () {
       });
       return found;
     }
+    // deckOp: returns the deck op.
     function deckOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "list";
@@ -236,6 +258,7 @@ var StudyFlashcards = (function () {
           atMs: num(raw.nowMs) }] };
     }
 
+    // cleanCard: returns the clean card.
     function cleanCard(raw, deckId, date) {
       raw = isObj(raw) ? raw : {};
       var front = cleanText(raw.front, 2000)
@@ -253,10 +276,12 @@ var StudyFlashcards = (function () {
         reps: 0, lapses: 0,
         dueDate: date, lastGrade: null } };
     }
+    // frontKey: returns the front key.
     function frontKey(card) {
       return card.deckId + "|" +
         card.front.toLowerCase().replace(/\s+/g, " ");
     }
+    // addCard: adds the card.
     function addCard(rawCard, deckId, date) {
       var cleaned = cleanCard(rawCard, deckId, date);
       if (cleaned.error) return cleaned;
@@ -272,6 +297,7 @@ var StudyFlashcards = (function () {
       cards.push(cleaned.card);
       return { card: cleaned.card };
     }
+    // cardOp: returns the card op.
     function cardOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "list";
@@ -388,6 +414,7 @@ var StudyFlashcards = (function () {
           atMs: num(raw.nowMs) }] };
     }
 
+    // dueQueue: queues the due.
     function dueQueue(date, deckId) {
       var days = parseDate(date);
       var deck = deckId ? findDeck(deckId) : null;
@@ -422,6 +449,7 @@ var StudyFlashcards = (function () {
         dueReviews: due.length,
         dueNew: fresh.length };
     }
+    // applyGrade: applies the grade.
     function applyGrade(card, grade, date) {
       var days = parseDate(date);
       var prevInterval = card.intervalDays;
@@ -468,6 +496,7 @@ var StudyFlashcards = (function () {
         3650);
       card.lastGrade = grade;
     }
+    // reviewView: reviews the view.
     function reviewView() {
       if (!review) return null;
       var card = review.queue.length
@@ -483,6 +512,7 @@ var StudyFlashcards = (function () {
           back: review.revealed ? card.back : null,
           state: card.state } : null };
     }
+    // reviewOp: reviews the op.
     function reviewOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "queue";
@@ -650,6 +680,7 @@ var StudyFlashcards = (function () {
       return invalid("bad-action", action, raw.nowMs);
     }
 
+    // focusElapsed: focuses the elapsed.
     function focusElapsed(nowMs) {
       if (!focus) return 0;
       var elapsed = focus.elapsedMs;
@@ -660,6 +691,7 @@ var StudyFlashcards = (function () {
           focus.startedAtMs);
       return elapsed;
     }
+    // sessionOp: returns the session op.
     function sessionOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "view";
@@ -706,6 +738,7 @@ var StudyFlashcards = (function () {
           focus.startedAtMs = null;
         } else if (action === "tick" &&
             focus.state === "active") {
+          // phaseMs: returns the phase ms.
           var phaseMs = (focus.phase === "focus"
             ? focus.focusMinutes
             : focus.breakMinutes) * 60000;
@@ -742,6 +775,7 @@ var StudyFlashcards = (function () {
       return invalid("bad-action", action, raw.nowMs);
     }
 
+    // exportStudy: exports the study.
     function exportStudy(raw) {
       raw = isObj(raw) ? raw : {};
       var format = raw.format || "tsv";
@@ -787,6 +821,8 @@ var StudyFlashcards = (function () {
       deckOp: deckOp, cardOp: cardOp,
       reviewOp: reviewOp, sessionOp: sessionOp,
       exportStudy: exportStudy,
+      // view: builds the read-only view of the current state.
+      // UI: study flashcards surface descriptor/view.
       view: function () {
         return { decks: clone(decks),
           cards: cards.length,
@@ -795,12 +831,16 @@ var StudyFlashcards = (function () {
           settings: clone(settings),
           counters: clone(stats) };
       },
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: study flashcards surface descriptor/view.
       descriptor: function () {
         return { kind: "panel", id: "study-flashcards",
           children: [{ kind: "col", children: [
             { kind: "label", label: decks.length +
               " decks, " + cards.length + " cards" }] }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         var snapReview = null;
         if (review && review.state === "active") {
@@ -821,6 +861,7 @@ var StudyFlashcards = (function () {
           settings: clone(settings), seq: seq,
           counters: clone(stats) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) ||
             !Array.isArray(snap.decks) ||
@@ -928,6 +969,7 @@ var StudyFlashcards = (function () {
           reviewPaused: reviewPaused,
           focusPaused: focusPaused };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

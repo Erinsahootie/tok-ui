@@ -22,17 +22,24 @@ var TagChipTokenInput = (function () {
   var EMAIL_RE =
     /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
   }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(v, depth) {
     if (!isObj(v) && !Array.isArray(v)) return false;
     if (depth > 8) return true;
@@ -44,16 +51,21 @@ var TagChipTokenInput = (function () {
     }
     return false;
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(/[\u0000-\u001f\u007f]/g, " ")
       .replace(/\s+/g, " ")
       .replace(/^\s+|\s+$/g, "").slice(0, cap);
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
 
+  // createTagChipTokenInput: creates the tag chip token input model with
+  // validated state and intents.
   function createTagChipTokenInput(opts) {
     opts = isObj(opts) && !hasSecret(opts, 0)
       ? opts : {};
@@ -63,6 +75,7 @@ var TagChipTokenInput = (function () {
       moved: 0, rejected: 0, invalid: 0 };
     var listeners = [];
 
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       return { ok: false, error: code,
@@ -72,6 +85,7 @@ var TagChipTokenInput = (function () {
             ? input.slice(0, 64) : null,
           atMs: num(nowMs) }] };
     }
+    // normalize: normalises a value into the model form.
     function normalize(field, raw) {
       var v = cleanText(raw, 256);
       if (field.stripHash && v.charAt(0) === "#")
@@ -84,6 +98,7 @@ var TagChipTokenInput = (function () {
         v = v.toLowerCase();
       return v;
     }
+    // keyOf: returns the key of.
     function keyOf(field, v) {
       return field.caseSensitive ? v
         : v.toLowerCase();
@@ -107,6 +122,7 @@ var TagChipTokenInput = (function () {
         return "field-full";
       return null;
     }
+    // defineField: returns the define field.
     function defineField(raw) {
       raw = isObj(raw) ? raw : {};
       if (!ID_RE.test(raw.id || "") ||
@@ -163,6 +179,7 @@ var TagChipTokenInput = (function () {
         tags: row.tags.slice(), rejected: rejected,
         intents: [] };
     }
+    // fieldView: returns the field view.
     function fieldView(f) {
       var shown = f.maxVisible > 0 &&
           f.tags.length > f.maxVisible
@@ -183,6 +200,7 @@ var TagChipTokenInput = (function () {
         disabled: f.disabled,
         full: f.tags.length >= f.maxTags };
     }
+    // addOne: adds the one.
     function addOne(field, rawValue, via, nowMs) {
       var v = normalize(field, rawValue);
       var err = validate(field, v);
@@ -202,6 +220,7 @@ var TagChipTokenInput = (function () {
           via: via || "program",
           atMs: num(nowMs) }] };
     }
+    // addTag: adds the tag.
     function addTag(raw) {
       raw = isObj(raw) ? raw : {};
       var field = fieldById[raw.id];
@@ -246,6 +265,7 @@ var TagChipTokenInput = (function () {
         added: added, rejected: rejected,
         tags: field.tags.slice(), intents: intents };
     }
+    // removeTag: removes the tag.
     function removeTag(raw) {
       raw = isObj(raw) ? raw : {};
       var field = fieldById[raw.id];
@@ -277,6 +297,7 @@ var TagChipTokenInput = (function () {
           via: raw.via || "program",
           atMs: num(raw.nowMs) }] };
     }
+    // editTag: tags the edit.
     function editTag(raw) {
       raw = isObj(raw) ? raw : {};
       var field = fieldById[raw.id];
@@ -309,6 +330,7 @@ var TagChipTokenInput = (function () {
           tags: field.tags.slice(),
           atMs: num(raw.nowMs) }] };
     }
+    // moveTag: moves the tag.
     function moveTag(raw) {
       raw = isObj(raw) ? raw : {};
       var field = fieldById[raw.id];
@@ -333,6 +355,7 @@ var TagChipTokenInput = (function () {
           tags: field.tags.slice(),
           atMs: num(raw.nowMs) }] };
     }
+    // clearTags: clears the tags.
     function clearTags(raw) {
       raw = isObj(raw) ? raw : {};
       var field = fieldById[raw.id];
@@ -347,6 +370,7 @@ var TagChipTokenInput = (function () {
           id: field.id, cleared: n, tags: [],
           atMs: num(raw.nowMs) }] : [] };
     }
+    // setInput: sets the input.
     function setInput(raw) {
       raw = isObj(raw) ? raw : {};
       var field = fieldById[raw.id];
@@ -383,6 +407,7 @@ var TagChipTokenInput = (function () {
       prefix.sort(); inside.sort();
       return prefix.concat(inside).slice(0, 8);
     }
+    // acceptSuggestion: accepts the suggestion.
     function acceptSuggestion(raw) {
       raw = isObj(raw) ? raw : {};
       var field = fieldById[raw.id];
@@ -400,6 +425,7 @@ var TagChipTokenInput = (function () {
       return addTag({ id: raw.id, value: pick,
         via: "suggestion", nowMs: raw.nowMs });
     }
+    // keyInput: returns the key input.
     function keyInput(raw) {
       raw = isObj(raw) ? raw : {};
       var field = fieldById[raw.id];
@@ -464,6 +490,8 @@ var TagChipTokenInput = (function () {
     (Array.isArray(opts.fields) ? opts.fields : [])
       .forEach(defineField);
 
+    // view: builds the read-only view of the current state.
+    // UI: tag chip token input surface descriptor/view.
     function view() {
       return { fields: fields.map(fieldView),
         stats: clone(stats) };
@@ -475,6 +503,8 @@ var TagChipTokenInput = (function () {
       clearTags: clearTags, setInput: setInput,
       acceptSuggestion: acceptSuggestion,
       keyInput: keyInput, view: view,
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: tag chip token input surface descriptor/view.
       descriptor: function () {
         var v = view(), kids = [];
         v.fields.forEach(function (f) {
@@ -499,6 +529,8 @@ var TagChipTokenInput = (function () {
           children: [{ kind: "col",
             children: kids }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1,
           fields: fields.map(function (f) {
@@ -516,6 +548,7 @@ var TagChipTokenInput = (function () {
           }),
           stats: clone(stats) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) || hasSecret(snap, 0) ||
             !Array.isArray(snap.fields))
@@ -534,6 +567,7 @@ var TagChipTokenInput = (function () {
           });
         return { ok: true, fields: fields.length };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

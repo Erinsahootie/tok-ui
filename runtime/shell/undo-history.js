@@ -37,10 +37,13 @@ var UndoHistory = (function () {
     "token|api[-_]?key|credential|private[-_]?key",
     "i");
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // text: returns display text for a value.
   function text(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(/[\x00-\x1f\x7f]/g, " ")
@@ -83,11 +86,14 @@ var UndoHistory = (function () {
     }
     return out;
   }
+  // payload: returns the payload.
   function payload(v) {
     if (!isObj(v)) return undefined;
     return cleanPayload(v, 0, []);
   }
 
+  // createUndoHistory: creates the undo history model with validated
+  // state and intents.
   function createUndoHistory(opts) {
     opts = isObj(opts) ? opts : {};
     var cap = opts.cap > 0
@@ -106,17 +112,20 @@ var UndoHistory = (function () {
     var openGroup = null; // {label, owner, items:[]}
     var listeners = [];
 
+    // emit: notifies subscribers of a state change.
     function emit(event) {
       listeners.slice().forEach(function (fn) {
         try { fn(event); } catch (e) { /* host bug */ }
       });
     }
+    // summarize: summarizes.
     function summarize(e) {
       return { id: e.id, owner: e.owner,
         label: e.label, atMs: e.atMs,
         merges: e.merges,
         groupSize: e.group ? e.group.length : 1 };
     }
+    // evict: evicts.
     function evict() {
       while (entries.length > cap) {
         entries.shift();
@@ -126,6 +135,7 @@ var UndoHistory = (function () {
         else checkpointLost = true;
       }
     }
+    // normalizeRecord: normalizes the record.
     function normalizeRecord(raw) {
       if (!isObj(raw)) return null;
       var owner = text(raw.owner, 64);
@@ -144,6 +154,7 @@ var UndoHistory = (function () {
             isFinite(raw.atMs) ? raw.atMs : 0 };
     }
 
+    // record: records an entry or event.
     function record(raw) {
       var rec = normalizeRecord(raw);
       if (!rec)
@@ -192,6 +203,7 @@ var UndoHistory = (function () {
         coalesced: false, droppedRedo: droppedRedo };
     }
 
+    // beginGroup: begins the group.
     function beginGroup(raw) {
       raw = isObj(raw) ? raw : {};
       if (openGroup)
@@ -205,6 +217,7 @@ var UndoHistory = (function () {
         items: [] };
       return { ok: true, label: label };
     }
+    // endGroup: ends the group.
     function endGroup(raw) {
       raw = isObj(raw) ? raw : {};
       if (!openGroup)
@@ -233,6 +246,7 @@ var UndoHistory = (function () {
         groupSize: group.items.length,
         droppedRedo: droppedRedo };
     }
+    // cancelGroup: cancels the group.
     function cancelGroup() {
       if (!openGroup)
         return { ok: false, error: "no-open-group" };
@@ -241,6 +255,7 @@ var UndoHistory = (function () {
       return { ok: true, discarded: size };
     }
 
+    // step: steps.
     function step(direction) {
       if (openGroup)
         return { ok: false, error: "group-open" };
@@ -297,6 +312,8 @@ var UndoHistory = (function () {
         owner: owner, blockers: blockers };
     }
 
+    // descriptor: builds the interface descriptor for the current state.
+    // UI: undo history surface descriptor/view.
     function descriptor() {
       var undoEntry = pointer > 0
         ? entries[pointer - 1] : null;
@@ -327,23 +344,30 @@ var UndoHistory = (function () {
       beginGroup: beginGroup,
       endGroup: endGroup,
       cancelGroup: cancelGroup,
+      // undo: undoes the last change.
       undo: function () { return step(-1); },
+      // redo: redoes the last undone change.
       redo: function () { return step(1); },
       undoFor: undoFor,
+      // canUndo: reports whether undo is available.
       canUndo: function () {
         return !openGroup && pointer > 0;
       },
+      // canRedo: reports whether redo is available.
       canRedo: function () {
         return !openGroup && pointer < entries.length;
       },
+      // peekUndo: undoes the peek.
       peekUndo: function () {
         return pointer > 0
           ? summarize(entries[pointer - 1]) : null;
       },
+      // peekRedo: redoes the peek.
       peekRedo: function () {
         return pointer < entries.length
           ? summarize(entries[pointer]) : null;
       },
+      // list: builds a descriptor list node.
       list: function (owner) {
         return entries.map(function (e, i) {
           var s = summarize(e);
@@ -353,14 +377,17 @@ var UndoHistory = (function () {
           return !owner || s.owner === owner;
         });
       },
+      // markCheckpoint: returns the mark checkpoint.
       markCheckpoint: function () {
         checkpoint = pointer;
         checkpointLost = false;
         return { ok: true, checkpoint: checkpoint };
       },
+      // isDirty: reports whether the dirty condition holds.
       isDirty: function () {
         return checkpointLost || pointer !== checkpoint;
       },
+      // clear: clears.
       clear: function (owner) {
         if (openGroup)
           return { ok: false, error: "group-open" };
@@ -386,6 +413,7 @@ var UndoHistory = (function () {
           error: "owner-clear-would-break-order",
           owner: owner, entries: mine.length };
       },
+      // stats: returns counts summarising the model state.
       stats: function () {
         return { entries: entries.length,
           pointer: pointer, cap: cap,
@@ -394,6 +422,8 @@ var UndoHistory = (function () {
           groupOpen: !!openGroup };
       },
       descriptor: descriptor,
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1, cap: cap,
           pointer: pointer, checkpoint: checkpoint,
@@ -408,6 +438,7 @@ var UndoHistory = (function () {
               group: e.group };
           }) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap))
           return { ok: false, error: "bad-snapshot" };
@@ -473,6 +504,7 @@ var UndoHistory = (function () {
           entries: entries.length,
           pointer: pointer };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

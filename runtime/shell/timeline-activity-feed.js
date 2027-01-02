@@ -21,17 +21,24 @@ var TimelineActivityFeed = (function () {
   var REACTIONS = { like: 1, heart: 1,
     celebrate: 1 };
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
   }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(v, depth) {
     if (!isObj(v) && !Array.isArray(v)) return false;
     if (depth > 8) return true;
@@ -43,19 +50,24 @@ var TimelineActivityFeed = (function () {
     }
     return false;
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(/[\u0000-\u001f\u007f]/g, " ")
       .replace(/\s+/g, " ")
       .replace(/^\s+|\s+$/g, "").slice(0, cap);
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
+  // dayLabel: labels the day.
   function dayLabel(atMs) {
     return new Date(Math.floor(atMs / 86400000) *
       86400000).toISOString().slice(0, 10);
   }
+  // relativeText: returns the relative text.
   function relativeText(atMs, nowMs) {
     if (num(nowMs) === null) return "";
     var diff = nowMs - atMs;
@@ -68,6 +80,8 @@ var TimelineActivityFeed = (function () {
     return Math.floor(diff / 86400000) + "d ago";
   }
 
+  // createTimelineActivityFeed: creates the timeline activity feed model
+  // with validated state and intents.
   function createTimelineActivityFeed(opts) {
     opts = isObj(opts) && !hasSecret(opts, 0)
       ? opts : {};
@@ -79,6 +93,7 @@ var TimelineActivityFeed = (function () {
       invalid: 0 };
     var listeners = [];
 
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       return { ok: false, error: code,
@@ -88,6 +103,7 @@ var TimelineActivityFeed = (function () {
             ? input.slice(0, 64) : null,
           atMs: num(nowMs) }] };
     }
+    // entryOf: returns the entry of.
     function entryOf(feed, entryId) {
       var found = null;
       feed.entries.forEach(function (e) {
@@ -95,12 +111,14 @@ var TimelineActivityFeed = (function () {
       });
       return found;
     }
+    // sorted: returns the sorted.
     function sorted(feed) {
       return feed.entries.slice().sort(
         function (a, b) {
           return b.atMs - a.atMs || b.seq - a.seq;
         });
     }
+    // cleanEntry: returns the clean entry.
     function cleanEntry(raw, existing) {
       raw = isObj(raw) ? raw : {};
       var base = existing || {};
@@ -138,6 +156,7 @@ var TimelineActivityFeed = (function () {
         seq: existing ? existing.seq
           : num(raw.seq) === null ? ++seq : raw.seq };
     }
+    // defineFeed: returns the define feed.
     function defineFeed(raw) {
       raw = isObj(raw) ? raw : {};
       if (!ID_RE.test(raw.id || "") ||
@@ -171,11 +190,13 @@ var TimelineActivityFeed = (function () {
       return { ok: true, id: feed.id,
         entries: feed.entries.length, intents: [] };
     }
+    // unreadCount: counts the unread.
     function unreadCount(feed) {
       return feed.entries.filter(function (e) {
         return !e.read;
       }).length;
     }
+    // addEntry: adds the entry.
     function addEntry(raw) {
       raw = isObj(raw) ? raw : {};
       var feed = feedById[raw.feedId];
@@ -219,6 +240,7 @@ var TimelineActivityFeed = (function () {
           unread: unreadCount(feed),
           atMs: num(raw.nowMs) }] };
     }
+    // updateEntry: updates the entry.
     function updateEntry(raw) {
       raw = isObj(raw) ? raw : {};
       var feed = feedById[raw.feedId];
@@ -243,6 +265,7 @@ var TimelineActivityFeed = (function () {
           unread: unreadCount(feed),
           atMs: num(raw.nowMs) }] };
     }
+    // removeEntry: removes the entry.
     function removeEntry(raw) {
       raw = isObj(raw) ? raw : {};
       var feed = feedById[raw.feedId];
@@ -262,6 +285,7 @@ var TimelineActivityFeed = (function () {
           unread: unreadCount(feed),
           atMs: num(raw.nowMs) }] };
     }
+    // entryView: returns the entry view.
     function entryView(entry, nowMs) {
       var reactions = {};
       Object.keys(entry.reactions).forEach(
@@ -278,6 +302,7 @@ var TimelineActivityFeed = (function () {
         read: entry.read, pinned: entry.pinned,
         edited: entry.edited, reactions: reactions };
     }
+    // matches: reports whether an entry matches a query.
     function matches(feed, entry, filter) {
       var f = filter || feed.filter;
       if (!f) return true;
@@ -291,6 +316,7 @@ var TimelineActivityFeed = (function () {
       if (f.unreadOnly && entry.read) return false;
       return true;
     }
+    // listEntries: returns the list entries.
     function listEntries(raw) {
       raw = isObj(raw) ? raw : {};
       var feed = feedById[raw.feedId];
@@ -343,6 +369,7 @@ var TimelineActivityFeed = (function () {
         nextCursor: start + limit < all.length
           ? page[page.length - 1].id : null };
     }
+    // markRead: reads the mark.
     function markRead(raw) {
       raw = isObj(raw) ? raw : {};
       var feed = feedById[raw.feedId];
@@ -375,6 +402,7 @@ var TimelineActivityFeed = (function () {
           unread: unreadCount(feed),
           atMs: num(raw.nowMs) }] };
     }
+    // pinEntry: pins the entry.
     function pinEntry(raw) {
       raw = isObj(raw) ? raw : {};
       var feed = feedById[raw.feedId];
@@ -391,6 +419,7 @@ var TimelineActivityFeed = (function () {
           pinned: entry.pinned,
           atMs: num(raw.nowMs) }] };
     }
+    // reactEntry: returns the react entry.
     function reactEntry(raw) {
       raw = isObj(raw) ? raw : {};
       var feed = feedById[raw.feedId];
@@ -418,6 +447,7 @@ var TimelineActivityFeed = (function () {
           reacted: reacted, count: actors.length,
           atMs: num(raw.nowMs) }] };
     }
+    // setFilter: sets the active filter.
     function setFilter(raw) {
       raw = isObj(raw) ? raw : {};
       var feed = feedById[raw.feedId];
@@ -454,6 +484,8 @@ var TimelineActivityFeed = (function () {
     (Array.isArray(opts.feeds) ? opts.feeds : [])
       .forEach(defineFeed);
 
+    // view: builds the read-only view of the current state.
+    // UI: timeline activity feed surface descriptor/view.
     function view(nowMs) {
       return { feeds: feeds.map(function (feed) {
           var page = listEntries({ feedId: feed.id,
@@ -476,6 +508,8 @@ var TimelineActivityFeed = (function () {
       listEntries: listEntries, markRead: markRead,
       pinEntry: pinEntry, reactEntry: reactEntry,
       setFilter: setFilter, view: view,
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: timeline activity feed surface descriptor/view.
       descriptor: function () {
         var kids = [];
         view().feeds.forEach(function (f) {
@@ -498,6 +532,8 @@ var TimelineActivityFeed = (function () {
           children: [{ kind: "col",
             children: kids }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1, seq: seq,
           feeds: feeds.map(function (f) {
@@ -505,6 +541,7 @@ var TimelineActivityFeed = (function () {
               entries: clone(f.entries) };
           }), stats: clone(stats) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) || hasSecret(snap, 0) ||
             !Array.isArray(snap.feeds))
@@ -529,6 +566,7 @@ var TimelineActivityFeed = (function () {
           });
         return { ok: true, feeds: feeds.length };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

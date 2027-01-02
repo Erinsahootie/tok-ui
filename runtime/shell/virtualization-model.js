@@ -44,6 +44,8 @@ var VirtualizationModel = (function () {
     "fingerprint"];
   var MIB = 1048576;
 
+  // clean: returns trimmed, control-character-free text capped in
+  // length, or null.
   function clean(s, cap) {
     if (typeof s !== "string") return null;
     s = s.replace(/[\x00-\x1f\x7f]/g, " ")
@@ -51,23 +53,31 @@ var VirtualizationModel = (function () {
       .replace(/^\s+|\s+$/g, "");
     return s ? s.slice(0, cap) : null;
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return (typeof v === "number" && isFinite(v)) ?
       v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return Math.max(lo, Math.min(hi, v));
   }
+  // inList: reports whether a value is in an allowed list.
   function inList(list, v) {
     return list.indexOf(v) >= 0;
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
+  // fieldKey: returns the normalised key used to spot secret fields.
   function fieldKey(k) {
     return String(k).toLowerCase()
       .replace(/[^a-z0-9]/g, "");
   }
+  // secretFieldIn: reports whether an object carries a secret-named
+  // field.
   function secretFieldIn(raw, depth) {
     if (!raw || typeof raw !== "object") return null;
     depth = depth || 0;
@@ -85,10 +95,12 @@ var VirtualizationModel = (function () {
     }
     return null;
   }
+  // validId: reports whether an id is well-formed.
   function validId(id) {
     return typeof id === "string" &&
       /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/.test(id);
   }
+  // cleanPath: returns a normalised path, or null when unsafe.
   function cleanPath(p) {
     if (typeof p !== "string") return null;
     p = p.replace(/[\x00-\x1f\x7f]/g, "").trim();
@@ -97,17 +109,21 @@ var VirtualizationModel = (function () {
     if (p.indexOf("..") >= 0) return null;
     return p;
   }
+  // bytes: returns the bytes.
   function bytes(v) {
     var n = num(v);
     return n === null ? null :
       Math.max(0, Math.round(n));
   }
+  // defaultSettings: returns the default settings.
   function defaultSettings() {
     return { cpuOvercommit: 2, ramReserveBytes:
         1024 * MIB, allowSoftwareVm: false,
       confirmForceStop: true, confirmDelete: true,
       defaultNetwork: "nat", snapshotWarnDays: 30 };
   }
+  // validateSettings: validates a settings object, returning an error or
+  // null.
   function validateSettings(raw, base) {
     var s = clone(base || defaultSettings());
     var errors = [];
@@ -145,6 +161,7 @@ var VirtualizationModel = (function () {
     });
     return { settings: s, errors: errors };
   }
+  // validatePorts: validates the ports.
   function validatePorts(raw, errors, guestId) {
     var ports = [];
     var seen = {};
@@ -176,6 +193,7 @@ var VirtualizationModel = (function () {
       });
     return ports;
   }
+  // validateShares: validates the shares.
   function validateShares(raw, errors, guestId) {
     var shares = [];
     var seen = {};
@@ -201,6 +219,7 @@ var VirtualizationModel = (function () {
       });
     return shares;
   }
+  // validateGuest: validates the guest.
   function validateGuest(raw, errors) {
     if (!raw || typeof raw !== "object") {
       errors.push("bad-guest");
@@ -279,6 +298,8 @@ var VirtualizationModel = (function () {
       stats: null };
   }
 
+  // createVirtualization: creates the virtualization model with
+  // validated state and intents.
   function createVirtualization(opts) {
     opts = opts || {};
     var settings = validateSettings(
@@ -290,12 +311,14 @@ var VirtualizationModel = (function () {
     var undoStack = [], redoStack = [];
     var seq = 0;
 
+    // emit: notifies subscribers of a state change.
     function emit(type, detail) {
       var ev = { type: type, detail: detail || null };
       listeners.slice(0).forEach(function (fn) {
         try { fn(ev); } catch (e) { /* listener */ }
       });
     }
+    // record: records an entry or event.
     function record(action, guestId, error, atMs) {
       history.push({ id: "hist-" + (++seq),
         action: action, guestId: guestId || null,
@@ -304,11 +327,13 @@ var VirtualizationModel = (function () {
       if (history.length > MAX_HISTORY)
         history = history.slice(-MAX_HISTORY);
     }
+    // guestById: returns the guest by id.
     function guestById(id) {
       for (var i = 0; i < guests.length; i++)
         if (guests[i].id === id) return guests[i];
       return null;
     }
+    // pushUndo: pushes the current state onto the undo stack.
     function pushUndo() {
       undoStack.push({ settings: clone(settings),
         guests: clone(guests) });
@@ -316,6 +341,7 @@ var VirtualizationModel = (function () {
         undoStack.shift();
       redoStack = [];
     }
+    // allocated: returns the allocated.
     function allocated(excludeId) {
       var cpu = 0, ram = 0, disk = 0, live = 0;
       guests.forEach(function (g) {
@@ -331,6 +357,7 @@ var VirtualizationModel = (function () {
       return { vcpus: cpu, ramBytes: ram,
         diskBytes: disk, live: live };
     }
+    // portConflicts: returns the port conflicts.
     function portConflicts(candidate, excludeId,
       includeAutostart) {
       var conflicts = [];
@@ -352,6 +379,7 @@ var VirtualizationModel = (function () {
       });
       return conflicts;
     }
+    // capacityCheck: checks the capacity.
     function capacityCheck(guest) {
       if (!host)
         return { ok: false, error: "host-unknown" };
@@ -378,6 +406,7 @@ var VirtualizationModel = (function () {
           conflicts: conflicts };
       return { ok: true };
     }
+    // intentFor: returns the intent for.
     function intentFor(guest, action, extra) {
       var intent = { type: (guest.kind === "vm" ?
           "vm-" : "container-") + action,
@@ -386,6 +415,7 @@ var VirtualizationModel = (function () {
         function (k) { intent[k] = extra[k]; });
       return intent;
     }
+    // transition: transitions.
     function transition(guest, to, action, nowMs,
         extra) {
       guest.state = to;
@@ -401,7 +431,9 @@ var VirtualizationModel = (function () {
     }
 
     var model = {
+      // settings: returns the current settings.
       settings: function () { return clone(settings); },
+      // setSettings: applies validated settings.
       setSettings: function (patch) {
         var v = validateSettings(patch || {}, settings);
         if (v.errors.length)
@@ -412,6 +444,7 @@ var VirtualizationModel = (function () {
           clone(settings));
         return { ok: true, settings: clone(settings) };
       },
+      // undo: undoes the last change.
       undo: function () {
         if (!undoStack.length) return { ok: false };
         redoStack.push({ settings: clone(settings),
@@ -422,6 +455,7 @@ var VirtualizationModel = (function () {
         emit("virtualization-restore", null);
         return { ok: true };
       },
+      // redo: redoes the last undone change.
       redo: function () {
         if (!redoStack.length) return { ok: false };
         undoStack.push({ settings: clone(settings),
@@ -433,6 +467,7 @@ var VirtualizationModel = (function () {
         return { ok: true };
       },
 
+      // reportHost: reports the host.
       reportHost: function (raw, nowMs) {
         if (!raw || typeof raw !== "object" ||
             secretFieldIn(raw))
@@ -454,9 +489,11 @@ var VirtualizationModel = (function () {
         emit("virtualization-host", clone(host));
         return { ok: true, host: clone(host) };
       },
+      // host: returns the host.
       host: function () {
         return host ? clone(host) : null;
       },
+      // reportGuests: reports the guests.
       reportGuests: function (rawList, nowMs) {
         if (!Array.isArray(rawList))
           return { ok: false, errors: ["bad-guests"] };
@@ -483,6 +520,7 @@ var VirtualizationModel = (function () {
           { count: guests.length });
         return { ok: true, count: guests.length };
       },
+      // guests: returns the guests.
       guests: function (query) {
         query = query || {};
         var out = guests.filter(function (g) {
@@ -505,10 +543,12 @@ var VirtualizationModel = (function () {
         });
         return out;
       },
+      // guest: returns the guest.
       guest: function (id) {
         var g = guestById(id);
         return g ? clone(g) : null;
       },
+      // capacity: returns the capacity.
       capacity: function () {
         var alloc = allocated(null);
         if (!host)
@@ -527,6 +567,7 @@ var VirtualizationModel = (function () {
             return g.state === "running";
           }).length };
       },
+      // autostartPlan: plans the autostart.
       autostartPlan: function () {
         // Deterministic order; each entry checked
         // against the guests planned before it.
@@ -578,6 +619,7 @@ var VirtualizationModel = (function () {
         });
         return { planned: planned, skipped: skipped };
       },
+      // health: returns a health summary of the model state.
       health: function (nowMs) {
         var issues = [];
         var score = 100;
@@ -620,6 +662,7 @@ var VirtualizationModel = (function () {
               g.snapshots.map(function (s) {
                 return s.createdMs;
               }));
+            // ageDays: returns the age days.
             var ageDays = (now - newest) / 86400000;
             if (ageDays > settings.snapshotWarnDays) {
               issues.push({ guestId: g.id,
@@ -633,6 +676,7 @@ var VirtualizationModel = (function () {
           issues: issues };
       },
 
+      // requestCreate: requests the create.
       requestCreate: function (raw, nowMs) {
         if (!raw || typeof raw !== "object" ||
             secretFieldIn(raw))
@@ -672,6 +716,7 @@ var VirtualizationModel = (function () {
               network: g.network,
               credentialSetup: "host-prompt" }) };
       },
+      // patchGuest: returns the patch guest.
       patchGuest: function (id, patch, nowMs) {
         var g = guestById(id);
         if (!g) return { ok: false,
@@ -720,6 +765,7 @@ var VirtualizationModel = (function () {
         emit("virtualization-guest", clone(next));
         return { ok: true, guest: clone(next) };
       },
+      // requestClone: requests the clone.
       requestClone: function (id, newId, newName,
           nowMs) {
         var g = guestById(id);
@@ -747,6 +793,7 @@ var VirtualizationModel = (function () {
           intent: intentFor(copy, "clone",
             { fromGuestId: id }) };
       },
+      // requestDelete: requests the delete.
       requestDelete: function (id, opts, nowMs) {
         opts = opts || {};
         var g = guestById(id);
@@ -767,6 +814,7 @@ var VirtualizationModel = (function () {
             { deleteDisks: !!opts.deleteDisks }) };
       },
 
+      // requestStart: requests the start.
       requestStart: function (id, nowMs) {
         var g = guestById(id);
         if (!g) return { ok: false,
@@ -781,6 +829,7 @@ var VirtualizationModel = (function () {
         return transition(g, "starting", "start",
           nowMs, { resume: g.state === "suspended" });
       },
+      // requestStop: requests the stop.
       requestStop: function (id, opts, nowMs) {
         opts = opts || {};
         var g = guestById(id);
@@ -797,6 +846,7 @@ var VirtualizationModel = (function () {
         return transition(g, "stopping", "stop", nowMs,
           { force: !!opts.force });
       },
+      // requestPause: requests the pause.
       requestPause: function (id, nowMs) {
         var g = guestById(id);
         if (!g) return { ok: false,
@@ -806,6 +856,7 @@ var VirtualizationModel = (function () {
             error: "bad-state:" + g.state };
         return transition(g, "paused", "pause", nowMs);
       },
+      // requestResume: requests the resume.
       requestResume: function (id, nowMs) {
         var g = guestById(id);
         if (!g) return { ok: false,
@@ -821,6 +872,7 @@ var VirtualizationModel = (function () {
         return transition(g, "starting", "resume",
           nowMs);
       },
+      // requestSuspend: requests the suspend.
       requestSuspend: function (id, nowMs) {
         var g = guestById(id);
         if (!g) return { ok: false,
@@ -835,6 +887,7 @@ var VirtualizationModel = (function () {
         return transition(g, "stopping", "suspend",
           nowMs);
       },
+      // requestReset: requests the reset.
       requestReset: function (id, opts, nowMs) {
         opts = opts || {};
         var g = guestById(id);
@@ -850,6 +903,7 @@ var VirtualizationModel = (function () {
         return transition(g, "starting", "reset",
           nowMs);
       },
+      // reportState: reports the state.
       reportState: function (id, raw, nowMs) {
         raw = raw || {};
         if (secretFieldIn(raw))
@@ -870,6 +924,7 @@ var VirtualizationModel = (function () {
         emit("virtualization-guest", clone(g));
         return { ok: true, guest: clone(g) };
       },
+      // reportStats: reports the stats.
       reportStats: function (id, raw, nowMs) {
         raw = raw || {};
         if (secretFieldIn(raw))
@@ -893,6 +948,7 @@ var VirtualizationModel = (function () {
         return { ok: true, stats: clone(g.stats) };
       },
 
+      // requestSnapshot: requests the snapshot.
       requestSnapshot: function (id, name, nowMs) {
         var g = guestById(id);
         if (!g) return { ok: false,
@@ -912,6 +968,7 @@ var VirtualizationModel = (function () {
             { snapshotId: snap.id,
               live: g.state === "running" }) };
       },
+      // requestSnapshotRestore: requests the snapshot restore.
       requestSnapshotRestore: function (id,
           snapshotId, opts, nowMs) {
         opts = opts || {};
@@ -935,6 +992,7 @@ var VirtualizationModel = (function () {
           intent: intentFor(g, "snapshot-restore",
             { snapshotId: snapshotId }) };
       },
+      // requestSnapshotDelete: requests the snapshot delete.
       requestSnapshotDelete: function (id,
           snapshotId, opts, nowMs) {
         opts = opts || {};
@@ -958,14 +1016,18 @@ var VirtualizationModel = (function () {
           intent: intentFor(g, "snapshot-delete",
             { snapshotId: snapshotId }) };
       },
+      // history: returns the change history.
       history: function () { return clone(history); },
 
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1, settings: clone(settings),
           host: host ? clone(host) : null,
           guests: clone(guests),
           history: clone(history), seq: seq };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap, nowMs) {
         if (!snap || typeof snap !== "object" ||
             secretFieldIn(snap))
@@ -1043,6 +1105,7 @@ var VirtualizationModel = (function () {
         emit("virtualization-restore", null);
         return { ok: true, errors: [] };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         listeners.push(fn);
         return function () {

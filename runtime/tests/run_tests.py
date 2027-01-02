@@ -16,7 +16,7 @@ import glob, json, os, re, shutil, subprocess, sys, tempfile, time
 RT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOKUI_DIR = os.path.dirname(RT)
 WORKSPACE = os.path.dirname(TOKUI_DIR)
-DAEMON_DIR = os.path.join(WORKSPACE, "infektedpc", "rustos", "rust-services")
+DAEMON_DIR = os.path.join(WORKSPACE, "example-owner", "rustos", "rust-services")
 # Frame PPMs are ~1.8 MB each and a full run writes well over
 # 100 MB: keep TMP on the workspace disk, not tmpfs /tmp.
 TMP = tempfile.mkdtemp(prefix=".tokui-runtime-test-",
@@ -25,6 +25,7 @@ passed = failed = 0
 failures = []
 
 def check(name, cond, detail=""):
+    """Records one test check result."""
     global passed, failed
     if cond:
         passed += 1
@@ -33,9 +34,11 @@ def check(name, cond, detail=""):
         failures.append(f"{name}: {detail}")
 
 def run(cmd, **kw):
+    """Runs the program under test and returns its outputs."""
     return subprocess.run(cmd, capture_output=True, text=True, **kw)
 
 def build():
+    """Builds the binary under test."""
     r = run(["sh", os.path.join(RT, "build.sh")], timeout=600)
     check("runtime builds", r.returncode == 0, r.stderr[-500:])
     if not os.path.exists(os.path.join(TOKUI_DIR, "tokui")):
@@ -48,6 +51,7 @@ def build():
     return os.path.join(DAEMON_DIR, "target", "debug", "rust-services")
 
 def scene_texts(prefix, frame=None):
+    """Returns the text strings in a scene."""
     files = sorted(glob.glob(prefix + ".frame*.scene.json"))
     if not files:
         return [], None
@@ -56,6 +60,7 @@ def scene_texts(prefix, frame=None):
     return [o["text"] for o in scene["ops"] if o["op"] == "text"], f
 
 def runtime(sock, token, root, prefix, clicks=(), js=None, tui=None):
+    """Runs the component runtime for a test."""
     args = [os.path.join(RT, "runtime"),
             "--socket", sock, "--token", token, "--root", root,
             "--tui", tui or os.path.join(RT, "demo", "files.tui"),
@@ -68,6 +73,7 @@ def runtime(sock, token, root, prefix, clicks=(), js=None, tui=None):
     return run(args, cwd=RT, timeout=120)
 
 def shell_scene(prefix):
+    """Returns the shell scene for a test."""
     files = sorted(glob.glob(prefix + ".frame*.scene.json"),
                    key=lambda p: int(re.search(r"frame(\d+)", p).group(1)))
     if not files:
@@ -75,6 +81,7 @@ def shell_scene(prefix):
     return json.load(open(files[-1])), files
 
 def comp_texts(scene, name):
+    """Returns the texts of one component in a scene."""
     for c in scene["components"]:
         if c["name"] == name and c["scene"]:
             return [o["text"] for o in c["scene"]["ops"]
@@ -82,6 +89,7 @@ def comp_texts(scene, name):
     return []
 
 def comp_of(scene, name):
+    """Returns the component owning a scene element."""
     for c in scene["components"]:
         if c["name"] == name:
             return c
@@ -89,6 +97,9 @@ def comp_of(scene, name):
 
 def shell_run(sock, root, prefix, events, token="full-token",
               clock="21:59:00", env_token=False, extra=()):
+    """Runs the shell against a fake daemon and returns its frames."""
+
+    """Runs the shell for a test and returns its frames."""
     args = [os.path.join(RT, "runtime"),
             "--socket", sock, "--root", root,
             "--shell", os.path.join(RT, "shell"),
@@ -108,6 +119,7 @@ def shell_run(sock, root, prefix, events, token="full-token",
     return run(args, cwd=RT, timeout=180, env=env)
 
 def main():
+    """Program entry point."""
     daemon_bin = build()
     root = os.path.join(TMP, "root")
     os.makedirs(os.path.join(root, "sub"))
@@ -428,10 +440,13 @@ throw new Error("component boom");
         _, wm_files = shell_scene(prefix)
         wm_scenes = [json.load(open(f)) for f in wm_files]
         def wm_comp(sc, name):
+            """Returns the wm composite."""
             return comp_of(sc, name)
         def wm_any(pred):
+            """Returns the wm any."""
             return any(pred(sc) for sc in wm_scenes)
         def geo(c):
+            """Returns the geometry."""
             return (c["x"], c["y"], c["w"], c["h"])
         check("wm drag moved terminal",
               wm_any(lambda sc: geo(wm_comp(sc, "terminal"))
@@ -664,6 +679,7 @@ throw new Error("badcomp boom");
               ra.returncode == 0 and rb.returncode == 0,
               ra.stderr[-300:] + rb.stderr[-300:])
         def frame_files(prefix):
+            """Returns the frame files a run produced."""
             return sorted(glob.glob(prefix + ".frame*.ppm"),
                           key=lambda p: int(re.search(
                               r"frame(\d+)", p).group(1)))
@@ -772,6 +788,7 @@ ui.template(function () {
         import socket as _socket, struct as _struct
         def live_host(name, extra_args=(), clock="21:59:30",
                       token="full-token"):
+            """Returns the live region host."""
             hsock = os.path.join(TMP, name + ".sock")
             srv = _socket.socket(_socket.AF_UNIX)
             srv.bind(hsock)
@@ -796,6 +813,7 @@ ui.template(function () {
             # send-then-read client deadlocks on socket buffers
             # in long sessions. Collect continuously instead.
             def __init__(self, conn):
+                """Initialises the object."""
                 self.conn = conn; self.buf = b""
                 self.frames = []; self.states = []
                 self.hello = None; self.dead = False
@@ -804,6 +822,7 @@ ui.template(function () {
                                              daemon=True)
                 self._t.start()
             def _reader(self):
+                """Returns the reader."""
                 try:
                     while True:
                         hdr, payload = self.read_msg()
@@ -816,12 +835,14 @@ ui.template(function () {
                 except Exception:
                     self.dead = True
             def _fill(self, n):
+                """Fills."""
                 while len(self.buf) < n:
                     d = self.conn.recv(262144)
                     if not d:
                         raise EOFError("runtime closed live socket")
                     self.buf += d
             def read_msg(self):
+                """Reads the message."""
                 self._fill(4)
                 hlen = _struct.unpack(">I", self.buf[:4])[0]
                 self._fill(4 + hlen)
@@ -833,9 +854,11 @@ ui.template(function () {
                 self.buf = self.buf[plen:]
                 return hdr, payload
             def send(self, obj):
+                """Sends."""
                 h = json.dumps({**obj, "payload_len": 0}).encode()
                 self.conn.sendall(_struct.pack(">I", len(h)) + h)
             def until(self, pred, timeout=30):
+                """Returns the until."""
                 end = time.time() + timeout
                 while time.time() < end:
                     if pred():
@@ -892,6 +915,7 @@ ui.template(function () {
             lv.send({"v": 1, "type": "input", "event": "pointer",
                      "kind": kind, "x": x, "y": y})
         def term_moved():
+            """Returns the term moved."""
             for h, _ in lv.frames:
                 for c in h.get("components", []):
                     if c["name"] == "terminal" and c["x"] == 336 \
@@ -964,6 +988,7 @@ ui.template(function () {
         # ---- agent door (AGENTIC A1: see it / stop it) ----
         class Agent:
             def __init__(self, path):
+                """Initialises the object."""
                 self.sock = _socket.socket(_socket.AF_UNIX)
                 for _ in range(100):
                     try:
@@ -972,6 +997,7 @@ ui.template(function () {
                         time.sleep(0.05)
                 self.buf = b""; self.id = 0; self.events = []
             def _line(self, timeout=15):
+                """Reads one protocol line."""
                 self.sock.settimeout(timeout)
                 while b"\n" not in self.buf:
                     d = self.sock.recv(65536)
@@ -981,6 +1007,7 @@ ui.template(function () {
                 line, self.buf = self.buf.split(b"\n", 1)
                 return json.loads(line)
             def call(self, mtype, **kw):
+                """Calls a service method and returns the reply."""
                 self.id += 1
                 self.sock.sendall((json.dumps(
                     {"v": 1, "id": self.id, "type": mtype,
@@ -991,6 +1018,7 @@ ui.template(function () {
                         self.events.append(m); continue
                     return m
             def drain(self, seconds=0.8):
+                """Drains pending protocol messages."""
                 end = time.time() + seconds
                 while time.time() < end:
                     try:
@@ -1001,9 +1029,11 @@ ui.template(function () {
                     if m.get("type") == "event":
                         self.events.append(m)
             def close(self):
+                """Closes."""
                 try: self.sock.close()
                 except Exception: pass
         def agent_live(name, extra=()):
+            """Returns the agent live region."""
             asock = os.path.join(TMP, name + "-agent.sock")
             audit = os.path.join(TMP, name + "-agent-audit.ndjson")
             srv2, conn2, proc2 = live_host(name, extra_args=[
@@ -1013,6 +1043,7 @@ ui.template(function () {
             lv2.until(lambda: len(lv2.frames) >= 2)
             return srv2, conn2, proc2, lv2, asock, audit
         def stop_live(srv2, conn2, proc2, lv2):
+            """Stops the live region."""
             lv2.send({"v": 1, "type": "shutdown"})
             try: rc = proc2.wait(timeout=20)
             except subprocess.TimeoutExpired:
@@ -1021,6 +1052,7 @@ ui.template(function () {
             conn2.close(); srv2.close()
             return rc, out
         def px(frame, x, y):
+            """Returns a pixel from a PPM image."""
             i = (y * 960 + x) * 4
             return tuple(frame[i:i + 3])
 
@@ -1260,6 +1292,7 @@ ui.template(function () {
 
         # ---- A2 trust it: approval cards + Settings ----
         def seat_click(lv_, x, y):
+            """Handles a click on the seat."""
             lv_.send({"v": 1, "type": "input",
                       "event": "pointer", "kind": "down",
                       "x": x, "y": y})
@@ -1541,7 +1574,7 @@ ui.template(function () {
               out[-300:])
 
         # ---- real rust-shell-host e2e (mock scanout) ----
-        host_dir = os.path.join(WORKSPACE, "infektedpc", "rustos",
+        host_dir = os.path.join(WORKSPACE, "example-owner", "rustos",
                                 "rust-shell-host")
         env = dict(os.environ)
         env["PATH"] = os.path.expanduser("~/.cargo/bin") + \
@@ -1601,6 +1634,7 @@ ui.template(function () {
                     except OSError:
                         time.sleep(0.05)
                 def seat_send(obj):
+                    """Sends the seat."""
                     seat.sendall((json.dumps(obj) + "\n").encode())
                 time.sleep(1.0)
                 seat_send({"type": "click",

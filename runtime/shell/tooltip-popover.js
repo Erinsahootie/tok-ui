@@ -22,17 +22,24 @@ var TooltipPopover = (function () {
     "token|api[-_]?key|credential|private[-_]?key",
     "i");
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
   }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(v, depth) {
     if (!isObj(v) && !Array.isArray(v)) return false;
     if (depth > 8) return true;
@@ -44,12 +51,15 @@ var TooltipPopover = (function () {
     }
     return false;
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(/[\u0000-\u001f\u007f]/g, " ")
       .replace(/\s+/g, " ")
       .replace(/^\s+|\s+$/g, "").slice(0, cap);
   }
+  // cleanAnchor: returns the clean anchor.
   function cleanAnchor(raw) {
     if (!isObj(raw) || hasSecret(raw, 0)) return null;
     var id = typeof raw.id === "string" ? raw.id : "";
@@ -89,6 +99,7 @@ var TooltipPopover = (function () {
         ? true : !!raw.dismissible,
       actions: actions };
   }
+  // cloneAnchor: returns the clone anchor.
   function cloneAnchor(a) {
     return JSON.parse(JSON.stringify(a));
   }
@@ -112,6 +123,7 @@ var TooltipPopover = (function () {
       ? 8 : num(raw.gap), 0, 64);
     var side = SIDES.indexOf(raw.side) >= 0
       ? raw.side : "top";
+    // coords: returns the coords.
     function coords(s) {
       if (s === "top")
         return { x: ax + aw / 2 - w / 2,
@@ -125,6 +137,7 @@ var TooltipPopover = (function () {
       return { x: ax + aw + gap,
         y: ay + ah / 2 - h / 2 };
     }
+    // overflows: returns the overflows.
     function overflows(s) {
       var c = coords(s);
       return (vw !== null &&
@@ -153,6 +166,8 @@ var TooltipPopover = (function () {
       arrow: Math.round(arrow) };
   }
 
+  // createTooltipPopover: creates the tooltip popover model with
+  // validated state and intents.
   function createTooltipPopover(opts) {
     opts = isObj(opts) && !hasSecret(opts, 0)
       ? opts : {};
@@ -172,6 +187,7 @@ var TooltipPopover = (function () {
       closes: 0, actions: 0, invalid: 0 };
     var listeners = [];
 
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       return { ok: false, error: code,
@@ -181,6 +197,7 @@ var TooltipPopover = (function () {
             ? input.slice(0, 64) : null,
           atMs: num(nowMs) }] };
     }
+    // define: returns the define.
     function define(raw) {
       var anchor = cleanAnchor(raw);
       if (!anchor)
@@ -202,6 +219,7 @@ var TooltipPopover = (function () {
     (Array.isArray(opts.anchors) ? opts.anchors : [])
       .forEach(function (raw) { define(raw); });
 
+    // geomOf: returns the geom of.
     function geomOf(raw, anchor) {
       return { anchorX: raw.anchorX,
         anchorY: raw.anchorY, anchorW: raw.anchorW,
@@ -211,6 +229,7 @@ var TooltipPopover = (function () {
         side: SIDES.indexOf(raw.side) >= 0
           ? raw.side : anchor.side };
     }
+    // showNow: shows the now.
     function showNow(anchor, via, geom, nowMs) {
       // A new tooltip replaces any visible tooltip;
       // popovers stack above, capped.
@@ -247,6 +266,7 @@ var TooltipPopover = (function () {
       return { ok: true, id: anchor.id, shown: true,
         placement: placement, intents: intents };
     }
+    // requestShow: requests the show.
     function requestShow(raw) {
       raw = isObj(raw) ? raw : {};
       var anchor = byId[raw.id];
@@ -277,6 +297,7 @@ var TooltipPopover = (function () {
         pending: true, showAtMs: pending.showAtMs,
         intents: [] };
     }
+    // hideEntry: hides the entry.
     function hideEntry(entry, reason, nowMs) {
       var anchor = byId[entry.id];
       if (anchor.kind === "tooltip") {
@@ -289,6 +310,7 @@ var TooltipPopover = (function () {
         reason: reason, depth: stack.length,
         atMs: num(nowMs) };
     }
+    // hide: hides.
     function hide(raw, reason) {
       raw = isObj(raw) ? raw : {};
       if (pending && (!raw.id || pending.id === raw.id))
@@ -305,6 +327,7 @@ var TooltipPopover = (function () {
       return { ok: true, hidden: intents.length,
         intents: intents };
     }
+    // requestHide: requests the hide.
     function requestHide(raw) {
       raw = isObj(raw) ? raw : {};
       if (pending && pending.id === raw.id)
@@ -328,6 +351,7 @@ var TooltipPopover = (function () {
       return { ok: true, hidden: 0, pending: true,
         hideAtMs: hidePending.hideAtMs, intents: [] };
     }
+    // tick: advances time-based state to the caller-supplied time.
     function tick(nowMs) {
       var now = num(nowMs);
       var intents = [];
@@ -353,6 +377,7 @@ var TooltipPopover = (function () {
           return e.id;
         }) };
     }
+    // toggle: toggles.
     function toggle(raw) {
       raw = isObj(raw) ? raw : {};
       var anchor = byId[raw.id];
@@ -365,6 +390,7 @@ var TooltipPopover = (function () {
       raw.via = "click";
       return requestShow(raw);
     }
+    // escape: escapes.
     function escape(raw) {
       raw = isObj(raw) ? raw : {};
       pending = null;
@@ -377,6 +403,7 @@ var TooltipPopover = (function () {
       return hide({ id: entry.id, nowMs: raw.nowMs },
         "escape");
     }
+    // outside: returns the outside.
     function outside(raw) {
       raw = isObj(raw) ? raw : {};
       pending = null;
@@ -392,6 +419,7 @@ var TooltipPopover = (function () {
       return { ok: true, hidden: intents.length,
         intents: intents };
     }
+    // action: returns the action.
     function action(raw) {
       raw = isObj(raw) ? raw : {};
       var entry = stack.length
@@ -419,6 +447,7 @@ var TooltipPopover = (function () {
       return { ok: true, id: anchor.id,
         actionId: found.id, intents: intents };
     }
+    // setDelays: sets the delays.
     function setDelays(raw) {
       raw = isObj(raw) ? raw : {};
       if (raw.showDelayMs !== undefined) {
@@ -436,6 +465,8 @@ var TooltipPopover = (function () {
       return { ok: true, showDelayMs: showDelayMs,
         hideDelayMs: hideDelayMs, intents: [] };
     }
+    // view: builds the read-only view of the current state.
+    // UI: tooltip popover surface descriptor/view.
     function view() {
       return { anchors: anchors.map(function (a) {
           return { id: a.id, kind: a.kind,
@@ -465,6 +496,8 @@ var TooltipPopover = (function () {
       toggle: toggle, tick: tick, escape: escape,
       outside: outside, action: action,
       setDelays: setDelays, view: view,
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: tooltip popover surface descriptor/view.
       descriptor: function () {
         var v = view();
         var kids = [{ kind: "label",
@@ -490,6 +523,8 @@ var TooltipPopover = (function () {
           children: [{ kind: "col",
             children: kids }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1,
           anchors: anchors.map(cloneAnchor),
@@ -498,6 +533,7 @@ var TooltipPopover = (function () {
           // visible/pending never snapshot.
           stats: view().stats };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) || hasSecret(snap, 0) ||
             !Array.isArray(snap.anchors))
@@ -522,6 +558,7 @@ var TooltipPopover = (function () {
           });
         return { ok: true, anchors: anchors.length };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

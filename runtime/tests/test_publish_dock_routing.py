@@ -36,6 +36,7 @@ passed = failed = 0
 failures = []
 
 def check(name, cond, detail=""):
+    """Records one test check result."""
     global passed, failed
     if cond:
         passed += 1
@@ -44,10 +45,12 @@ def check(name, cond, detail=""):
         failures.append(f"{name}: {detail}")
 
 def fake_daemon(path):
+    """Runs a fake services daemon for a test."""
     srv = socket.socket(socket.AF_UNIX)
     srv.bind(path)
     srv.listen(4)
     def serve():
+        """Serves fake daemon requests until stopped."""
         while True:
             try:
                 conn, _ = srv.accept()
@@ -71,16 +74,20 @@ def fake_daemon(path):
     return srv
 
 def frame_files(prefix):
+    """Returns the frame files a run produced."""
     def num(f):
+        """Extracts the number from a frame filename."""
         m = re.search(r"\.frame(\d+)\.", f)
         return int(m.group(1)) if m else 0
     return sorted(glob.glob(prefix + ".frame*.scene.json"),
                   key=num)
 
 def scenes(prefix):
+    """Returns the scenes from a run."""
     return [json.load(open(f)) for f in frame_files(prefix)]
 
 def comp_texts(scene, name):
+    """Returns the texts of one component in a scene."""
     for c in scene.get("components", []):
         if c["name"] == name and c.get("scene"):
             return [o["text"] for o in c["scene"]["ops"]
@@ -88,6 +95,7 @@ def comp_texts(scene, name):
     return []
 
 def comp_ids(scene, name):
+    """Returns the component ids in a scene."""
     for c in scene.get("components", []):
         if c["name"] == name and c.get("scene"):
             return [o["id"] for o in c["scene"]["ops"]
@@ -95,6 +103,7 @@ def comp_ids(scene, name):
     return []
 
 def comp_of(scene, name):
+    """Returns the component owning a scene element."""
     for c in scene.get("components", []):
         if c["name"] == name:
             return c
@@ -103,11 +112,13 @@ def comp_of(scene, name):
 def any_frame(scs, comp, text):
     # scene text ops wrap/ellipsise at dock width, so match
     # against the joined texts of a frame as well as exact
+    """Reports whether any frame matches a predicate."""
     return any(text in comp_texts(sc, comp)
                or text in " ".join(comp_texts(sc, comp))
                for sc in scs)
 
 def main():
+    """Program entry point."""
     if not os.environ.get("TOKUI_SKIP_BUILD"):
         r = subprocess.run(["sh", os.path.join(RT, "build.sh")],
                            capture_output=True, text=True,
@@ -121,6 +132,7 @@ def main():
     work = os.path.join(TMP, "work")
     os.makedirs(work)
     def w(name, text):
+        """Writes a test fixture file."""
         p = os.path.join(work, name)
         open(p, "w").write(text)
         return p

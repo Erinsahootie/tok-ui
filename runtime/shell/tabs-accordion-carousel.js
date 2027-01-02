@@ -20,17 +20,24 @@ var TabsAccordionCarousel = (function () {
     "token|api[-_]?key|credential|private[-_]?key",
     "i");
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
   }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(v, depth) {
     if (!isObj(v) && !Array.isArray(v)) return false;
     if (depth > 8) return true;
@@ -42,12 +49,15 @@ var TabsAccordionCarousel = (function () {
     }
     return false;
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(/[\u0000-\u001f\u007f]/g, " ")
       .replace(/\s+/g, " ")
       .replace(/^\s+|\s+$/g, "").slice(0, cap);
   }
+  // cleanRows: returns the clean rows.
   function cleanRows(raw, cap, extra) {
     if (!Array.isArray(raw) || !raw.length ||
         raw.length > cap) return null;
@@ -66,10 +76,13 @@ var TabsAccordionCarousel = (function () {
     }
     return out;
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
 
+  // createTabsAccordionCarousel: creates the tabs accordion carousel
+  // model with validated state and intents.
   function createTabsAccordionCarousel(opts) {
     opts = isObj(opts) && !hasSecret(opts, 0)
       ? opts : {};
@@ -82,6 +95,7 @@ var TabsAccordionCarousel = (function () {
       toggles: 0, advances: 0, invalid: 0 };
     var listeners = [];
 
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       return { ok: false, error: code,
@@ -136,6 +150,7 @@ var TabsAccordionCarousel = (function () {
       return { ok: true, id: raw.id,
         selectedId: selected, intents: [] };
     }
+    // selectTab: selects the tab.
     function selectTab(raw, via) {
       raw = isObj(raw) ? raw : {};
       var group = tabById[raw.groupId];
@@ -159,6 +174,7 @@ var TabsAccordionCarousel = (function () {
           via: via || "program",
           atMs: num(raw.nowMs) }] };
     }
+    // closeTab: closes the tab.
     function closeTab(raw) {
       raw = isObj(raw) ? raw : {};
       var group = tabById[raw.groupId];
@@ -201,6 +217,7 @@ var TabsAccordionCarousel = (function () {
           remaining: group.tabs.length,
           atMs: num(raw.nowMs) }] };
     }
+    // moveTab: moves the tab.
     function moveTab(raw) {
       raw = isObj(raw) ? raw : {};
       var group = tabById[raw.groupId];
@@ -229,6 +246,7 @@ var TabsAccordionCarousel = (function () {
           fromIndex: at, toIndex: to,
           atMs: num(raw.nowMs) }] };
     }
+    // keyTab: returns the key tab.
     function keyTab(raw) {
       raw = isObj(raw) ? raw : {};
       var group = tabById[raw.groupId];
@@ -323,6 +341,7 @@ var TabsAccordionCarousel = (function () {
       return { ok: true, id: raw.id,
         openIds: open.slice(), intents: [] };
     }
+    // toggleSection: toggles the section.
     function toggleSection(raw) {
       raw = isObj(raw) ? raw : {};
       var acc = accById[raw.groupId];
@@ -364,6 +383,7 @@ var TabsAccordionCarousel = (function () {
           openIds: acc.openIds.slice(),
           atMs: num(raw.nowMs) }] };
     }
+    // keyAccordion: returns the key accordion.
     function keyAccordion(raw) {
       raw = isObj(raw) ? raw : {};
       var acc = accById[raw.groupId];
@@ -433,11 +453,13 @@ var TabsAccordionCarousel = (function () {
       return { ok: true, id: raw.id,
         index: car.index, intents: [] };
     }
+    // carPaused: returns the car paused.
     function carPaused(car) {
       return car.paused || car.hover || car.focus ||
         car.hidden || car.reducedMotion ||
         !car.autoplayMs;
     }
+    // goCarousel: returns the go carousel.
     function goCarousel(car, index, via, nowMs) {
       var from = car.index;
       var count = car.slides.length;
@@ -455,6 +477,7 @@ var TabsAccordionCarousel = (function () {
           id: car.slides[to].id, from: from,
           via: via, atMs: num(nowMs) }] };
     }
+    // stepCarousel: steps the carousel.
     function stepCarousel(raw, delta, via) {
       raw = isObj(raw) ? raw : {};
       var car = carById[raw.groupId];
@@ -464,6 +487,7 @@ var TabsAccordionCarousel = (function () {
       return goCarousel(car, car.index + delta,
         via || "program", raw.nowMs);
     }
+    // goToSlide: slides the go to.
     function goToSlide(raw) {
       raw = isObj(raw) ? raw : {};
       var car = carById[raw.groupId];
@@ -480,6 +504,7 @@ var TabsAccordionCarousel = (function () {
       return goCarousel(car, Math.floor(at),
         "program", raw.nowMs);
     }
+    // swipeCarousel: returns the swipe carousel.
     function swipeCarousel(raw) {
       raw = isObj(raw) ? raw : {};
       var car = carById[raw.groupId];
@@ -497,6 +522,7 @@ var TabsAccordionCarousel = (function () {
         car.index + (dx < 0 ? 1 : -1),
         "swipe", raw.nowMs);
     }
+    // setCarouselState: sets the carousel state.
     function setCarouselState(raw) {
       raw = isObj(raw) ? raw : {};
       var car = carById[raw.groupId];
@@ -514,6 +540,7 @@ var TabsAccordionCarousel = (function () {
         paused: carPaused(car),
         nextAtMs: car.nextAtMs, intents: [] };
     }
+    // tick: advances time-based state to the caller-supplied time.
     function tick(nowMs) {
       var now = num(nowMs);
       if (now === null)
@@ -556,6 +583,8 @@ var TabsAccordionCarousel = (function () {
         defineCarousel(raw);
       });
 
+    // view: builds the read-only view of the current state.
+    // UI: tabs accordion carousel surface descriptor/view.
     function view() {
       return { tabGroups: tabGroups.map(function (g) {
           return { id: g.id, tabs: clone(g.tabs),
@@ -595,9 +624,11 @@ var TabsAccordionCarousel = (function () {
       toggleSection: toggleSection,
       keyAccordion: keyAccordion,
       defineCarousel: defineCarousel,
+      // nextSlide: slides the next.
       nextSlide: function (raw) {
         return stepCarousel(raw, 1, "program");
       },
+      // prevSlide: slides the prev.
       prevSlide: function (raw) {
         return stepCarousel(raw, -1, "program");
       },
@@ -605,6 +636,8 @@ var TabsAccordionCarousel = (function () {
       swipeCarousel: swipeCarousel,
       setCarouselState: setCarouselState,
       tick: tick, view: view,
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: tabs accordion carousel surface descriptor/view.
       descriptor: function () {
         var v = view();
         var kids = [];
@@ -656,6 +689,8 @@ var TabsAccordionCarousel = (function () {
           children: [{ kind: "col",
             children: kids }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1,
           tabGroups: tabGroups.map(function (g) {
@@ -681,6 +716,7 @@ var TabsAccordionCarousel = (function () {
           // focus/hover/timers never snapshot.
           stats: view().stats };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) || hasSecret(snap, 0) ||
             !Array.isArray(snap.tabGroups) ||
@@ -711,6 +747,7 @@ var TabsAccordionCarousel = (function () {
           accordions: accordions.length,
           carousels: carousels.length };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

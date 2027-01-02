@@ -36,6 +36,8 @@ var SoundAudioModel = (function () {
     "pairingcode", "passkey", "linkkey", "salt",
     "recoverycode", "biometric", "fingerprint"];
 
+  // clean: returns trimmed, control-character-free text capped in
+  // length, or null.
   function clean(s, cap) {
     if (typeof s !== "string") return null;
     s = s.replace(/[\x00-\x1f\x7f]/g, " ")
@@ -43,23 +45,31 @@ var SoundAudioModel = (function () {
       .replace(/^\s+|\s+$/g, "");
     return s ? s.slice(0, cap) : null;
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return (typeof v === "number" && isFinite(v)) ?
       v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return Math.max(lo, Math.min(hi, v));
   }
+  // inList: reports whether a value is in an allowed list.
   function inList(list, v) {
     return list.indexOf(v) >= 0;
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
+  // fieldKey: returns the normalised key used to spot secret fields.
   function fieldKey(k) {
     return String(k).toLowerCase()
       .replace(/[^a-z0-9]/g, "");
   }
+  // secretFieldIn: reports whether an object carries a secret-named
+  // field.
   function secretFieldIn(raw, depth) {
     if (!raw || typeof raw !== "object") return null;
     depth = depth || 0;
@@ -77,6 +87,7 @@ var SoundAudioModel = (function () {
     }
     return null;
   }
+  // validId: reports whether an id is well-formed.
   function validId(id) {
     return typeof id === "string" &&
       /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/.test(id);
@@ -90,17 +101,20 @@ var SoundAudioModel = (function () {
     return Math.round(40 * Math.log(n / 100) /
       Math.LN10 * 10) / 10;
   }
+  // validateVolume: validates the volume.
   function validateVolume(v, hi) {
     var n = num(v);
     if (n === null || n < 0 || n > hi) return null;
     return Math.round(n);
   }
+  // defaultMaster: returns the default master.
   function defaultMaster() {
     return { output: { volume: 70, muted: false,
         balance: 0 },
       input: { volume: 80, muted: false, balance: 0 },
       alertVolume: 70 };
   }
+  // defaultSettings: returns the default settings.
   function defaultSettings() {
     return { monoDownmix: false,
       latencyMode: "balanced",
@@ -109,6 +123,7 @@ var SoundAudioModel = (function () {
       micSidetone: false,
       duckOnCall: true };
   }
+  // validateMaster: validates the master.
   function validateMaster(raw, prior) {
     raw = raw || {};
     var next = clone(prior);
@@ -145,6 +160,8 @@ var SoundAudioModel = (function () {
     }
     return { master: next };
   }
+  // validateSettings: validates a settings object, returning an error or
+  // null.
   function validateSettings(raw, prior) {
     raw = raw || {};
     var next = clone(prior);
@@ -167,6 +184,8 @@ var SoundAudioModel = (function () {
     return { settings: next };
   }
 
+  // createSound: creates the sound model with validated state and
+  // intents.
   function createSound(opts) {
     opts = opts || {};
     var devices = []; // host-reported
@@ -179,6 +198,7 @@ var SoundAudioModel = (function () {
     var test = null; // ephemeral speaker/mic test
     var undoStack = [], redoStack = [], listeners = [];
 
+    // emit: notifies subscribers of a state change.
     function emit(kind, id) {
       for (var i = 0; i < listeners.length; i++) {
         try {
@@ -190,6 +210,7 @@ var SoundAudioModel = (function () {
         } catch (e) { /* host listener bug */ }
       }
     }
+    // deviceById: returns the device by id.
     function deviceById(id) {
       var found = null;
       devices.forEach(function (d) {
@@ -197,6 +218,7 @@ var SoundAudioModel = (function () {
       });
       return found;
     }
+    // streamById: returns the stream by id.
     function streamById(id) {
       var found = null;
       streams.forEach(function (s) {
@@ -204,6 +226,7 @@ var SoundAudioModel = (function () {
       });
       return found;
     }
+    // state: returns the current state.
     function state() {
       return { defaults: clone(defaults),
         master: clone(master),
@@ -211,6 +234,7 @@ var SoundAudioModel = (function () {
         rules: clone(rules),
         devicePrefs: clone(devicePrefs) };
     }
+    // applyState: applies a validated state object.
     function applyState(s) {
       defaults = clone(s.defaults);
       master = clone(s.master);
@@ -218,12 +242,14 @@ var SoundAudioModel = (function () {
       rules = clone(s.rules);
       devicePrefs = clone(s.devicePrefs);
     }
+    // pushUndo: pushes the current state onto the undo stack.
     function pushUndo() {
       undoStack.push(state());
       if (undoStack.length > MAX_HISTORY)
         undoStack.shift();
       redoStack = [];
     }
+    // serves: returns the serves.
     function serves(d, direction) {
       return d.direction === direction ||
         d.direction === "duplex";
@@ -246,6 +272,7 @@ var SoundAudioModel = (function () {
       });
       return candidates.length ? candidates[0] : null;
     }
+    // deviceView: returns the device view.
     function deviceView(d) {
       var p = devicePrefs[d.id] || {};
       var v = clone(d);
@@ -258,6 +285,7 @@ var SoundAudioModel = (function () {
         d.batteryPct <= 20;
       return v;
     }
+    // validateDevice: validates the device.
     function validateDevice(raw) {
       raw = raw || {};
       if (!validId(raw.id)) return { error: "bad-id" };
@@ -329,6 +357,7 @@ var SoundAudioModel = (function () {
         batteryPct: battery === null ? null :
           Math.round(battery) } };
     }
+    // validateStream: validates the stream.
     function validateStream(raw) {
       raw = raw || {};
       if (!validId(raw.id)) return { error: "bad-id" };
@@ -357,8 +386,10 @@ var SoundAudioModel = (function () {
         peakPct: peak === null ? null : Math.round(peak),
         corked: !!raw.corked } };
     }
+    // streamView: returns the stream view.
     function streamView(s) {
       var m = master[s.direction];
+      // effective: returns the effective.
       var effective = (s.muted || m.muted) ? 0 :
         Math.round(m.volume * s.volume / 100);
       var v = clone(s);
@@ -368,6 +399,7 @@ var SoundAudioModel = (function () {
         s.peakPct >= 100;
       return v;
     }
+    // ruleFor: returns the rule for.
     function ruleFor(app, direction) {
       var found = null;
       rules.forEach(function (r) {
@@ -437,21 +469,26 @@ var SoundAudioModel = (function () {
         return { ok: true, devices: devices.length,
           defaults: clone(defaults), intents: intents };
       },
+      // devices: returns the devices.
       devices: function (direction) {
         return devices.filter(function (d) {
           return !direction || serves(d, direction);
         }).map(deviceView);
       },
+      // device: returns the device.
       device: function (id) {
         var d = deviceById(id);
         return d ? deviceView(d) : null;
       },
+      // defaults: returns the defaults.
       defaults: function () { return clone(defaults); },
+      // defaultDevice: returns the default device.
       defaultDevice: function (direction) {
         var d = defaults[direction] ?
           deviceById(defaults[direction]) : null;
         return d ? deviceView(d) : null;
       },
+      // setDefaultDevice: sets the default device.
       setDefaultDevice: function (direction, id) {
         if (!inList(["output", "input"], direction))
           return { ok: false, error: "bad-direction" };
@@ -471,6 +508,7 @@ var SoundAudioModel = (function () {
             direction: direction, deviceId: id,
             reason: "user" } };
       },
+      // setDevicePreference: sets the device preference.
       setDevicePreference: function (id, patch) {
         var d = deviceById(id);
         if (!d) return { ok: false,
@@ -503,6 +541,7 @@ var SoundAudioModel = (function () {
         return { ok: true, device: deviceView(d),
           intents: intents };
       },
+      // master: returns the master.
       master: function () {
         var m = clone(master);
         m.output.db = volumeToDb(
@@ -511,6 +550,7 @@ var SoundAudioModel = (function () {
           m.input.muted ? 0 : m.input.volume);
         return m;
       },
+      // setMaster: sets the master.
       setMaster: function (patch) {
         if (!patch || typeof patch !== "object")
           return { ok: false, error: "not-an-object" };
@@ -544,7 +584,9 @@ var SoundAudioModel = (function () {
             master[direction].muted };
         return model.setMaster(patch);
       },
+      // settings: returns the current settings.
       settings: function () { return clone(settings); },
+      // setSettings: applies validated settings.
       setSettings: function (patch) {
         if (!patch || typeof patch !== "object")
           return { ok: false, error: "not-an-object" };
@@ -608,15 +650,18 @@ var SoundAudioModel = (function () {
         return { ok: true, streams: streams.length,
           intents: intents };
       },
+      // streams: returns the streams.
       streams: function (direction) {
         return streams.filter(function (s) {
           return !direction || s.direction === direction;
         }).map(streamView);
       },
+      // stream: returns the stream.
       stream: function (id) {
         var s = streamById(id);
         return s ? streamView(s) : null;
       },
+      // setStreamVolume: sets the stream volume.
       setStreamVolume: function (id, volume) {
         var s = streamById(id);
         if (!s) return { ok: false,
@@ -631,6 +676,7 @@ var SoundAudioModel = (function () {
           intent: { type: "audio-stream-volume",
             streamId: id, volume: v, muted: s.muted } };
       },
+      // setStreamMuted: sets the stream muted.
       setStreamMuted: function (id, muted) {
         var s = streamById(id);
         if (!s) return { ok: false,
@@ -642,6 +688,7 @@ var SoundAudioModel = (function () {
             streamId: id, volume: s.volume,
             muted: s.muted } };
       },
+      // routeStream: routes the stream.
       routeStream: function (id, deviceId) {
         var s = streamById(id);
         if (!s) return { ok: false,
@@ -660,7 +707,9 @@ var SoundAudioModel = (function () {
             streamId: id, app: s.app,
             deviceId: deviceId } };
       },
+      // rules: returns the rules.
       rules: function () { return clone(rules); },
+      // setRule: sets the rule.
       setRule: function (raw) {
         raw = raw || {};
         var secret = secretFieldIn(raw);
@@ -687,6 +736,7 @@ var SoundAudioModel = (function () {
         emit("rule", app);
         return { ok: true, rules: clone(rules) };
       },
+      // removeRule: removes the rule.
       removeRule: function (app, direction) {
         direction = direction || "output";
         var existing = ruleFor(app, direction);
@@ -741,6 +791,7 @@ var SoundAudioModel = (function () {
           type: "audio-mic-test-start",
           deviceId: d.id } };
       },
+      // reportMicLevel: reports the mic level.
       reportMicLevel: function (peakPct, nowMs) {
         if (!test) return { ok: false,
           error: "no-test-running" };
@@ -755,6 +806,7 @@ var SoundAudioModel = (function () {
           levelDb: volumeToDb(peak),
           clipping: peak >= 100 };
       },
+      // stopMicTest: stops the mic test.
       stopMicTest: function () {
         if (!test) return { ok: false,
           error: "no-test-running" };
@@ -768,6 +820,7 @@ var SoundAudioModel = (function () {
           intent: { type: "audio-mic-test-stop",
             deviceId: done.deviceId } };
       },
+      // health: returns a health summary of the model state.
       health: function () {
         var out = defaults.output ?
           deviceById(defaults.output) : null;
@@ -798,10 +851,13 @@ var SoundAudioModel = (function () {
           clippingStreams: clipping,
           lowBattery: low };
       },
+      // stats: returns counts summarising the model state.
       stats: function () {
         return { health: model.health(),
           master: model.master() };
       },
+      // view: builds the read-only view of the current state.
+      // UI: sound audio surface descriptor/view.
       view: function () {
         return { devices: model.devices(),
           defaults: clone(defaults),
@@ -814,8 +870,11 @@ var SoundAudioModel = (function () {
           canUndo: model.canUndo(),
           canRedo: model.canRedo() };
       },
+      // canUndo: reports whether undo is available.
       canUndo: function () { return undoStack.length > 0; },
+      // canRedo: reports whether redo is available.
       canRedo: function () { return redoStack.length > 0; },
+      // undo: undoes the last change.
       undo: function () {
         if (!undoStack.length)
           return { ok: false, error: "nothing-to-undo" };
@@ -825,6 +884,7 @@ var SoundAudioModel = (function () {
         return { ok: true, defaults: clone(defaults),
           master: model.master() };
       },
+      // redo: redoes the last undone change.
       redo: function () {
         if (!redoStack.length)
           return { ok: false, error: "nothing-to-redo" };
@@ -834,6 +894,8 @@ var SoundAudioModel = (function () {
         return { ok: true, defaults: clone(defaults),
           master: model.master() };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { devices: clone(devices),
           defaults: clone(defaults),
@@ -842,6 +904,7 @@ var SoundAudioModel = (function () {
           rules: clone(rules),
           devicePrefs: clone(devicePrefs) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap, nowMs) {
         if (!snap || typeof snap !== "object")
           return { ok: false, errors: ["not-an-object"] };
@@ -935,6 +998,7 @@ var SoundAudioModel = (function () {
         emit("restore", null);
         return { ok: true, errors: [] };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         listeners.push(fn);
         return function () {

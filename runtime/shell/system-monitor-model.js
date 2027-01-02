@@ -40,29 +40,40 @@ var SystemMonitorModel = (function () {
     "load1", "netRxBps", "netTxBps", "batteryPct",
     "tempMaxC"];
 
+  // clean: returns trimmed, control-character-free text capped in
+  // length, or null.
   function clean(s, cap) {
     if (typeof s !== "string") return null;
     s = s.replace(/[\x00-\x1f\x7f]/g, "")
       .replace(/^\s+|\s+$/g, "");
     return s ? s.slice(0, cap) : null;
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return (typeof v === "number" && isFinite(v)) ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return Math.max(lo, Math.min(hi, v));
   }
+  // inList: reports whether a value is in an allowed list.
   function inList(list, v) { return list.indexOf(v) >= 0; }
+  // clone: deep-clones a plain data value.
   function clone(v) { return JSON.parse(JSON.stringify(v)); }
+  // pct: returns the pct.
   function pct(v) {
     return v === null ? null :
       Math.round(clamp(v, 0, 100) * 10) / 10;
   }
+  // bytes: returns the bytes.
   function bytes(v) {
     return v === null ? null :
       Math.round(clamp(v, 0, 1125899906842624));
   }
 
+  // createSystemMonitor: creates the system monitor model with validated
+  // state and intents.
   function createSystemMonitor(opts) {
     opts = opts || {};
     var selfPid = num(opts.selfPid) === null ? null :
@@ -104,6 +115,7 @@ var SystemMonitorModel = (function () {
     var seq = 0;
     var undoStack = [], redoStack = [], listeners = [];
 
+    // emit: notifies subscribers of a state change.
     function emit(kind, id) {
       for (var i = 0; i < listeners.length; i++) {
         try {
@@ -112,30 +124,36 @@ var SystemMonitorModel = (function () {
         } catch (e) { /* host listener bug */ }
       }
     }
+    // state: returns the current state.
     function state() {
       return { thresholds: clone(thresholds),
         pinned: pinned.slice(0), seq: seq };
     }
+    // applyState: applies a validated state object.
     function applyState(s) {
       thresholds = clone(s.thresholds);
       pinned = s.pinned.slice(0);
       seq = Math.max(seq, s.seq || 0);
     }
+    // pushUndo: pushes the current state onto the undo stack.
     function pushUndo() {
       undoStack.push(state());
       if (undoStack.length > MAX_HISTORY) undoStack.shift();
       redoStack = [];
     }
+    // processByPid: returns the process by pid.
     function processByPid(pid) {
       for (var i = 0; i < processes.length; i++)
         if (processes[i].pid === pid) return processes[i];
       return null;
     }
+    // serviceById: returns the service by id.
     function serviceById(id) {
       for (var i = 0; i < services.length; i++)
         if (services[i].id === id) return services[i];
       return null;
     }
+    // validateProcess: validates the process.
     function validateProcess(raw) {
       if (!raw || typeof raw !== "object")
         return { error: "not-an-object" };
@@ -179,6 +197,7 @@ var SystemMonitorModel = (function () {
         // command line carrying secrets.
         command: clean(raw.command, 240) || "" } };
     }
+    // validateService: validates the service.
     function validateService(raw) {
       if (!raw || typeof raw !== "object")
         return { error: "not-an-object" };
@@ -197,6 +216,7 @@ var SystemMonitorModel = (function () {
           0, 1000000),
         description: clean(raw.description, 240) || "" } };
     }
+    // validateSample: validates the sample.
     function validateSample(raw) {
       if (!raw || typeof raw !== "object")
         return { error: "not-an-object" };
@@ -346,6 +366,7 @@ var SystemMonitorModel = (function () {
           clamp(Math.round(raw.uptimeMs), 0,
             3155760000000) } };
     }
+    // deriveRates: derives the rates.
     function deriveRates(prev, sample) {
       if (!prev) return;
       var dt = (sample.atMs - prev.atMs) / 1000;
@@ -371,9 +392,11 @@ var SystemMonitorModel = (function () {
         sample.netTxBps += iface.txBps;
       });
     }
+    // activeAlerts: returns the active alerts.
     function activeAlerts() {
       return alerts.filter(function (a) { return a.active; });
     }
+    // evaluateAlert: returns the evaluate alert.
     function evaluateAlert(key, kind, value, limit,
         direction, atMs, label) {
       if (value === null || value === undefined) return null;
@@ -410,8 +433,10 @@ var SystemMonitorModel = (function () {
       }
       return null;
     }
+    // evaluateAlerts: returns the evaluate alerts.
     function evaluateAlerts(sample) {
       var fired = [];
+      // add: adds.
       function add(a) { if (a) fired.push(clone(a)); }
       add(evaluateAlert("cpu", "cpu", sample.cpuPct,
         thresholds.cpuPct, "above", sample.atMs, "CPU"));
@@ -443,6 +468,7 @@ var SystemMonitorModel = (function () {
           "Load per core"));
       return fired;
     }
+    // processView: returns the process view.
     function processView(p) {
       var children = processes.filter(function (c) {
         return c.ppid === p.pid;
@@ -462,6 +488,7 @@ var SystemMonitorModel = (function () {
         selected: p.pid === selectedPid,
         pendingAction: pending["pid:" + p.pid] || null };
     }
+    // serviceView: returns the service view.
     function serviceView(s) {
       return { id: s.id, name: s.name, state: s.state,
         enabled: s.enabled, pid: s.pid,
@@ -471,7 +498,9 @@ var SystemMonitorModel = (function () {
     }
 
     var model = {
+      // thresholds: returns the thresholds.
       thresholds: function () { return clone(thresholds); },
+      // setThresholds: sets the thresholds.
       setThresholds: function (patch) {
         patch = patch || {};
         var next = clone(thresholds);
@@ -520,6 +549,7 @@ var SystemMonitorModel = (function () {
         emit("thresholds", null);
         return { ok: true, thresholds: clone(thresholds) };
       },
+      // reportSample: reports the sample.
       reportSample: function (raw) {
         var v = validateSample(raw);
         if (v.error) return { ok: false, error: v.error };
@@ -538,6 +568,7 @@ var SystemMonitorModel = (function () {
           alertsFired: fired,
           activeAlerts: activeAlerts().length };
       },
+      // reportProcesses: reports the processes.
       reportProcesses: function (rawList, nowMs) {
         if (!(rawList instanceof Array))
           return { ok: false, error: "not-a-list" };
@@ -566,6 +597,7 @@ var SystemMonitorModel = (function () {
         return { ok: true, processes: processes.length,
           atMs: Math.round(num(nowMs) || 0) };
       },
+      // reportServices: reports the services.
       reportServices: function (rawList, nowMs) {
         if (!(rawList instanceof Array))
           return { ok: false, error: "not-a-list" };
@@ -586,10 +618,12 @@ var SystemMonitorModel = (function () {
         return { ok: true, services: services.length,
           atMs: Math.round(num(nowMs) || 0) };
       },
+      // latest: returns the latest.
       latest: function () {
         return samples.length ?
           clone(samples[samples.length - 1]) : null;
       },
+      // series: returns the series.
       series: function (metric, limit) {
         if (!inList(METRICS, metric))
           return { ok: false, error: "bad-metric" };
@@ -614,6 +648,7 @@ var SystemMonitorModel = (function () {
           min: values.length ?
             Math.min.apply(null, values) : null };
       },
+      // processes: returns the processes.
       processes: function (query) {
         query = query || {};
         var sort = inList(SORT_COLUMNS, query.sort) ?
@@ -660,10 +695,12 @@ var SystemMonitorModel = (function () {
           processes: list.slice(offset, offset + limit)
             .map(processView) };
       },
+      // process: returns the process.
       process: function (pid) {
         var p = processByPid(pid);
         return p ? processView(p) : null;
       },
+      // processTree: returns the process tree.
       processTree: function (rootPid) {
         var byParent = {};
         processes.forEach(function (p) {
@@ -671,11 +708,13 @@ var SystemMonitorModel = (function () {
           if (!byParent[key]) byParent[key] = [];
           byParent[key].push(p);
         });
+        // build: builds.
         function build(p, depth, seen) {
           if (seen[p.pid] || depth > 64)
             return { pid: p.pid, name: p.name,
               cycle: true, children: [] };
           seen[p.pid] = true;
+          // kids: returns the kids.
           var kids = (byParent[p.pid] || []).slice(0)
             .sort(function (a, b) { return a.pid - b.pid; })
             .map(function (c) {
@@ -697,6 +736,7 @@ var SystemMonitorModel = (function () {
           return build(p, 0, {});
         });
       },
+      // topConsumers: returns the top consumers.
       topConsumers: function (limit) {
         var cap = clamp(Math.round(
           num(limit) === null ? 5 : limit), 1, 50);
@@ -705,6 +745,7 @@ var SystemMonitorModel = (function () {
           byMemory: model.processes(
             { sort: "memory", limit: cap }).processes };
       },
+      // selectProcess: selects the process.
       selectProcess: function (pid) {
         if (pid !== null && !processByPid(pid))
           return { ok: false, error: "unknown-process" };
@@ -712,6 +753,7 @@ var SystemMonitorModel = (function () {
         emit("selection", pid);
         return { ok: true, selectedPid: selectedPid };
       },
+      // pinProcess: pins the process.
       pinProcess: function (name, pinnedFlag) {
         var cleanName = clean(name, MAX_NAME);
         if (!cleanName)
@@ -731,7 +773,9 @@ var SystemMonitorModel = (function () {
         emit("pins", null);
         return { ok: true, pinned: pinned.slice(0) };
       },
+      // pinned: returns the pinned.
       pinned: function () { return pinned.slice(0); },
+      // requestProcessAction: requests the process action.
       requestProcessAction: function (pid, action, opts) {
         opts = opts || {};
         if (!inList(ACTIONS, action))
@@ -762,6 +806,7 @@ var SystemMonitorModel = (function () {
           type: "process-" + action, pid: pid,
           name: p.name, nice: nice } };
       },
+      // reportProcessAction: reports the process action.
       reportProcessAction: function (pid, ok, error) {
         var action = pending["pid:" + pid] || null;
         delete pending["pid:" + pid];
@@ -782,6 +827,7 @@ var SystemMonitorModel = (function () {
           error: ok ? null :
             clean(error, 200) || "failed" };
       },
+      // services: returns the services.
       services: function (query) {
         query = query || {};
         var q = clean(query.search, 120);
@@ -801,6 +847,7 @@ var SystemMonitorModel = (function () {
         return { total: list.length,
           services: list.map(serviceView) };
       },
+      // requestServiceAction: requests the service action.
       requestServiceAction: function (id, action, opts) {
         opts = opts || {};
         if (!inList(SERVICE_ACTIONS, action))
@@ -821,6 +868,7 @@ var SystemMonitorModel = (function () {
           type: "service-" + action, id: id,
           name: s.name } };
       },
+      // reportServiceAction: reports the service action.
       reportServiceAction: function (id, ok, state, nowMs) {
         var action = pending["service:" + id] || null;
         delete pending["service:" + id];
@@ -838,11 +886,13 @@ var SystemMonitorModel = (function () {
           succeeded: !!ok,
           service: s ? serviceView(s) : null };
       },
+      // alerts: returns the alerts.
       alerts: function (includeCleared) {
         return clone(alerts.filter(function (a) {
           return includeCleared || a.active;
         }));
       },
+      // acknowledgeAlert: returns the acknowledge alert.
       acknowledgeAlert: function (id) {
         for (var i = 0; i < alerts.length; i++)
           if (alerts[i].id === id) {
@@ -852,6 +902,7 @@ var SystemMonitorModel = (function () {
           }
         return { ok: false, error: "unknown-alert" };
       },
+      // health: returns a health summary of the model state.
       health: function () {
         var latest = samples[samples.length - 1] || null;
         var failedServices = services.filter(function (s) {
@@ -876,6 +927,7 @@ var SystemMonitorModel = (function () {
             Math.max.apply(null, latest.disks.map(
               function (d) { return d.usedPct; })) : null };
       },
+      // stats: returns counts summarising the model state.
       stats: function () {
         var cpu = 0, mem = 0;
         processes.forEach(function (p) {
@@ -896,6 +948,8 @@ var SystemMonitorModel = (function () {
           activeAlerts: activeAlerts().length,
           stale: stale, lastSampleMs: lastSampleMs };
       },
+      // view: builds the read-only view of the current state.
+      // UI: system monitor surface descriptor/view.
       view: function () {
         return { latest: model.latest(),
           thresholds: clone(thresholds),
@@ -906,14 +960,18 @@ var SystemMonitorModel = (function () {
           canUndo: model.canUndo(),
           canRedo: model.canRedo() };
       },
+      // requestRefresh: requests the refresh.
       requestRefresh: function () {
         return { ok: true, intent: {
           type: "system-refresh",
           includeProcesses: true,
           includeServices: true } };
       },
+      // canUndo: reports whether undo is available.
       canUndo: function () { return undoStack.length > 0; },
+      // canRedo: reports whether redo is available.
       canRedo: function () { return redoStack.length > 0; },
+      // undo: undoes the last change.
       undo: function () {
         if (!undoStack.length)
           return { ok: false, error: "nothing-to-undo" };
@@ -923,6 +981,7 @@ var SystemMonitorModel = (function () {
         return { ok: true, thresholds: clone(thresholds),
           pinned: pinned.slice(0) };
       },
+      // redo: redoes the last undone change.
       redo: function () {
         if (!redoStack.length)
           return { ok: false, error: "nothing-to-redo" };
@@ -932,6 +991,8 @@ var SystemMonitorModel = (function () {
         return { ok: true, thresholds: clone(thresholds),
           pinned: pinned.slice(0) };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { thresholds: clone(thresholds),
           pinned: pinned.slice(0),
@@ -942,6 +1003,7 @@ var SystemMonitorModel = (function () {
           selectedPid: selectedPid,
           lastSampleMs: lastSampleMs, seq: seq };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!snap || typeof snap !== "object" ||
             !(snap.samples instanceof Array) ||
@@ -1073,6 +1135,7 @@ var SystemMonitorModel = (function () {
         emit("restore", null);
         return { ok: true, errors: [], stale: true };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         listeners.push(fn);
         return function () {

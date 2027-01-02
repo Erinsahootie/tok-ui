@@ -63,6 +63,7 @@ var WebShell = (function () {
       desc: "Host and seat", keywords: "system cpu hostname seat",
       rect: { x: 330, y: 90, w: 480, h: 400 } }
   ];
+  // appByName: returns the application entry for a name.
   function appByName(name) {
     for (var i = 0; i < APPS.length; i++)
       if (APPS[i].name === name) return APPS[i];
@@ -107,33 +108,40 @@ var WebShell = (function () {
     ]
   };
 
+  // b64encode: base64-encodes text.
   function b64encode(text) {
     var s = String(text == null ? "" : text);
     if (typeof Buffer !== "undefined")
       return Buffer.from(s, "utf8").toString("base64");
     return btoa(unescape(encodeURIComponent(s)));
   }
+  // b64decode: base64-decodes text.
   function b64decode(b64) {
     var s = String(b64 == null ? "" : b64);
     if (typeof Buffer !== "undefined")
       return Buffer.from(s, "base64").toString("utf8");
     return decodeURIComponent(escape(atob(s)));
   }
+  // err: builds an error result.
   function err(code, message) {
     return new Error(code + ": " + message);
   }
 
   // Wrap a raw call/on transport in the namespaced adapter.
   function adapt(transport) {
+    // call: calls a host or service method.
     function call(method, params) {
       return transport.call(method, params || {});
     }
     return {
       kind: transport.kind,
       label: transport.label,
+      // status: returns the status.
       status: function () { return transport.status(); },
       call: call,
+      // on: returns the on.
       on: function (event, fn) { return transport.on(event, fn); },
+      // close: closes.
       close: function () { transport.close(); },
       hello: transport.hello || null,
       system: { info: function () {
@@ -141,6 +149,7 @@ var WebShell = (function () {
       files: { list: function (path) {
         return call("files.list", { path: path }); } },
       process: {
+        // run: runs.
         run: function (argv, opts) {
           var p = { argv: argv };
           if (opts && opts.pty) {
@@ -149,10 +158,12 @@ var WebShell = (function () {
           }
           return call("process.run", p);
         },
+        // input: returns the input.
         input: function (handle, text) {
           return call("process.input", { handle: handle,
             data_base64: b64encode(text) });
         },
+        // resize: resizes.
         resize: function (handle, cols, rows) {
           return call("process.resize", { handle: handle,
             cols: cols, rows: rows });
@@ -183,6 +194,7 @@ var WebShell = (function () {
     ]
   };
 
+  // createMockServices: creates mock services for the web shell demo.
   function createMockServices(opts) {
     opts = opts || {};
     var schedule = opts.schedule || function (fn) {
@@ -191,12 +203,14 @@ var WebShell = (function () {
     var handlers = {};   // event -> [fn]
     var nextHandle = 1;
     var state = "mock";
+    // emit: notifies subscribers of a state change.
     function emit(event, data) {
       var hs = handlers[event] || [];
       for (var i = 0; i < hs.length; i++) {
         try { hs[i](data); } catch (e) { /* listener bug */ }
       }
     }
+    // mockRun: runs the mock.
     function mockRun(argv) {
       var handle = nextHandle++;
       var cmd = argv[0] || "";
@@ -225,7 +239,9 @@ var WebShell = (function () {
     var transport = {
       kind: "mock",
       label: "MOCK services (in-page, no machine attached)",
+      // status: returns the status.
       status: function () { return state; },
+      // on: returns the on.
       on: function (event, fn) {
         (handlers[event] = handlers[event] || []).push(fn);
         return function () {
@@ -234,7 +250,9 @@ var WebShell = (function () {
           if (at >= 0) hs.splice(at, 1);
         };
       },
+      // close: closes.
       close: function () { state = "closed"; },
+      // call: calls a host or service method.
       call: function (method, params) {
         params = params || {};
         if (state === "closed")
@@ -291,6 +309,7 @@ var WebShell = (function () {
     var nextId = 1, pending = {}, handlers = {};
     var helloInfo = null, buffer = "";
 
+    // failAll: records a failure for the all.
     function failAll(e) {
       for (var id in pending) {
         if (Object.prototype.hasOwnProperty.call(pending, id))
@@ -298,12 +317,15 @@ var WebShell = (function () {
       }
       pending = {};
     }
+    // emit: notifies subscribers of a state change.
     function emit(event, data) {
       var hs = handlers[event] || [];
       for (var i = 0; i < hs.length; i++) {
         try { hs[i](data); } catch (e) { /* listener bug */ }
       }
     }
+    // handleLine: handles the line.
+    // UI: web shell element events.
     function handleLine(line, helloSettle) {
       var m;
       try { m = JSON.parse(line); } catch (e) { return; }
@@ -313,6 +335,7 @@ var WebShell = (function () {
           state = "ready";
           helloSettle.res(m);
         } else {
+          // code: returns the code.
           var code = (m && m.error && m.error.code) || "denied";
           var msg = (m && m.error && m.error.message) ||
             "hello refused";
@@ -334,9 +357,11 @@ var WebShell = (function () {
     var transport = {
       kind: "websocket",
       label: "rust-services via WebSocket (remote door)",
+      // status: returns the status.
       status: function () {
         return failure ? state + ": " + failure : state;
       },
+      // on: returns the on.
       on: function (event, fn) {
         (handlers[event] = handlers[event] || []).push(fn);
         return function () {
@@ -345,11 +370,13 @@ var WebShell = (function () {
           if (at >= 0) hs.splice(at, 1);
         };
       },
+      // close: closes.
       close: function () {
         state = "closed";
         failAll(err("closed", "connection closed"));
         if (ws) { try { ws.close(); } catch (e) {} ws = null; }
       },
+      // call: calls a host or service method.
       call: function (method, params) {
         if (state !== "ready" || !ws)
           return Promise.reject(err("not_connected",
@@ -370,6 +397,7 @@ var WebShell = (function () {
       }
     };
 
+    // connect: connects.
     function connect() {
       if (!Impl)
         return Promise.reject(err("unavailable",
@@ -393,10 +421,12 @@ var WebShell = (function () {
           rej(err("timeout", failure));
         }, timeoutMs);
         var helloSettle = {
+          // res: returns the res.
           res: function (m) {
             if (settled) return;
             settled = true; clearTimeout(timer); res(m);
           },
+          // rej: returns the rej.
           rej: function (e) {
             if (settled) return;
             settled = true; clearTimeout(timer); rej(e);
@@ -409,6 +439,7 @@ var WebShell = (function () {
           rej(err("connect_failed", failure));
           return;
         }
+        // onopen: returns the onopen.
         ws.onopen = function () {
           state = "hello";
           var hello = JSON.stringify({ v: 1, type: "hello",
@@ -420,6 +451,7 @@ var WebShell = (function () {
               String(e && e.message || e)));
           }
         };
+        // onmessage: returns the onmessage.
         ws.onmessage = function (ev) {
           buffer += String(ev && ev.data != null ? ev.data : "");
           var at;
@@ -438,12 +470,14 @@ var WebShell = (function () {
             handleLine(rest, helloSettle);
           }
         };
+        // onerror: returns the onerror.
         ws.onerror = function () {
           if (state === "ready") return; // onclose reports it
           state = "failed";
           failure = "socket error -- nothing answered at " + url;
           helloSettle.rej(err("connect_failed", failure));
         };
+        // onclose: returns the onclose.
         ws.onclose = function () {
           var wasReady = state === "ready";
           if (state !== "closed") state = "failed";
@@ -460,6 +494,7 @@ var WebShell = (function () {
 
     var adapter = adapt(transport);
     adapter.connect = connect;
+    // helloInfo: returns the hello info.
     adapter.helloInfo = function () { return helloInfo; };
     adapter.root = "/";
     return adapter;
@@ -501,17 +536,21 @@ var WebShell = (function () {
     for (var i = 0; i < APPS.length; i++)
       dock.publish(APPS[i].name, DOCK_SETS[APPS[i].name] || []);
 
+    // emit: notifies subscribers of a state change.
     function emit() {
       for (var j = 0; j < listeners.length; j++) {
         try { listeners[j](shell.state()); }
         catch (e) { /* listener bug */ }
       }
     }
+    // syncDock: returns the sync dock.
     function syncDock() {
       dock.setActive(wm.focusedId() || null);
     }
+    // say: returns the say.
     function say(text) { notice = text; emit(); }
 
+    // openApp: opens the app.
     function openApp(name) {
       var app = appByName(name);
       if (!app) { say("unknown app: " + name); return null; }
@@ -526,6 +565,7 @@ var WebShell = (function () {
       return win;
     }
 
+    // refreshFiles: refreshes the files.
     function refreshFiles() {
       filesBusy = true; filesError = ""; emit();
       return services.files.list(files.path()).then(function (r) {
@@ -541,6 +581,7 @@ var WebShell = (function () {
         return null;
       });
     }
+    // refreshSystem: refreshes the system.
     function refreshSystem() {
       return Promise.all([
         services.system.info().then(function (r) {
@@ -565,6 +606,8 @@ var WebShell = (function () {
       terminal.feed(b64decode(data.data_base64));
       emit();
     }
+    // onTermExit: returns the on term exit.
+    // UI: web shell element events.
     function onTermExit(data) {
       if (!data || data.handle !== termHandle) return;
       termStatus = "exit " + data.code +
@@ -575,6 +618,7 @@ var WebShell = (function () {
     services.on("process.output", onTermOutput);
     services.on("process.exit", onTermExit);
 
+    // runTerminal: runs the terminal.
     function runTerminal(command) {
       if (command != null) terminal.setInput(command);
       var intent = terminal.submit();
@@ -599,6 +643,7 @@ var WebShell = (function () {
       });
     }
 
+    // dockAction: returns the dock action.
     function dockAction(app, id) {
       if (id.indexOf("open-") === 0)
         return openApp(id.slice(5));
@@ -633,6 +678,7 @@ var WebShell = (function () {
       services: services,
       models: { wm: wm, dock: dock, launcher: launcher,
         terminal: terminal, files: files, settings: settings },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         listeners.push(fn);
         return function () {
@@ -640,6 +686,7 @@ var WebShell = (function () {
           if (at >= 0) listeners.splice(at, 1);
         };
       },
+      // setViewport: sets the viewport.
       setViewport: function (w, h) {
         width = w; height = h;
         wm.setWorkArea({ x: DOCK_W, y: 0,
@@ -648,6 +695,7 @@ var WebShell = (function () {
         emit();
       },
       openApp: openApp,
+      // taskbarToggle: toggles the taskbar.
       taskbarToggle: function (name) {
         var win = wm.get(name);
         if (!win || !win.open) return openApp(name);
@@ -655,6 +703,7 @@ var WebShell = (function () {
         syncDock(); emit();
         return wm.get(name);
       },
+      // control: returns the control.
       control: function (name, action) {
         if (action === "minimize") wm.minimize(name);
         else if (action === "maximize") wm.toggleMaximize(name);
@@ -667,23 +716,28 @@ var WebShell = (function () {
         syncDock(); emit();
         return wm.get(name);
       },
+      // pointerDown: returns the pointer down.
       pointerDown: function (x, y) {
         var r = wm.pointerDown(x, y);
         syncDock(); emit(); return r;
       },
+      // pointerMove: moves the pointer.
       pointerMove: function (x, y) {
         var r = wm.pointerMove(x, y);
         if (r) emit();
         return r;
       },
+      // pointerUp: returns the pointer up.
       pointerUp: function (x, y) {
         var r = wm.pointerUp(x, y);
         syncDock(); emit(); return r;
       },
+      // dblClick: handles a click on the dbl.
       dblClick: function (x, y) {
         var r = wm.dblClick(x, y);
         syncDock(); emit(); return r;
       },
+      // dockClick: handles a click on the dock.
       dockClick: function (id) {
         var intent = dock.click(id);
         if (!intent) { say("dock: " + id + " did nothing"); return null; }
@@ -692,10 +746,12 @@ var WebShell = (function () {
         emit();
         return intent;
       },
+      // launcherSearch: searches the launcher.
       launcherSearch: function (q) {
         launcher.setQuery(q); emit();
         return launcher.matches();
       },
+      // launcherLaunch: returns the launcher launch.
       launcherLaunch: function (name) {
         var intent = launcher.launch(name);
         if (!intent) { say("launcher: no match"); return null; }
@@ -703,6 +759,7 @@ var WebShell = (function () {
         return intent;
       },
       terminalRun: runTerminal,
+      // filesOpen: opens the files.
       filesOpen: function (name) {
         var intent = files.open(name);
         if (!intent) return null;
@@ -712,31 +769,37 @@ var WebShell = (function () {
         emit();
         return intent;
       },
+      // filesUp: returns the files up.
       filesUp: function () {
         var intent = files.up();
         if (intent) refreshFiles();
         emit(); return intent;
       },
+      // filesGoTo: returns the files go to.
       filesGoTo: function (path) {
         var intent = files.goTo(path);
         refreshFiles(); emit(); return intent;
       },
       filesRefresh: refreshFiles,
+      // settingsSet: sets the settings.
       settingsSet: function (id, value) {
         var r = settings.set(id, value);
         if (!r.ok) say(r.error);
         emit(); return r;
       },
+      // settingsToggle: toggles the settings.
       settingsToggle: function (id) {
         var r = settings.toggle(id);
         if (!r.ok) say(r.error);
         emit(); return r;
       },
+      // settingsCycle: returns the settings cycle.
       settingsCycle: function (id) {
         var r = settings.cycle(id);
         if (!r.ok) say(r.error);
         emit(); return r;
       },
+      // settingsSave: saves the settings.
       settingsSave: function () {
         settings.markSaved();
         settingsSavedNote = "saved in-page only (" +
@@ -745,6 +808,7 @@ var WebShell = (function () {
         return settings.snapshot();
       },
       refreshSystem: refreshSystem,
+      // setServices: sets the services.
       setServices: function (next) {
         // Swap transport (mock -> websocket after hello, or
         // back). Models keep their state; listings re-read.
@@ -765,6 +829,7 @@ var WebShell = (function () {
           " [" + next.status() + "]");
         refreshFiles(); refreshSystem(); emit();
       },
+      // state: returns the current state.
       state: function () {
         return {
           services: { kind: services.kind,

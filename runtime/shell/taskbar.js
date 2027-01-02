@@ -30,6 +30,8 @@ var state = {
   clock: shell.time()
 };
 
+// shellState: returns the current shell state.
+// UI: links to app-.
 function shellState() {
   try {
     return shell.state() || {};
@@ -66,6 +68,8 @@ function appFlags(st, name) {
   return flags;
 }
 
+// render: renders the interface source for the current state.
+// UI: links to app-, sys-summary, clock.
 function render() {
   var st = shellState();
   var out = 'panel grow=1 pad=2 {\n  row gap=2 align=center {\n';

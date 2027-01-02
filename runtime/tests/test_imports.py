@@ -31,6 +31,7 @@ passed = failed = 0
 failures = []
 
 def check(name, cond, detail=""):
+    """Records one test check result."""
     global passed, failed
     if cond:
         passed += 1
@@ -39,10 +40,12 @@ def check(name, cond, detail=""):
         failures.append(f"{name}: {detail}")
 
 def fake_daemon(path):
+    """Runs a fake services daemon for a test."""
     srv = socket.socket(socket.AF_UNIX)
     srv.bind(path)
     srv.listen(4)
     def serve():
+        """Serves fake daemon requests until stopped."""
         while True:
             try:
                 conn, _ = srv.accept()
@@ -66,6 +69,7 @@ def fake_daemon(path):
     return srv
 
 def run_runtime(sock, prefix, js, tui, clicks=(), events=()):
+    """Runs the runtime against the fake daemon."""
     args = [os.path.join(RT, "runtime"),
             "--socket", sock, "--token", "test-token",
             "--root", TMP, "--js", js, "--out", prefix,
@@ -80,13 +84,16 @@ def run_runtime(sock, prefix, js, tui, clicks=(), events=()):
                           capture_output=True, text=True)
 
 def frame_files(prefix):
+    """Returns the frame files a run produced."""
     def num(f):
+        """Extracts the number from a frame filename."""
         m = re.search(r"\.frame(\d+)\.", f)
         return int(m.group(1)) if m else 0
     return sorted(glob.glob(prefix + ".frame*.scene.json"),
                   key=num)
 
 def final_scene(prefix):
+    """Returns the final scene of a run."""
     files = frame_files(prefix)
     if not files:
         return [], []
@@ -96,6 +103,7 @@ def final_scene(prefix):
     return texts, ids
 
 def all_frame_texts(prefix):
+    """Returns texts across all frames of a run."""
     out = []
     for f in frame_files(prefix):
         scene = json.load(open(f))
@@ -104,6 +112,7 @@ def all_frame_texts(prefix):
     return out
 
 def main():
+    """Program entry point."""
     if not os.environ.get("TOKUI_SKIP_BUILD"):
         r = subprocess.run(["sh", os.path.join(RT, "build.sh")],
                            capture_output=True, text=True,
@@ -144,6 +153,7 @@ def main():
     work = os.path.join(TMP, "work")
     os.makedirs(work)
     def w(name, text):
+        """Writes a test fixture file."""
         p = os.path.join(work, name)
         open(p, "w").write(text)
         return p
@@ -393,9 +403,9 @@ ui.template(function () {
     joined = " ".join(texts)
     check("scoped demo renders header + rows with scope",
           r.returncode == 0 and "header: 3 rows" in joined
-          and "0: violet (Erin)" in joined
-          and "1: turquoise (Joel)" in joined
-          and "2: vibrant blue (Erin)" in joined,
+          and "0: violet (Alpha)" in joined
+          and "1: turquoise (Beta)" in joined
+          and "2: vibrant blue (Alpha)" in joined,
           joined + " " + r.stderr[-300:])
     check("scoped ids stay parent's, click picks the row",
           "picked row 1" in joined and "pick-1" in ids
@@ -419,8 +429,8 @@ ui.template(function () {
     scoped_parent = w("scoped-parent.js", """
 var rows = ui.embed(%r, {
   key: "custom",
-  items: [{name: 'a "quoted" row', owner: "Erin"},
-          {name: "second", owner: "Joel"}],
+  items: [{name: 'a "quoted" row', owner: "Alpha"},
+          {name: "second", owner: "Beta"}],
   slots: { row: 'label "{{index}}={{item}} by {{owner.name}} {{nope}}" id=row-{{index}}' }
 });
 var bare = ui.embed(%r, {key: "bare"});
@@ -440,13 +450,13 @@ ui.template(function () {
     joined = " ".join(texts)
     check("scoped JS embed: items + escaping + dotted lookup",
           r.returncode == 0
-          and '0=a "quoted" row by Erin {{nope}}' in joined
-          and "1=second by Joel {{nope}}" in joined
+          and '0=a "quoted" row by Alpha {{nope}}' in joined
+          and "1=second by Beta {{nope}}" in joined
           and "row-0" in ids and "row-1" in ids,
           joined + " " + str(ids) + " " + r.stderr[-300:])
     check("scoped fallback splices per row with scope",
-          "0: violet (Erin)" in joined
-          and "2: vibrant blue (Erin)" in joined
+          "0: violet (Alpha)" in joined
+          and "2: vibrant blue (Alpha)" in joined
           and "3 rows" in joined, joined)
     check("default scoped slot: two occurrences, two scopes",
           "hi-2 {{missing}}" in joined

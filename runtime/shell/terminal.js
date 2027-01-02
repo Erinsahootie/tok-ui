@@ -35,11 +35,15 @@ var state = {
   running: false
 };
 
+// pushLine: appends a line to the transcript.
+// UI: links to prompt-line, ctrlc-btn, clear-btn, restart-btn, term-status.
 function pushLine(line) {
   state.lines.push(line);
   while (state.lines.length > MAX_LINES) state.lines.shift();
 }
 
+// geoColsRows: returns terminal columns and rows for the geometry.
+// UI: links to prompt-line, ctrlc-btn, clear-btn, restart-btn, term-status.
 function geoColsRows(w, h) {
   var cols = Math.floor((w - 44) / 12);
   var rows = Math.floor((h - 128) / 20);
@@ -50,6 +54,8 @@ function geoColsRows(w, h) {
   return { cols: cols, rows: rows };
 }
 
+// render: renders the interface source for the current state.
+// UI: links to prompt-line, ctrlc-btn, clear-btn, restart-btn, term-status.
 function render() {
   var shown = state.lines.slice(0);
   shown.push(state.partial + "_");
@@ -124,6 +130,7 @@ function feedText(text) {
     } else if (code === 8) {
       if (state.cursor > 0) state.cursor--;
     } else if (ch === "\t") {
+      // next: returns the next entry.
       var next = (Math.floor(state.cursor / 8) + 1) * 8;
       while (state.cursor < next) writeChar(" ");
     } else if (code === 7) {
@@ -135,6 +142,7 @@ function feedText(text) {
   }
   ui.update();
 }
+// writeChar: writes one character to the terminal grid.
 function writeChar(ch) {
   if (state.cursor < state.partial.length) {
     state.partial = state.partial.slice(0, state.cursor) + ch +
@@ -148,9 +156,13 @@ function writeChar(ch) {
   state.cursor++;
 }
 
+// onOutput: handles shell output arriving from the host.
+// UI: terminal element events.
 function onOutput(data) {
   feedText(services.decodeText(data.data_base64 || ""));
 }
+// onExit: handles the shell process exiting.
+// UI: terminal element events.
 function onExit(data) {
   var code = data.code === undefined || data.code === null
     ? "?" : data.code;
@@ -189,6 +201,7 @@ services.on("process.exit", function (data) {
   }
 });
 
+// adoptHandle: adopts a host session handle.
 function adoptHandle(r) {
   state.awaiting = false;
   state.handle = r && r.handle !== undefined && r.handle !== null
@@ -213,6 +226,7 @@ function adoptHandle(r) {
   return true;
 }
 
+// startPty: starts the pseudo-terminal session through the host.
 function startPty() {
   state.mode = "pty";
   state.awaiting = true;
@@ -249,6 +263,7 @@ function startPty() {
   });
 }
 
+// sendInput: sends the input.
 function sendInput(text) {
   if (state.handle === null) return;
   services.call("process.input", {
@@ -272,6 +287,7 @@ function splitArgv(cmd) {
   }
   return argv;
 }
+// runFallback: runs the fallback.
 function runFallback() {
   var cmd = state.input;
   var argv = splitArgv(cmd);

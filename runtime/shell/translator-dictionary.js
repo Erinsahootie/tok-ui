@@ -34,33 +34,44 @@ var TranslatorDictionary = (function () {
     ["hiragana", 12352, 12447],
     ["katakana", 12448, 12543]];
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g,
       " ").slice(0, cap);
   }
+  // oneLine: collapses text to a single trimmed line.
   function oneLine(v, cap) {
     return cleanText(v, cap).replace(/\s+/g, " ")
       .replace(/^\s+|\s+$/g, "");
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
+  // checkLang: checks the lang.
   function checkLang(v) {
     var lang = oneLine(v, 16).toLowerCase();
     return LANG_RE.test(lang) ? lang : null;
   }
+  // placeholders: returns the placeholders.
   function placeholders(text) {
     var out = [], seen = Object.create(null);
     var re = /\{[a-zA-Z0-9_]+\}|%[0-9]*\$?[sdif]|https?:\/\/[^\s]+|[0-9]+(?:[.,][0-9]+)?/g;
@@ -74,6 +85,7 @@ var TranslatorDictionary = (function () {
     }
     return out;
   }
+  // editDistance: returns the edit distance.
   function editDistance(a, b, cap) {
     if (Math.abs(a.length - b.length) > cap)
       return cap + 1;
@@ -93,6 +105,7 @@ var TranslatorDictionary = (function () {
     }
     return prev[b.length];
   }
+  // checkEntry: checks the entry.
   function checkEntry(raw) {
     if (!isObj(raw)) return null;
     var term = oneLine(raw.term, 128);
@@ -122,6 +135,8 @@ var TranslatorDictionary = (function () {
         num(raw.frequency) || 0), 0, 1000000) };
   }
 
+  // createTranslatorDictionary: creates the translator dictionary model
+  // with validated state and intents.
   function createTranslatorDictionary(opts) {
     opts = isObj(opts) ? opts : {};
     var historyEnabled = opts.history !== false;
@@ -137,6 +152,7 @@ var TranslatorDictionary = (function () {
       invalid: 0 };
     var listeners = [];
 
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       return { ok: false, error: code,
@@ -146,6 +162,7 @@ var TranslatorDictionary = (function () {
             ? input.slice(0, 64) : null,
           atMs: num(nowMs) }] };
     }
+    // detectScript: detects the script.
     function detectScript(text) {
       var counts = {}, total = 0, i, j;
       for (i = 0; i < text.length; i++) {
@@ -171,6 +188,7 @@ var TranslatorDictionary = (function () {
           ? Math.round(bestCount * 1000 / total) : 0,
         heuristic: true };
     }
+    // segments: returns the segments.
     function segments(text) {
       var flat = text.replace(/\r\n/g, "\n");
       var parts = [], start = 0, i;
@@ -192,12 +210,14 @@ var TranslatorDictionary = (function () {
         return s.replace(/^\s+|\s+$/g, "");
       }).filter(Boolean).slice(0, MAX_SEGMENTS);
     }
+    // glossaryFor: returns the glossary for.
     function glossaryFor(source, target) {
       return glossary.filter(function (g) {
         return g.sourceLang === source &&
           g.targetLang === target;
       });
     }
+    // request: requests.
     function request(raw) {
       raw = isObj(raw) ? raw : {};
       var text = cleanText(raw.text, MAX_TEXT + 1);
@@ -254,6 +274,7 @@ var TranslatorDictionary = (function () {
           sensitive: job.sensitive,
           atMs: num(raw.nowMs) }] };
     }
+    // report: reports.
     function report(raw) {
       raw = isObj(raw) ? raw : {};
       var at = -1;
@@ -368,6 +389,7 @@ var TranslatorDictionary = (function () {
           warnings: warnings.length,
           atMs: num(raw.nowMs) }] };
     }
+    // tick: advances time-based state to the caller-supplied time.
     function tick(raw) {
       raw = isObj(raw) ? raw : {};
       var now = num(raw.nowMs);
@@ -390,6 +412,7 @@ var TranslatorDictionary = (function () {
             atMs: now };
         }) };
     }
+    // dictionary: returns the dictionary.
     function dictionary(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "lookup";
@@ -496,6 +519,7 @@ var TranslatorDictionary = (function () {
           query: query, results: results.length,
           atMs: num(raw.nowMs) }] };
     }
+    // historyOp: returns the history op.
     function historyOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "list";
@@ -552,6 +576,7 @@ var TranslatorDictionary = (function () {
           }).length,
           atMs: num(raw.nowMs) }] };
     }
+    // glossaryOp: returns the glossary op.
     function glossaryOp(raw) {
       raw = isObj(raw) ? raw : {};
       var action = raw.action || "list";
@@ -636,6 +661,8 @@ var TranslatorDictionary = (function () {
       historyOp: historyOp,
       glossaryOp: glossaryOp,
       detectScript: detectScript,
+      // view: builds the read-only view of the current state.
+      // UI: translator dictionary surface descriptor/view.
       view: function () {
         return { pending: pending.map(function (p) {
             return { id: p.id,
@@ -656,6 +683,8 @@ var TranslatorDictionary = (function () {
           historyEnabled: historyEnabled,
           counters: clone(stats) };
       },
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: translator dictionary surface descriptor/view.
       descriptor: function () {
         return { kind: "panel",
           id: "translator-dictionary",
@@ -665,6 +694,8 @@ var TranslatorDictionary = (function () {
               pending.length + " pending, " +
               packs.length + " dictionary packs" }] }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         // Packs are host-fed data: metadata only, the
         // host re-feeds entries (needsPacks). Pending
@@ -680,6 +711,7 @@ var TranslatorDictionary = (function () {
           historyEnabled: historyEnabled, seq: seq,
           counters: clone(stats) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) ||
             !Array.isArray(snap.history) ||
@@ -750,6 +782,7 @@ var TranslatorDictionary = (function () {
           needsPacks: Array.isArray(snap.packMeta)
             ? snap.packMeta.length : 0 };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

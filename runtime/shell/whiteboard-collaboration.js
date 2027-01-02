@@ -28,20 +28,28 @@ var WhiteboardCollaboration = (function () {
     "#FF8A00", "#E91E63", "#2E7D32", "#6A1B9A",
     "#00838F"];
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
   }
+  // round2: rounds a number to two decimal places.
   function round2(v) {
     return Math.round(v * 100) / 100;
   }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(v, depth) {
     if (!isObj(v) && !Array.isArray(v)) return false;
     if (depth > 8) return true;
@@ -53,15 +61,19 @@ var WhiteboardCollaboration = (function () {
     }
     return false;
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(/[\u0000-\u001f\u007f]/g, " ")
       .replace(/\s+/g, " ")
       .replace(/^\s+|\s+$/g, "").slice(0, cap);
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
+  // colorFor: returns the color for.
   function colorFor(id) {
     var hash = 0;
     for (var i = 0; i < id.length; i++)
@@ -69,6 +81,8 @@ var WhiteboardCollaboration = (function () {
     return PALETTE[hash % PALETTE.length];
   }
 
+  // createWhiteboardCollaboration: creates the whiteboard collaboration
+  // model with validated state and intents.
   function createWhiteboardCollaboration(opts) {
     opts = isObj(opts) && !hasSecret(opts, 0)
       ? opts : {};
@@ -79,6 +93,7 @@ var WhiteboardCollaboration = (function () {
       objects: 0, invalid: 0 };
     var listeners = [];
 
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       return { ok: false, error: code,
@@ -88,6 +103,7 @@ var WhiteboardCollaboration = (function () {
             ? input.slice(0, 64) : null,
           atMs: num(nowMs) }] };
     }
+    // personOf: returns the person of.
     function personOf(b, id) {
       var found = null;
       b.people.forEach(function (p) {
@@ -95,6 +111,7 @@ var WhiteboardCollaboration = (function () {
       });
       return found;
     }
+    // objectOf: returns the object of.
     function objectOf(b, id) {
       var found = null;
       b.objects.forEach(function (o) {
@@ -102,6 +119,7 @@ var WhiteboardCollaboration = (function () {
       });
       return found;
     }
+    // strokeOf: returns the stroke of.
     function strokeOf(b, id) {
       var found = null;
       b.strokes.forEach(function (s) {
@@ -109,6 +127,7 @@ var WhiteboardCollaboration = (function () {
       });
       return found;
     }
+    // cleanObject: returns the clean object.
     function cleanObject(raw, existing) {
       raw = isObj(raw) ? raw : {};
       var base = existing || {};
@@ -138,6 +157,7 @@ var WhiteboardCollaboration = (function () {
         authorId: ID_RE.test(raw.authorId || "")
           ? raw.authorId : base.authorId || null };
     }
+    // cleanStroke: returns the clean stroke.
     function cleanStroke(b, raw) {
       raw = isObj(raw) ? raw : {};
       if (!ID_RE.test(raw.id || "") ||
@@ -184,6 +204,7 @@ var WhiteboardCollaboration = (function () {
         authorId: ID_RE.test(raw.authorId || "")
           ? raw.authorId : null };
     }
+    // defineBoard: returns the define board.
     function defineBoard(raw) {
       raw = isObj(raw) ? raw : {};
       if (!ID_RE.test(raw.id || "") ||
@@ -238,15 +259,18 @@ var WhiteboardCollaboration = (function () {
       return { ok: true, id: b.id,
         objects: b.objects.length, intents: [] };
     }
+    // boardOf: returns the board of.
     function boardOf(raw) {
       return byId[isObj(raw) ? raw.boardId : null];
     }
+    // presenceIntent: returns the presence intent.
     function presenceIntent(b, p, action, nowMs) {
       return { type: "whiteboard-presence",
         boardId: b.id, participantId: p.id,
         action: action, status: p.status,
         color: p.color, atMs: num(nowMs) };
     }
+    // join: joins.
     function join(raw) {
       raw = isObj(raw) ? raw : {};
       var b = boardOf(raw);
@@ -274,6 +298,7 @@ var WhiteboardCollaboration = (function () {
         intents: [presenceIntent(b, p,
           ["join", "rejoin"][existing ? 1 : 0], raw.nowMs)] };
     }
+    // leave: leaves.
     function leave(raw) {
       raw = isObj(raw) ? raw : {};
       var b = boardOf(raw);
@@ -321,6 +346,7 @@ var WhiteboardCollaboration = (function () {
       return { ok: true, boardId: b.id,
         intents: intents };
     }
+    // moveCursor: moves the cursor by a delta, clamped to the list.
     function moveCursor(raw) {
       raw = isObj(raw) ? raw : {};
       var b = boardOf(raw);
@@ -400,6 +426,7 @@ var WhiteboardCollaboration = (function () {
         y: round2(raw.fromY +
           (p.cursor.y - raw.fromY) * t) };
     }
+    // setViewport: sets the viewport.
     function setViewport(raw) {
       raw = isObj(raw) ? raw : {};
       var b = boardOf(raw);
@@ -434,6 +461,7 @@ var WhiteboardCollaboration = (function () {
           followId: b.followId,
           atMs: num(raw.nowMs) }] };
     }
+    // lockObject: locks the object.
     function lockObject(raw) {
       raw = isObj(raw) ? raw : {};
       var b = boardOf(raw);
@@ -468,6 +496,7 @@ var WhiteboardCollaboration = (function () {
           participantId: raw.participantId,
           atMs: now }] };
     }
+    // unlockObject: unlocks the object.
     function unlockObject(raw) {
       raw = isObj(raw) ? raw : {};
       var b = boardOf(raw);
@@ -490,6 +519,7 @@ var WhiteboardCollaboration = (function () {
           participantId: raw.participantId || null,
           atMs: num(raw.nowMs) }] };
     }
+    // addObject: adds the object.
     function addObject(raw) {
       raw = isObj(raw) ? raw : {};
       var b = boardOf(raw);
@@ -531,6 +561,7 @@ var WhiteboardCollaboration = (function () {
           participantId: raw.participantId || null,
           atMs: now }] };
     }
+    // removeObject: removes the object.
     function removeObject(raw) {
       raw = isObj(raw) ? raw : {};
       var b = boardOf(raw);
@@ -548,6 +579,7 @@ var WhiteboardCollaboration = (function () {
           participantId: raw.participantId || null,
           atMs: num(raw.nowMs) }] };
     }
+    // addStroke: adds the stroke.
     function addStroke(raw) {
       raw = isObj(raw) ? raw : {};
       var b = boardOf(raw);
@@ -573,6 +605,7 @@ var WhiteboardCollaboration = (function () {
           participantId: s.authorId,
           atMs: num(raw.nowMs) }] };
     }
+    // removeStroke: removes the stroke.
     function removeStroke(raw) {
       raw = isObj(raw) ? raw : {};
       var b = boardOf(raw);
@@ -590,6 +623,7 @@ var WhiteboardCollaboration = (function () {
           participantId: raw.participantId || null,
           atMs: num(raw.nowMs) }] };
     }
+    // boardView: returns the board view.
     function boardView(b) {
       return { id: b.id, label: b.label,
         localId: b.localId, followId: b.followId,
@@ -618,6 +652,8 @@ var WhiteboardCollaboration = (function () {
     (Array.isArray(opts.boards)
       ? opts.boards : []).forEach(defineBoard);
 
+    // view: builds the read-only view of the current state.
+    // UI: whiteboard collaboration surface descriptor/view.
     function view() {
       return { boards: boards.map(boardView),
         stats: clone(stats) };
@@ -635,6 +671,8 @@ var WhiteboardCollaboration = (function () {
       removeObject: removeObject,
       addStroke: addStroke,
       removeStroke: removeStroke, view: view,
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: whiteboard collaboration surface descriptor/view.
       descriptor: function () {
         var kids = [];
         view().boards.forEach(function (b) {
@@ -657,6 +695,8 @@ var WhiteboardCollaboration = (function () {
           children: [{ kind: "col",
             children: kids }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1,
           boards: boards.map(function (b) {
@@ -667,6 +707,7 @@ var WhiteboardCollaboration = (function () {
               strokes: clone(b.strokes) };
           }), stats: clone(stats) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) || hasSecret(snap, 0) ||
             !Array.isArray(snap.boards))
@@ -690,6 +731,7 @@ var WhiteboardCollaboration = (function () {
           });
         return { ok: true, boards: boards.length };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

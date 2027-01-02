@@ -61,17 +61,23 @@ var VoiceControl = (function () {
       confirmRequired: true }
   ];
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return Math.max(lo, Math.min(hi, v));
   }
+  // text: returns display text for a value.
   function text(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(/[\x00-\x1f\x7f]/g, " ")
@@ -86,6 +92,8 @@ var VoiceControl = (function () {
       .replace(/\s+/g, " ")
       .replace(/^\s+|\s+$/g, "");
   }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(v, depth) {
     if (!isObj(v) && !Array.isArray(v)) return false;
     if (depth > 6) return true;
@@ -97,6 +105,7 @@ var VoiceControl = (function () {
     }
     return false;
   }
+  // cloneAction: returns the clone action.
   function cloneAction(a) {
     var out = {};
     Object.keys(a).forEach(function (k) {
@@ -106,6 +115,8 @@ var VoiceControl = (function () {
     });
     return out;
   }
+  // validateSettings: validates a settings object, returning an error or
+  // null.
   function validateSettings(raw, base) {
     var out = { enabled: true, mode: "push-to-talk",
       language: "en", wakePhrase: "hey shell",
@@ -155,6 +166,8 @@ var VoiceControl = (function () {
       errors: errors };
   }
 
+  // createVoiceControl: creates the voice control model with validated
+  // state and intents.
   function createVoiceControl(opts) {
     opts = isObj(opts) ? opts : {};
     var checked = validateSettings(opts.settings,
@@ -174,17 +187,20 @@ var VoiceControl = (function () {
       wakes: 0 };
     var listeners = [];
 
+    // emit: notifies subscribers of a state change.
     function emit(event) {
       listeners.slice().forEach(function (fn) {
         try { fn(event); } catch (e) { /* host bug */ }
       });
     }
+    // cloneCommand: returns the clone command.
     function cloneCommand(c) {
       return { id: c.id, phrases: c.phrases.slice(),
         action: cloneAction(c.action),
         confirmRequired: c.confirmRequired,
         enabled: c.enabled, builtin: c.builtin };
     }
+    // normalizeCommand: normalizes the command.
     function normalizeCommand(raw, builtin) {
       if (!isObj(raw) || hasSecret(raw, 0))
         return null;
@@ -212,6 +228,7 @@ var VoiceControl = (function () {
         enabled: raw.enabled !== false,
         builtin: !!builtin };
     }
+    // addCommand: adds the command.
     function addCommand(raw, builtin) {
       var c = normalizeCommand(raw, builtin);
       if (!c) return { ok: false,
@@ -241,12 +258,14 @@ var VoiceControl = (function () {
         addCommand(c, true);
       });
 
+    // registerCommand: registers the command.
     function registerCommand(raw) {
       var r = addCommand(raw, false);
       if (r.ok) emit({ event: "voice-command-added",
         id: r.command.id });
       return r;
     }
+    // removeCommand: removes the command.
     function removeCommand(id) {
       var c = commands[id];
       if (!c)
@@ -262,6 +281,7 @@ var VoiceControl = (function () {
         pending = null;
       return { ok: true, id: id };
     }
+    // setSettings: applies validated settings.
     function setSettings(raw) {
       var v = validateSettings(raw, settings);
       if (!v.settings)
@@ -280,6 +300,7 @@ var VoiceControl = (function () {
         intents: intents };
     }
 
+    // startListening: starts the listening.
     function startListening(raw) {
       raw = isObj(raw) ? raw : {};
       var nowMs = num(raw.nowMs);
@@ -314,6 +335,7 @@ var VoiceControl = (function () {
         timeoutMs: settings.listenTimeoutMs,
         atMs: nowMs }] };
     }
+    // stopListening: stops the listening.
     function stopListening(reason, nowMs) {
       var was = state;
       state = "idle";
@@ -344,6 +366,7 @@ var VoiceControl = (function () {
         nowMs: raw.nowMs });
     }
 
+    // matchTranscript: matches the transcript.
     function matchTranscript(normalized) {
       // Exact phrases first, in registration order.
       for (var i = 0; i < order.length; i++) {
@@ -378,6 +401,7 @@ var VoiceControl = (function () {
       });
       return best;
     }
+    // commandIntent: returns the command intent.
     function commandIntent(c, argument, nowMs) {
       var action = cloneAction(c.action);
       if (argument !== null)
@@ -386,6 +410,7 @@ var VoiceControl = (function () {
         commandId: c.id, action: action,
         argument: argument, atMs: nowMs };
     }
+    // speakIntent: returns the speak intent.
     function speakIntent(message, nowMs) {
       if (!settings.speakFeedback) return null;
       return { type: "voice-speak",
@@ -505,6 +530,7 @@ var VoiceControl = (function () {
         argument: match.argument, via: match.via,
         intents: intents };
     }
+    // reportError: reports the error.
     function reportError(raw) {
       raw = isObj(raw) ? raw : {};
       var stopped = stopListening("host-error",
@@ -513,6 +539,7 @@ var VoiceControl = (function () {
         error: text(raw.error, 64) || "host-error",
         intents: stopped.intents };
     }
+    // tick: advances time-based state to the caller-supplied time.
     function tick(nowMs) {
       var at = num(nowMs);
       if (at === null)
@@ -535,6 +562,8 @@ var VoiceControl = (function () {
       return { ok: true, state: state, intents: [] };
     }
 
+    // view: builds the read-only view of the current state.
+    // UI: voice control surface descriptor/view.
     function view() {
       var s = {};
       Object.keys(settings).forEach(function (k) {
@@ -560,6 +589,7 @@ var VoiceControl = (function () {
       removeCommand: removeCommand,
       setSettings: setSettings,
       startListening: startListening,
+      // stopListening: stops the listening.
       stopListening: function (raw) {
         raw = isObj(raw) ? raw : {};
         return stopListening(raw.reason, raw.nowMs);
@@ -568,12 +598,15 @@ var VoiceControl = (function () {
       reportTranscript: reportTranscript,
       reportError: reportError,
       tick: tick,
+      // clearHistory: clears the history.
       clearHistory: function () {
         var n = history.length;
         history = [];
         return { ok: true, cleared: n };
       },
       view: view,
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: voice control surface descriptor/view.
       descriptor: function () {
         var kids = [{ kind: "label",
           label: settings.enabled
@@ -598,6 +631,8 @@ var VoiceControl = (function () {
           children: [{ kind: "col",
             children: kids }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1,
           settings: view().settings,
@@ -610,6 +645,7 @@ var VoiceControl = (function () {
           }),
           stats: view().stats };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) || hasSecret(snap, 0))
           return { ok: false, error: "bad-snapshot" };
@@ -647,6 +683,7 @@ var VoiceControl = (function () {
         return { ok: true, dropped: dropped,
           commands: order.length };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

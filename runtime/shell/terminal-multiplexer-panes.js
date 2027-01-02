@@ -28,20 +28,28 @@ var TerminalMultiplexerPanes = (function () {
     right: 1, home: 1, end: 1, pageup: 1,
     pagedown: 1, backspace: 1, space: 1 };
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
   }
+  // round4: rounds a number to four decimal places.
   function round4(v) {
     return Math.round(v * 10000) / 10000;
   }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(v, depth) {
     if (!isObj(v) && !Array.isArray(v)) return false;
     if (depth > 8) return true;
@@ -53,12 +61,15 @@ var TerminalMultiplexerPanes = (function () {
     }
     return false;
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(/[\u0000-\u001f\u007f]/g, " ")
       .replace(/\s+/g, " ")
       .replace(/^\s+|\s+$/g, "").slice(0, cap);
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
@@ -73,6 +84,8 @@ var TerminalMultiplexerPanes = (function () {
     return p;
   }
 
+  // createTerminalMultiplexerPanes: creates the terminal multiplexer
+  // panes model with validated state and intents.
   function createTerminalMultiplexerPanes(opts) {
     opts = isObj(opts) && !hasSecret(opts, 0)
       ? opts : {};
@@ -82,6 +95,7 @@ var TerminalMultiplexerPanes = (function () {
       splits: 0, closes: 0, sends: 0, invalid: 0 };
     var listeners = [];
 
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       return { ok: false, error: code,
@@ -91,9 +105,11 @@ var TerminalMultiplexerPanes = (function () {
             ? input.slice(0, 64) : null,
           atMs: num(nowMs) }] };
     }
+    // sessionOf: returns the session of.
     function sessionOf(raw) {
       return byId[isObj(raw) ? raw.sessionId : null];
     }
+    // windowOf: returns the window of.
     function windowOf(s, windowId) {
       var found = null;
       if (s) s.windows.forEach(function (w) {
@@ -101,6 +117,7 @@ var TerminalMultiplexerPanes = (function () {
       });
       return found;
     }
+    // paneIds: returns the pane ids.
     function paneIds(node, out) {
       out = out || [];
       if (!node) return out;
@@ -111,6 +128,7 @@ var TerminalMultiplexerPanes = (function () {
       }
       return out;
     }
+    // paneOf: returns the pane of.
     function paneOf(w, paneId) {
       var found = null;
       if (w) w.panes.forEach(function (p) {
@@ -118,6 +136,7 @@ var TerminalMultiplexerPanes = (function () {
       });
       return found;
     }
+    // cleanPane: returns the clean pane.
     function cleanPane(raw) {
       raw = isObj(raw) ? raw : {};
       if (!ID_RE.test(raw.id || "")) return null;
@@ -128,6 +147,7 @@ var TerminalMultiplexerPanes = (function () {
         activity: false, bell: false,
         exited: false, exitCode: null };
     }
+    // cleanTree: returns the clean tree.
     function cleanTree(raw, w, depth) {
       if (!isObj(raw) || depth > 16) return null;
       if (raw.kind === "pane")
@@ -147,6 +167,7 @@ var TerminalMultiplexerPanes = (function () {
           0.1, 0.9)),
         first: first, second: second };
     }
+    // defineSession: returns the define session.
     function defineSession(raw) {
       raw = isObj(raw) ? raw : {};
       if (!ID_RE.test(raw.id || "") ||
@@ -238,6 +259,7 @@ var TerminalMultiplexerPanes = (function () {
           windows: s.windows.length,
           atMs: num(raw.nowMs) }] };
     }
+    // sessionAction: returns the session action.
     function sessionAction(raw) {
       raw = isObj(raw) ? raw : {};
       var s = sessionOf(raw);
@@ -262,6 +284,7 @@ var TerminalMultiplexerPanes = (function () {
           windows: s.windows.length,
           atMs: num(raw.nowMs) }] };
     }
+    // windowAction: returns the window action.
     function windowAction(raw) {
       raw = isObj(raw) ? raw : {};
       var s = sessionOf(raw);
@@ -337,6 +360,7 @@ var TerminalMultiplexerPanes = (function () {
           w: cols, h: rows };
         return out;
       }
+      // walk: walks the entry tree depth-first.
       function walk(node, x, y, cw, ch) {
         if (node.kind === "pane") {
           out[node.paneId] = { x: x, y: y,
@@ -358,6 +382,7 @@ var TerminalMultiplexerPanes = (function () {
       walk(w.tree, 0, 0, cols, rows);
       return out;
     }
+    // replaceLeaf: replaces the leaf.
     function replaceLeaf(node, paneId, replacement) {
       if (node.kind === "pane")
         return node.paneId === paneId
@@ -368,6 +393,7 @@ var TerminalMultiplexerPanes = (function () {
         replacement);
       return node;
     }
+    // removeLeaf: removes the leaf.
     function removeLeaf(node, paneId) {
       if (node.kind === "pane")
         return node.paneId === paneId ? null : node;
@@ -379,6 +405,7 @@ var TerminalMultiplexerPanes = (function () {
       node.second = second;
       return node;
     }
+    // splitParent: splits the parent.
     function splitParent(node, paneId) {
       if (node.kind !== "split") return null;
       if ((node.first.kind === "pane" &&
@@ -389,6 +416,7 @@ var TerminalMultiplexerPanes = (function () {
       return splitParent(node.first, paneId) ||
         splitParent(node.second, paneId);
     }
+    // paneAction: returns the pane action.
     function paneAction(raw) {
       raw = isObj(raw) ? raw : {};
       var s = sessionOf(raw);
@@ -551,6 +579,7 @@ var TerminalMultiplexerPanes = (function () {
         windowId: w.id, paneId: best,
         action: "select", nowMs: raw.nowMs });
     }
+    // chain: returns the chain.
     function chain(ids, dir) {
       if (ids.length === 1)
         return { kind: "pane", paneId: ids[0] };
@@ -559,6 +588,7 @@ var TerminalMultiplexerPanes = (function () {
         first: { kind: "pane", paneId: ids[0] },
         second: chain(ids.slice(1), dir) };
     }
+    // applyLayout: applies the layout.
     function applyLayout(raw) {
       raw = isObj(raw) ? raw : {};
       var s = sessionOf(raw);
@@ -643,6 +673,7 @@ var TerminalMultiplexerPanes = (function () {
             atMs: num(raw.nowMs) };
         }) };
     }
+    // windowView: returns the window view.
     function windowView(s, w, cols, rows) {
       var rects = rectsFor(w, cols, rows);
       return { id: w.id, label: w.label,
@@ -665,6 +696,8 @@ var TerminalMultiplexerPanes = (function () {
     (Array.isArray(opts.sessions)
       ? opts.sessions : []).forEach(defineSession);
 
+    // view: builds the read-only view of the current state.
+    // UI: terminal multiplexer panes surface descriptor/view.
     function view(cols, rows) {
       return { sessions: sessions.map(function (s) {
         return { id: s.id, label: s.label,
@@ -683,6 +716,8 @@ var TerminalMultiplexerPanes = (function () {
       focusDirection: focusDirection,
       applyLayout: applyLayout,
       sendKeys: sendKeys, view: view,
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: terminal multiplexer panes surface descriptor/view.
       descriptor: function () {
         var kids = [];
         view().sessions.forEach(function (s) {
@@ -709,6 +744,8 @@ var TerminalMultiplexerPanes = (function () {
           children: [{ kind: "col",
             children: kids }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1,
           sessions: sessions.map(function (s) {
@@ -728,6 +765,7 @@ var TerminalMultiplexerPanes = (function () {
               }) };
           }), stats: clone(stats) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) || hasSecret(snap, 0) ||
             !Array.isArray(snap.sessions))
@@ -751,6 +789,7 @@ var TerminalMultiplexerPanes = (function () {
           });
         return { ok: true, sessions: sessions.length };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

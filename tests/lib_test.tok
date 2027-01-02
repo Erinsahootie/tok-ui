@@ -8,6 +8,7 @@ use "../tokui.tok"
 
 lt_pass := 0
 lt_fail := 0
+// lt_check: records one library test check result.
 fn lt_check(name:[]u8, ok:bool) !io {
   if ok { lt_pass += 1 } else {
     lt_fail += 1
@@ -16,6 +17,7 @@ fn lt_check(name:[]u8, ok:bool) !io {
     eprint("\n")
   }
 }
+// lt_has: reports whether text contains a needle.
 fn lt_has(hay:[]u8, needle:[]u8) -> bool {
   if len(needle) == 0 { ret true }
   for i in 0..len(hay) - len(needle) + 1 {
@@ -29,10 +31,12 @@ fn lt_has(hay:[]u8, needle:[]u8) -> bool {
 }
 lt_buf := alloc(u8, 262144)
 lt_buf2 := alloc(u8, 262144)
+// lt_copy2: copies text into the second test buffer.
 fn lt_copy2(s:[]u8) -> []u8 {
   for i in 0..len(s) { lt_buf2[i] = s[i] }
   ret sub(lt_buf2, 0, len(s))
 }
+// lt_index: returns the index of a needle in text, or -1.
 fn lt_index(hay:[]u8, needle:[]u8) -> i64 {
   for i in 0..len(hay) - len(needle) + 1 {
     ok := true
@@ -43,11 +47,13 @@ fn lt_index(hay:[]u8, needle:[]u8) -> i64 {
   }
   ret -1
 }
+// lt_copy: copies text into the test buffer.
 fn lt_copy(s:[]u8) -> []u8 {
   for i in 0..len(s) { lt_buf[i] = s[i] }
   ret sub(lt_buf, 0, len(s))
 }
 
+// main: program entry point; runs the library tests.
 fn main() -> i64 !io {
   tu_init()
 
@@ -437,7 +443,7 @@ fn main() -> i64 !io {
   // direct manipulation: checkbox/radio/toggle/slider/
   // item/tnode/cell activate on pointer down
   act_src := "col pad=0 gap=0 { checkbox \"Enabled\" on id=cb radio \"A\" sel name=g value=a id=ra radio \"B\" name=g value=b id=rb toggle \"N\" on id=tg slider 65 id=sl w=200 list id=ls { item \"One\" sel item \"Two\" } tree id=tr { tnode \"src\" open { tnode \"main.tok\" id=mn } } table id=tb { row head { cell \"Name\" cell \"Score\" } row { cell \"Beta\" cell \"7\" } row { cell \"Alpha\" cell \"42\" } } }"
-  st = tu_compile(act_src, "act.tui", 400, 600)
+  st = tu_compile(act_src, "act.tui", 800, 600)
   lt_check("activate-compile", st == 0 &&
            tu_checked("cb") == 1)
   tu_pointer_down(10, 14)
@@ -469,7 +475,7 @@ fn main() -> i64 !io {
            tu_slider_value("sl") == 75)
   // caret/selection set/read/click
   caret_src := "col pad=0 gap=0 { input value=\"hello world\" id=who textarea value=\"one\\ntwo three\" rows=3 id=notes }"
-  st = tu_compile(caret_src, "caret.tui", 400, 300)
+  st = tu_compile(caret_src, "caret.tui", 800, 300)
   lt_check("r3-caret-set", st == 0 &&
            tu_caret_set("who", 5, 0, 5) &&
            tu_caret("who") == 5 && tu_sel_start("who") == 0 &&
@@ -580,7 +586,7 @@ fn main() -> i64 !io {
   // drag-and-drop session: begin_at, accept filter,
   // drop record, cancel, sibling reorder, append
   drag_src := "col pad=0 gap=0 { list id=todo { item \"Alpha\" id=a draggable dropzone drag-type=card drag-data=alpha-1 item \"Beta\" id=b draggable dropzone drag-type=card item \"Gamma\" id=c draggable dropzone drag-type=card } panel id=bin dropzone accept=card h=80 { label \"bin\" } panel id=files dropzone accept=file h=60 { label \"files\" } }"
-  st = tu_compile(drag_src, "drag.tui", 500, 400)
+  st = tu_compile(drag_src, "drag.tui", 800, 400)
   lt_check("drag-begin-at", st == 0 && tu_drag_begin_at(30, 10) &&
            eq(tu_drag_source_id(), "a") &&
            eq(tu_drag_type(), "card") &&
@@ -1117,13 +1123,13 @@ fn main() -> i64 !io {
   lt_check("live/hover", st == 0 &&
            tu_pointer_move(50, 18) &&
            eq(tu_hover_id(), "save") &&
-           lt_has(tu_scene_json(), "#3B82F6") &&
+           lt_has(tu_scene_json(), "#2F6FED") &&
            !tu_pointer_move(60, 18))
   lt_check("live/hover-field-border",
            tu_pointer_move(50, 54) &&
            eq(tu_hover_id(), "who") &&
            lt_has(tu_scene_json(),
-                  "\"color\":\"#3B82F6\",\"id\":\"who\""))
+                  "\"color\":\"#2F6FED\",\"id\":\"who\""))
   lt_check("live/disabled-no-hover",
            tu_pointer_move(50, 90) &&
            eq(tu_hover_id(), "") &&
@@ -1136,7 +1142,7 @@ fn main() -> i64 !io {
            lt_has(tu_scene_json(),
                   "\"op\":\"border\",\"x\":-2,\"y\":34") &&
            lt_has(tu_scene_json(),
-                  "\"color\":\"#0F766E\",\"id\":\"who\""))
+                  "\"color\":\"#14B8A6\",\"id\":\"who\""))
   lt_check("live/pressed-drag-off",
            tu_pointer_move(50, 18) &&
            eq(tu_pressed_id(), "") &&
@@ -1298,6 +1304,27 @@ fn main() -> i64 !io {
            tu_popover_open("pop") == 1 &&
            eq(tu_escape(), "pop") &&
            tu_popover_open("pop") == 0)
+  // responsive drawer: hidden in flow under 600,
+  // toggle opens overlay, escape closes, desktop in-flow
+  drawer_src := "window \"D\" { row pad=0 gap=0 grow=1 { panel inset w=200 drawer-under=600 id=side { button \"Nav\" id=nav } col grow=1 { button \"Menu\" id=menu drawer-for=side label \"Main\" } } }"
+  st = tu_compile(drawer_src, "drawer.tui", 390, 700)
+  lt_check("resp/drawer-closed",
+           st == 0 && tu_drawer_open("side") == 0 &&
+           tu_drawer_open("menu") == -1 &&
+           !lt_has(tu_scene_json(), "Nav") &&
+           tu_focus_index_of_id("nav") == -1)
+  lt_check("resp/drawer-toggle-escape",
+           tu_drawer_toggle("side") &&
+           tu_drawer_open("side") == 1 &&
+           lt_has(tu_scene_json(), "Nav") &&
+           tu_focus_index_of_id("nav") >= 0 &&
+           eq(tu_escape(), "side") &&
+           tu_drawer_open("side") == 0)
+  st = tu_compile(drawer_src, "drawer.tui", 1280, 800)
+  lt_check("resp/drawer-desktop-inflow",
+           st == 0 && tu_drawer_open("side") == 0 &&
+           lt_has(tu_scene_json(), "Nav"))
+  st = tu_compile(portal_src, "portal.tui", 400, 400)
   // select popup: down on control opens, row pick closes
   lt_check("portal/select-open-pick",
            tu_select_open("theme") == 0 &&
@@ -1377,25 +1404,25 @@ fn main() -> i64 !io {
   fx_btn := "col pad=0 gap=0 { button \"Save\" id=save w=120 h=36 transition=200 ease=linear }"
   st = tu_compile(fx_btn, "fx.tui", 400, 300)
   lt_check("fx/hover-start",
-           st == 0 && lt_has(tu_scene_json(), "#3D3D4A") &&
+           st == 0 && lt_has(tu_scene_json(), "#2E3644") &&
            tu_pointer_move(50, 18) &&
-           lt_has(tu_scene_json(), "#3D3D4A") &&
-           !lt_has(tu_scene_json(), "#3C5FA0"))
+           lt_has(tu_scene_json(), "#354052") &&
+           !lt_has(tu_scene_json(), "#32579F"))
   tu_set_time(100)
   lt_check("fx/hover-linear-midpoint",
-           lt_has(tu_scene_json(), "#3C5FA0"))
+           lt_has(tu_scene_json(), "#32579F"))
   tu_set_time(200)
   lt_check("fx/hover-endpoint",
-           lt_has(tu_scene_json(), "#3B82F6") &&
+           lt_has(tu_scene_json(), "#2F6FED") &&
            tu_pointer_leave() &&
-           lt_has(tu_scene_json(), "#3B82F6"))
+           lt_has(tu_scene_json(), "#2F6FED"))
   tu_set_time(300)
   lt_check("fx/hover-reversal-midpoint",
-           lt_has(tu_scene_json(), "#3C60A0"))
+           lt_has(tu_scene_json(), "#3258A0"))
   tu_set_time(400)
   lt_check("fx/hover-reversal-endpoint",
-           lt_has(tu_scene_json(), "#3D3D4A") &&
-           !lt_has(tu_scene_json(), "#3B82F6"))
+           lt_has(tu_scene_json(), "#2E3644") &&
+           !lt_has(tu_scene_json(), "#2F6FED"))
 
   // Default easing is ease-out; ease-in-out is behind
   // linear at the quarter point and equal at midpoint.
@@ -1405,23 +1432,23 @@ fn main() -> i64 !io {
   tu_pointer_move(50, 18)
   tu_set_time(100)
   lt_check("fx/ease-out-default-midpoint",
-           st == 0 && lt_has(tu_scene_json(), "#3C70CB"))
+           st == 0 && lt_has(tu_scene_json(), "#3163C6"))
   tu_set_time(200)
   lt_check("fx/ease-out-endpoint",
-           lt_has(tu_scene_json(), "#3B82F6"))
+           lt_has(tu_scene_json(), "#2F6FED"))
   tu_set_time(0)
   st = tu_compile("col pad=0 gap=0 { button \"Save\" id=save w=120 h=36 transition=200 ease=ease-in-out }",
                   "fx.tui", 400, 300)
   tu_pointer_move(50, 18)
   tu_set_time(50)
   lt_check("fx/ease-in-out-quarter",
-           st == 0 && lt_has(tu_scene_json(), "#3D4764"))
+           st == 0 && lt_has(tu_scene_json(), "#35476A"))
   tu_set_time(100)
   lt_check("fx/ease-in-out-midpoint",
-           lt_has(tu_scene_json(), "#3C5FA0"))
+           lt_has(tu_scene_json(), "#32579F"))
   tu_set_time(200)
   lt_check("fx/ease-in-out-endpoint",
-           lt_has(tu_scene_json(), "#3B82F6"))
+           lt_has(tu_scene_json(), "#2F6FED"))
 
   // Pressed blends from the hover colour and back.
   tu_set_time(0)
@@ -1430,10 +1457,10 @@ fn main() -> i64 !io {
   tu_set_time(200)
   lt_check("fx/pressed-start",
            st == 0 && tu_pointer_down(50, 18) &&
-           lt_has(tu_scene_json(), "#3B82F6"))
+           lt_has(tu_scene_json(), "#2F6FED"))
   tu_set_time(300)
   lt_check("fx/pressed-midpoint",
-           lt_has(tu_scene_json(), "#3073F1"))
+           lt_has(tu_scene_json(), "#2A69EC"))
   tu_set_time(400)
   lt_check("fx/pressed-endpoint",
            lt_has(tu_scene_json(), "#2563EB") &&
@@ -1441,10 +1468,10 @@ fn main() -> i64 !io {
            lt_has(tu_scene_json(), "#2563EB"))
   tu_set_time(500)
   lt_check("fx/pressed-release-midpoint",
-           lt_has(tu_scene_json(), "#3072F0"))
+           lt_has(tu_scene_json(), "#2A69EC"))
   tu_set_time(600)
   lt_check("fx/pressed-release-endpoint",
-           lt_has(tu_scene_json(), "#3B82F6"))
+           lt_has(tu_scene_json(), "#2F6FED"))
 
   // Focus border colour and focus-ring alpha fade in and
   // out; the ring remains painted during fade-out.
@@ -1454,18 +1481,18 @@ fn main() -> i64 !io {
   lt_check("fx/focus-start",
            st == 0 && tu_focus_set_id("who") &&
            lt_has(tu_scene_json(),
-                  "\"color\":\"#737382\",\"id\":\"who\"") &&
+                  "\"color\":\"#8B96A8\",\"id\":\"who\"") &&
            !lt_has(tu_scene_json(), "\"alpha\":127"))
   tu_set_time(100)
   lt_check("fx/focus-midpoint",
            lt_has(tu_scene_json(), "\"alpha\":127") &&
            lt_has(tu_scene_json(),
-                  "\"color\":\"#417478\",\"id\":\"who\""))
+                  "\"color\":\"#50A7A7\",\"id\":\"who\""))
   tu_set_time(200)
   lt_check("fx/focus-endpoint",
            !lt_has(tu_scene_json(), "\"alpha\":127") &&
            lt_has(tu_scene_json(),
-                  "\"color\":\"#0F766E\",\"id\":\"who\"") &&
+                  "\"color\":\"#14B8A6\",\"id\":\"who\"") &&
            tu_focus_set_id("other") &&
            !lt_has(tu_scene_json(), "\"alpha\":127"))
   tu_set_time(300)
@@ -1481,16 +1508,16 @@ fn main() -> i64 !io {
   st = tu_compile("col pad=0 gap=0 { toggle \"Wi-Fi\" id=wifi w=160 h=28 transition=200 ease=linear }",
                   "fx.tui", 400, 300)
   lt_check("fx/toggle-start",
-           st == 0 && lt_has(tu_scene_json(), "#3D3D4A") &&
+           st == 0 && lt_has(tu_scene_json(), "#0B0E13") &&
            lt_has(tu_scene_json(),
                   "\"op\":\"circle\",\"cx\":11") &&
            tu_a11y_action("wifi", "toggle") &&
-           lt_has(tu_scene_json(), "#3D3D4A") &&
+           lt_has(tu_scene_json(), "#354052") &&
            lt_has(tu_scene_json(),
                   "\"op\":\"circle\",\"cx\":11"))
   tu_set_time(100)
   lt_check("fx/toggle-midpoint",
-           lt_has(tu_scene_json(), "#31509A") &&
+           lt_has(tu_scene_json(), "#2D519E") &&
            lt_has(tu_scene_json(),
                   "\"op\":\"circle\",\"cx\":20"))
   tu_set_time(200)
@@ -1501,12 +1528,12 @@ fn main() -> i64 !io {
            tu_a11y_action("wifi", "toggle"))
   tu_set_time(300)
   lt_check("fx/toggle-reversal-midpoint",
-           lt_has(tu_scene_json(), "#31509B") &&
+           lt_has(tu_scene_json(), "#2D529F") &&
            lt_has(tu_scene_json(),
                   "\"op\":\"circle\",\"cx\":20"))
   tu_set_time(400)
   lt_check("fx/toggle-reversal-endpoint",
-           lt_has(tu_scene_json(), "#3D3D4A") &&
+           lt_has(tu_scene_json(), "#0B0E13") &&
            lt_has(tu_scene_json(),
                   "\"op\":\"circle\",\"cx\":11"))
 
@@ -1515,7 +1542,7 @@ fn main() -> i64 !io {
                   "fx.tui", 400, 300)
   lt_check("fx/checkbox-start",
            st == 0 && tu_a11y_action("c", "toggle") &&
-           lt_has(tu_scene_json(), "#737382") &&
+           lt_has(tu_scene_json(), "#8B96A8") &&
            !lt_has(tu_scene_json(), "\"alpha\":127"))
   tu_set_time(100)
   lt_check("fx/checkbox-midpoint",
@@ -1532,7 +1559,7 @@ fn main() -> i64 !io {
            lt_has(tu_scene_json(), "\"alpha\":128"))
   tu_set_time(400)
   lt_check("fx/checkbox-reversal-endpoint",
-           lt_has(tu_scene_json(), "#737382") &&
+           lt_has(tu_scene_json(), "#8B96A8") &&
            !lt_has(tu_scene_json(), "\"alpha\":127"))
 
   // Selected state crossfades for tabs and list items.
@@ -1635,7 +1662,7 @@ fn main() -> i64 !io {
                   "\"gradient\":{\"to\":\"#F59E0B\",\"dir\":\"horizontal\"}"))
   fx_draw := lt_copy(tu_draw_json())
   lt_check("fx/effects-draw-lowering",
-           lt_has(fx_draw, "#10101407") &&
+           lt_has(fx_draw, "#05070A07") &&
            lt_has(fx_draw, "#2563E97F") &&
            !lt_has(fx_draw, "\"op\":\"shadow\"") &&
            !lt_has(fx_draw, "gradient"))
@@ -1658,20 +1685,20 @@ fn main() -> i64 !io {
   st = tu_compile(fx_btn, "fx.tui", 400, 300)
   lt_check("fx/reduced-transition-instant",
            st == 0 && tu_pointer_move(50, 18) &&
-           lt_has(tu_scene_json(), "#3B82F6") &&
-           !lt_has(tu_scene_json(), "#3C5FA0") &&
+           lt_has(tu_scene_json(), "#2F6FED") &&
+           !lt_has(tu_scene_json(), "#32579F") &&
            lt_has(tu_html(),
                   "transition:none!important;animation:none!important"))
   tu_reduced_motion(0)
   lt_check("fx/reduced-off-resumes",
            tu_pointer_leave() &&
-           lt_has(tu_scene_json(), "#3B82F6"))
+           lt_has(tu_scene_json(), "#2F6FED"))
   tu_set_time(100)
   lt_check("fx/reduced-off-midpoint",
-           lt_has(tu_scene_json(), "#3C60A0"))
+           lt_has(tu_scene_json(), "#3258A0"))
   tu_set_time(200)
   lt_check("fx/reduced-off-endpoint",
-           lt_has(tu_scene_json(), "#3D3D4A") &&
+           lt_has(tu_scene_json(), "#2E3644") &&
            !lt_has(tu_html(),
                    "transition:none!important;animation:none!important"))
 
@@ -2163,7 +2190,7 @@ fn main() -> i64 !io {
   st = tu_compile(tab_src, "tabs.tui", 640, 400)
   lt_check("native/mode-light",
            st == 0 && tu_mode(1) == 1 && tu_mode_id() == 1 &&
-           lt_has(tu_scene_json(), "#F4F4F8") &&
+           lt_has(tu_scene_json(), "#E7EBF1") &&
            tu_mode(0) == 1 && tu_mode_id() == 0)
 
   // long session: 600 renders, alternating sources/sizes,

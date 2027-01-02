@@ -25,6 +25,7 @@
 // compareVersions() is encoding-free and is what
 // hosts should gate features on today.
 var VersionCompat = (function () {
+  // parseVersion: parses a dotted version into numeric parts.
   function parseVersion(v) {
     if (typeof v !== "string") return null;
     var m = /^(\d+)\.(\d+)\.(\d+)$/.exec(v.trim());
@@ -36,9 +37,11 @@ var VersionCompat = (function () {
     if (formatVersion(p) !== v.trim()) return null;
     return p;
   }
+  // formatVersion: formats parsed version parts as text.
   function formatVersion(p) {
     return p.major + "." + p.minor + "." + p.patch;
   }
+  // asParsed: returns the as parsed.
   function asParsed(v) {
     return typeof v === "string" ? parseVersion(v)
       : (v && typeof v === "object" &&
@@ -62,10 +65,12 @@ var VersionCompat = (function () {
       return pa.patch < pb.patch ? -1 : 1;
     return 0;
   }
+  // atLeast: returns the at least.
   function atLeast(v, floor) {
     var c = compareVersions(v, floor);
     return c !== null && c >= 0;
   }
+  // legacyRepresentable: returns the legacy representable.
   function legacyRepresentable(v) {
     var p = asParsed(v);
     return !!p && p.minor <= 99 && p.patch <= 99;
@@ -78,6 +83,7 @@ var VersionCompat = (function () {
       return null;
     return p.major * 10000 + p.minor * 100 + p.patch;
   }
+  // packedV2: returns the packed v2.
   function packedV2(v) {
     var p = asParsed(v);
     if (!p || p.minor > 999 || p.patch > 999)
@@ -85,6 +91,7 @@ var VersionCompat = (function () {
     return p.major * 1000000 + p.minor * 1000 +
       p.patch;
   }
+  // decodeLegacy: decodes the legacy.
   function decodeLegacy(packed) {
     if (typeof packed !== "number" ||
         !isFinite(packed) || packed < 0 ||
@@ -105,6 +112,7 @@ var VersionCompat = (function () {
           ".100.0 under out-of-range packing"
         : null };
   }
+  // decodeV2: decodes the v2.
   function decodeV2(packed) {
     if (typeof packed !== "number" ||
         !isFinite(packed) || packed < 0 ||

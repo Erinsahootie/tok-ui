@@ -30,20 +30,28 @@ var SpreadsheetChartPivot = (function () {
   var PERCENT = { none: 1, total: 1, row: 1,
     col: 1 };
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
   }
+  // round4: rounds a number to four decimal places.
   function round4(v) {
     return Math.round(v * 10000) / 10000;
   }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(v, depth) {
     if (!isObj(v) && !Array.isArray(v)) return false;
     if (depth > 8) return true;
@@ -55,12 +63,15 @@ var SpreadsheetChartPivot = (function () {
     }
     return false;
   }
+  // cleanText: returns trimmed, control-character-free text capped in
+  // length, or null.
   function cleanText(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(/[\u0000-\u001f\u007f]/g, " ")
       .replace(/\s+/g, " ")
       .replace(/^\s+|\s+$/g, "").slice(0, cap);
   }
+  // clone: deep-clones a plain data value.
   function clone(v) {
     return JSON.parse(JSON.stringify(v));
   }
@@ -75,6 +86,7 @@ var SpreadsheetChartPivot = (function () {
       return cleanText(v, 128) || null;
     return null;
   }
+  // keyOf: returns the key of.
   function keyOf(v) {
     if (v === null || v === undefined) return "(blank)";
     return String(v);
@@ -92,6 +104,8 @@ var SpreadsheetChartPivot = (function () {
     return a < b ? -1 : a > b ? 1 : 0;
   }
 
+  // createSpreadsheetChartPivot: creates the spreadsheet chart pivot
+  // model with validated state and intents.
   function createSpreadsheetChartPivot(opts) {
     opts = isObj(opts) && !hasSecret(opts, 0)
       ? opts : {};
@@ -101,6 +115,7 @@ var SpreadsheetChartPivot = (function () {
       drills: 0, charts: 0, exports: 0, invalid: 0 };
     var listeners = [];
 
+    // invalid: builds a validation-failure result with an error code.
     function invalid(code, input, nowMs) {
       stats.invalid++;
       return { ok: false, error: code,
@@ -110,6 +125,7 @@ var SpreadsheetChartPivot = (function () {
             ? input.slice(0, 64) : null,
           atMs: num(nowMs) }] };
     }
+    // fieldList: returns the field list.
     function fieldList(raw, fields) {
       if (!Array.isArray(raw)) return null;
       var out = [], seen = Object.create(null);
@@ -122,6 +138,7 @@ var SpreadsheetChartPivot = (function () {
       }
       return out.length <= 4 ? out : null;
     }
+    // cleanFilter: filters the clean.
     function cleanFilter(raw, fields) {
       raw = isObj(raw) ? raw : {};
       if (!FIELD_RE.test(raw.field || "") ||
@@ -142,6 +159,7 @@ var SpreadsheetChartPivot = (function () {
       return { field: raw.field, op: raw.op,
         value: value };
     }
+    // definePivot: returns the define pivot.
     function definePivot(raw) {
       raw = isObj(raw) ? raw : {};
       if (!ID_RE.test(raw.id || "") ||
@@ -247,9 +265,11 @@ var SpreadsheetChartPivot = (function () {
           filters: filters.length,
           atMs: num(raw.nowMs) }] };
     }
+    // pivotOf: returns the pivot of.
     function pivotOf(raw) {
       return byId[isObj(raw) ? raw.pivotId : null];
     }
+    // passes: returns the passes.
     function passes(p, row) {
       for (var i = 0; i < p.filters.length; i++) {
         var f = p.filters[i];
@@ -285,16 +305,19 @@ var SpreadsheetChartPivot = (function () {
       }
       return true;
     }
+    // tupleKey: returns the tuple key.
     function tupleKey(p, row, fields) {
       return fields.map(function (f) {
         return keyOf(row[f] === undefined
           ? null : row[f]);
       }).join("\u0001");
     }
+    // newBucket: returns the new bucket.
     function newBucket() {
       return { sum: 0, count: 0, n: 0, min: null,
         max: null, rowIds: [] };
     }
+    // addTo: adds the to.
     function addTo(bucket, p, row, index) {
       bucket.count++;
       if (bucket.rowIds.length < MAX_DRILL)
@@ -310,6 +333,7 @@ var SpreadsheetChartPivot = (function () {
           bucket.max = v;
       }
     }
+    // bucketValue: returns the bucket value.
     function bucketValue(p, bucket) {
       if (!bucket) return null;
       if (p.agg === "count") return bucket.count;
@@ -349,6 +373,7 @@ var SpreadsheetChartPivot = (function () {
         return { error: "keys-full",
           rowKeys: rowList.length,
           colKeys: colList.length };
+      // sortKeys: sorts the keys.
       function sortKeys(list, isRow) {
         var totals = Object.create(null);
         list.forEach(function (k) {
@@ -394,6 +419,7 @@ var SpreadsheetChartPivot = (function () {
         rowList = rowList.slice(0, p.topN);
       }
       var grandValue = bucketValue(p, grand);
+      // present: returns the present.
       function present(value, rk, ck) {
         if (value === null || p.percentOf === "none")
           return value;
@@ -429,6 +455,7 @@ var SpreadsheetChartPivot = (function () {
         truncated: truncated, cells: cells,
         rowList: rowList, colList: colList };
     }
+    // compute: computes.
     function compute(raw) {
       raw = isObj(raw) ? raw : {};
       var p = pivotOf(raw);
@@ -452,6 +479,7 @@ var SpreadsheetChartPivot = (function () {
           grandTotal: g.grandTotal, agg: p.agg,
           atMs: num(raw.nowMs) }] };
     }
+    // drill: returns the drill.
     function drill(raw) {
       raw = isObj(raw) ? raw : {};
       var p = pivotOf(raw);
@@ -540,6 +568,7 @@ var SpreadsheetChartPivot = (function () {
           series: series.length,
           stacked: p.stacked, atMs: num(raw.nowMs) }] };
     }
+    // csvCell: returns the csv cell.
     function csvCell(v, sep) {
       if (v === null || v === undefined) return "";
       var s = String(v);
@@ -548,6 +577,7 @@ var SpreadsheetChartPivot = (function () {
         return '"' + s.replace(/"/g, '""') + '"';
       return s;
     }
+    // exportGrid: exports the grid.
     function exportGrid(raw) {
       raw = isObj(raw) ? raw : {};
       var p = pivotOf(raw);
@@ -598,6 +628,7 @@ var SpreadsheetChartPivot = (function () {
           lines: lines.length,
           atMs: num(raw.nowMs) }] };
     }
+    // removePivot: removes the pivot.
     function removePivot(raw) {
       raw = isObj(raw) ? raw : {};
       var p = pivotOf(raw);
@@ -614,6 +645,7 @@ var SpreadsheetChartPivot = (function () {
           filters: p.filters.length,
           atMs: num(raw.nowMs) }] };
     }
+    // pivotView: returns the pivot view.
     function pivotView(p) {
       var g = computeGrid(p);
       return { id: p.id, label: p.label,
@@ -639,6 +671,8 @@ var SpreadsheetChartPivot = (function () {
     (Array.isArray(opts.pivots)
       ? opts.pivots : []).forEach(definePivot);
 
+    // view: builds the read-only view of the current state.
+    // UI: spreadsheet chart pivot surface descriptor/view.
     function view() {
       return { pivots: pivots.map(pivotView),
         stats: clone(stats) };
@@ -648,6 +682,8 @@ var SpreadsheetChartPivot = (function () {
       drill: drill, chartSpec: chartSpec,
       exportGrid: exportGrid,
       removePivot: removePivot, view: view,
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: spreadsheet chart pivot surface descriptor/view.
       descriptor: function () {
         var kids = [];
         view().pivots.forEach(function (p) {
@@ -671,6 +707,8 @@ var SpreadsheetChartPivot = (function () {
           children: [{ kind: "col",
             children: kids }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1,
           pivots: pivots.map(function (p) {
@@ -687,6 +725,7 @@ var SpreadsheetChartPivot = (function () {
               stacked: p.stacked };
           }), stats: clone(stats) };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) || hasSecret(snap, 0) ||
             !Array.isArray(snap.pivots))
@@ -710,6 +749,7 @@ var SpreadsheetChartPivot = (function () {
           });
         return { ok: true, pivots: pivots.length };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};

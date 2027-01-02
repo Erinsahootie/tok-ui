@@ -22,32 +22,43 @@ var VoiceRecorderModel = (function () {
     "transcribing", "done", "failed"];
   var MAX_ATTEMPTS = 3;
 
+  // clean: returns trimmed, control-character-free text capped in
+  // length, or null.
   function clean(s, cap) {
     if (typeof s !== "string") return null;
     s = s.replace(/[\x00-\x1f\x7f]/g, "")
       .replace(/^\s+|\s+$/g, "");
     return s ? s.slice(0, cap) : null;
   }
+  // cleanBody: returns control-character-free body text capped in
+  // length, or null.
   function cleanBody(s, cap) {
     if (typeof s !== "string") return null;
     s = s.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "")
       .replace(/^\s+|\s+$/g, "");
     return s ? s.slice(0, cap) : null;
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return (typeof v === "number" && isFinite(v)) ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return Math.max(lo, Math.min(hi, v));
   }
+  // inList: reports whether a value is in an allowed list.
   function inList(list, v) { return list.indexOf(v) >= 0; }
+  // pad: zero-pads a number to two digits.
   function pad(n) { return (n < 10 ? "0" : "") + n; }
+  // formatDuration: formats the duration.
   function formatDuration(ms) {
     var s = Math.max(0, Math.floor((num(ms) || 0) / 1000));
     var h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60);
     return h > 0 ? h + ":" + pad(m) + ":" + pad(s % 60) :
       m + ":" + pad(s % 60);
   }
+  // cleanTags: returns a cleaned, capped tag list.
   function cleanTags(raw) {
     var out = [], seen = {};
     if (!(raw instanceof Array)) return out;
@@ -71,6 +82,8 @@ var VoiceRecorderModel = (function () {
       (m[2] ? "-" + m[2].toUpperCase() : "");
   }
 
+  // createVoiceRecorder: creates the voice recorder model with validated
+  // state and intents.
   function createVoiceRecorder(opts) {
     opts = opts || {};
     var settings = {
@@ -97,11 +110,13 @@ var VoiceRecorderModel = (function () {
     var seq = 0;
     var listeners = [];
 
+    // emit: notifies subscribers of a state change.
     function emit(kind, id) {
       for (var i = 0; i < listeners.length; i++)
         listeners[i]({ kind: kind, id: id || null,
           state: state });
     }
+    // elapsedMs: returns the elapsed ms.
     function elapsedMs(nowMs) {
       if (startedMs === null) return 0;
       var end = state === "paused" && pauseStartedMs !== null ?
@@ -109,6 +124,7 @@ var VoiceRecorderModel = (function () {
       return Math.max(0, Math.round(end - startedMs -
         pausedTotalMs));
     }
+    // validateRecording: validates the recording.
     function validateRecording(raw, nowMs) {
       if (!raw || typeof raw !== "object")
         return { error: "not-an-object" };
@@ -141,6 +157,8 @@ var VoiceRecorderModel = (function () {
           num(raw.attempts) || 0), 0, MAX_ATTEMPTS),
         peaks: [] } };
     }
+    // view: builds the read-only view of the current state.
+    // UI: voice recorder surface descriptor/view.
     function view(r) {
       return { id: r.id, title: r.title, uri: r.uri,
         createdMs: r.createdMs, durationMs: r.durationMs,
@@ -157,11 +175,13 @@ var VoiceRecorderModel = (function () {
         attempts: r.attempts,
         peaks: r.peaks.slice(0) };
     }
+    // summary: returns a summary of the current state.
     function summary(r) {
       var v = view(r);
       delete v.transcript; delete v.segments; delete v.peaks;
       return v;
     }
+    // playbackPosition: positions the playback.
     function playbackPosition(nowMs) {
       if (!playback) return 0;
       var r = recordings[playback.id];
@@ -173,6 +193,7 @@ var VoiceRecorderModel = (function () {
     }
 
     var model = {
+      // settings: returns the current settings.
       settings: function () {
         return { format: settings.format,
           sampleRate: settings.sampleRate,
@@ -181,6 +202,7 @@ var VoiceRecorderModel = (function () {
           autoTranscribe: settings.autoTranscribe,
           maxDurationMs: settings.maxDurationMs };
       },
+      // updateSettings: updates the settings.
       updateSettings: function (patch) {
         patch = patch || {};
         var errors = [];
@@ -246,6 +268,7 @@ var VoiceRecorderModel = (function () {
             maxDurationMs: settings.maxDurationMs,
             atMs: now } };
       },
+      // pause: pauses.
       pause: function (nowMs) {
         if (state !== "recording")
           return { ok: false, error: "not-recording" };
@@ -256,6 +279,7 @@ var VoiceRecorderModel = (function () {
           intent: { type: "voice-record-pause",
             id: currentId } };
       },
+      // resume: resumes.
       resume: function (nowMs) {
         if (state !== "paused")
           return { ok: false, error: "not-paused" };
@@ -280,6 +304,7 @@ var VoiceRecorderModel = (function () {
         return { ok: true, level: v, peakLevel: peakLevel,
           clipping: v >= 0.99 };
       },
+      // stop: stops.
       stop: function (nowMs) {
         if (state !== "recording" && state !== "paused")
           return { ok: false, error: "not-recording" };
@@ -293,6 +318,7 @@ var VoiceRecorderModel = (function () {
           intent: { type: "voice-record-stop",
             id: currentId, durationMs: dur, atMs: now } };
       },
+      // discard: returns the discard.
       discard: function () {
         if (state === "idle" || !currentId)
           return { ok: false, error: "nothing-recording" };
@@ -305,6 +331,7 @@ var VoiceRecorderModel = (function () {
         return { ok: true, discarded: id,
           intent: { type: "voice-record-discard", id: id } };
       },
+      // reportSaved: records that the host persisted a snapshot.
       reportSaved: function (id, raw, nowMs) {
         raw = raw || {};
         var r = recordings[id];
@@ -331,6 +358,7 @@ var VoiceRecorderModel = (function () {
         }
         return out;
       },
+      // reportSaveError: reports the save error.
       reportSaveError: function (id, message) {
         var r = recordings[id];
         if (!r || state !== "saving" || currentId !== id)
@@ -341,6 +369,7 @@ var VoiceRecorderModel = (function () {
         return { ok: true, recording: view(r),
           error: clean(message, MAX_TITLE) || "save-failed" };
       },
+      // tick: advances time-based state to the caller-supplied time.
       tick: function (nowMs) {
         var now = Math.round(num(nowMs) || 0);
         var intents = [];
@@ -373,6 +402,8 @@ var VoiceRecorderModel = (function () {
             formatDuration(elapsedMs(now)) : null,
           peakLevel: peakLevel, playback: play };
       },
+      // view: builds the read-only view of the current state.
+      // UI: voice recorder surface descriptor/view.
       view: function (nowMs) {
         var t = model.tick(nowMs);
         return { state: state, currentId: currentId,
@@ -398,6 +429,7 @@ var VoiceRecorderModel = (function () {
         emit("library", v.recording.id);
         return { ok: true, recording: view(v.recording) };
       },
+      // importRecordings: imports the recordings.
       importRecordings: function (list, nowMs) {
         if (!(list instanceof Array))
           return { ok: false, error: "bad-list" };
@@ -410,9 +442,11 @@ var VoiceRecorderModel = (function () {
         return { ok: errors.length === 0, added: added,
           errors: errors };
       },
+      // recording: returns the recording.
       recording: function (id) {
         return recordings[id] ? view(recordings[id]) : null;
       },
+      // list: builds a descriptor list node.
       list: function (opts) {
         opts = opts || {};
         var out = order.map(function (id) {
@@ -435,6 +469,7 @@ var VoiceRecorderModel = (function () {
             (a.id < b.id ? -1 : 1); });
         return out.map(summary);
       },
+      // search: searches entries by query text.
       search: function (query) {
         var q = clean(query, MAX_TITLE);
         if (!q) return [];
@@ -460,6 +495,7 @@ var VoiceRecorderModel = (function () {
         return scored.map(function (s) {
           var v = summary(s.r); v.score = s.score; return v; });
       },
+      // rename: renames.
       rename: function (id, title) {
         var r = recordings[id];
         if (!r) return { ok: false, error: "unknown-id" };
@@ -468,18 +504,21 @@ var VoiceRecorderModel = (function () {
         r.title = t; emit("library", id);
         return { ok: true, recording: view(r) };
       },
+      // setTags: sets the tags.
       setTags: function (id, tags) {
         var r = recordings[id];
         if (!r) return { ok: false, error: "unknown-id" };
         r.tags = cleanTags(tags); emit("library", id);
         return { ok: true, recording: view(r) };
       },
+      // toggleFavourite: toggles the favourite.
       toggleFavourite: function (id) {
         var r = recordings[id];
         if (!r) return { ok: false, error: "unknown-id" };
         r.favourite = !r.favourite; emit("library", id);
         return { ok: true, recording: view(r) };
       },
+      // trash: returns the trash.
       trash: function (id) {
         var r = recordings[id];
         if (!r) return { ok: false, error: "unknown-id" };
@@ -491,12 +530,14 @@ var VoiceRecorderModel = (function () {
         emit("library", id);
         return { ok: true, recording: view(r) };
       },
+      // restoreFromTrash: restores the from trash.
       restoreFromTrash: function (id) {
         var r = recordings[id];
         if (!r) return { ok: false, error: "unknown-id" };
         r.trashed = false; emit("library", id);
         return { ok: true, recording: view(r) };
       },
+      // deleteForever: deletes the forever.
       deleteForever: function (id) {
         var r = recordings[id];
         if (!r) return { ok: false, error: "unknown-id" };
@@ -523,6 +564,7 @@ var VoiceRecorderModel = (function () {
           intent: { type: "voice-trim", id: id, uri: r.uri,
             startMs: s, endMs: e, durationMs: e - s } };
       },
+      // requestExport: asks the host to export data via an intent.
       requestExport: function (id, format) {
         var r = recordings[id];
         if (!r) return { ok: false, error: "unknown-id" };
@@ -556,6 +598,7 @@ var VoiceRecorderModel = (function () {
           intent: { type: "voice-play", id: id, uri: r.uri,
             positionMs: base, speed: sp } };
       },
+      // pausePlayback: pauses the playback.
       pausePlayback: function (nowMs) {
         if (!playback || !playback.playing)
           return { ok: false, error: "not-playing" };
@@ -568,6 +611,7 @@ var VoiceRecorderModel = (function () {
             id: playback.id,
             positionMs: playback.baseMs } };
       },
+      // seekPlayback: seeks in the playback.
       seekPlayback: function (positionMs, nowMs) {
         if (!playback)
           return { ok: false, error: "nothing-loaded" };
@@ -583,6 +627,7 @@ var VoiceRecorderModel = (function () {
           intent: { type: "voice-seek", id: playback.id,
             positionMs: playback.baseMs } };
       },
+      // stopPlayback: stops the playback.
       stopPlayback: function () {
         if (!playback)
           return { ok: false, error: "nothing-loaded" };
@@ -615,6 +660,7 @@ var VoiceRecorderModel = (function () {
         return { ok: true, id: id, language: lang,
           position: queue.length };
       },
+      // transcriptionQueue: queues the transcription.
       transcriptionQueue: function () {
         return queue.map(function (id, i) {
           var r = recordings[id];
@@ -643,6 +689,7 @@ var VoiceRecorderModel = (function () {
             attempt: r.attempts,
             atMs: Math.round(num(nowMs) || 0) } };
       },
+      // reportTranscript: reports the transcript.
       reportTranscript: function (id, raw) {
         raw = raw || {};
         var r = recordings[id];
@@ -685,6 +732,7 @@ var VoiceRecorderModel = (function () {
         return { ok: true, recording: view(r),
           droppedSegments: errors.length, errors: errors };
       },
+      // reportTranscriptionError: reports the transcription error.
       reportTranscriptionError: function (id, message) {
         var r = recordings[id];
         if (!r) return { ok: false, error: "unknown-id" };
@@ -698,6 +746,7 @@ var VoiceRecorderModel = (function () {
           retryable: r.attempts < MAX_ATTEMPTS,
           attempts: r.attempts };
       },
+      // cancelTranscription: cancels the transcription.
       cancelTranscription: function (id) {
         var r = recordings[id];
         if (!r) return { ok: false, error: "unknown-id" };
@@ -714,6 +763,7 @@ var VoiceRecorderModel = (function () {
             { type: "voice-transcribe-cancel", id: id } :
             null };
       },
+      // stats: returns counts summarising the model state.
       stats: function () {
         var totalMs = 0, saved = 0, done = 0, bytes = 0;
         order.forEach(function (id) {
@@ -729,6 +779,8 @@ var VoiceRecorderModel = (function () {
           totalSizeBytes: bytes, queued: queue.length };
       },
 
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { seq: seq, settings: model.settings(),
           recordings: order.map(function (id) {
@@ -751,6 +803,7 @@ var VoiceRecorderModel = (function () {
           queue: queue.slice(0),
           transcribingId: transcribingId };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!snap || typeof snap !== "object")
           return { ok: false, errors: ["not-an-object"] };
@@ -820,6 +873,7 @@ var VoiceRecorderModel = (function () {
         emit("restore", null);
         return { ok: errors.length === 0, errors: errors };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         listeners.push(fn);
         return function () {

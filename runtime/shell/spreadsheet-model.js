@@ -19,19 +19,26 @@ var SpreadsheetModel = (function () {
   var FUNCTIONS = ["SUM", "AVERAGE", "MIN", "MAX",
     "COUNT", "COUNTA", "ABS", "ROUND", "SQRT", "IF"];
 
+  // clean: returns trimmed, control-character-free text capped in
+  // length, or null.
   function clean(s, cap) {
     if (typeof s !== "string") return null;
     s = s.replace(/[\x00-\x1f\x7f]/g, "")
       .replace(/^\s+|\s+$/g, "");
     return s ? s.slice(0, cap) : null;
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return (typeof v === "number" && isFinite(v)) ? v : null;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return Math.max(lo, Math.min(hi, v));
   }
+  // inList: reports whether a value is in an allowed list.
   function inList(list, v) { return list.indexOf(v) >= 0; }
+  // clone: deep-clones a plain data value.
   function clone(v) { return JSON.parse(JSON.stringify(v)); }
 
   // "BC12" -> {col:54, row:11} (0-based); null if bad.
@@ -49,6 +56,7 @@ var SpreadsheetModel = (function () {
         row >= MAX_ROW) return null;
     return { col: col, row: row };
   }
+  // formatAddress: formats the address.
   function formatAddress(col, row) {
     var n = col + 1, letters = "";
     while (n > 0) {
@@ -58,6 +66,7 @@ var SpreadsheetModel = (function () {
     }
     return letters + (row + 1);
   }
+  // parseRange: parses the range.
   function parseRange(text) {
     if (typeof text !== "string") return null;
     var parts = text.split(":");
@@ -73,12 +82,16 @@ var SpreadsheetModel = (function () {
       to: { col: Math.max(a.col, b.col),
         row: Math.max(a.row, b.row) } };
   }
+  // key: returns the key.
   function key(col, row) { return col + "," + row; }
+  // isErrorValue: reports whether the error value condition holds.
   function isErrorValue(v) {
     return typeof v === "string" && v.charAt(0) === "#" &&
       v.charAt(v.length - 1) === "!";
   }
 
+  // createSpreadsheet: creates the spreadsheet model with validated
+  // state and intents.
   function createSpreadsheet(opts) {
     opts = opts || {};
     var title = clean(opts.title, 200) || "Untitled sheet";
@@ -86,6 +99,7 @@ var SpreadsheetModel = (function () {
     var seq = 0, dirty = false, savedMs = null;
     var undoStack = [], redoStack = [], listeners = [];
 
+    // emit: notifies subscribers of a state change.
     function emit(kind, id) {
       for (var i = 0; i < listeners.length; i++) {
         try {
@@ -94,37 +108,45 @@ var SpreadsheetModel = (function () {
         } catch (e) { /* host listener bug */ }
       }
     }
+    // sheetById: returns the sheet by id.
     function sheetById(id) {
       for (var i = 0; i < sheets.length; i++)
         if (sheets[i].id === id) return sheets[i];
       return null;
     }
+    // active: returns the active entry.
     function active() { return sheetById(activeId); }
+    // totalCells: returns the total cells.
     function totalCells() {
       var n = 0;
       sheets.forEach(function (s) {
         n += Object.keys(s.cells).length; });
       return n;
     }
+    // state: returns the current state.
     function state() {
       return { title: title, sheets: clone(sheets),
         activeId: activeId, seq: seq };
     }
+    // applyState: applies a validated state object.
     function applyState(s) {
       title = s.title; sheets = clone(s.sheets);
       activeId = s.activeId; seq = s.seq || seq;
     }
+    // pushUndo: pushes the current state onto the undo stack.
     function pushUndo() {
       undoStack.push(state());
       if (undoStack.length > MAX_HISTORY)
         undoStack.shift();
       redoStack = []; dirty = true;
     }
+    // validateSheetName: validates the sheet name.
     function validateSheetName(name) {
       var n = clean(name, MAX_NAME);
       if (!n || /[\[\]:*?\/\\]/.test(n)) return null;
       return n;
     }
+    // makeSheet: builds the sheet.
     function makeSheet(raw) {
       raw = raw || {};
       return { id: clean(raw.id, MAX_ID) ||
@@ -145,11 +167,14 @@ var SpreadsheetModel = (function () {
     // error string "#...!". Ranges only inside functions.
     function evaluate(sheet, formula, visiting) {
       var src = formula, pos = 0;
+      // peek: returns the peek.
       function peek() { return src.charAt(pos); }
+      // skipWs: returns the skip ws.
       function skipWs() {
         while (pos < src.length && /\s/.test(src.charAt(pos)))
           pos++;
       }
+      // cellValue: returns the cell value.
       function cellValue(col, row) {
         var cell = sheet.cells[key(col, row)];
         if (!cell) return null;
@@ -164,8 +189,10 @@ var SpreadsheetModel = (function () {
         }
         return cell.value;
       }
+      // rangeValues: returns the range values.
       function rangeValues(range) {
         var out = [];
+        // count: counts.
         var count = (range.to.col - range.from.col + 1) *
           (range.to.row - range.from.row + 1);
         if (count > 20000) return null;
@@ -174,6 +201,7 @@ var SpreadsheetModel = (function () {
             out.push(cellValue(c, r));
         return out;
       }
+      // asNumber: returns the as number.
       function asNumber(v) {
         if (v === null || v === undefined) return 0;
         if (typeof v === "boolean") return v ? 1 : 0;
@@ -183,7 +211,9 @@ var SpreadsheetModel = (function () {
         return isFinite(n) && String(v).replace(/^\s+|\s+$/g,
           "") !== "" ? n : "#VALUE!";
       }
+      // parseExpr: parses the expr.
       function parseExpr() { return parseCompare(); }
+      // parseCompare: parses the compare.
       function parseCompare() {
         var left = parseAdd();
         skipWs();
@@ -207,6 +237,7 @@ var SpreadsheetModel = (function () {
         }
         return left;
       }
+      // parseAdd: parses the add.
       function parseAdd() {
         var left = parseMul();
         while (true) {
@@ -221,6 +252,7 @@ var SpreadsheetModel = (function () {
           left = c === "+" ? a + b : a - b;
         }
       }
+      // parseMul: parses the mul.
       function parseMul() {
         var left = parsePower();
         while (true) {
@@ -239,6 +271,7 @@ var SpreadsheetModel = (function () {
             a % b;
         }
       }
+      // parsePower: parses the power.
       function parsePower() {
         var base = parseUnary();
         skipWs();
@@ -251,6 +284,7 @@ var SpreadsheetModel = (function () {
         var v = Math.pow(a, b);
         return isFinite(v) ? v : "#VALUE!";
       }
+      // parseUnary: parses the unary.
       function parseUnary() {
         skipWs();
         if (peek() === "-") {
@@ -261,6 +295,7 @@ var SpreadsheetModel = (function () {
         if (peek() === "+") { pos++; return parseUnary(); }
         return parsePrimary();
       }
+      // parsePrimary: parses the primary.
       function parsePrimary() {
         skipWs();
         var c = peek();
@@ -310,6 +345,7 @@ var SpreadsheetModel = (function () {
         }
         return "#VALUE!";
       }
+      // parseCall: parses the call.
       function parseCall(name) {
         var args = [], ranges = [];
         skipWs();
@@ -339,6 +375,7 @@ var SpreadsheetModel = (function () {
           }
         }
         if (!inList(FUNCTIONS, name)) return "#NAME!";
+        // flatNumbers: returns the flat numbers.
         function flatNumbers() {
           var out = [], i, j;
           for (i = 0; i < args.length; i++) {
@@ -410,6 +447,7 @@ var SpreadsheetModel = (function () {
       if (pos < src.length) return "#VALUE!";
       return value;
     }
+    // computedValue: returns the computed value.
     function computedValue(sheet, cell) {
       if (!cell) return null;
       if (!cell.formula) return cell.value;
@@ -420,6 +458,7 @@ var SpreadsheetModel = (function () {
       if (at) visiting[at] = 1;
       return evaluate(sheet, cell.formula.slice(1), visiting);
     }
+    // cellView: returns the cell view.
     function cellView(sheet, col, row) {
       var cell = sheet.cells[key(col, row)] || null;
       var value = computedValue(sheet, cell);
@@ -433,6 +472,7 @@ var SpreadsheetModel = (function () {
         format: cell ? cell.format : "general",
         error: isErrorValue(value) ? value : null };
     }
+    // formatValue: formats the value.
     function formatValue(value, format) {
       if (value === null || value === undefined) return "";
       if (typeof value === "boolean")
@@ -452,6 +492,7 @@ var SpreadsheetModel = (function () {
       }
       return String(Math.round(value * 1e10) / 1e10);
     }
+    // sheetView: returns the sheet view.
     function sheetView(s) {
       var maxCol = -1, maxRow = -1;
       Object.keys(s.cells).forEach(function (k) {
@@ -491,18 +532,23 @@ var SpreadsheetModel = (function () {
     }
 
     var model = {
+      // title: returns the title.
       title: function () { return title; },
+      // setTitle: sets the title.
       setTitle: function (next) {
         var t = clean(next, 200);
         if (!t) return { ok: false, error: "bad-title" };
         pushUndo(); title = t; emit("title", null);
         return { ok: true, title: title };
       },
+      // sheets: returns the sheets.
       sheets: function () { return sheets.map(sheetView); },
+      // activeSheet: returns the active sheet.
       activeSheet: function () {
         var s = active();
         return s ? sheetView(s) : null;
       },
+      // addSheet: adds the sheet.
       addSheet: function (name) {
         if (sheets.length >= MAX_SHEETS)
           return { ok: false, error: "sheets-full" };
@@ -520,6 +566,7 @@ var SpreadsheetModel = (function () {
         emit("sheet", s.id);
         return { ok: true, sheet: sheetView(s) };
       },
+      // renameSheet: renames the sheet.
       renameSheet: function (id, name) {
         var s = sheetById(id);
         if (!s) return { ok: false, error: "unknown-id" };
@@ -533,6 +580,7 @@ var SpreadsheetModel = (function () {
         pushUndo(); s.name = valid; emit("sheet", id);
         return { ok: true, sheet: sheetView(s) };
       },
+      // deleteSheet: deletes the sheet.
       deleteSheet: function (id) {
         var at = -1;
         sheets.forEach(function (s, i) {
@@ -548,6 +596,7 @@ var SpreadsheetModel = (function () {
         emit("sheet", id);
         return { ok: true };
       },
+      // duplicateSheet: returns the duplicate sheet.
       duplicateSheet: function (id) {
         var s = sheetById(id);
         if (!s) return { ok: false, error: "unknown-id" };
@@ -565,6 +614,7 @@ var SpreadsheetModel = (function () {
         emit("sheet", copy.id);
         return { ok: true, sheet: sheetView(copy) };
       },
+      // setActiveSheet: sets the active sheet.
       setActiveSheet: function (id) {
         if (!sheetById(id))
           return { ok: false, error: "unknown-id" };
@@ -629,12 +679,14 @@ var SpreadsheetModel = (function () {
         emit("cell", s.id);
         return { ok: true, cell: cellView(s, at.col, at.row) };
       },
+      // getCell: returns the cell.
       getCell: function (address, sheetId) {
         var s = sheetId ? sheetById(sheetId) : active();
         var at = parseAddress(address);
         if (!s || !at) return null;
         return cellView(s, at.col, at.row);
       },
+      // setCellFormat: sets the cell format.
       setCellFormat: function (address, format, sheetId) {
         var s = sheetId ? sheetById(sheetId) : active();
         var at = parseAddress(address);
@@ -649,6 +701,7 @@ var SpreadsheetModel = (function () {
         emit("cell", s.id);
         return { ok: true, cell: cellView(s, at.col, at.row) };
       },
+      // range: returns the range.
       range: function (rangeText, sheetId) {
         var s = sheetId ? sheetById(sheetId) : active();
         var range = parseRange(rangeText);
@@ -662,6 +715,7 @@ var SpreadsheetModel = (function () {
         }
         return rows;
       },
+      // clearRange: clears the range.
       clearRange: function (rangeText, sheetId) {
         var s = sheetId ? sheetById(sheetId) : active();
         var range = parseRange(rangeText);
@@ -677,6 +731,7 @@ var SpreadsheetModel = (function () {
         emit("cell", s.id);
         return { ok: true, cleared: cleared };
       },
+      // copyRange: copies the range.
       copyRange: function (rangeText, destAddress, sheetId) {
         var s = sheetId ? sheetById(sheetId) : active();
         var range = parseRange(rangeText);
@@ -715,6 +770,7 @@ var SpreadsheetModel = (function () {
         emit("cell", s.id);
         return { ok: true, copied: writes.length };
       },
+      // sortRange: sorts the range.
       sortRange: function (rangeText, byCol, descending,
           sheetId) {
         var s = sheetId ? sheetById(sheetId) : active();
@@ -756,18 +812,23 @@ var SpreadsheetModel = (function () {
         emit("cell", s.id);
         return { ok: true, rows: rows.length };
       },
+      // insertRows: inserts the rows.
       insertRows: function (atRow, count, sheetId) {
         return shiftAxis(sheetId, "row", atRow, count, 1);
       },
+      // deleteRows: deletes the rows.
       deleteRows: function (atRow, count, sheetId) {
         return shiftAxis(sheetId, "row", atRow, count, -1);
       },
+      // insertCols: inserts the cols.
       insertCols: function (atCol, count, sheetId) {
         return shiftAxis(sheetId, "col", atCol, count, 1);
       },
+      // deleteCols: deletes the cols.
       deleteCols: function (atCol, count, sheetId) {
         return shiftAxis(sheetId, "col", atCol, count, -1);
       },
+      // setFrozen: sets the frozen.
       setFrozen: function (rows, cols, sheetId) {
         var s = sheetId ? sheetById(sheetId) : active();
         if (!s) return { ok: false, error: "unknown-sheet" };
@@ -776,6 +837,7 @@ var SpreadsheetModel = (function () {
         emit("sheet", s.id);
         return { ok: true, sheet: sheetView(s) };
       },
+      // setColWidth: sets the col width.
       setColWidth: function (col, width, sheetId) {
         var s = sheetId ? sheetById(sheetId) : active();
         if (!s || num(col) === null || num(width) === null)
@@ -785,6 +847,7 @@ var SpreadsheetModel = (function () {
         emit("sheet", s.id);
         return { ok: true, col: c, width: s.colWidths[c] };
       },
+      // find: finds an entry by id.
       find: function (query) {
         var q = clean(query, 200);
         if (!q) return [];
@@ -825,6 +888,7 @@ var SpreadsheetModel = (function () {
         }
         return lines.join("\n");
       },
+      // importCsv: imports the csv.
       importCsv: function (csv, sheetId) {
         var s = sheetId ? sheetById(sheetId) : active();
         if (!s || typeof csv !== "string")
@@ -868,18 +932,21 @@ var SpreadsheetModel = (function () {
           cells: totalCells(), formulas: formulas,
           errors: errors, dirty: dirty, savedMs: savedMs };
       },
+      // requestSave: asks the host to persist a snapshot via an intent.
       requestSave: function (nowMs) {
         return { ok: true, intent: { type: "sheet-save",
           title: title, sheets: sheets.length,
           cells: totalCells(),
           atMs: Math.round(num(nowMs) || 0) } };
       },
+      // reportSaved: records that the host persisted a snapshot.
       reportSaved: function (nowMs) {
         dirty = false;
         savedMs = Math.round(num(nowMs) || 0);
         emit("saved", null);
         return { ok: true, savedMs: savedMs };
       },
+      // requestExport: asks the host to export data via an intent.
       requestExport: function (format) {
         var f = String(format || "csv").toLowerCase();
         if (!inList(EXPORT_FORMATS, f))
@@ -888,8 +955,11 @@ var SpreadsheetModel = (function () {
           format: f, title: title,
           content: f === "csv" ? model.exportCsv() : null } };
       },
+      // canUndo: reports whether undo is available.
       canUndo: function () { return undoStack.length > 0; },
+      // canRedo: reports whether redo is available.
       canRedo: function () { return redoStack.length > 0; },
+      // undo: undoes the last change.
       undo: function () {
         if (!undoStack.length)
           return { ok: false, error: "nothing-to-undo" };
@@ -898,6 +968,7 @@ var SpreadsheetModel = (function () {
         dirty = true; emit("undo", null);
         return { ok: true, cells: totalCells() };
       },
+      // redo: redoes the last undone change.
       redo: function () {
         if (!redoStack.length)
           return { ok: false, error: "nothing-to-redo" };
@@ -906,15 +977,20 @@ var SpreadsheetModel = (function () {
         dirty = true; emit("redo", null);
         return { ok: true, cells: totalCells() };
       },
+      // view: builds the read-only view of the current state.
+      // UI: spreadsheet surface descriptor/view.
       view: function () {
         return { title: title, sheets: model.sheets(),
           activeSheet: model.activeSheet(),
           stats: model.stats(), canUndo: model.canUndo(),
           canRedo: model.canRedo() };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         var s = state(); s.savedMs = savedMs; return s;
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!snap || typeof snap !== "object" ||
             !(snap.sheets instanceof Array) ||
@@ -979,6 +1055,7 @@ var SpreadsheetModel = (function () {
         emit("restore", null);
         return { ok: true, errors: [] };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         listeners.push(fn);
         return function () {
@@ -988,6 +1065,7 @@ var SpreadsheetModel = (function () {
       }
     };
 
+    // shiftAxis: returns the shift axis.
     function shiftAxis(sheetId, axis, at, count, direction) {
       var s = sheetId ? sheetById(sheetId) : active();
       if (!s) return { ok: false, error: "unknown-sheet" };
@@ -1032,6 +1110,7 @@ var SpreadsheetModel = (function () {
       emit("cell", s.id);
       return { ok: true, axis: axis, at: start, count: n };
     }
+    // parseCsv: parses the csv.
     function parseCsv(text) {
       var rows = [], row = [], field = "", quoted = false;
       for (var i = 0; i < text.length; i++) {

@@ -49,22 +49,29 @@ var WorkspacesModel = (function () {
     "bottom-left": "bottom-left", bl: "bottom-left",
     "bottom-right": "bottom-right", br: "bottom-right"
   };
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v, fallback) {
     var n = Number(v);
     return isFinite(n) ? n : fallback;
   }
+  // clamp: clamps a number to an inclusive range.
   function clamp(v, lo, hi) {
     return v < lo ? lo : (v > hi ? hi : v);
   }
+  // cleanId: returns the clean id.
   function cleanId(v) {
     if (typeof v !== "string") return null;
     var s = v.replace(/[\x00-\x1f\x7f]/g, "").trim();
     return s && s.length <= 64 ? s : null;
   }
+  // copyRect: copies the rect.
   function copyRect(r) {
     return { x: r.x, y: r.y, w: r.w, h: r.h };
   }
 
+  // createWorkspaces: creates the workspaces model with validated state
+  // and intents.
   function createWorkspaces(opts) {
     opts = opts || {};
     var gap = clamp(Math.floor(num(opts.gap, 8)), 0, 64);
@@ -96,6 +103,7 @@ var WorkspacesModel = (function () {
     var order = [];   // registration order
     var listeners = [];
 
+    // emit: notifies subscribers of a state change.
     function emit(type, extra) {
       var ev = { type: type, active: active };
       if (extra) for (var k in extra) ev[k] = extra[k];
@@ -103,6 +111,7 @@ var WorkspacesModel = (function () {
         try { listeners[i](ev); } catch (e) { /* host bug */ }
       }
     }
+    // resolve: resolves.
     function resolve(target) {
       if (typeof target === "number") {
         var idx = Math.floor(target);
@@ -117,6 +126,7 @@ var WorkspacesModel = (function () {
       }
       return -1;
     }
+    // clampRect: clamps the rect.
     function clampRect(r) {
       var w = clamp(Math.round(num(r.w, 480)), 40,
         Math.max(40, work.w));
@@ -176,6 +186,7 @@ var WorkspacesModel = (function () {
             w: w - gap * 2, h: h - gap * 2 };
       }
     }
+    // pub: publishes a state-change notification.
     function pub(win) {
       return { id: win.id, title: win.title,
         workspace: win.workspace,
@@ -186,14 +197,19 @@ var WorkspacesModel = (function () {
     }
 
     var model = {
+      // activeIndex: indexes the active.
       activeIndex: function () { return active; },
+      // workspaceNames: returns the workspace names.
       workspaceNames: function () { return names.slice(); },
+      // workArea: returns the work area.
       workArea: function () { return copyRect(work); },
+      // tileRect: returns the tile rect.
       tileRect: function (zone) {
         var z = ZONES[zone];
         return z ? tileRect(z) : null;
       },
 
+      // addWorkspace: adds the workspace.
       addWorkspace: function (name) {
         if (names.length >= MAX_WORKSPACES) return -1;
         var n = cleanId(name) ||
@@ -203,6 +219,7 @@ var WorkspacesModel = (function () {
         emit("workspace-add", { index: names.length - 1 });
         return names.length - 1;
       },
+      // removeWorkspace: removes the workspace.
       removeWorkspace: function (target) {
         var idx = resolve(target);
         if (idx < 0 || names.length <= 1) return false;
@@ -220,6 +237,7 @@ var WorkspacesModel = (function () {
         emit("workspace-remove", { index: idx });
         return true;
       },
+      // renameWorkspace: renames the workspace.
       renameWorkspace: function (target, name) {
         var idx = resolve(target);
         var n = cleanId(name);
@@ -229,6 +247,7 @@ var WorkspacesModel = (function () {
         names[idx] = n;
         return true;
       },
+      // switchTo: returns the switch to.
       switchTo: function (target) {
         var idx = resolve(target);
         if (idx < 0) return null;
@@ -238,14 +257,17 @@ var WorkspacesModel = (function () {
         return { type: "workspace-switch", from: from,
           to: idx, name: names[idx] };
       },
+      // next: returns the next entry.
       next: function () {
         return model.switchTo((active + 1) % names.length);
       },
+      // prev: returns the prev.
       prev: function () {
         return model.switchTo(
           (active - 1 + names.length) % names.length);
       },
 
+      // register: registers.
       register: function (id, rect, regOpts) {
         id = cleanId(id);
         if (!id) return null;
@@ -271,6 +293,7 @@ var WorkspacesModel = (function () {
             .replace(/[\x00-\x1f\x7f]/g, "").slice(0, 80);
         return pub(win);
       },
+      // remove: removes.
       remove: function (id) {
         id = cleanId(id);
         if (!id || !wins[id]) return false;
@@ -278,9 +301,11 @@ var WorkspacesModel = (function () {
         order.splice(order.indexOf(id), 1);
         return true;
       },
+      // get: returns.
       get: function (id) {
         return wins[id] ? pub(wins[id]) : null;
       },
+      // moveWindow: moves the window.
       moveWindow: function (id, target, moveOpts) {
         var win = wins[cleanId(id) || ""];
         var idx = resolve(target);
@@ -295,6 +320,7 @@ var WorkspacesModel = (function () {
           id: win.id, from: from, to: idx,
           followed: followed };
       },
+      // windowsOn: returns the windows on.
       windowsOn: function (target) {
         var idx = target === undefined
           ? active : resolve(target);
@@ -307,6 +333,7 @@ var WorkspacesModel = (function () {
         return out;
       },
 
+      // tile: returns the tile.
       tile: function (id, zone) {
         var win = wins[cleanId(id) || ""];
         var z = ZONES[zone];
@@ -319,6 +346,7 @@ var WorkspacesModel = (function () {
           zone: z, rect: copyRect(win.rect),
           restoreRect: copyRect(win.restoreRect) };
       },
+      // untile: returns the untile.
       untile: function (id) {
         var win = wins[cleanId(id) || ""];
         if (!win || !win.tiled) return null;
@@ -338,6 +366,7 @@ var WorkspacesModel = (function () {
         win.rect = clampRect(rect);
         return true;
       },
+      // setWorkArea: sets the work area.
       setWorkArea: function (rect) {
         if (!rect) return copyRect(work);
         work = {
@@ -356,6 +385,8 @@ var WorkspacesModel = (function () {
         return copyRect(work);
       },
 
+      // handleShortcut: handles the shortcut.
+      // UI: workspaces element events.
       handleShortcut: function (shortcut, focusedId) {
         if (typeof shortcut !== "string") return null;
         var s = shortcut.toLowerCase().trim();
@@ -371,6 +402,7 @@ var WorkspacesModel = (function () {
           var win = wins[cleanId(focusedId) || ""];
           if (!win) return null;
           var dir = s === "super+shift+right" ? 1 : -1;
+          // target: returns the target.
           var target = (win.workspace + dir +
             names.length) % names.length;
           return model.moveWindow(focusedId, target);
@@ -388,6 +420,8 @@ var WorkspacesModel = (function () {
           return model.untile(focusedId);
         return null;
       },
+      // view: builds the read-only view of the current state.
+      // UI: workspaces surface descriptor/view.
       view: function () {
         var spaces = [];
         for (var i = 0; i < names.length; i++) {
@@ -499,6 +533,7 @@ var WorkspacesModel = (function () {
           snapshot: model.snapshot(),
           view: model.view() };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         listeners.push(fn);
         return function () {

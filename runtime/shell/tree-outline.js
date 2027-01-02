@@ -20,19 +20,26 @@ var TreeOutline = (function () {
     "token|api[-_]?key|credential|private[-_]?key",
     "i");
 
+  // isObj: reports whether a value is a plain object (not null, not an
+  // array).
   function isObj(v) {
     return !!v && typeof v === "object" &&
       !Array.isArray(v);
   }
+  // num: returns a finite number value, or null when not a finite
+  // number.
   function num(v) {
     return typeof v === "number" && isFinite(v)
       ? v : null;
   }
+  // text: returns display text for a value.
   function text(v, cap) {
     if (typeof v !== "string") return "";
     return v.replace(/[\x00-\x1f\x7f]/g, " ")
       .replace(/^\s+|\s+$/g, "").slice(0, cap || 96);
   }
+  // hasSecret: reports whether a value contains a secret-named field, to
+  // a bounded depth.
   function hasSecret(v, depth) {
     if (!isObj(v) && !Array.isArray(v)) return false;
     if (depth > 6) return true;
@@ -45,6 +52,8 @@ var TreeOutline = (function () {
     return false;
   }
 
+  // createTreeOutline: creates the tree outline model with validated
+  // state and intents.
   function createTreeOutline(opts) {
     opts = isObj(opts) && !hasSecret(opts, 0)
       ? opts : {};
@@ -64,11 +73,13 @@ var TreeOutline = (function () {
       activations: 0 };
     var listeners = [];
 
+    // emit: notifies subscribers of a state change.
     function emit(event) {
       listeners.slice().forEach(function (fn) {
         try { fn(event); } catch (e) { /* host bug */ }
       });
     }
+    // depthOf: returns the depth of.
     function depthOf(id) {
       var d = 0, cur = nodes[id];
       while (cur && cur.parent) {
@@ -77,6 +88,7 @@ var TreeOutline = (function () {
       }
       return d;
     }
+    // isAncestor: reports whether the ancestor condition holds.
     function isAncestor(a, b) {
       // Is a an ancestor of (or equal to) b?
       var cur = b;
@@ -86,6 +98,7 @@ var TreeOutline = (function () {
       }
       return false;
     }
+    // subtreeIds: returns the subtree ids.
     function subtreeIds(id, out) {
       out.push(id);
       nodes[id].children.forEach(function (c) {
@@ -93,6 +106,7 @@ var TreeOutline = (function () {
       });
       return out;
     }
+    // cloneNode: returns the clone node.
     function cloneNode(n) {
       return { id: n.id, label: n.label,
         parent: n.parent,
@@ -102,6 +116,7 @@ var TreeOutline = (function () {
         hasChildren: n.hasChildren,
         loaded: n.loaded, depth: depthOf(n.id) };
     }
+    // addNode: adds the node.
     function addNode(raw) {
       if (!isObj(raw) || hasSecret(raw, 0))
         return { ok: false, error: "bad-node" };
@@ -157,6 +172,7 @@ var TreeOutline = (function () {
       return { ok: true, node: cloneNode(node),
         dropped: dropped };
     }
+    // removeNode: removes the node.
     function removeNode(id) {
       if (!nodes[id])
         return { ok: false, error: "unknown-node" };
@@ -185,6 +201,7 @@ var TreeOutline = (function () {
       return { ok: true, removed: ids.length,
         cursor: cursor };
     }
+    // matchesFilter: filters the matches.
     function matchesFilter(id) {
       if (!filterQuery) return true;
       var q = filterQuery.toLowerCase();
@@ -195,8 +212,10 @@ var TreeOutline = (function () {
       });
       return found;
     }
+    // visibleRows: reports whether it is visible the rows.
     function visibleRows() {
       var rows = [];
+      // walk: walks the entry tree depth-first.
       function walk(ids, depth) {
         ids.forEach(function (id) {
           if (!matchesFilter(id)) return;
@@ -221,6 +240,7 @@ var TreeOutline = (function () {
       walk(roots, 0);
       return rows;
     }
+    // checkState: checks the state.
     function checkState(id) {
       if (!checkboxes) return null;
       var n = nodes[id];
@@ -236,6 +256,7 @@ var TreeOutline = (function () {
       return all ? "checked" : none ? "unchecked"
         : "mixed";
     }
+    // setChecked: sets the checked.
     function setChecked(raw) {
       raw = isObj(raw) ? raw : {};
       var n = nodes[raw.id];
@@ -258,6 +279,7 @@ var TreeOutline = (function () {
           checked: checkState(raw.id),
           atMs: num(raw.nowMs) }] };
     }
+    // setExpanded: sets the expanded.
     function setExpanded(raw) {
       raw = isObj(raw) ? raw : {};
       var n = nodes[raw.id];
@@ -281,6 +303,7 @@ var TreeOutline = (function () {
       return { ok: true, id: n.id,
         expanded: expanded, intents: intents };
     }
+    // reportChildren: reports the children.
     function reportChildren(raw) {
       raw = isObj(raw) ? raw : {};
       var n = nodes[raw.id];
@@ -305,6 +328,7 @@ var TreeOutline = (function () {
       return { ok: true, id: n.id, added: added,
         dropped: dropped, intents: [] };
     }
+    // selectionIntent: returns the selection intent.
     function selectionIntent(nowMs) {
       var ids = visibleRows().filter(function (r) {
         return r.selected;
@@ -316,6 +340,7 @@ var TreeOutline = (function () {
       return { type: "tree-selection",
         selected: ids, cursor: cursor, atMs: nowMs };
     }
+    // select: selects an entry by id.
     function select(raw) {
       raw = isObj(raw) ? raw : {};
       var n = nodes[raw.id];
@@ -354,6 +379,7 @@ var TreeOutline = (function () {
         selected: intent.selected,
         intents: [intent] };
     }
+    // moveCursor: moves the cursor by a delta, clamped to the list.
     function moveCursor(raw) {
       raw = isObj(raw) ? raw : {};
       var rows = visibleRows();
@@ -415,6 +441,8 @@ var TreeOutline = (function () {
       return { ok: true, cursor: cursor, index: at,
         intents: intents };
     }
+    // activate: activates.
+    // UI: tree outline element events.
     function activate(raw) {
       raw = isObj(raw) ? raw : {};
       var id = raw.id || cursor;
@@ -428,6 +456,7 @@ var TreeOutline = (function () {
         intents: [{ type: "tree-activate", id: id,
           label: n.label, atMs: num(raw.nowMs) }] };
     }
+    // setFilter: sets the active filter.
     function setFilter(raw) {
       raw = isObj(raw) ? raw : {};
       filterQuery = text(raw.query, 128);
@@ -439,6 +468,7 @@ var TreeOutline = (function () {
       return { ok: true, query: filterQuery,
         visible: rows.length, intents: [] };
     }
+    // moveNode: moves the node.
     function moveNode(raw) {
       raw = isObj(raw) ? raw : {};
       var n = nodes[raw.id];
@@ -499,6 +529,7 @@ var TreeOutline = (function () {
           targetId: target.id,
           atMs: num(raw.nowMs) }] };
     }
+    // beginEdit: begins the edit.
     function beginEdit(raw) {
       raw = isObj(raw) ? raw : {};
       var n = nodes[raw.id || cursor];
@@ -510,6 +541,7 @@ var TreeOutline = (function () {
       return { ok: true, id: n.id, draft: n.label,
         intents: [] };
     }
+    // commitEdit: commits the edit.
     function commitEdit(raw) {
       raw = isObj(raw) ? raw : {};
       if (!editing)
@@ -529,11 +561,13 @@ var TreeOutline = (function () {
           from: from, to: label,
           atMs: num(raw.nowMs) }] };
     }
+    // cancelEdit: cancels the edit.
     function cancelEdit() {
       var was = editing ? editing.id : null;
       editing = null;
       return { ok: true, id: was, intents: [] };
     }
+    // sortChildren: sorts the children.
     function sortChildren(raw) {
       raw = isObj(raw) ? raw : {};
       var ids = raw.id ? (nodes[raw.id]
@@ -549,6 +583,8 @@ var TreeOutline = (function () {
       });
       return { ok: true, order: ids.slice() };
     }
+    // view: builds the read-only view of the current state.
+    // UI: tree outline surface descriptor/view.
     function view() {
       return { checkboxes: checkboxes,
         multiSelect: multiSelect,
@@ -586,6 +622,8 @@ var TreeOutline = (function () {
       sortChildren: sortChildren,
       visibleRows: visibleRows,
       view: view,
+      // descriptor: builds the interface descriptor for the current state.
+      // UI: tree outline surface descriptor/view.
       descriptor: function () {
         var rows = visibleRows().slice(0, 12);
         var kids = rows.map(function (r) {
@@ -606,6 +644,8 @@ var TreeOutline = (function () {
           children: [{ kind: "col",
             children: kids }] };
       },
+      // snapshot: returns a serialisable snapshot of the state for the host
+      // to persist.
       snapshot: function () {
         return { version: 1,
           checkboxes: checkboxes,
@@ -613,6 +653,7 @@ var TreeOutline = (function () {
           // Flat list in walk order; parents first.
           nodes: (function () {
             var out = [];
+            // walk: walks the entry tree depth-first.
             function walk(ids) {
               ids.forEach(function (id) {
                 var n = nodes[id];
@@ -633,6 +674,7 @@ var TreeOutline = (function () {
           selected: Object.keys(selected),
           stats: view().stats };
       },
+      // restore: restores state from a snapshot, validating every field.
       restore: function (snap) {
         if (!isObj(snap) || hasSecret(snap, 0))
           return { ok: false, error: "bad-snapshot" };
@@ -668,6 +710,7 @@ var TreeOutline = (function () {
         return { ok: true, dropped: dropped,
           nodes: Object.keys(nodes).length };
       },
+      // subscribe: subscribes a listener to state changes.
       subscribe: function (fn) {
         if (typeof fn !== "function")
           return function () {};
