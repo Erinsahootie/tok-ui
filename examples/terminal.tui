@@ -1,0 +1,133 @@
+// Terminal (stage 4): tabbed shell sessions (up to
+// eight, each its own shell) with scrollback search,
+// line selection with copy and paste, font family and
+// size, six colour schemes, visual and audible bell
+// toggles, resize reflow with pseudo-terminal size
+// reporting, shell integration (working directory,
+// window title, exit status), persisted preferences,
+// keyboard shortcuts, a right-click menu, link
+// detection, and a local-first assistant panel (explain
+// last error, suggest a command, summarize output, draft
+// a command from a plain-language request). Suggestions
+// are never run automatically: drafting or reviewing one
+// opens the confirmation dialog, and only its Run button
+// executes the exact command shown. Transparency is not
+// offered: the host window buffer is opaque, and the
+// preferences panel states that instead of pretending.
+// This static source is the layout contract and compiles
+// to HTML on its own:
+//   ./tokui examples/terminal.tui \
+//     --html /tmp/terminal.html \
+//     --ppm /tmp/terminal.ppm --w 1280 --h 800
+// The native application (terminal.tok) generates this
+// same shape from real shell sessions. The generated
+// HTML is a layout preview only: it has no shell and no
+// assistant behind it.
+window "Terminal" icon=term {
+  row gap=2 pad=2 h=48 {
+    button "New tab" icon=plus id=new-tab-btn
+    button "Find" icon=search id=find-btn
+    button "Copy" icon=copy id=copy-btn
+    button "Paste" icon=paste id=paste-btn
+    button "Clear" icon=x id=clear-btn
+    button "Restart shell" icon=refresh id=restart-btn
+    button "Preferences" icon=properties id=prefs-btn
+    spacer
+    select "Colour scheme" id=scheme-sel {
+      item "Midnight" sel value=midnight
+      item "Daylight" value=daylight
+      item "Solarized Dark" value=solarized-dark
+      item "Solarized Light" value=solarized-light
+      item "Forest" value=forest
+      item "Amber" value=amber
+    }
+  }
+  row gap=2 pad=2 h=44 {
+    button "1: user" primary id=tab-0
+    button "x" id=tabx-0
+    button "+" id=new-tab2-btn
+    spacer
+    label "100x30" dim id=size-label
+  }
+  row gap=2 pad=2 h=40 {
+    label "/home/user" bold id=cwd-label
+    spacer
+    label "PTY shell session: /bin/sh" dim id=session-label
+    label "last exit: 0" dim id=exit-label
+  }
+  row gap=2 pad=2 h=48 align=center {
+    label "Find" bold id=find-label
+    input "Search scrollback" id=search-input value="" grow=1
+    button "Previous" id=search-prev-btn
+    button "Next" primary id=search-next-btn
+    label "type to search" dim id=search-count
+    button "Close" id=search-close-btn
+  }
+  split ratio=66 id=main-split grow=1 {
+    col gap=2 pad=2 {
+      scroll grow=1 id=term-scroll {
+        col id=scrollback {
+          label "tok-ui terminal. Type a command below and press Enter." wrap size=2 id=line-0
+          label "$ echo hello" wrap size=2 id=line-1
+          label "hello" wrap size=2 id=line-2
+          label "$ echo see https://example.com/docs" wrap size=2 fg=#7FD4FF id=line-3
+          label "see https://example.com/docs" wrap size=2 fg=#7FD4FF id=line-4
+        }
+      }
+      row gap=2 align=center {
+        label "$" bold id=prompt-label
+        input "Command" id=cmd-input value="" grow=1
+        button "Run" primary icon=term id=run-btn
+      }
+      label "Enter runs. Up and Down recall history. Ctrl+Shift+T/W tabs, Ctrl+Shift+F find, Ctrl+Shift+C/V copy and paste. Drag lines to select; Ctrl+click opens a link; right-click for the menu. Commands time out after 20 seconds." dim wrap id=hint-label
+      label "Ready." dim wrap id=status-text
+    }
+    col gap=2 pad=2 {
+      panel gap=3 pad=3 {
+        label "Assistant (local-first)" bold
+        label "Assistant: local heuristics (no endpoint configured). Nothing is sent anywhere." dim wrap id=ai-mode
+        row gap=2 {
+          button "Explain" id=explain-btn
+          button "Suggest" id=suggest-btn
+          button "Summarize" id=summarize-btn
+        }
+        input "Describe a command, for example: list files" id=nl-input value=""
+        button "Draft command" primary id=draft-btn
+        label "Assistant output appears here." wrap id=ai-output
+        label "No suggestion yet." wrap id=suggestion-label
+        button "Review suggestion" id=review-btn
+        label "Suggestions never run automatically. Review opens a confirmation dialog showing the exact command." dim wrap
+      }
+      panel gap=3 pad=3 {
+        label "History" bold
+        list id=history-list {
+          item "echo hello" icon=term id=hist-0
+          item "pwd" icon=term id=hist-1
+        }
+        label "Selecting a history entry fills the input; it does not run it." dim wrap
+      }
+    }
+  }
+  contextmenu w=260 id=term-ctx for=term-scroll {
+    item "Copy" icon=copy id=ctx-copy
+    item "Paste" icon=paste id=ctx-paste
+    item "Select all" id=ctx-select-all
+    sep
+    item "Find" icon=search id=ctx-find
+    item "Open link on selected line" id=ctx-open-link
+    sep
+    item "New tab" icon=plus id=ctx-new-tab
+    item "Close tab" icon=x id=ctx-close-tab
+    item "Clear scrollback" id=ctx-clear
+  }
+  dialog "Run this command?" id=confirm-dialog modal {
+    label "The assistant drafted this command. It has not run yet." wrap
+    label "ls -la" bold wrap id=confirm-cmd
+    label "" wrap id=confirm-warning
+    row gap=2 {
+      button "Run" primary id=confirm-run
+      button "Edit in input" id=confirm-edit
+      button "Cancel" id=confirm-cancel
+    }
+  }
+}

@@ -87,13 +87,20 @@ struct Output {
 static struct Output *outputs;
 static int cur_scale = 1;
 
+/* dev_w: returns the device-pixel window width. */
 static int dev_w(void) { return tokui_scaled_size(win_w, cur_scale); }
+/* dev_h: returns the device-pixel window height. */
 static int dev_h(void) { return tokui_scaled_size(win_h, cur_scale); }
 
-static void send_event(TokuiHostEvent *ev) {
+/* send_event: sends one host event to the application. */
+/* UI: host seam — window events and frame rendering. */
+static int send_event(TokuiHostEvent *ev) {
   ev->scale = (double)cur_scale;
-  if (g_app && g_app->event(g_app->user, ev)) dirty = 1;
+  int r = g_app ? g_app->event(g_app->user, ev) : 0;
+  if (r) dirty = 1;
+  return r;
 }
+/* send_resize: sends a resize event with the current size and scale. */
 static void send_resize(void) {
   TokuiHostEvent ev; memset(&ev, 0, sizeof ev);
   ev.type = TOKUI_EV_RESIZE; ev.w = dev_w(); ev.h = dev_h();
@@ -111,6 +118,8 @@ static struct Output *current_output(void) {
       best = o;
   return best;
 }
+/* send_fullscreen_event: sends a full-screen state change event. */
+/* UI: host seam — window events and frame rendering. */
 static void send_fullscreen_event(void) {
   TokuiHostEvent ev; memset(&ev, 0, sizeof ev);
   ev.type = TOKUI_EV_FULLSCREEN;
@@ -118,6 +127,8 @@ static void send_fullscreen_event(void) {
   ev.output_id = tokui_host_fullscreen_output();
   send_event(&ev);
 }
+/* send_outputs_event: sends an outputs-changed event. */
+/* UI: host seam — window events and frame rendering. */
 static void send_outputs_event(void) {
   if (!g_app || !configured) return;
   TokuiHostEvent ev; memset(&ev, 0, sizeof ev);
@@ -127,6 +138,8 @@ static void send_outputs_event(void) {
   send_event(&ev);
 }
 
+/* recreate_shm_buffer: recreates the shared-memory frame buffer at the
+ * current size. */
 static void recreate_shm_buffer(void) {
   int w = dev_w(), h = dev_h();
   if (shm_buffer) { wl_buffer_destroy(shm_buffer); shm_buffer = NULL; }
@@ -147,6 +160,7 @@ static void recreate_shm_buffer(void) {
   if (surface) wl_surface_set_buffer_scale(surface, cur_scale);
 }
 
+/* present: presents the current frame to the surface. */
 static void present(void) {
   int w = dev_w(), h = dev_h();
   if (!shm_pixels || !shm_buffer || !g_app) return;
@@ -175,6 +189,7 @@ static TokuiHostCursor cur_cursor = TOKUI_CURSOR_ARROW;
 static int pointer_entered;
 static uint32_t pointer_enter_serial;
 
+/* apply_cursor: applies the current named cursor to the pointer. */
 static void apply_cursor(void) {
   if (!pointer || !pointer_entered || !compositor || !shm) return;
   if (!cursor_surface)
@@ -219,6 +234,8 @@ static void apply_cursor(void) {
                         (int)img->hotspot_y / cur_scale);
 }
 
+/* tokui_host_set_cursor: sets the named host cursor. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 void tokui_host_set_cursor(TokuiHostCursor cursor) {
   cur_cursor = cursor;
   apply_cursor();
@@ -239,12 +256,15 @@ struct Offer {
 static struct Offer *pending_offer; /* newest data_offer */
 static struct Offer *sel_offer;     /* current selection */
 
+/* offer_free: frees a clipboard offer and its MIME type. */
 static void offer_free(struct Offer *o) {
   if (!o) return;
   if (o->offer) wl_data_offer_destroy(o->offer);
   free(o->best_mime);
   free(o);
 }
+/* offer_mime: wayland clipboard callback: mime notification. */
+/* UI: host input event for the window. */
 static void offer_mime(void *d, struct wl_data_offer *offer,
                        const char *mime) {
   struct Offer *o = d;
@@ -256,10 +276,15 @@ static void offer_mime(void *d, struct wl_data_offer *offer,
     o->best_rank = rank;
   }
 }
+/* offer_source_actions: wayland clipboard callback: source actions
+ * notification. */
+/* UI: host input event for the window. */
 static void offer_source_actions(void *d, struct wl_data_offer *o,
                                  uint32_t a) {
   (void)d; (void)o; (void)a;
 }
+/* offer_action: wayland clipboard callback: action notification. */
+/* UI: host input event for the window. */
 static void offer_action(void *d, struct wl_data_offer *o,
                          uint32_t a) {
   (void)d; (void)o; (void)a;
@@ -270,10 +295,14 @@ static const struct wl_data_offer_listener offer_listener = {
   .action = offer_action
 };
 
+/* source_target: wayland clipboard callback: target notification. */
+/* UI: host input event for the window. */
 static void source_target(void *d, struct wl_data_source *s,
                           const char *mime) {
   (void)d; (void)s; (void)mime;
 }
+/* source_send: wayland clipboard callback: send notification. */
+/* UI: host input event for the window. */
 static void source_send(void *d, struct wl_data_source *s,
                         const char *mime, int32_t fd) {
   (void)d; (void)s;
@@ -288,6 +317,9 @@ static void source_send(void *d, struct wl_data_source *s,
   }
   close(fd);
 }
+/* source_cancelled: wayland clipboard callback: cancelled
+ * notification. */
+/* UI: host input event for the window. */
 static void source_cancelled(void *d, struct wl_data_source *s) {
   (void)d;
   if (s == sel_source) {
@@ -296,12 +328,19 @@ static void source_cancelled(void *d, struct wl_data_source *s) {
   }
   wl_data_source_destroy(s);
 }
+/* source_dnd_drop: wayland clipboard callback: dnd drop notification. */
+/* UI: host input event for the window. */
 static void source_dnd_drop(void *d, struct wl_data_source *s) {
   (void)d; (void)s;
 }
+/* source_dnd_finished: wayland clipboard callback: dnd finished
+ * notification. */
+/* UI: host input event for the window. */
 static void source_dnd_finished(void *d, struct wl_data_source *s) {
   (void)d; (void)s;
 }
+/* source_action: wayland clipboard callback: action notification. */
+/* UI: host input event for the window. */
 static void source_action(void *d, struct wl_data_source *s,
                           uint32_t a) {
   (void)d; (void)s; (void)a;
@@ -315,6 +354,8 @@ static const struct wl_data_source_listener source_listener = {
   .action = source_action
 };
 
+/* dd_data_offer: wayland clipboard callback: data offer notification. */
+/* UI: host input event for the window. */
 static void dd_data_offer(void *d, struct wl_data_device *dd,
                           struct wl_data_offer *offer) {
   (void)d; (void)dd;
@@ -327,6 +368,8 @@ static void dd_data_offer(void *d, struct wl_data_device *dd,
     offer_free(pending_offer); /* superseded / DnD offer */
   pending_offer = o;
 }
+/* dd_enter: wayland clipboard callback: enter notification. */
+/* UI: host input event for the window. */
 static void dd_enter(void *d, struct wl_data_device *dd,
                      uint32_t s, struct wl_surface *sf,
                      wl_fixed_t x, wl_fixed_t y,
@@ -334,16 +377,24 @@ static void dd_enter(void *d, struct wl_data_device *dd,
   (void)d; (void)dd; (void)s; (void)sf; (void)x; (void)y;
   (void)offer; /* drag-and-drop not implemented */
 }
+/* dd_leave: wayland clipboard callback: leave notification. */
+/* UI: host input event for the window. */
 static void dd_leave(void *d, struct wl_data_device *dd) {
   (void)d; (void)dd;
 }
+/* dd_motion: wayland clipboard callback: motion notification. */
+/* UI: host input event for the window. */
 static void dd_motion(void *d, struct wl_data_device *dd,
                       uint32_t t, wl_fixed_t x, wl_fixed_t y) {
   (void)d; (void)dd; (void)t; (void)x; (void)y;
 }
+/* dd_drop: wayland clipboard callback: drop notification. */
+/* UI: host input event for the window. */
 static void dd_drop(void *d, struct wl_data_device *dd) {
   (void)d; (void)dd;
 }
+/* dd_selection: wayland clipboard callback: selection notification. */
+/* UI: host input event for the window. */
 static void dd_selection(void *d, struct wl_data_device *dd,
                          struct wl_data_offer *offer) {
   (void)d; (void)dd;
@@ -376,6 +427,8 @@ static const struct wl_data_device_listener dd_listener = {
   .selection = dd_selection
 };
 
+/* tokui_host_clipboard_set: sets the host clipboard text. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 int tokui_host_clipboard_set(const char *utf8, long len) {
   if (!dd_manager || !data_device || !utf8 || len < 0)
     return -1;
@@ -405,6 +458,9 @@ int tokui_host_clipboard_set(const char *utf8, long len) {
   return 0;
 }
 
+/* tokui_host_clipboard_get: reads the host clipboard text into a
+ * buffer. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 long tokui_host_clipboard_get(char *buf, long cap) {
   if (sel_source && sel_text) { /* our own selection */
     long n = sel_len < cap ? sel_len : cap;
@@ -462,6 +518,7 @@ static int repeat_rate, repeat_delay; /* from repeat_info */
 static int repeat_fd = -1;            /* timerfd */
 static uint32_t repeat_keycode;       /* xkb keycode, 0 = none */
 
+/* repeat_stop: stops key repeat. */
 static void repeat_stop(void) {
   repeat_keycode = 0;
   if (repeat_fd >= 0) {
@@ -469,6 +526,7 @@ static void repeat_stop(void) {
     timerfd_settime(repeat_fd, 0, &disarm, NULL);
   }
 }
+/* repeat_arm: arms key repeat for a keycode. */
 static void repeat_arm(uint32_t keycode) {
   int interval = tokui_repeat_interval_ms(repeat_rate);
   int delay = tokui_repeat_delay_ms(repeat_rate, repeat_delay);
@@ -488,6 +546,7 @@ static void repeat_arm(uint32_t keycode) {
   timerfd_settime(repeat_fd, 0, &ts, NULL);
 }
 
+/* mods_now: returns the current modifier-key mask. */
 static int mods_now(void) {
   int m = 0;
   if (!xkb_state) return 0;
@@ -520,6 +579,7 @@ static void deliver_key_down(uint32_t keycode) {
     send_event(&tev);
   }
 }
+/* repeat_fire: fires one key-repeat event. */
 static void repeat_fire(void) {
   uint64_t expirations = 0;
   ssize_t n = read(repeat_fd, &expirations, sizeof expirations);
@@ -538,6 +598,8 @@ static const struct xdg_wm_base_listener wm_listener = {
   .ping = wm_ping
 };
 
+/* xs_configure: wayland callback: configure notification. */
+/* UI: host input event for the window. */
 static void xs_configure(void *d, struct xdg_surface *xs,
                          uint32_t serial) {
   (void)d;
@@ -550,6 +612,8 @@ static const struct xdg_surface_listener xs_listener = {
   .configure = xs_configure
 };
 
+/* tl_configure: wayland callback: configure notification. */
+/* UI: host input event for the window. */
 static void tl_configure(void *d, struct xdg_toplevel *tl,
                          int32_t w, int32_t h,
                          struct wl_array *states) {
@@ -580,6 +644,8 @@ static void tl_configure(void *d, struct xdg_toplevel *tl,
     send_resize();
   }
 }
+/* tl_close: wayland callback: close notification. */
+/* UI: host input event for the window. */
 static void tl_close(void *d, struct xdg_toplevel *tl) {
   (void)d; (void)tl;
   TokuiHostEvent ev; memset(&ev, 0, sizeof ev);
@@ -605,6 +671,8 @@ static void update_scale(void) {
   send_resize();
   apply_cursor(); /* theme size follows scale */
 }
+/* surf_enter: wayland callback: enter notification. */
+/* UI: host input event for the window. */
 static void surf_enter(void *d, struct wl_surface *sf,
                        struct wl_output *output) {
   (void)d; (void)sf;
@@ -612,6 +680,8 @@ static void surf_enter(void *d, struct wl_surface *sf,
     if (o->output == output) o->entered = 1;
   update_scale();
 }
+/* surf_leave: wayland callback: leave notification. */
+/* UI: host input event for the window. */
 static void surf_leave(void *d, struct wl_surface *sf,
                        struct wl_output *output) {
   (void)d; (void)sf;
@@ -623,6 +693,7 @@ static const struct wl_surface_listener surface_listener = {
   .enter = surf_enter, .leave = surf_leave
 };
 
+/* output_geometry: wayland callback: geometry notification. */
 static void output_geometry(void *d, struct wl_output *o,
                             int32_t x, int32_t y, int32_t pw,
                             int32_t ph, int32_t sub,
@@ -633,6 +704,7 @@ static void output_geometry(void *d, struct wl_output *o,
   (void)make; (void)model;
   out->x = x; out->y = y; out->transform = transform;
 }
+/* output_mode: wayland callback: mode notification. */
 static void output_mode(void *d, struct wl_output *o,
                         uint32_t flags, int32_t w, int32_t h,
                         int32_t refresh) {
@@ -642,11 +714,13 @@ static void output_mode(void *d, struct wl_output *o,
     out->mode_w = w; out->mode_h = h;
   }
 }
+/* output_done: wayland callback: done notification. */
 static void output_done(void *d, struct wl_output *o) {
   (void)d; (void)o;
   update_scale();
   send_outputs_event();
 }
+/* output_name: wayland callback: name notification. */
 static void output_name(void *d, struct wl_output *o,
                         const char *name) {
   struct Output *out = d;
@@ -657,11 +731,13 @@ static void output_name(void *d, struct wl_output *o,
   memcpy(out->name, name, n);
   out->name[n] = '\0';
 }
+/* output_description: wayland callback: description notification. */
 static void output_description(void *d,
                                struct wl_output *o,
                                const char *description) {
   (void)d; (void)o; (void)description;
 }
+/* output_scale: wayland callback: scale notification. */
 static void output_scale(void *d, struct wl_output *o,
                          int32_t factor) {
   struct Output *out = d;
@@ -689,11 +765,15 @@ static void ptr_enter(void *d, struct wl_pointer *p, uint32_t s,
   last_serial = s;
   apply_cursor();
 }
+/* ptr_leave: wayland callback: leave notification. */
+/* UI: host input event for the window. */
 static void ptr_leave(void *d, struct wl_pointer *p, uint32_t s,
                       struct wl_surface *sf) {
   (void)d; (void)p; (void)s; (void)sf;
   pointer_entered = 0;
 }
+/* ptr_motion: wayland callback: motion notification. */
+/* UI: host input event for the window. */
 static void ptr_motion(void *d, struct wl_pointer *p, uint32_t t,
                        wl_fixed_t x, wl_fixed_t y) {
   (void)d; (void)p; (void)t;
@@ -703,6 +783,8 @@ static void ptr_motion(void *d, struct wl_pointer *p, uint32_t t,
   ev.x = ptr_x * cur_scale; ev.y = ptr_y * cur_scale;
   send_event(&ev);
 }
+/* ptr_button: wayland callback: button notification. */
+/* UI: host input event for the window. */
 static void ptr_button(void *d, struct wl_pointer *p, uint32_t s,
                        uint32_t t, uint32_t btn, uint32_t state) {
   (void)d; (void)p; (void)t;
@@ -710,23 +792,24 @@ static void ptr_button(void *d, struct wl_pointer *p, uint32_t s,
   int button = btn == 0x110 ? 0 : btn == 0x111 ? 1 :
                btn == 0x112 ? 2 : -1;
   if (button < 0) return;
-  if (state == WL_POINTER_BUTTON_STATE_PRESSED && button == 0 &&
-      ptr_y < 40 && xdg_toplevel && seat && !maximized) {
-    /* App-painted titlebar band (logical px): drag. Apps
-     * that paint their own controls in the band must
-     * hit-test before this; a configurable band height
-     * remains planned work. */
-    xdg_toplevel_move(xdg_toplevel, seat, s);
-    return;
-  }
   TokuiHostEvent ev; memset(&ev, 0, sizeof ev);
   ev.type = state == WL_POINTER_BUTTON_STATE_PRESSED
                 ? TOKUI_EV_POINTER_DOWN : TOKUI_EV_POINTER_UP;
   ev.button = button;
   ev.x = ptr_x * cur_scale; ev.y = ptr_y * cur_scale;
-  send_event(&ev);
+  int r = send_event(&ev);
+  /* App returns 2 for a press on empty titlebar (not a
+   * tab/control/app icon): start the compositor move.
+   * Tabs and controls in the band get their clicks. */
+  if (r == 2 && state == WL_POINTER_BUTTON_STATE_PRESSED &&
+      button == 0 && ptr_y < 40 && xdg_toplevel && seat &&
+      !maximized) {
+    xdg_toplevel_move(xdg_toplevel, seat, s);
+  }
 }
 static double axis_acc_x, axis_acc_y;
+/* ptr_axis: wayland callback: axis notification. */
+/* UI: host input event for the window. */
 static void ptr_axis(void *d, struct wl_pointer *p, uint32_t t,
                      uint32_t axis, wl_fixed_t val) {
   (void)d; (void)p; (void)t;
@@ -751,15 +834,23 @@ static void ptr_axis(void *d, struct wl_pointer *p, uint32_t t,
   } else return;
   send_event(&ev);
 }
+/* ptr_frame: wayland callback: frame notification. */
+/* UI: host input event for the window. */
 static void ptr_frame(void *d, struct wl_pointer *p) {
   (void)d; (void)p;
 }
+/* ptr_axis_source: wayland callback: axis source notification. */
+/* UI: host input event for the window. */
 static void ptr_axis_source(void *d, struct wl_pointer *p,
                             uint32_t s) { (void)d; (void)p; (void)s; }
+/* ptr_axis_stop: wayland callback: axis stop notification. */
+/* UI: host input event for the window. */
 static void ptr_axis_stop(void *d, struct wl_pointer *p,
                           uint32_t t, uint32_t a) {
   (void)d; (void)p; (void)t; (void)a;
 }
+/* ptr_axis_discrete: wayland callback: axis discrete notification. */
+/* UI: host input event for the window. */
 static void ptr_axis_discrete(void *d, struct wl_pointer *p,
                               uint32_t a, int32_t v) {
   (void)d; (void)p; (void)a; (void)v;
@@ -786,6 +877,8 @@ static void kbd_keymap(void *d, struct wl_keyboard *k,
   munmap(map, size);
   close(fd);
 }
+/* kbd_enter: wayland callback: enter notification. */
+/* UI: host input event for the window. */
 static void kbd_enter(void *d, struct wl_keyboard *k, uint32_t s,
                       struct wl_surface *sf, struct wl_array *keys) {
   (void)d; (void)k; (void)sf; (void)keys;
@@ -794,6 +887,8 @@ static void kbd_enter(void *d, struct wl_keyboard *k, uint32_t s,
   ev.type = TOKUI_EV_FOCUS; ev.focused = 1;
   send_event(&ev);
 }
+/* kbd_leave: wayland callback: leave notification. */
+/* UI: host input event for the window. */
 static void kbd_leave(void *d, struct wl_keyboard *k, uint32_t s,
                       struct wl_surface *sf) {
   (void)d; (void)k; (void)s; (void)sf;
@@ -802,6 +897,8 @@ static void kbd_leave(void *d, struct wl_keyboard *k, uint32_t s,
   ev.type = TOKUI_EV_FOCUS; ev.focused = 0;
   send_event(&ev);
 }
+/* kbd_key: wayland callback: key notification. */
+/* UI: host input event for the window. */
 static void kbd_key(void *d, struct wl_keyboard *k, uint32_t s,
                     uint32_t t, uint32_t key, uint32_t state) {
   (void)d; (void)k; (void)t;
@@ -821,6 +918,8 @@ static void kbd_key(void *d, struct wl_keyboard *k, uint32_t s,
     send_event(&ev);
   }
 }
+/* kbd_modifiers: wayland callback: modifiers notification. */
+/* UI: host input event for the window. */
 static void kbd_modifiers(void *d, struct wl_keyboard *k,
                           uint32_t s, uint32_t dep, uint32_t lat,
                           uint32_t lock, uint32_t grp) {
@@ -828,6 +927,8 @@ static void kbd_modifiers(void *d, struct wl_keyboard *k,
   if (xkb_state)
     xkb_state_update_mask(xkb_state, dep, lat, lock, 0, 0, grp);
 }
+/* kbd_repeat: wayland callback: repeat notification. */
+/* UI: host input event for the window. */
 static void kbd_repeat(void *d, struct wl_keyboard *k,
                        int32_t rate, int32_t delay) {
   (void)d; (void)k;
@@ -841,6 +942,8 @@ static const struct wl_keyboard_listener kbd_listener = {
   .repeat_info = kbd_repeat
 };
 
+/* seat_caps: wayland callback: caps notification. */
+/* UI: host input event for the window. */
 static void seat_caps(void *d, struct wl_seat *s, uint32_t caps) {
   (void)d;
   seat = s;
@@ -858,6 +961,8 @@ static void seat_caps(void *d, struct wl_seat *s, uint32_t caps) {
     wl_data_device_add_listener(data_device, &dd_listener, NULL);
   }
 }
+/* seat_name: wayland callback: name notification. */
+/* UI: host input event for the window. */
 static void seat_name(void *d, struct wl_seat *s,
                       const char *name) {
   (void)d; (void)s; (void)name;
@@ -866,6 +971,7 @@ static const struct wl_seat_listener seat_listener = {
   .capabilities = seat_caps, .name = seat_name
 };
 
+/* registry_global: wayland callback: global notification. */
 static void registry_global(void *d, struct wl_registry *reg,
                             uint32_t id, const char *iface,
                             uint32_t ver) {
@@ -903,6 +1009,7 @@ static void registry_global(void *d, struct wl_registry *reg,
     }
   }
 }
+/* registry_remove: wayland callback: remove notification. */
 static void registry_remove(void *d, struct wl_registry *reg,
                             uint32_t id) {
   (void)d; (void)reg;
@@ -924,6 +1031,9 @@ static const struct wl_registry_listener reg_listener = {
   .global = registry_global, .global_remove = registry_remove
 };
 
+/* tokui_host_run: runs the host window and event loop for an
+ * application. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 int tokui_host_run(const char *title, int w, int h,
                    TokuiHostApp *app) {
   g_app = app; win_w = w; win_h = h;
@@ -992,8 +1102,12 @@ int tokui_host_run(const char *title, int w, int h,
   return 0;
 }
 
+/* tokui_host_quit: asks the host event loop to quit. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 void tokui_host_quit(void) { quit_flag = 1; }
 
+/* tokui_host_minimize: minimises the host window. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 int tokui_host_minimize(void) {
   if (!xdg_toplevel || !display)
     return TOKUI_HOST_NOT_READY;
@@ -1002,6 +1116,9 @@ int tokui_host_minimize(void) {
   return TOKUI_HOST_OK;
 }
 
+/* tokui_host_maximize_toggle: toggles the host window between
+ * maximised and restored. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 int tokui_host_maximize_toggle(void) {
   if (!xdg_toplevel || !display)
     return TOKUI_HOST_NOT_READY;
@@ -1011,6 +1128,18 @@ int tokui_host_maximize_toggle(void) {
     xdg_toplevel_set_maximized(xdg_toplevel);
   wl_display_flush(display);
   return TOKUI_HOST_OK;
+}
+/* tokui_host_window_op: performs a host window operation. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
+int tokui_host_window_op(int op) {
+  if (op == 2 && xdg_toplevel && seat && !maximized) {
+    xdg_toplevel_move(xdg_toplevel, seat, last_serial);
+    return 0;
+  }
+  /* Focus and stacking are compositor-owned on Wayland;
+   * there is no client request to raise/lower/focus
+   * itself, so report unsupported honestly. */
+  return -1;
 }
 
 /* ---- host contract v2 ----
@@ -1032,6 +1161,8 @@ int tokui_host_capabilities(void) {
          TOKUI_HOST_CAP_PLACEMENT;
 }
 
+/* tokui_host_fullscreen_set: requests host full-screen on an output. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 int tokui_host_fullscreen_set(int on, int output_id) {
   if (!xdg_toplevel || !display)
     return TOKUI_HOST_NOT_READY;
@@ -1064,12 +1195,16 @@ int tokui_host_fullscreen_set(int on, int output_id) {
   return TOKUI_HOST_OK;
 }
 
+/* tokui_host_output_count: returns how many host outputs there are. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 int tokui_host_output_count(void) {
   int n = 0;
   for (struct Output *o = outputs; o; o = o->next) n++;
   return n;
 }
 
+/* tokui_host_output_get: reads one host output description. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 int tokui_host_output_get(int index,
                           TokuiHostOutput *out) {
   if (!out || index < 0) return TOKUI_HOST_INVALID;
@@ -1095,6 +1230,8 @@ int tokui_host_output_get(int index,
   return TOKUI_HOST_OK;
 }
 
+/* tokui_host_window_placement: reads the host window placement. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 int tokui_host_window_placement(TokuiHostPlacement *out) {
   if (!out) return TOKUI_HOST_INVALID;
   if (!display) return TOKUI_HOST_NOT_READY;
@@ -1114,6 +1251,8 @@ int tokui_host_window_placement(TokuiHostPlacement *out) {
   return TOKUI_HOST_OK;
 }
 
+/* tokui_host_file_dialog: requests a native host file dialog. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 int tokui_host_file_dialog(
     const TokuiHostFileDialogRequest *req,
     int *request_id_out) {

@@ -26,9 +26,9 @@ window "tok-ui Round 3" {
       textarea value="selection paints behind text\ncaret blinks turquoise" rows=3 caret=9 sel-start=0 sel-end=9 id=notes
       table id=people {
         row head { cell "Name" w=150 cell "Age" w=70 }
-        row { cell "Erin" cell "42" }
-        row { cell "Joel" cell "44" }
-        row { cell "Hootie" cell "1" }
+        row { cell "Alpha" cell "42" }
+        row { cell "Beta" cell "44" }
+        row { cell "Assistant" cell "1" }
       }
       scroll h=92 y=40 id=feed {
         col gap=2 pad=0 {

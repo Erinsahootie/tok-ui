@@ -1,7 +1,7 @@
 // Round 17 (0.21.0): Pluto chrome prototype seam.
 // Tok-ui demo/seam ONLY -- not Pluto implementation;
 // the real Pluto bookmark dock stays mockup-only
-// until Erin says otherwise. Host owns tabs/bookmarks/
+// until Alpha says otherwise. Host owns tabs/bookmarks/
 // page and answers intents; chrome is a pure view.
 // Live demo: runtime/demo/chrome-demo.js (host sim)
 // + chrome.{tui,js}; contract: docs/chrome-seam.md.

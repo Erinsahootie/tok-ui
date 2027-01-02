@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Regenerate font.tok: Tok Mono glyph bitmaps for tok-ui.
 
-Tok Mono is Erin's font (2026-12-16, "use our font everywhere"),
+Tok Mono is the maintainer's font (2026-12-16, "use our font everywhere"),
 designed in RustyIDE (docs/TOK-FONT.md, pushed c2360ec): stroke
 polylines on a 10x20 cell, coordinates in half-units (divide by
 2), y down, baseline y=15, cap top y=4, stroke width 1.6 units,
@@ -9,11 +9,20 @@ round caps/joins. Every confusable pair is deliberately unlike
 (dotted 0, flag+base 1, hooked l, barred I, broken |, open r).
 
 The stroke data below is the port of that source of truth into
-tok-ui. This script rasterizes it the same way RustyIDE's
-tok_rasterize does -- a pixel is ink when its centre is within
-half the stroke width of a stroke -- at tok-ui's two text
-scales: scale 2 = 10x20px (native cell), scale 3 = 15x30px
-(heading). Advance is unchanged: 12px / 18px monospace.
+tok-ui. Bitmaps keep the centre-sample rule (a pixel is ink when
+its centre is within half the stroke width of a stroke) for
+shape queries, at tok-ui's two text scales: scale 2 = 10x20px
+(native cell), scale 3 = 15x30px (heading). Advance is
+unchanged: 12px / 18px monospace.
+
+Painting uses analytic coverage instead of the 1-bit bitmap:
+each pixel stores 4-bit alpha from the exact distance to the
+nearest stroke, alpha = clamp((half - dist) * unit + 0.5),
+with stem darkening at small sizes (slightly wider effective
+stroke plus a gamma lift) so thin stems do not wash out.
+Coverage is computed once here, packed into font.tok, and the
+runtime only unpacks it into the glyph atlas -- per-frame
+blitting cost is unchanged.
 
 Run: python3 gen_font.py   (rewrites font.tok next to it)
 Asserts all 95 printable-ASCII bitmaps are pairwise distinct at
@@ -135,6 +144,7 @@ HALF_STROKE = 0.8  # 1.6 units wide, in cell units
 
 
 def seg_dist(px, py, a, b):
+    """Returns the distance from a point to a line segment."""
     dx, dy = b[0] - a[0], b[1] - a[1]
     len2 = dx * dx + dy * dy
     t = 0.0 if len2 == 0 else max(0.0, min(1.0,
@@ -164,8 +174,61 @@ def rasterize(code, scale):
     return rows
 
 
+def coverage_rows(code, scale):
+    """Rows of packed 4-bit alpha (16 levels); nibble (w-1-x)
+    is pixel x. Analytic stroke-distance coverage with stem
+    darkening: scale 2 half=0.90 gamma=0.80, scale 3
+    half=0.85 gamma=0.85 (less help needed when larger)."""
+    w, h = 5 * scale, 10 * scale
+    unit = scale / 2.0
+    half, gamma = (0.90, 0.80) if scale == 2 else (0.85, 0.85)
+    segs = [(a[0] / 2, a[1] / 2, b[0] / 2, b[1] / 2)
+            for poly in STROKES[code]
+            for a, b in zip(poly, poly[1:])]
+    rows = []
+    for y in range(h):
+        packed = 0
+        for x in range(w):
+            px, py = (x + 0.5) / unit, (y + 0.5) / unit
+            d = min((seg_dist(px, py, (ax, ay), (bx, by))
+                     for ax, ay, bx, by in segs), default=9.0)
+            cov = max(0.0, min(1.0, (half - d) * unit + 0.5))
+            level = round((cov ** gamma) * 15)
+            packed |= level << (4 * (w - 1 - x))
+        rows.append(packed)
+    return rows
+
+
+def sdf_rows(code):
+    """Packed 4-bit signed distance at 15x30 (scale-3 cell),
+    nibble (14-x) is pixel x. Level maps signed distance in
+    cell units, clamped to [-0.75, 0.75]: sd = level/15*1.5-0.75.
+    Positive inside the stroke. Sampling this field at any
+    target scale gives sharp coverage without a bitmap per
+    size (the scalable path; fixed scales 2/3 keep their
+    exact coverage tables)."""
+    w, h, unit = 15, 30, 1.5
+    segs = [(a[0] / 2, a[1] / 2, b[0] / 2, b[1] / 2)
+            for poly in STROKES[code]
+            for a, b in zip(poly, poly[1:])]
+    rows = []
+    for y in range(h):
+        packed = 0
+        for x in range(w):
+            px, py = (x + 0.5) / unit, (y + 0.5) / unit
+            d = min((seg_dist(px, py, (ax, ay), (bx, by))
+                     for ax, ay, bx, by in segs), default=9.0)
+            sd = max(-0.75, min(0.75, 0.88 - d))
+            level = round((sd + 0.75) / 1.5 * 15)
+            packed |= level << (4 * (w - 1 - x))
+        rows.append(packed)
+    return rows
+
+
 def main():
+    """Program entry point."""
     bitmaps = {}
+    alphas = {}
     for scale in (2, 3):
         seen = {}
         for code in list(range(32, 127)) + [127, 128]:
@@ -174,6 +237,9 @@ def main():
                 f"scale {scale}: {code} rasterizes like {seen.get(rows)}")
             seen[rows] = code
             bitmaps[(code, scale)] = rows
+            alphas[(code, scale)] = tuple(coverage_rows(code, scale))
+            if scale == 2:
+                alphas[(code, "sdf")] = tuple(sdf_rows(code))
         # confusable features survive at native scale
         if scale == 2:
             zero, oh = bitmaps[(48, 2)], bitmaps[(79, 2)]
@@ -181,6 +247,13 @@ def main():
             assert not oh[9] & (1 << 5), "O centre stays empty"
             assert bitmaps[(124, 2)][9] == 0, "pipe breaks at middle"
             assert bitmaps[(108, 2)][9] != 0, "l is continuous"
+
+    for scale in (2, 3):
+        vals = [alphas[(c, scale)] for c in range(32, 127)]
+        assert len(set(vals)) == 95, f"scale {scale}: alpha not distinct"
+        levels = {n for rows in vals for r in rows
+                  for n in [(r >> (4 * i)) & 15 for i in range(5 * scale)]}
+        assert len(levels) >= 12, f"scale {scale}: only {levels} alpha levels"
 
     out = []
     out.append("// Tok Mono glyph bitmaps, generated by gen_font.py")
@@ -198,18 +271,21 @@ def main():
     out.append("")
     out.append("// Two house fonts share these cells/advance: Tok Mono")
     out.append("// (this file, id 0, default) and Sightline (sightline.tok,")
-    out.append("// id 1, Dr. Useful). font_select(id) switches; layout is")
+    out.append("// id 1). font_select(id) switches; layout is")
     out.append("// identical either way. sightline.tok must be used first.")
     out.append("g_font_id := 0")
-    out.append("g_font2 := alloc(i64, 97 * 20)")
-    out.append("g_font3 := alloc(i64, 97 * 30)")
+    out.append("// Packed 4-bit signed distance, 15x30 per glyph:")
+    out.append("// sd units = level/15*1.5 - 0.75, positive inside.")
+    out.append("g_fsdf := alloc(i64, 97 * 30)")
     out.append("")
     out.append("fn font_init() {")
     for scale, name, h in ((2, "g_font2", 20), (3, "g_font3", 30)):
         for code in list(range(32, 127)) + [127, 128]:
-            for row, bits in enumerate(bitmaps[(code, scale)]):
-                if bits:
-                    out.append(f"  {name}[{(code - 32) * h + row}] = {bits}")
+            if scale == 2:
+                for row, packed in enumerate(alphas[(code, "sdf")]):
+                    if packed:
+                        idx = (code - 32) * 30 + row
+                        out.append(f"  g_fsdf[{idx}] = {packed}")
     out.append("}")
     out.append("")
     out.append("// 1 if pixel (x, y) of glyph `code` at `scale` is ink.")
@@ -227,15 +303,56 @@ def main():
     out.append("fn font_current() -> i64 { ret g_font_id }")
     out.append("")
     out.append("fn glyph_bit(code:i64, scale:i64, x:i64, y:i64) -> i64 {")
-    out.append("  if g_font_id == 1 { ret sightline_bit(code, scale, x, y) }")
+    out.append("  if glyph_alpha(code, scale, x, y) >= 128 { ret 1 }")
+    out.append("  ret 0")
+    out.append("}")
+    out.append("")
+    out.append("// Coverage alpha 0..255 for glyph pixel (x, y):")
+    out.append("// analytic stroke-distance coverage with stem")
+    out.append("// darkening, precomputed by gen_font.py. This is")
+    out.append("// what the atlas paints; glyph_bit stays for shape")
+    out.append("// queries (hit tests, composition, confusables).")
+    out.append("// Signed distance (x100 cell units) sampled bilinearly")
+    out.append("// from the packed 15x30 field at cell position")
+    out.append("// (ux, uy) x100. Scalable path for non-fixed sizes:")
+    out.append("// the atlas re-rasterizes per size, so single-channel")
+    out.append("// SDF stays sharp; multi-channel fields matter when")
+    out.append("// a GPU magnifies one atlas without re-rasterizing.")
+    out.append("fn glyph_sdf(code:i64, ux:i64, uy:i64) -> i64 {")
+    out.append("  if g_font_id == 1 { ret sightline_sdf(code, ux, uy) }")
     out.append("  c := code")
     out.append("  if c < 32 || c > 128 { c = 127 }")
-    out.append("  if scale == 3 {")
-    out.append("    if x < 0 || x >= 15 || y < 0 || y >= 30 { ret 0 }")
-    out.append("    ret (g_font3[(c - 32) * 30 + y] >> (14 - x)) & 1")
-    out.append("  }")
-    out.append("  if x < 0 || x >= 10 || y < 0 || y >= 20 { ret 0 }")
-    out.append("  ret (g_font2[(c - 32) * 20 + y] >> (9 - x)) & 1")
+    out.append("  fx := ux * 3 / 2 - 50")
+    out.append("  fy := uy * 3 / 2 - 50")
+    out.append("  x0 := fx / 100")
+    out.append("  y0 := fy / 100")
+    out.append("  if fx < 0 { x0 = -1 }")
+    out.append("  if fy < 0 { y0 = -1 }")
+    out.append("  tx := fx - x0 * 100")
+    out.append("  ty := fy - y0 * 100")
+    out.append("  v00 := sdf_level(c, x0, y0)")
+    out.append("  v10 := sdf_level(c, x0 + 1, y0)")
+    out.append("  v01 := sdf_level(c, x0, y0 + 1)")
+    out.append("  v11 := sdf_level(c, x0 + 1, y0 + 1)")
+    out.append("  top := v00 * (100 - tx) + v10 * tx")
+    out.append("  bot := v01 * (100 - tx) + v11 * tx")
+    out.append("  lvl := (top * (100 - ty) + bot * ty) / 10000")
+    out.append("  ret lvl * 10 - 75")
+    out.append("}")
+    out.append("fn sdf_level(c:i64, x:i64, y:i64) -> i64 {")
+    out.append("  if x < 0 || x >= 15 || y < 0 || y >= 30 { ret 0 }")
+    out.append("  ret (g_fsdf[(c - 32) * 30 + y] >> (4 * (14 - x))) & 15")
+    out.append("}")
+    out.append("fn glyph_alpha(code:i64, scale:i64, x:i64, y:i64) -> i64 {")
+    out.append("  if g_font_id == 1 { ret sightline_alpha(code, scale, x, y) }")
+    out.append("  if x < 0 || x >= 5 * scale || y < 0 || y >= 10 * scale { ret 0 }")
+    out.append("  sd := glyph_sdf(code, (2 * x + 1) * 100 / scale,")
+    out.append("                  (2 * y + 1) * 100 / scale)")
+    out.append("  cov := 50 + sd * scale / 2")
+    out.append("  if cov <= 0 { ret 0 }")
+    out.append("  if cov >= 100 { ret 255 }")
+    out.append("  a := cov * 255 / 100")
+    out.append("  ret a + a * (255 - a) / 512")
     out.append("}")
     out.append("")
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "font.tok")

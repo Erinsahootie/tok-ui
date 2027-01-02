@@ -19,7 +19,13 @@
 static int v2_fs_state = TOKUI_FS_WINDOWED;
 static int v2_fs_output = -1;
 
+/* tokui_host_fullscreen_state: returns the confirmed host full-screen
+ * state. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 int tokui_host_fullscreen_state(void) { return v2_fs_state; }
+/* tokui_host_fullscreen_output: returns the output the host window is
+ * full-screen on. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 int tokui_host_fullscreen_output(void) { return v2_fs_output; }
 
 /* Record a state change; returns 1 when it changed and
@@ -39,6 +45,8 @@ static int v2_dlg_id;
 static int v2_dlg_seq;
 static int v2_dlg_result = TOKUI_HOST_NOT_READY;
 
+/* tokui_v2_dialog_clear_paths: clears the stored file-dialog result
+ * paths. */
 static inline void tokui_v2_dialog_clear_paths(void) {
   for (int i = 0; i < v2_dlg_path_n; i++)
     free(v2_dlg_paths[i]);
@@ -64,6 +72,7 @@ static inline int tokui_v2_dialog_begin(
   return TOKUI_HOST_OK;
 }
 
+/* tokui_v2_dialog_add_path: returns the v2 dialog add path. */
 static inline int tokui_v2_dialog_add_path(
     const char *path) {
   if (!path || v2_dlg_state != 1) return TOKUI_HOST_FAILED;
@@ -94,18 +103,28 @@ static inline int tokui_v2_dialog_finish(int code) {
   return code;
 }
 
+/* tokui_v2_dialog_id: returns the current file-dialog request id. */
 static inline int tokui_v2_dialog_id(void) {
   return v2_dlg_id;
 }
 
+/* tokui_host_file_dialog_result_code: returns the file-dialog result
+ * code. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 int tokui_host_file_dialog_result_code(void) {
   if (v2_dlg_state == 0) return TOKUI_HOST_NOT_READY;
   if (v2_dlg_state == 1) return TOKUI_HOST_BUSY;
   return v2_dlg_result;
 }
+/* tokui_host_file_dialog_result_count: returns how many paths the file
+ * dialog chose. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 int tokui_host_file_dialog_result_count(void) {
   return v2_dlg_state == 2 ? v2_dlg_path_n : 0;
 }
+/* tokui_host_file_dialog_result_path: returns the host file dialog
+ * result path. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 long tokui_host_file_dialog_result_path(int index,
                                         char *buf,
                                         long cap) {

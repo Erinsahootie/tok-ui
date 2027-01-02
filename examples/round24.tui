@@ -29,7 +29,7 @@ window "tok-ui Round 24" {
         }
         table {
           row head { cell "Name" cell "Role" }
-          row { cell "Erin" cell "owner" }
+          row { cell "Alpha" cell "owner" }
         }
       }
     }

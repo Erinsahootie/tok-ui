@@ -3,8 +3,8 @@ window "tok-ui Round 6" {
     heading "rowspan + wgpu painter"
     table id=teams {
       row head { cell "Team" cell "Name" cell "Age" w=70 }
-      row { cell "core" rowspan=2 sel cell "Erin" cell "42" }
-      row { cell "Joel" cell "9" }
+      row { cell "core" rowspan=2 sel cell "Alpha" cell "42" }
+      row { cell "Beta" cell "9" }
       row { cell "wide" colspan=2 rowspan=2 cell "both" }
       row { cell "spans" }
       row { cell "solo" cell "Max" cell "7" }

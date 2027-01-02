@@ -1,0 +1,1519 @@
+use "../tokui.tok"
+
+// Settings (stage 2) as a real native Tok program: no
+// browser, no HTML. This .tok app owns the logic;
+// tokui.tok (the library, in-process) compiles a
+// generated source in the shape of
+// examples/settings.tui, lays it out, paints RGBA, and
+// runs live interaction. The thin C shim in
+// settings_host.c owns only the Wayland window via
+// hosts/linux_wayland.c plus the operating-system
+// queries Tok has no builtin for (default configuration
+// path, atomic read/write of that file, system
+// appearance preference).
+//
+// Every committed change applies live and is written
+// back immediately: appearance mode, theme, font and
+// reduced motion go through the library settings
+// (tu_mode / tu_theme / tu_set_font /
+// tu_reduced_motion); the font-size value, notification
+// preference and text fields are application settings
+// persisted for the host (the library has no global
+// font-size token yet, so the preview line and label
+// reflect the chosen size). Text fields commit on Enter
+// or Save. Reset asks for confirmation in a modal
+// dialog, then applies and persists the defaults.
+//
+// Configuration file (key=value, one per line):
+//   $XDG_CONFIG_HOME/tok-ui/settings.conf when
+//   XDG_CONFIG_HOME is absolute, otherwise
+//   ~/.config/tok-ui/settings.conf
+// Unknown keys are ignored, invalid values keep the
+// previous/default value, and both are counted in the
+// status line after loading. Writes are atomic (the
+// host shim renames a temporary file over the target).
+//
+//   Tok -> C   st_host_run / st_host_quit / st_memcpy
+//              st_config_path / st_config_read /
+//              st_config_write / st_system_appearance
+//   C -> Tok   st_app_render / st_app_event (export fn)
+//
+// Build + run (Linux/Wayland):
+//   sh examples/build-settings.sh, then ./settings
+// Headless wiring + persistence proof (never touches
+// the real configuration file):
+//   ./settings --selftest
+// Effective settings without a window:
+//   ./settings --show
+// Headless render: ./settings --ppm /tmp/settings.ppm
+// An optional path argument names the configuration
+// file to use instead of the default location; with
+// --selftest it names a pre-seeded fixture file.
+
+extern fn st_host_run(title:[]u8, w:i64, h:i64) -> i64 !io
+extern fn st_host_quit() -> i64 !io
+extern fn st_host_minimize() -> i64 !io
+extern fn st_host_maximize_toggle() -> i64 !io
+extern fn st_memcpy(dst:i64, src:[]u8) -> i64 !io
+extern fn st_config_path(buf:[]u8) -> i64 !io
+extern fn st_config_read(path:[]u8, buf:[]u8) -> i64 !io
+extern fn st_config_write(path:[]u8, data:[]u8,
+                          err:[]u8) -> i64 !io
+extern fn st_system_appearance() -> i64 !io
+
+st_w := 880
+st_h := 900
+st_compiled := false
+st_selftest_mode := false
+st_last_control := 0
+
+// Settings state. appearance: 0 dark, 1 light, 2 auto.
+// theme: 0 neutral, 1 alternate. font: 0 Tok Mono,
+// 1 Sightline. font_size is in px, 10..20; the slider
+// position is (font_size - 10) * 10 on its 0..100 scale.
+st_appearance := 0
+st_theme := 0
+st_font := 0
+st_font_size := 14
+st_notifications := true
+st_reduced := false
+st_name_buf := alloc(u8, 256)
+st_name_len := 0
+st_home_buf := alloc(u8, 256)
+st_home_len := 0
+st_dl_buf := alloc(u8, 256)
+st_dl_len := 0
+
+// Configuration file location and load outcome:
+// state 0 = no file (defaults), 1 = loaded, 2 = error.
+st_path_buf := alloc(u8, 2048)
+st_path_len := 0
+st_config_state := 0
+st_invalid := 0
+st_unknown := 0
+st_status_buf := alloc(u8, 512)
+st_status_len := 0
+st_error_buf := alloc(u8, 512)
+st_error_len := 0
+st_want_error := false
+st_down_buf := alloc(u8, 128)
+st_down_len := 0
+st_slider_dirty := false
+
+st_src := alloc(u8, 65536)
+st_src_n := 0
+st_cfg_buf := alloc(u8, 4096)
+st_cfg_n := 0
+st_read_buf := alloc(u8, 16384)
+st_scratch := alloc(u8, 4096)
+st_num_buf := alloc(u8, 24)
+st_num_tmp := alloc(u8, 24)
+st_ch_buf := alloc(u8, 1)
+
+// ---- small string helpers (st_ prefix: one namespace) ----
+
+// st_path: settings — returns the configuration file path.
+fn st_path() -> []u8 { ret sub(st_path_buf, 0, st_path_len) }
+// st_status: settings — returns the status-bar text.
+fn st_status() -> []u8 {
+  ret sub(st_status_buf, 0, st_status_len)
+}
+// st_error: settings — returns the current error text, if any.
+fn st_error() -> []u8 {
+  ret sub(st_error_buf, 0, st_error_len)
+}
+// st_name: settings — returns the configured display name.
+fn st_name() -> []u8 { ret sub(st_name_buf, 0, st_name_len) }
+// st_homepage: settings — returns the homepage.
+fn st_homepage() -> []u8 {
+  ret sub(st_home_buf, 0, st_home_len)
+}
+// st_download: settings — returns the download.
+fn st_download() -> []u8 {
+  ret sub(st_dl_buf, 0, st_dl_len)
+}
+
+// st_set_buf: settings — sets the buffer.
+fn st_set_buf(buf:[]u8, s:[]u8) -> i64 {
+  n := len(s)
+  if n > len(buf) { n = len(buf) }
+  for i in 0..n { buf[i] = s[i] }
+  ret n
+}
+// st_set_path: settings — sets the path.
+fn st_set_path(s:[]u8) {
+  st_path_len = st_set_buf(st_path_buf, s)
+}
+// st_set_status: settings — sets the status.
+fn st_set_status(s:[]u8) {
+  st_status_len = st_set_buf(st_status_buf, s)
+  if st_compiled { tu_set_text("status-text", st_status()) }
+}
+// st_set_error: settings — sets the error message.
+fn st_set_error(s:[]u8) {
+  st_error_len = st_set_buf(st_error_buf, s)
+}
+// Text-field values: single line, control bytes dropped,
+// capped at the field buffer.
+fn st_set_text_field(buf:[]u8, s:[]u8) -> i64 {
+  n := 0
+  for i in 0..len(s) {
+    c := s[i]
+    if i64(c) < 32 || i64(c) == 127 { continue }
+    if n < len(buf) { buf[n] = c; n += 1 }
+  }
+  ret n
+}
+// st_contains: settings — returns the contains.
+fn st_contains(hay:[]u8, needle:[]u8) -> bool {
+  if len(needle) == 0 { ret true }
+  if len(needle) > len(hay) { ret false }
+  for i in 0..len(hay) - len(needle) + 1 {
+    ok := true
+    for j in 0..len(needle) {
+      if hay[i + j] != needle[j] { ok = false }
+    }
+    if ok { ret true }
+  }
+  ret false
+}
+// st_trim: settings — trims.
+fn st_trim(s:[]u8) -> []u8 {
+  a := 0
+  b := len(s)
+  for a < b && (s[a] == ' ' || s[a] == '\t' ||
+                s[a] == '\r') { a += 1 }
+  for b > a && (s[b - 1] == ' ' || s[b - 1] == '\t' ||
+                s[b - 1] == '\r') { b -= 1 }
+  ret sub(s, a, b)
+}
+// Strict decimal integer; st_parse_ok reports validity.
+st_parse_ok := false
+// st_parse_i64: settings — parses the integer.
+fn st_parse_i64(s:[]u8) -> i64 {
+  st_parse_ok = false
+  if len(s) == 0 { ret 0 }
+  i := 0
+  neg := false
+  if s[0] == '-' { neg = true; i = 1 }
+  if i >= len(s) { ret 0 }
+  v := 0
+  for i < len(s) {
+    c := s[i]
+    if c < '0' || c > '9' { ret 0 }
+    v = v * 10 + i64(c - '0')
+    if v > 1000000 { ret 0 }
+    i += 1
+  }
+  st_parse_ok = true
+  if neg { ret 0 - v }
+  ret v
+}
+// st_i64_text: settings — returns the integer text.
+fn st_i64_text(buf:[]u8, n:i64) -> []u8 {
+  if n == 0 { buf[0] = '0'; ret sub(buf, 0, 1) }
+  neg := false
+  if n < 0 { neg = true; n = 0 - n }
+  tmp := st_num_tmp
+  k := 0
+  for n > 0 {
+    tmp[k] = u8(48 + n % 10)
+    k += 1
+    n = n / 10
+  }
+  m := 0
+  if neg { buf[m] = '-'; m += 1 }
+  for k > 0 { k -= 1; buf[m] = tmp[k]; m += 1 }
+  ret sub(buf, 0, m)
+}
+// st_cat2: settings — returns the concatenation of two text slices.
+fn st_cat2(a:[]u8, b:[]u8) -> []u8 {
+  n := 0
+  for i in 0..len(a) {
+    if n < 4096 { st_scratch[n] = a[i]; n += 1 }
+  }
+  for i in 0..len(b) {
+    if n < 4096 { st_scratch[n] = b[i]; n += 1 }
+  }
+  ret sub(st_scratch, 0, n)
+}
+// st_bool_text: settings — returns the text form of a boolean setting.
+fn st_bool_text(on:bool) -> []u8 {
+  if on { ret "on" }
+  ret "off"
+}
+// -1 invalid, 0 off, 1 on. Written form is on/off;
+// true/false and 1/0 are accepted when reading.
+fn st_parse_bool(s:[]u8) -> i64 {
+  if eq(s, "on") || eq(s, "true") || eq(s, "1") { ret 1 }
+  if eq(s, "off") || eq(s, "false") || eq(s, "0") {
+    ret 0
+  }
+  ret -1
+}
+// st_appearance_text: settings — returns the appearance text.
+// UI: appearance elements.
+fn st_appearance_text() -> []u8 {
+  if st_appearance == 1 { ret "light" }
+  if st_appearance == 2 { ret "auto" }
+  ret "dark"
+}
+// st_theme_text: settings — returns the theme text.
+// UI: theme elements.
+fn st_theme_text() -> []u8 {
+  if st_theme == 1 { ret "alternate" }
+  ret "neutral"
+}
+// st_font_text: settings — returns the font text.
+// UI: font elements.
+fn st_font_text() -> []u8 {
+  if st_font == 1 { ret "sightline" }
+  ret "tok-mono"
+}
+// Effective mode: 0 dark, 1 light. Auto follows the
+// host-reported system preference; when the host cannot
+// report one (-1) the documented fallback is dark.
+fn st_resolved_mode() -> i64 !io {
+  if st_appearance == 1 { ret 1 }
+  if st_appearance == 2 {
+    sys := st_system_appearance()
+    if sys == 1 { ret 1 }
+    ret 0
+  }
+  ret 0
+}
+// st_font_size_label: settings — returns the font size label.
+// UI: font label elements.
+fn st_font_size_label() -> []u8 {
+  t := st_i64_text(st_num_buf, st_font_size)
+  n := len(t)
+  st_num_buf[n] = ' '
+  st_num_buf[n + 1] = 'p'
+  st_num_buf[n + 2] = 'x'
+  ret sub(st_num_buf, 0, n + 3)
+}
+
+st_preview_buf := alloc(u8, 128)
+// st_preview_text: settings — returns the preview text.
+fn st_preview_text() -> []u8 {
+  n := st_set_buf(st_preview_buf, "Preview at ")
+  t := st_font_size_label()
+  for i in 0..len(t) {
+    st_preview_buf[n] = t[i]; n += 1
+  }
+  rest := ": the quick brown fox jumps over the lazy dog."
+  for i in 0..len(rest) {
+    if n < 128 { st_preview_buf[n] = rest[i]; n += 1 }
+  }
+  ret sub(st_preview_buf, 0, n)
+}
+
+// st_defaults: settings — resets all settings to their defaults.
+fn st_defaults() {
+  st_appearance = 0
+  st_theme = 0
+  st_font = 0
+  st_font_size = 14
+  st_notifications = true
+  st_reduced = false
+  st_name_len = 0
+  st_home_len = 0
+  st_dl_len = 0
+}
+
+// ---- configuration file: serialize / parse / load / save ----
+
+// st_cfg_out: settings — appends text to the configuration file being
+// built.
+fn st_cfg_out(s:[]u8) {
+  for i in 0..len(s) {
+    if st_cfg_n < 4096 {
+      st_cfg_buf[st_cfg_n] = s[i]
+      st_cfg_n += 1
+    }
+  }
+}
+// st_cfg_kv: settings — appends one key/value line to the
+// configuration file being built.
+fn st_cfg_kv(key:[]u8, value:[]u8) {
+  st_cfg_out(key)
+  st_cfg_out("=")
+  st_cfg_out(value)
+  st_cfg_out("\n")
+}
+// Deterministic serialization: fixed key order, so a
+// load/save round trip is byte-identical.
+fn st_serialize() -> []u8 {
+  st_cfg_n = 0
+  st_cfg_out("# tok-ui settings\n")
+  st_cfg_out("# Written by the settings example; ")
+  st_cfg_out("unknown keys are ignored.\n")
+  st_cfg_kv("appearance", st_appearance_text())
+  st_cfg_kv("theme", st_theme_text())
+  st_cfg_kv("font", st_font_text())
+  st_cfg_kv("font_size",
+            st_i64_text(st_num_buf, st_font_size))
+  st_cfg_kv("notifications", st_bool_text(st_notifications))
+  st_cfg_kv("reduced_motion", st_bool_text(st_reduced))
+  st_cfg_kv("display_name", st_name())
+  st_cfg_kv("homepage", st_homepage())
+  st_cfg_kv("download_dir", st_download())
+  ret sub(st_cfg_buf, 0, st_cfg_n)
+}
+
+// st_apply_kv: settings — applies one configuration key/value pair.
+fn st_apply_kv(key:[]u8, value:[]u8) {
+  if eq(key, "appearance") {
+    if eq(value, "dark") { st_appearance = 0 }
+    else if eq(value, "light") { st_appearance = 1 }
+    else if eq(value, "auto") { st_appearance = 2 }
+    else { st_invalid += 1 }
+  } else if eq(key, "theme") {
+    if eq(value, "neutral") { st_theme = 0 }
+    else if eq(value, "alternate") { st_theme = 1 }
+    else { st_invalid += 1 }
+  } else if eq(key, "font") {
+    if eq(value, "tok-mono") { st_font = 0 }
+    else if eq(value, "sightline") { st_font = 1 }
+    else { st_invalid += 1 }
+  } else if eq(key, "font_size") {
+    v := st_parse_i64(value)
+    if !st_parse_ok { st_invalid += 1 }
+    else {
+      // Out-of-range sizes clamp to the slider range.
+      if v < 10 { v = 10 }
+      if v > 20 { v = 20 }
+      st_font_size = v
+    }
+  } else if eq(key, "notifications") {
+    v := st_parse_bool(value)
+    if v < 0 { st_invalid += 1 }
+    else { st_notifications = v == 1 }
+  } else if eq(key, "reduced_motion") {
+    v := st_parse_bool(value)
+    if v < 0 { st_invalid += 1 }
+    else { st_reduced = v == 1 }
+  } else if eq(key, "display_name") {
+    st_name_len = st_set_text_field(st_name_buf, value)
+  } else if eq(key, "homepage") {
+    st_home_len = st_set_text_field(st_home_buf, value)
+  } else if eq(key, "download_dir") {
+    st_dl_len = st_set_text_field(st_dl_buf, value)
+  } else {
+    st_unknown += 1
+  }
+}
+// st_parse_config: settings — parses the config.
+fn st_parse_config(data:[]u8) {
+  pos := 0
+  for pos < len(data) {
+    start := pos
+    for pos < len(data) && data[pos] != '\n' { pos += 1 }
+    line := st_trim(sub(data, start, pos))
+    pos += 1
+    if len(line) == 0 || line[0] == '#' { continue }
+    eq_at := -1
+    for i in 0..len(line) {
+      if eq_at < 0 && line[i] == '=' { eq_at = i }
+    }
+    if eq_at < 0 { st_invalid += 1; continue }
+    key := st_trim(sub(line, 0, eq_at))
+    value := st_trim(sub(line, eq_at + 1, len(line)))
+    if len(key) == 0 { st_invalid += 1; continue }
+    st_apply_kv(key, value)
+  }
+}
+// Load from st_path over the defaults. Missing file is
+// a normal first run, not an error.
+fn st_load() -> bool !io {
+  st_defaults()
+  st_invalid = 0
+  st_unknown = 0
+  n := st_config_read(st_path(), st_read_buf)
+  if n == -1 {
+    st_config_state = 0
+    st_set_status("No configuration file yet. Defaults are in use; the first change creates it.")
+    ret true
+  }
+  if n < 0 {
+    st_config_state = 2
+    m := 0
+    for m < 512 && st_read_buf[m] != 0 { m += 1 }
+    if m == 0 {
+      st_set_error("The configuration file could not be read.")
+    } else {
+      st_set_error(sub(st_read_buf, 0, m))
+    }
+    st_set_status("Could not read the configuration file; defaults are in use.")
+    ret false
+  }
+  st_config_state = 1
+  st_parse_config(sub(st_read_buf, 0, n))
+  if st_invalid > 0 || st_unknown > 0 {
+    buf := st_scratch
+    msg := "Loaded settings. Ignored "
+    used := st_set_buf(buf, msg)
+    t := st_i64_text(sub(buf, used, 4096), st_invalid)
+    used += len(t)
+    rest := " invalid and "
+    for i in 0..len(rest) { buf[used] = rest[i]; used += 1 }
+    t2 := st_i64_text(sub(buf, used, 4096), st_unknown)
+    used += len(t2)
+    rest2 := " unknown entries."
+    for i in 0..len(rest2) {
+      buf[used] = rest2[i]; used += 1
+    }
+    // Copy out of scratch: set_status reads it directly.
+    st_status_len = st_set_buf(st_status_buf,
+                               sub(buf, 0, used))
+    if st_compiled {
+      tu_set_text("status-text", st_status())
+    }
+  } else {
+    st_set_status("Loaded settings from the configuration file.")
+  }
+  ret true
+}
+// Write the current state. On failure the previous file
+// is untouched (atomic host write), the error dialog is
+// queued, and false is returned; live state stays as
+// the user set it so nothing is silently reverted.
+fn st_persist() -> bool !io {
+  err := alloc(u8, 512)
+  n := st_config_write(st_path(), st_serialize(), err)
+  if n < 0 {
+    m := 0
+    for m < 512 && err[m] != 0 { m += 1 }
+    if m == 0 {
+      st_set_error("The configuration file could not be written.")
+    } else {
+      st_set_error(sub(err, 0, m))
+    }
+    st_want_error = true
+    st_set_status("Could not save settings.")
+    ret false
+  }
+  st_config_state = 1
+  st_invalid = 0
+  st_unknown = 0
+  ret true
+}
+
+// Apply state to the library, live. Font size and the
+// notification preference have no library token; their
+// visible effect here is the size label/preview line
+// and whether save confirmations are announced.
+fn st_apply_live() !io {
+  tu_theme(st_theme)
+  tu_mode(st_resolved_mode())
+  tu_set_font(st_font)
+  tu_reduced_motion(0)
+  if st_reduced { tu_reduced_motion(1) }
+  if st_compiled {
+    tu_set_text("font-size-label", st_font_size_label())
+    tu_set_text("font-preview", st_preview_text())
+  }
+}
+// st_saved_status: settings — updates the saved-state status text.
+fn st_saved_status(force:bool) !io {
+  if st_appearance == 2 {
+    sys := st_system_appearance()
+    if sys == 1 {
+      st_set_status("Settings saved. Auto appearance follows the system: light.")
+    } else if sys == 0 {
+      st_set_status("Settings saved. Auto appearance follows the system: dark.")
+    } else {
+      st_set_status("Settings saved. Auto appearance uses dark; the system preference is unknown.")
+    }
+    ret
+  }
+  if st_notifications || force {
+    st_set_status("Settings saved.")
+  } else {
+    st_set_status("Changes apply immediately.")
+  }
+}
+// Read every widget back into state. Only meaningful
+// once compiled; text fields are read here too so any
+// commit also saves what is currently typed.
+fn st_sync_widgets() {
+  if !st_compiled { ret }
+  av := tu_select_value("appearance-sel")
+  if eq(av, "dark") { st_appearance = 0 }
+  else if eq(av, "light") { st_appearance = 1 }
+  else if eq(av, "auto") { st_appearance = 2 }
+  tv := tu_select_value("theme-sel")
+  if eq(tv, "neutral") { st_theme = 0 }
+  else if eq(tv, "alternate") { st_theme = 1 }
+  if tu_checked("font-sightline") == 1 { st_font = 1 }
+  else if tu_checked("font-tok-mono") == 1 { st_font = 0 }
+  sv := tu_slider_value("font-size")
+  if sv >= 0 {
+    st_font_size = 10 + sv / 10
+    if st_font_size > 20 { st_font_size = 20 }
+  }
+  st_notifications =
+    tu_checked("notifications-toggle") == 1
+  st_reduced =
+    tu_checked("reduced-motion-toggle") == 1
+  st_name_len = st_set_text_field(st_name_buf,
+                                  tu_value("display-name"))
+  st_home_len = st_set_text_field(st_home_buf,
+                                  tu_value("homepage"))
+  st_dl_len = st_set_text_field(st_dl_buf,
+                                tu_value("download-dir"))
+}
+// Commit a widget change: sync, apply live, persist.
+// Recompile only when the change needs a fresh scene to
+// paint (theme/font/appearance) or a dialog must open;
+// slider drags and text edits never recompile, so focus
+// and caret survive.
+fn st_commit(recompile:bool, force:bool) -> bool !io {
+  st_sync_widgets()
+  st_apply_live()
+  ok := st_persist()
+  if ok { st_saved_status(force) }
+  if recompile || st_want_error {
+    st_compile()
+  } else if st_compiled {
+    tu_set_text("status-text", st_status())
+    tu_set_text("font-size-label", st_font_size_label())
+  }
+  ret ok
+}
+
+// ---- generated .tui source (shape of settings.tui) ----
+
+// st_out: settings — appends text to the interface source being built.
+fn st_out(s:[]u8) {
+  for i in 0..len(s) {
+    if st_src_n < 65536 {
+      st_src[st_src_n] = s[i]
+      st_src_n += 1
+    }
+  }
+}
+// st_outi: settings — appends an integer to the interface source being
+// built.
+fn st_outi(n:i64) {
+  st_out(st_i64_text(st_num_buf, n))
+}
+// Escaped string body for the .tui source. Control
+// bytes become spaces; UTF-8 bytes pass through.
+fn st_out_esc(s:[]u8) {
+  for i in 0..len(s) {
+    c := s[i]
+    if c == '"' { st_out("\\\"") }
+    else if c == '\\' { st_out("\\\\") }
+    else if i64(c) < 32 { st_out(" ") }
+    else {
+      if st_src_n < 65536 {
+        st_src[st_src_n] = c
+        st_src_n += 1
+      }
+    }
+  }
+}
+// st_outq: settings — appends quoted text to the interface source
+// being built.
+fn st_outq(s:[]u8) {
+  st_out("\"")
+  st_out_esc(s)
+  st_out("\"")
+}
+// st_generate: settings — builds the full interface source for the
+// current state.
+// UI: links to main-scroll, appearance-sel, theme-sel, font-tok-mono, font-sightline, font-size.
+fn st_generate() {
+  st_src_n = 0
+  st_out("window \"Settings\" icon=gear {")
+  st_out(" scroll grow=1 id=main-scroll {")
+  st_out(" col pad=4 gap=4 { heading \"Settings\"")
+  st_out(" panel gap=3 pad=3 {")
+  st_out(" label \"Appearance\" bold")
+  st_out(" row gap=3 align=center {")
+  st_out(" label \"Mode\" w=180")
+  st_out(" select \"Mode\" id=appearance-sel w=240 {")
+  st_out(" item \"Dark\" value=dark")
+  if st_appearance == 0 { st_out(" sel") }
+  st_out(" item \"Light\" value=light")
+  if st_appearance == 1 { st_out(" sel") }
+  st_out(" item \"Auto\" value=auto")
+  if st_appearance == 2 { st_out(" sel") }
+  st_out(" } label \"Auto follows the system")
+  st_out(" setting.\" dim wrap }")
+  st_out(" row gap=3 align=center {")
+  st_out(" label \"Theme\" w=180")
+  st_out(" select \"Theme\" id=theme-sel w=240 {")
+  st_out(" item \"Neutral\" value=neutral")
+  if st_theme == 0 { st_out(" sel") }
+  st_out(" item \"Alternate\" value=alternate")
+  if st_theme == 1 { st_out(" sel") }
+  st_out(" } }")
+  st_out(" row gap=3 align=center {")
+  st_out(" label \"Font\" w=180")
+  st_out(" radio \"Tok Mono\" name=font")
+  st_out(" value=tok-mono id=font-tok-mono")
+  if st_font == 0 { st_out(" sel") }
+  st_out(" radio \"Sightline\" name=font")
+  st_out(" value=sightline id=font-sightline")
+  if st_font == 1 { st_out(" sel") }
+  st_out(" }")
+  st_out(" row gap=3 align=center {")
+  st_out(" label \"Font size\" w=180 slider ")
+  st_outi((st_font_size - 10) * 10)
+  st_out(" id=font-size w=320 label ")
+  st_outq(st_font_size_label())
+  st_out(" id=font-size-label }")
+  st_out(" label ")
+  st_outq(st_preview_text())
+  st_out(" id=font-preview wrap }")
+  st_out(" panel gap=3 pad=3 {")
+  st_out(" label \"Behaviour\" bold")
+  st_out(" toggle \"Notifications\"")
+  st_out(" id=notifications-toggle")
+  if st_notifications { st_out(" on") }
+  st_out(" toggle \"Reduced motion\"")
+  st_out(" id=reduced-motion-toggle")
+  if st_reduced { st_out(" on") }
+  st_out(" }")
+  st_out(" panel gap=3 pad=3 { label \"Profile\" bold")
+  st_out(" row gap=3 align=center {")
+  st_out(" label \"Display name\" w=180")
+  st_out(" input \"Display name\" id=display-name")
+  st_out(" value=")
+  st_outq(st_name())
+  st_out(" w=360 }")
+  st_out(" row gap=3 align=center {")
+  st_out(" label \"Homepage\" w=180")
+  st_out(" input \"Homepage\" id=homepage value=")
+  st_outq(st_homepage())
+  st_out(" w=360 }")
+  st_out(" row gap=3 align=center {")
+  st_out(" label \"Download folder\" w=180")
+  st_out(" input \"Download folder\"")
+  st_out(" id=download-dir value=")
+  st_outq(st_download())
+  st_out(" w=360 } }")
+  st_out(" row gap=3 align=center {")
+  st_out(" button \"Save\" primary icon=save")
+  st_out(" id=save-btn")
+  st_out(" button \"Reset defaults\" danger")
+  st_out(" icon=refresh id=reset-btn }")
+  st_out(" label ")
+  st_outq(st_status())
+  st_out(" dim wrap id=status-text")
+  st_out(" label ")
+  st_outq(st_cat2("Configuration file: ", st_path()))
+  st_out(" dim wrap id=config-path")
+  st_out(" } }")
+  st_out(" dialog \"Reset settings?\"")
+  st_out(" id=reset-dialog modal {")
+  st_out(" label \"Reset every setting to its")
+  st_out(" default value? The configuration file")
+  st_out(" is rewritten.\" wrap")
+  st_out(" row gap=2 { button \"Cancel\"")
+  st_out(" id=reset-cancel")
+  st_out(" button \"Reset defaults\" danger")
+  st_out(" id=reset-confirm } }")
+  st_out(" dialog \"Settings error\"")
+  st_out(" id=error-dialog modal { label ")
+  if st_error_len > 0 { st_outq(st_error()) }
+  else {
+    st_outq("The configuration file could not be written.")
+  }
+  st_out(" id=error-text wrap")
+  st_out(" row gap=2 { button \"Close\" primary")
+  st_out(" id=error-close } }")
+  st_out(" }")
+}
+
+// st_compile: settings — compiles.
+fn st_compile() -> bool !io {
+  st_generate()
+  code := tu_compile(sub(st_src, 0, st_src_n),
+                     "settings.tui", st_w, st_h)
+  if code != 0 {
+    eprint("settings: compile error line ")
+    eprint(tu_error_line())
+    eprint(": ")
+    eprint(tu_error())
+    eprint("\n")
+    st_compiled = false
+    ret false
+  }
+  st_compiled = true
+  // Dialogs start closed; a queued error opens one.
+  tu_overlay_close("reset-dialog")
+  tu_overlay_close("error-dialog")
+  if st_want_error {
+    st_want_error = false
+    tu_overlay_open("error-dialog")
+  }
+  st_apply_live()
+  ret true
+}
+
+// ---- activation + host event path ----
+
+// st_activate: settings — activates the control with the given element
+// id.
+// UI: links to save-btn, reset-btn, reset-cancel, reset-confirm, error-close.
+fn st_activate(id:[]u8) -> bool !io {
+  if eq(id, "save-btn") {
+    ret st_commit(false, true)
+  }
+  if eq(id, "reset-btn") {
+    // Sync first so cancelling keeps typed text, then
+    // ask before anything is reset or rewritten.
+    st_sync_widgets()
+    tu_overlay_open("reset-dialog")
+    ret true
+  }
+  if eq(id, "reset-cancel") {
+    tu_overlay_close("reset-dialog")
+    st_set_status("Reset cancelled; settings unchanged.")
+    ret true
+  }
+  if eq(id, "reset-confirm") {
+    st_defaults()
+    st_apply_live()
+    ok := st_persist()
+    if ok {
+      st_set_status("Settings reset to defaults and saved.")
+    }
+    st_compile()
+    ret true
+  }
+  if eq(id, "error-close") {
+    tu_overlay_close("error-dialog")
+    ret true
+  }
+  ret false
+}
+// After a pointer/keyboard interaction, compare widget
+// values with state and commit any difference. This is
+// what makes selects, radios, toggles and the slider
+// apply live and persist without a Save step.
+fn st_commit_if_changed() -> bool !io {
+  if !st_compiled { ret false }
+  before_a := st_appearance
+  before_t := st_theme
+  before_f := st_font
+  before_s := st_font_size
+  before_n := st_notifications
+  before_r := st_reduced
+  // Peek without touching text fields: a click on a
+  // toggle should not silently commit half-typed text,
+  // so only the non-text widgets are compared here.
+  av := tu_select_value("appearance-sel")
+  na := before_a
+  if eq(av, "dark") { na = 0 }
+  else if eq(av, "light") { na = 1 }
+  else if eq(av, "auto") { na = 2 }
+  tv := tu_select_value("theme-sel")
+  nt := before_t
+  if eq(tv, "neutral") { nt = 0 }
+  else if eq(tv, "alternate") { nt = 1 }
+  nf := before_f
+  if tu_checked("font-sightline") == 1 { nf = 1 }
+  else if tu_checked("font-tok-mono") == 1 { nf = 0 }
+  ns := before_s
+  sv := tu_slider_value("font-size")
+  if sv >= 0 {
+    ns = 10 + sv / 10
+    if ns > 20 { ns = 20 }
+  }
+  nn := tu_checked("notifications-toggle") == 1
+  nr := tu_checked("reduced-motion-toggle") == 1
+  if na == before_a && nt == before_t &&
+     nf == before_f && ns == before_s &&
+     nn == before_n && nr == before_r &&
+     !st_slider_dirty {
+    ret false
+  }
+  st_slider_dirty = false
+  st_appearance = na
+  st_theme = nt
+  st_font = nf
+  st_font_size = ns
+  st_notifications = nn
+  st_reduced = nr
+  st_apply_live()
+  ok := st_persist()
+  if ok { st_saved_status(false) }
+  // Appearance/theme/font need a fresh scene to paint
+  // in the new colours/glyphs; toggles and the slider
+  // repaint in place and keep focus where it is.
+  if na != before_a || nt != before_t ||
+     nf != before_f || st_want_error {
+    st_compile()
+  } else {
+    tu_set_text("status-text", st_status())
+    tu_set_text("font-size-label", st_font_size_label())
+    tu_set_text("font-preview", st_preview_text())
+  }
+  ret true
+}
+
+// C host asks for a frame: paint the compiled scene and
+// copy RGBA rows into the host buffer.
+// UI: host seam — window events and frame rendering.
+export fn st_app_render(w:i64, h:i64, rgba:i64,
+                        stride:i64) -> i64 !io {
+  if w != st_w || h != st_h || !st_compiled {
+    st_w = w
+    st_h = h
+    if !st_compile() { ret 1 }
+  }
+  tu_paint()
+  y := 0
+  for y < st_h {
+    rows := st_h - y
+    if rows > 64 { rows = 64 }
+    data := tu_rgba_rows(y, rows)
+    r := 0
+    for r < rows {
+      st_memcpy(rgba + (y + r) * stride,
+                sub(data, r * st_w * 4, (r + 1) * st_w * 4))
+      r += 1
+    }
+    y += rows
+  }
+  ret 0
+}
+
+// Host event types mirror hosts/tokui_host.h:
+// 1 quit 2 resize 3 move 4 down 5 up 6 scroll
+// 7 key-down 8 key-up 9 text. Keys mirror TOKUI_KEY_*:
+// 1 escape 2 enter 3 tab 4 backspace 5 delete
+// 6 left 7 right 8 up 9 down 14 space, then letters.
+// Packed to fit Tok's 6-register export limit:
+// a = button + mods*256 + key*65536
+// b = dy for scroll, codepoint for text, else 0
+// Resize arrives as st_app_resize below.
+// UI: host seam — window events and frame rendering.
+export fn st_app_resize(w:i64, h:i64) -> i64 !io {
+  st_w = w
+  st_h = h
+  st_compiled = false
+  ret 1
+}
+// st_app_event: settings — host seam: handles one host event and
+// reports whether a repaint is needed.
+// UI: host seam — window events and frame rendering.
+export fn st_app_event(etype:i64, x:i64, y:i64,
+                       a:i64, b:i64) -> i64 !io {
+  button := a % 256
+  mods := (a / 256) % 256
+  key := a / 65536
+  dy := b
+  ch := b
+  if !st_compiled {
+    if !st_compile() { ret 0 }
+  }
+  if etype == 3 {
+    dirty := tu_pointer_move(x, y)
+    // Slider drag: size label/preview follow live; the
+    // value persists on pointer up, not per move.
+    sv := tu_slider_value("font-size")
+    if sv >= 0 {
+      size := 10 + sv / 10
+      if size > 20 { size = 20 }
+      if size != st_font_size {
+        st_font_size = size
+        st_slider_dirty = true
+        tu_set_text("font-size-label",
+                    st_font_size_label())
+        tu_set_text("font-preview", st_preview_text())
+        dirty = true
+      }
+    }
+    if dirty { ret 1 }
+    ret 0
+  }
+  if etype == 4 {
+    st_down_len = 0
+    if tu_hit_test(x, y) {
+      st_down_len = st_set_buf(st_down_buf, tu_hit_id())
+      ctl := tu_hit_control()
+      if ctl > 0 {
+        // Titlebar controls: 1 minimize, 2 maximize /
+        // restore, 3 close. Dialog controls close the
+        // dialog instead of the app.
+        st_last_control = ctl
+        down := sub(st_down_buf, 0, st_down_len)
+        if eq(down, "reset-dialog") ||
+           eq(down, "error-dialog") {
+          if ctl == 3 { tu_overlay_close(down) }
+        } else if st_selftest_mode {
+          // recorded only; no window to minimize
+        } else if ctl == 1 {
+          st_host_minimize()
+        } else if ctl == 2 {
+          st_host_maximize_toggle()
+        } else if ctl == 3 {
+          st_host_quit()
+        }
+        ret 1
+      }
+    }
+    if tu_pointer_down(x, y) { ret 1 }
+    ret 1
+  }
+  if etype == 5 {
+    dirty := tu_pointer_up(x, y)
+    if st_down_len > 0 && tu_hit_test(x, y) &&
+       eq(tu_hit_id(), sub(st_down_buf, 0, st_down_len)) {
+      if st_activate(sub(st_down_buf, 0, st_down_len)) {
+        dirty = true
+      }
+    }
+    st_down_len = 0
+    if st_commit_if_changed() { dirty = true }
+    if dirty { ret 1 }
+    ret 0
+  }
+  if etype == 6 {
+    if tu_pointer_scroll(x, y, dy) { ret 1 }
+    tu_scroll_by("main-scroll", dy)
+    ret 1
+  }
+  if etype == 7 {
+    if key == 1 {
+      // Escape closes the top overlay; with none open
+      // it quits the app.
+      if len(tu_escape()) > 0 { ret 1 }
+      if !st_selftest_mode { st_host_quit() }
+      ret 0
+    }
+    if key == 3 {
+      if mods % 2 == 1 { tu_key("shift+tab") }
+      else { tu_key("tab") }
+      ret 1
+    }
+    if key == 4 {
+      fid := tu_focused_id()
+      if len(fid) > 0 { tu_edit_backspace(fid) }
+      ret 1
+    }
+    if key == 5 {
+      fid := tu_focused_id()
+      if len(fid) > 0 { tu_edit_delete(fid) }
+      ret 1
+    }
+    if key == 2 {
+      fid := tu_focused_id()
+      if eq(fid, "appearance-sel") ||
+         eq(fid, "theme-sel") {
+        tu_key("enter")
+        st_commit_if_changed()
+      } else if eq(fid, "display-name") ||
+                eq(fid, "homepage") ||
+                eq(fid, "download-dir") {
+        // Enter commits the text fields.
+        st_commit(false, true)
+      } else if len(fid) > 0 {
+        tu_key("enter")
+        st_commit_if_changed()
+      }
+      ret 1
+    }
+    if key == 6 || key == 7 || key == 8 ||
+       key == 9 || key == 14 {
+      fid := tu_focused_id()
+      if len(fid) > 0 {
+        if key == 6 { tu_key("left") }
+        else if key == 7 { tu_key("right") }
+        else if key == 8 { tu_key("up") }
+        else if key == 9 { tu_key("down") }
+        else { tu_key("space") }
+        // Select popups stay open while arrowing; the
+        // commit on Enter/pointer pick applies them.
+        // Slider/toggle/radio changes commit at once.
+        if !eq(fid, "appearance-sel") &&
+           !eq(fid, "theme-sel") {
+          st_commit_if_changed()
+        }
+      }
+      ret 1
+    }
+    ret 0
+  }
+  if etype == 9 {
+    fid := tu_focused_id()
+    if len(fid) > 0 && ch >= 32 && ch < 127 {
+      buf := st_ch_buf
+      buf[0] = u8(ch)
+      tu_edit_insert(fid, sub(buf, 0, 1))
+      ret 1
+    }
+    ret 0
+  }
+  ret 0
+}
+
+// ---- headless self-test: same event path, no window ----
+
+st_pass := 0
+st_fail := 0
+// st_check: settings — checks.
+fn st_check(name:[]u8, ok:bool) !io {
+  if ok {
+    st_pass += 1
+    print("selftest PASS ")
+  } else {
+    st_fail += 1
+    print("selftest FAIL ")
+  }
+  print(name)
+  print("\n")
+}
+// st_find_step: settings — finds the stepper.
+fn st_find_step(id:[]u8, sx:i64, sy:i64) -> i64 {
+  y := 2
+  for y < st_h {
+    x := 2
+    for x < st_w {
+      if tu_hit_test(x, y) && eq(tu_hit_id(), id) {
+        ret x * 100000 + y
+      }
+      x += sx
+    }
+    y += sy
+  }
+  ret -1
+}
+// st_find: settings — finds.
+fn st_find(id:[]u8) -> i64 {
+  p := st_find_step(id, 16, 8)
+  if p >= 0 { ret p }
+  ret st_find_step(id, 6, 6)
+}
+// st_click: settings — routes a click on an element id to its action.
+// UI: routes element-id clicks to application actions.
+fn st_click(id:[]u8) -> bool !io {
+  p := st_find(id)
+  if p < 0 { ret false }
+  x := p / 100000
+  y := p % 100000
+  st_app_event(4, x, y, 0, 0)
+  st_app_event(5, x, y, 0, 0)
+  ret true
+}
+// st_click_control: settings — routes a click on a window control to
+// its action.
+// UI: routes element-id clicks to application actions.
+fn st_click_control(ctl:i64) -> bool !io {
+  y := 2
+  for y < 44 {
+    x := st_w - 180
+    for x < st_w {
+      if tu_hit_test(x, y) && tu_hit_control() == ctl {
+        st_app_event(4, x, y, 0, 0)
+        st_app_event(5, x, y, 0, 0)
+        ret true
+      }
+      x += 4
+    }
+    y += 2
+  }
+  ret false
+}
+// Open a select and pick row `row` (0-based) of its
+// popup through the keyboard path a user takes.
+// UI: select elements.
+fn st_pick_select(id:[]u8, row:i64) -> bool !io {
+  if !st_click(id) { ret false }
+  if !eq(tu_focused_id(), id) { ret false }
+  cur := tu_select_index(id)
+  for cur < row {
+    st_app_event(7, 0, 0, 9 * 65536, 0)
+    cur += 1
+  }
+  for cur > row {
+    st_app_event(7, 0, 0, 8 * 65536, 0)
+    cur -= 1
+  }
+  st_app_event(7, 0, 0, 2 * 65536, 0)
+  ret tu_select_index(id) == row
+}
+// Raw configuration file text, "" when unreadable.
+fn st_file_text() -> []u8 !io {
+  n := st_config_read(st_path(), st_read_buf)
+  if n <= 0 { ret "" }
+  ret sub(st_read_buf, 0, n)
+}
+// st_file_has: settings — reports whether the configuration file
+// contains text.
+fn st_file_has(needle:[]u8) -> bool !io {
+  ret st_contains(st_file_text(), needle)
+}
+// Reload the file over the defaults and require every
+// field to come back identical: the persistence
+// round trip, through the real parser.
+fn st_roundtrip() -> bool !io {
+  a := st_appearance
+  t := st_theme
+  f := st_font
+  s := st_font_size
+  n := st_notifications
+  r := st_reduced
+  name := alloc(u8, 256)
+  name_len := st_set_buf(name, st_name())
+  home := alloc(u8, 256)
+  home_len := st_set_buf(home, st_homepage())
+  dl := alloc(u8, 256)
+  dl_len := st_set_buf(dl, st_download())
+  if !st_load() { ret false }
+  ok := st_appearance == a && st_theme == t &&
+    st_font == f && st_font_size == s &&
+    st_notifications == n && st_reduced == r &&
+    eq(st_name(), sub(name, 0, name_len)) &&
+    eq(st_homepage(), sub(home, 0, home_len)) &&
+    eq(st_download(), sub(dl, 0, dl_len)) &&
+    st_invalid == 0 && st_unknown == 0
+  st_apply_live()
+  st_compile()
+  ret ok
+}
+// Clear a text field and type into it, then Enter.
+fn st_type_field(id:[]u8, text:[]u8) -> bool !io {
+  if !st_click(id) { ret false }
+  if !eq(tu_focused_id(), id) { ret false }
+  // Place the caret at the end (the scan click lands on
+  // the field edge), then clear with real backspaces.
+  tu_caret_set(id, len(tu_value(id)), -1, -1)
+  for i in 0..80 {
+    st_app_event(7, 0, 0, 4 * 65536, 0)
+  }
+  for ch in text {
+    st_app_event(9, 0, 0, 0, i64(ch))
+  }
+  st_app_event(7, 0, 0, 2 * 65536, 0)
+  ret true
+}
+// Fixture content shared by the seeded self-test and
+// the test suite: every field non-default, one unknown
+// key, and two invalid values that must be ignored.
+fn st_seed(path:[]u8) -> bool !io {
+  err := alloc(u8, 512)
+  data := "# fixture\nappearance=light\ntheme=alternate\nfont=sightline\nfont_size=18\nnotifications=off\nreduced_motion=on\ndisplay_name=Fixture User\nhomepage=https://example.com/?a=b\ndownload_dir=/tmp/downloads\nfuture_key=kept-unknown\nfont_size=not-a-number\nappearance=purple\n"
+  ret st_config_write(path, data, err) > 0
+}
+
+// st_selftest: settings — runs the built-in self-test and returns the
+// failure count.
+fn st_selftest() -> i64 !io {
+  st_selftest_mode = true
+  st_w = 880
+  st_h = 900
+  st_check("load-fixture", st_load())
+  st_check("config-loaded", st_config_state == 1)
+  st_check("invalid-counted", st_invalid == 2)
+  st_check("unknown-counted", st_unknown == 1)
+  st_check("fixture-values",
+           st_appearance == 1 && st_theme == 1 &&
+           st_font == 1 && st_font_size == 18 &&
+           !st_notifications && st_reduced &&
+           eq(st_name(), "Fixture User") &&
+           eq(st_homepage(),
+              "https://example.com/?a=b") &&
+           eq(st_download(), "/tmp/downloads"))
+  st_apply_live()
+  st_check("compile", st_compile())
+  tu_paint()
+  st_check("paint", len(tu_ppm()) > 1000)
+  st_check("live-mode-light", tu_mode_id() == 1)
+  st_check("live-theme-alternate", tu_theme_id() == 1)
+  st_check("live-font-sightline", tu_font() == 1)
+  st_check("live-reduced-motion",
+           tu_reduced_motion_id() == 1)
+  st_check("widgets-reflect-config",
+           eq(tu_select_value("appearance-sel"), "light") &&
+           tu_checked("notifications-toggle") == 0 &&
+           tu_checked("reduced-motion-toggle") == 1 &&
+           tu_slider_value("font-size") == 80 &&
+           eq(tu_value("display-name"), "Fixture User"))
+  html := tu_html()
+  st_check("html-kinds",
+           st_contains(html, "data-kind=\"select\"") &&
+           st_contains(html, "data-kind=\"slider\"") &&
+           st_contains(html, "data-kind=\"toggle\"") &&
+           st_contains(html, "data-kind=\"radio\"") &&
+           st_contains(html, "data-kind=\"input\"") &&
+           st_contains(html, "data-kind=\"dialog\"") &&
+           st_contains(html, "value=\"auto\"") &&
+           st_contains(html, "dataset.mode") &&
+           st_contains(html, "Fixture User"))
+
+  // Appearance: dark applies live and persists at once.
+  st_check("pick-appearance-dark",
+           st_pick_select("appearance-sel", 0))
+  st_check("mode-dark-live", tu_mode_id() == 0 &&
+           st_appearance == 0)
+  st_check("appearance-persisted",
+           st_file_has("appearance=dark\n"))
+  // Auto persists as auto; the resolved mode follows
+  // the host report (dark fallback when unknown).
+  st_check("pick-appearance-auto",
+           st_pick_select("appearance-sel", 2))
+  sys := st_system_appearance()
+  want := 0
+  if sys == 1 { want = 1 }
+  st_check("auto-resolved", st_appearance == 2 &&
+           tu_mode_id() == want)
+  st_check("auto-persisted",
+           st_file_has("appearance=auto\n"))
+  st_check("auto-status-explains",
+           st_contains(st_status(), "Auto appearance"))
+  // Theme and font apply live and persist.
+  st_check("pick-theme-neutral",
+           st_pick_select("theme-sel", 0))
+  st_check("theme-neutral-live", tu_theme_id() == 0 &&
+           st_file_has("theme=neutral\n"))
+  st_check("click-font-tok-mono",
+           st_click("font-tok-mono"))
+  st_check("font-live", tu_font() == 0 && st_font == 0 &&
+           st_file_has("font=tok-mono\n"))
+  // Font size slider: click near the right end.
+  p := st_find("font-size")
+  st_check("slider-visible", p >= 0)
+  if p >= 0 {
+    x := p / 100000
+    y := p % 100000
+    tu_hit_test(x, y)
+    w := tu_hit_w()
+    st_app_event(4, x + w * 3 / 4, y, 0, 0)
+    st_app_event(3, x + w * 3 / 4, y, 0, 0)
+    st_app_event(5, x + w * 3 / 4, y, 0, 0)
+  }
+  st_check("font-size-set", st_font_size >= 16 &&
+           st_font_size <= 18)
+  st_check("font-size-persisted",
+           st_file_has(st_cat2("font_size=",
+             st_i64_text(st_num_buf, st_font_size))))
+  // Toggles apply live and persist.
+  st_check("click-notifications",
+           st_click("notifications-toggle"))
+  st_check("notifications-on", st_notifications &&
+           st_file_has("notifications=on\n"))
+  st_check("click-reduced-motion",
+           st_click("reduced-motion-toggle"))
+  st_check("reduced-motion-off", !st_reduced &&
+           tu_reduced_motion_id() == 0 &&
+           st_file_has("reduced_motion=off\n"))
+  // Text fields commit on Enter.
+  st_check("type-display-name",
+           st_type_field("display-name", "Test User"))
+  st_check("display-name-persisted",
+           eq(st_name(), "Test User") &&
+           st_file_has("display_name=Test User\n"))
+  st_check("type-homepage",
+           st_type_field("homepage",
+                         "https://example.org"))
+  st_check("homepage-persisted",
+           st_file_has("homepage=https://example.org\n"))
+  // Save is idempotent: file bytes equal serialization.
+  st_check("click-save", st_click("save-btn"))
+  st_check("save-byte-identical",
+           eq(st_file_text(), st_serialize()))
+  st_check("roundtrip", st_roundtrip())
+
+  // Reset: cancel keeps everything, confirm restores
+  // and persists the defaults.
+  st_check("click-reset", st_click("reset-btn"))
+  st_check("reset-dialog-open",
+           tu_overlay_is_open("reset-dialog") == 1)
+  st_check("click-reset-cancel", st_click("reset-cancel"))
+  st_check("reset-dialog-closed",
+           tu_overlay_is_open("reset-dialog") == 0)
+  st_check("cancel-keeps-settings",
+           eq(st_name(), "Test User") &&
+           st_appearance == 2)
+  st_check("click-reset-again", st_click("reset-btn"))
+  st_check("click-reset-confirm",
+           st_click("reset-confirm"))
+  st_check("defaults-applied",
+           st_appearance == 0 && st_theme == 0 &&
+           st_font == 0 && st_font_size == 14 &&
+           st_notifications && !st_reduced &&
+           st_name_len == 0 && st_home_len == 0 &&
+           st_dl_len == 0 && tu_mode_id() == 0 &&
+           tu_theme_id() == 0)
+  st_check("defaults-persisted",
+           eq(st_file_text(), st_serialize()) &&
+           st_file_has("appearance=dark\n") &&
+           st_file_has("font_size=14\n"))
+  st_check("reset-dialog-closed-after",
+           tu_overlay_is_open("reset-dialog") == 0)
+  st_check("roundtrip-defaults", st_roundtrip())
+
+  // Missing file: defaults, then the first save creates
+  // the parent directories. Out-of-range sizes clamp.
+  main_path := alloc(u8, 2048)
+  main_len := st_set_buf(main_path, st_path())
+  st_set_path(st_cat2(st_path(), "-missing/settings.conf"))
+  // First run: no file, defaults. A repeat standalone
+  // run finds the file this check created last time,
+  // which also loads as defaults; the test suite
+  // asserts the missing state from a fresh process.
+  st_check("load-missing-or-defaults", st_load() &&
+           st_appearance == 0 &&
+           st_config_state != 2)
+  st_apply_live()
+  st_compile()
+  st_check("save-creates-parents", st_persist() &&
+           st_file_has("appearance=dark\n"))
+  err := alloc(u8, 512)
+  st_config_write(st_path(),
+    "font_size=99\nnotifications=maybe\n", err)
+  st_check("load-clamp", st_load() &&
+           st_font_size == 20 && st_notifications &&
+           st_invalid == 1)
+  st_set_path(sub(main_path, 0, main_len))
+  st_check("reload-main", st_load())
+  st_apply_live()
+  st_compile()
+
+  // Unwritable path: error dialog, live state kept,
+  // previous file untouched.
+  st_set_path("/proc/tok-ui-settings/settings.conf")
+  st_check("click-save-unwritable", st_click("save-btn"))
+  st_check("error-dialog-open",
+           tu_overlay_is_open("error-dialog") == 1)
+  st_check("click-error-close", st_click("error-close"))
+  st_check("error-dialog-closed",
+           tu_overlay_is_open("error-dialog") == 0)
+  st_set_path(sub(main_path, 0, main_len))
+  st_check("restore-save", st_persist() &&
+           st_file_has("appearance=dark\n"))
+
+  // Leave a known non-default state in the fixture so
+  // a fresh process can verify it from outside.
+  st_check("pick-appearance-light",
+           st_pick_select("appearance-sel", 1))
+  st_check("click-notifications-off",
+           st_click("notifications-toggle"))
+  st_check("final-state-persisted",
+           st_appearance == 1 && !st_notifications &&
+           st_file_has("appearance=light\n") &&
+           st_file_has("notifications=off\n"))
+  st_check("roundtrip-final", st_roundtrip())
+  // Window controls hit + record (no window in selftest)
+  st_check("click-minimize-control",
+           st_click_control(1) && st_last_control == 1)
+  st_check("click-maximize-control",
+           st_click_control(2) && st_last_control == 2)
+  st_check("click-close-control",
+           st_click_control(3) && st_last_control == 3)
+  print("selftest: ")
+  print(st_pass)
+  print(" passed, ")
+  print(st_fail)
+  print(" failed\n")
+  if st_fail > 0 { ret 1 }
+  ret 0
+}
+
+// Print the effective settings and exit (no window).
+fn st_show() -> i64 !io {
+  st_load()
+  print("config_path=")
+  print(st_path())
+  print("\nconfig_state=")
+  if st_config_state == 1 { print("loaded") }
+  else if st_config_state == 2 { print("error") }
+  else { print("missing") }
+  print("\nappearance=")
+  print(st_appearance_text())
+  print("\nresolved_mode=")
+  if st_resolved_mode() == 1 { print("light") }
+  else { print("dark") }
+  print("\nsystem_appearance=")
+  sys := st_system_appearance()
+  if sys == 1 { print("light") }
+  else if sys == 0 { print("dark") }
+  else { print("unknown") }
+  print("\ntheme=")
+  print(st_theme_text())
+  print("\nfont=")
+  print(st_font_text())
+  print("\nfont_size=")
+  print(st_font_size)
+  print("\nnotifications=")
+  print(st_bool_text(st_notifications))
+  print("\nreduced_motion=")
+  print(st_bool_text(st_reduced))
+  print("\ndisplay_name=")
+  print(st_name())
+  print("\nhomepage=")
+  print(st_homepage())
+  print("\ndownload_dir=")
+  print(st_download())
+  print("\ninvalid_entries=")
+  print(st_invalid)
+  print("\nunknown_entries=")
+  print(st_unknown)
+  print("\n")
+  ret 0
+}
+
+// main: program entry point.
+// UI: host seam — st_host_run.
+fn main() -> i64 !io {
+  tu_init()
+  selftest := false
+  show := false
+  ppm_out := ""
+  path_arg := ""
+  i := 1
+  for i < nargs() {
+    a := arg(i)
+    if eq(a, "--selftest") { selftest = true }
+    else if eq(a, "--show") { show = true }
+    else if eq(a, "--ppm") && i + 1 < nargs() {
+      i += 1
+      ppm_out = arg(i)
+    }
+    else if len(path_arg) == 0 { path_arg = a }
+    i += 1
+  }
+  if len(path_arg) > 0 {
+    st_set_path(path_arg)
+  } else if selftest {
+    // Never touch the real configuration file in a
+    // self-test: seed a fixture under /tmp instead.
+    st_set_path("/tmp/tok-ui-settings-selftest/settings.conf")
+    if !st_seed(st_path()) {
+      eprint("settings: cannot seed selftest fixture\n")
+      ret 1
+    }
+  } else {
+    n := st_config_path(st_path_buf)
+    if n <= 0 {
+      eprint("settings: no home directory found\n")
+      ret 1
+    }
+    st_path_len = n
+  }
+  if show { ret st_show() }
+  if selftest { ret st_selftest() }
+  st_load()
+  st_apply_live()
+  if len(ppm_out) > 0 {
+    if !st_compile() { ret 1 }
+    tu_paint()
+    if !writefile(ppm_out, tu_ppm()) {
+      eprint("settings: cannot write ")
+      eprint(ppm_out)
+      eprint("\n")
+      ret 1
+    }
+    print("wrote ")
+    print(ppm_out)
+    print("\n")
+    ret 0
+  }
+  ret st_host_run("Settings (tok-ui native)", 880, 900)
+}

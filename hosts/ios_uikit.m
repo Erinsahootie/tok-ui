@@ -87,13 +87,20 @@ static int g_keyboard_height_px; /* device px, 0 = hidden */
   double _sent_scale;
   int _sent_inset_l, _sent_inset_t, _sent_inset_r, _sent_inset_b;
 }
+/* hostAttach: handles the host attach platform callback. */
+/* UI: host seam — window and input events. */
 - (void)hostAttach;
+/* hostScale: handles the host scale platform callback. */
+/* UI: host seam — window and input events. */
 - (CGFloat)hostScale;
+/* sendResize: handles the send resize platform callback. */
+/* UI: host seam — window and input events. */
 - (void)sendResize:(BOOL)force;
 @end
 
 static TokuiView *g_view; /* owned by the view controller */
 
+/* send_event: sends one host event to the application. */
 static void send_event(TokuiHostEvent *ev) {
   if (g_app && g_app->event(g_app->user, ev) && g_view)
     [g_view setNeedsDisplay];
@@ -106,6 +113,7 @@ static void send_event(TokuiHostEvent *ev) {
  * these three synthesised keys need the guard. */
 static TokuiHostKey g_special_key = TOKUI_KEY_NONE;
 static double g_special_at;
+/* special_key_wins: returns the special key wins. */
 static int special_key_wins(TokuiHostKey key) {
   double now = CFAbsoluteTimeGetCurrent();
   if (key == g_special_key && now - g_special_at < 0.050)
@@ -115,6 +123,7 @@ static int special_key_wins(TokuiHostKey key) {
   return 1;
 }
 
+/* is_special: returns the is special. */
 static int is_special(TokuiHostKey key) {
   return key == TOKUI_KEY_ENTER || key == TOKUI_KEY_TAB ||
          key == TOKUI_KEY_BACKSPACE;
@@ -122,6 +131,8 @@ static int is_special(TokuiHostKey key) {
 
 @implementation TokuiView
 
+/* initWithFrame: handles the init with frame platform callback. */
+/* UI: host seam — window and input events. */
 - (instancetype)initWithFrame:(CGRect)frame {
   self = [super initWithFrame:frame];
   if (self) {
@@ -148,16 +159,24 @@ static int is_special(TokuiHostKey key) {
   return self;
 }
 
+/* dealloc: handles the dealloc platform callback. */
+/* UI: host seam — window and input events. */
 - (void)dealloc {
   [[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 
+/* canBecomeFirstResponder: handles the can become first responder platform callback. */
+/* UI: host seam — window and input events. */
 - (BOOL)canBecomeFirstResponder { return YES; }
 
+/* inputView: handles the input view platform callback. */
+/* UI: host seam — window and input events. */
 - (UIView *)inputView {
   return g_keyboard_shown ? nil : _suppressed_input_view;
 }
 
+/* hostScale: handles the host scale platform callback. */
+/* UI: host seam — window and input events. */
 - (CGFloat)hostScale {
   CGFloat scale = self.traitCollection.displayScale;
   if (scale <= 0) scale = self.contentScaleFactor;
@@ -165,6 +184,8 @@ static int is_special(TokuiHostKey key) {
   return scale > 0 ? scale : 1;
 }
 
+/* hostAttach: handles the host attach platform callback. */
+/* UI: host seam — window and input events. */
 - (void)hostAttach {
   [self sendResize:YES];
   [self setNeedsDisplay];
@@ -201,16 +222,22 @@ static int is_special(TokuiHostKey key) {
   send_event(&ev);
 }
 
+/* layoutSubviews: handles the layout subviews platform callback. */
+/* UI: host seam — window and input events. */
 - (void)layoutSubviews {
   [super layoutSubviews];
   [self sendResize:NO];
 }
 
+/* safeAreaInsetsDidChange: handles the safe area insets did change platform callback. */
+/* UI: host seam — window and input events. */
 - (void)safeAreaInsetsDidChange {
   [super safeAreaInsetsDidChange];
   [self sendResize:NO];
 }
 
+/* traitCollectionDidChange: handles the trait collection did change platform callback. */
+/* UI: host seam — window and input events. */
 - (void)traitCollectionDidChange:(UITraitCollection *)previous {
   [super traitCollectionDidChange:previous];
   CGFloat scale = [self hostScale];
@@ -219,6 +246,8 @@ static int is_special(TokuiHostKey key) {
   [self sendResize:NO];
 }
 
+/* keyboardFrameChanged: handles the keyboard frame changed platform callback. */
+/* UI: host seam — window and input events. */
 - (void)keyboardFrameChanged:(NSNotification *)note {
   CGRect frame = CGRectZero;
   NSValue *value =
@@ -233,6 +262,8 @@ static int is_special(TokuiHostKey key) {
   [self setNeedsDisplay];
 }
 
+/* drawRect: draws the application frame into the view. */
+/* UI: host seam — window and input events. */
 - (void)drawRect:(CGRect)dirty {
   (void)dirty;
   if (!g_app) return;
@@ -279,6 +310,7 @@ static int is_special(TokuiHostKey key) {
  * 16 simultaneous touches; extras are dropped, not aliased. */
 static const void *g_touch_slots[16];
 
+/* touch_slot: returns the touch slot. */
 static int touch_slot(UITouch *touch, int allocate) {
   int free_slot = -1;
   for (int i = 0; i < 16; i++) {
@@ -290,6 +322,8 @@ static int touch_slot(UITouch *touch, int allocate) {
   return free_slot;
 }
 
+/* dispatchTouches: handles the dispatch touches platform callback. */
+/* UI: host seam — window and input events. */
 - (void)dispatchTouches:(NSSet *)touches
                    type:(TokuiHostEventType)type {
   CGFloat scale = [self hostScale];
@@ -321,18 +355,26 @@ static int touch_slot(UITouch *touch, int allocate) {
   }
 }
 
+/* touchesBegan: handles the touches began platform callback. */
+/* UI: host seam — window and input events. */
 - (void)touchesBegan:(NSSet *)touches withEvent:(UIEvent *)event {
   (void)event;
   [self dispatchTouches:touches type:TOKUI_EV_TOUCH_DOWN];
 }
+/* touchesMoved: handles the touches moved platform callback. */
+/* UI: host seam — window and input events. */
 - (void)touchesMoved:(NSSet *)touches withEvent:(UIEvent *)event {
   (void)event;
   [self dispatchTouches:touches type:TOKUI_EV_TOUCH_MOVE];
 }
+/* touchesEnded: handles the touches ended platform callback. */
+/* UI: host seam — window and input events. */
 - (void)touchesEnded:(NSSet *)touches withEvent:(UIEvent *)event {
   (void)event;
   [self dispatchTouches:touches type:TOKUI_EV_TOUCH_UP];
 }
+/* touchesCancelled: handles the touches cancelled platform callback. */
+/* UI: host seam — window and input events. */
 - (void)touchesCancelled:(NSSet *)touches withEvent:(UIEvent *)event {
   (void)event;
   /* Cancel is an up: the finger is gone either way. */
@@ -341,6 +383,8 @@ static int touch_slot(UITouch *touch, int allocate) {
 
 /* ---- hardware keyboard (UIPress/UIKey) ---- */
 
+/* dispatchPresses: handles the dispatch presses platform callback. */
+/* UI: host seam — window and input events. */
 - (void)dispatchPresses:(NSSet *)presses
                    type:(TokuiHostEventType)type {
   NSArray *all = [presses allObjects];
@@ -365,14 +409,20 @@ static int touch_slot(UITouch *touch, int allocate) {
   }
 }
 
+/* pressesBegan: handles the presses began platform callback. */
+/* UI: host seam — window and input events. */
 - (void)pressesBegan:(NSSet *)presses withEvent:(UIPressesEvent *)event {
   (void)event;
   [self dispatchPresses:presses type:TOKUI_EV_KEY_DOWN];
 }
+/* pressesEnded: handles the presses ended platform callback. */
+/* UI: host seam — window and input events. */
 - (void)pressesEnded:(NSSet *)presses withEvent:(UIPressesEvent *)event {
   (void)event;
   [self dispatchPresses:presses type:TOKUI_EV_KEY_UP];
 }
+/* pressesCancelled: handles the presses cancelled platform callback. */
+/* UI: host seam — window and input events. */
 - (void)pressesCancelled:(NSSet *)presses
                withEvent:(UIPressesEvent *)event {
   (void)event;
@@ -381,11 +431,15 @@ static int touch_slot(UITouch *touch, int allocate) {
 
 /* ---- committed text (UIKeyInput) ---- */
 
+/* hasText: handles the has text platform callback. */
+/* UI: host seam — window and input events. */
 - (BOOL)hasText {
   /* No backing store: always allow deleteBackward through. */
   return YES;
 }
 
+/* sendSpecialKey: handles the send special key platform callback. */
+/* UI: host seam — window and input events. */
 - (void)sendSpecialKey:(TokuiHostKey)key {
   if (!special_key_wins(key)) return; /* UIPress twin sent it */
   TokuiHostEvent ev;
@@ -398,6 +452,8 @@ static int touch_slot(UITouch *touch, int allocate) {
   send_event(&ev);
 }
 
+/* insertText: handles the insert text platform callback. */
+/* UI: host seam — window and input events. */
 - (void)insertText:(NSString *)text {
   NSUInteger n = [text length];
   for (NSUInteger i = 0; i < n; i++) {
@@ -430,6 +486,8 @@ static int touch_slot(UITouch *touch, int allocate) {
   }
 }
 
+/* deleteBackward: handles the delete backward platform callback. */
+/* UI: host seam — window and input events. */
 - (void)deleteBackward {
   [self sendSpecialKey:TOKUI_KEY_BACKSPACE];
 }
@@ -437,21 +495,33 @@ static int touch_slot(UITouch *touch, int allocate) {
 /* UITextInputTraits: raw typing, no autocorrect rewriting
  * what the app receives (apps do their own editing). */
 - (UIKeyboardType)keyboardType { return UIKeyboardTypeDefault; }
+/* autocorrectionType: handles the autocorrection type platform callback. */
+/* UI: host seam — window and input events. */
 - (UITextAutocorrectionType)autocorrectionType {
   return UITextAutocorrectionTypeNo;
 }
+/* autocapitalizationType: handles the autocapitalization type platform callback. */
+/* UI: host seam — window and input events. */
 - (UITextAutocapitalizationType)autocapitalizationType {
   return UITextAutocapitalizationTypeNone;
 }
+/* spellCheckingType: handles the spell checking type platform callback. */
+/* UI: host seam — window and input events. */
 - (UITextSpellCheckingType)spellCheckingType {
   return UITextSpellCheckingTypeNo;
 }
+/* smartQuotesType: handles the smart quotes type platform callback. */
+/* UI: host seam — window and input events. */
 - (UITextSmartQuotesType)smartQuotesType {
   return UITextSmartQuotesTypeNo;
 }
+/* smartDashesType: handles the smart dashes type platform callback. */
+/* UI: host seam — window and input events. */
 - (UITextSmartDashesType)smartDashesType {
   return UITextSmartDashesTypeNo;
 }
+/* returnKeyType: handles the return key type platform callback. */
+/* UI: host seam — window and input events. */
 - (UIReturnKeyType)returnKeyType { return UIReturnKeyDefault; }
 
 @end
@@ -460,17 +530,25 @@ static int touch_slot(UITouch *touch, int allocate) {
 @end
 
 @implementation TokuiViewController
+/* loadView: handles the load view platform callback. */
+/* UI: host seam — window and input events. */
 - (void)loadView {
   TokuiView *view = [[TokuiView alloc]
       initWithFrame:[[UIScreen mainScreen] bounds]];
   self.view = view;
   g_view = view;
 }
+/* viewDidLoad: handles the view did load platform callback. */
+/* UI: host seam — window and input events. */
 - (void)viewDidLoad {
   [super viewDidLoad];
   if (g_app) [g_view hostAttach];
 }
+/* prefersStatusBarHidden: handles the prefers status bar hidden platform callback. */
+/* UI: host seam — window and input events. */
 - (BOOL)prefersStatusBarHidden { return g_fs_on != 0; }
+/* prefersHomeIndicatorAutoHidden: handles the prefers home indicator auto hidden platform callback. */
+/* UI: host seam — window and input events. */
 - (BOOL)prefersHomeIndicatorAutoHidden {
   return g_fs_on != 0;
 }
@@ -482,6 +560,8 @@ static int touch_slot(UITouch *touch, int allocate) {
 
 @implementation TokuiAppDelegate
 
+/* application: handles the application platform callback. */
+/* UI: host seam — window and input events. */
 - (BOOL)application:(UIApplication *)application
     didFinishLaunchingWithOptions:(NSDictionary *)options {
   (void)application; (void)options;
@@ -497,6 +577,8 @@ static int touch_slot(UITouch *touch, int allocate) {
   return YES;
 }
 
+/* applicationDidBecomeActive: handles the application did become active platform callback. */
+/* UI: host seam — window and input events. */
 - (void)applicationDidBecomeActive:(UIApplication *)application {
   (void)application;
   TokuiHostEvent ev;
@@ -508,6 +590,8 @@ static int touch_slot(UITouch *touch, int allocate) {
   if (g_view) [g_view setNeedsDisplay];
 }
 
+/* applicationWillResignActive: handles the application will resign active platform callback. */
+/* UI: host seam — window and input events. */
 - (void)applicationWillResignActive:(UIApplication *)application {
   (void)application;
   TokuiHostEvent ev;
@@ -518,6 +602,8 @@ static int touch_slot(UITouch *touch, int allocate) {
   send_event(&ev);
 }
 
+/* applicationWillTerminate: handles the application will terminate platform callback. */
+/* UI: host seam — window and input events. */
 - (void)applicationWillTerminate:(UIApplication *)application {
   (void)application;
   TokuiHostEvent ev;
@@ -535,6 +621,7 @@ __attribute__((weak)) int tokui_ios_entry(void) {
   return 1;
 }
 
+/* main: program entry point. */
 int main(int argc, char *argv[]) {
   @autoreleasepool {
     return UIApplicationMain(
@@ -560,6 +647,8 @@ int tokui_host_run(const char *title, int w, int h,
   return 0;
 }
 
+/* tokui_host_quit: asks the host event loop to quit. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 void tokui_host_quit(void) {
   /* iOS apps do not terminate themselves (App Store rule);
    * deliver QUIT so the app can save state, stay running. */
@@ -571,11 +660,15 @@ void tokui_host_quit(void) {
   send_event(&ev);
 }
 
+/* tokui_host_set_cursor: sets the named host cursor. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 void tokui_host_set_cursor(TokuiHostCursor cursor) {
   g_cursor = cursor; /* touch first; iPad pointer is stage 2 */
   (void)g_cursor;
 }
 
+/* tokui_host_clipboard_get: reads the host clipboard text into a buffer. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 long tokui_host_clipboard_get(char *buf, long cap) {
   /* Note: iOS shows a paste banner / may prompt when reading
    * another app's pasteboard content. */
@@ -589,6 +682,8 @@ long tokui_host_clipboard_get(char *buf, long cap) {
   return need;
 }
 
+/* tokui_host_clipboard_set: sets the host clipboard text. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 int tokui_host_clipboard_set(const char *utf8, long len) {
   if (!utf8 || len < 0) return -1;
   NSString *s = [[NSString alloc] initWithBytes:utf8
@@ -607,6 +702,8 @@ void tokui_host_ios_show_keyboard(int show) {
   [g_view reloadInputViews];
 }
 
+/* tokui_host_ios_safe_area_insets: returns the host ios safe area insets. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 void tokui_host_ios_safe_area_insets(int *left, int *top,
                                      int *right, int *bottom) {
   UIEdgeInsets in = g_view ? [g_view safeAreaInsets]
@@ -618,6 +715,8 @@ void tokui_host_ios_safe_area_insets(int *left, int *top,
   if (bottom) *bottom = (int)lround(in.bottom * scale);
 }
 
+/* tokui_host_ios_keyboard_height: returns the host ios keyboard height. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 int tokui_host_ios_keyboard_height(void) {
   return g_keyboard_height_px;
 }
@@ -657,6 +756,8 @@ static void ios_dialog_finish(int code) {
     : NSObject <UIDocumentPickerDelegate>
 @end
 @implementation TokuiDocumentPickerDelegate
+/* documentPicker: handles the document picker platform callback. */
+/* UI: host seam — window and input events. */
 - (void)documentPicker:
             (UIDocumentPickerViewController *)controller
     didPickDocumentsAtURLs:(NSArray *)urls {
@@ -676,6 +777,8 @@ static void ios_dialog_finish(int code) {
   g_picker_delegate = nil;
   ios_dialog_finish(result);
 }
+/* documentPickerWasCancelled: handles the document picker was cancelled platform callback. */
+/* UI: host seam — window and input events. */
 - (void)documentPickerWasCancelled:
     (UIDocumentPickerViewController *)controller {
   (void)controller;
@@ -684,6 +787,8 @@ static void ios_dialog_finish(int code) {
 }
 @end
 
+/* tokui_host_capabilities: returns the host capability bits. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 int tokui_host_capabilities(void) {
   return TOKUI_HOST_CAP_FULLSCREEN |
          TOKUI_HOST_CAP_OUTPUTS |
@@ -691,6 +796,7 @@ int tokui_host_capabilities(void) {
          TOKUI_HOST_CAP_PLACEMENT;
 }
 
+/* ios_current_output: returns the ios current index output display. */
 static int ios_current_output(void) {
   if (!g_view || ![g_view window] ||
       ![[g_view window] screen])
@@ -700,6 +806,8 @@ static int ios_current_output(void) {
   return idx == NSNotFound ? -1 : (int)idx;
 }
 
+/* tokui_host_fullscreen_set: requests host full-screen on an output. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 int tokui_host_fullscreen_set(int on, int output_id) {
   if (!g_view) return TOKUI_HOST_NOT_READY;
   if (output_id >= (int)[[UIScreen screens] count])
@@ -723,9 +831,13 @@ int tokui_host_fullscreen_set(int on, int output_id) {
   return TOKUI_HOST_OK;
 }
 
+/* tokui_host_output_count: returns how many host outputs there are. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 int tokui_host_output_count(void) {
   return (int)[[UIScreen screens] count];
 }
+/* tokui_host_output_get: reads one host output description. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 int tokui_host_output_get(int index,
                           TokuiHostOutput *out) {
   if (!out || index < 0) return TOKUI_HOST_INVALID;
@@ -750,6 +862,8 @@ int tokui_host_output_get(int index,
   out->current = index == ios_current_output() ? 1 : 0;
   return TOKUI_HOST_OK;
 }
+/* tokui_host_window_placement: reads the host window placement. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 int tokui_host_window_placement(TokuiHostPlacement *out) {
   if (!out) return TOKUI_HOST_INVALID;
   if (!g_view) return TOKUI_HOST_NOT_READY;
@@ -766,6 +880,8 @@ int tokui_host_window_placement(TokuiHostPlacement *out) {
   return TOKUI_HOST_OK;
 }
 
+/* tokui_host_file_dialog: requests a native host file dialog. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 int tokui_host_file_dialog(
     const TokuiHostFileDialogRequest *req,
     int *request_id_out) {
@@ -822,4 +938,9 @@ int tokui_host_file_dialog(
 
 /* Window controls: not wired on this host yet. */
 int tokui_host_minimize(void) { return -1; }
+/* tokui_host_maximize_toggle: toggles the host window between maximised and restored. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 int tokui_host_maximize_toggle(void) { return -1; }
+/* tokui_host_window_op: performs a host window operation. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
+int tokui_host_window_op(int op) { (void)op; return -1; }

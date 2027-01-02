@@ -1,0 +1,87 @@
+// Settings (stage 2): appearance, theme, font, behaviour
+// and profile forms. This static source is the layout
+// contract, showing the default values, and compiles to
+// HTML on its own:
+//   ./tokui examples/settings.tui \
+//     --html /tmp/settings.html \
+//     --ppm /tmp/settings.ppm --w 880 --h 900
+// The native application (settings.tok) generates this
+// same shape from the persisted configuration file
+// (~/.config/tok-ui/settings.conf by default), applies
+// changes live, and writes every committed change back.
+window "Settings" icon=gear {
+  scroll grow=1 id=main-scroll {
+    col pad=4 gap=4 {
+      heading "Settings"
+      panel gap=3 pad=3 {
+        label "Appearance" bold
+        row gap=3 align=center {
+          label "Mode" w=180
+          select "Mode" id=appearance-sel w=240 {
+            item "Dark" sel value=dark
+            item "Light" value=light
+            item "Auto" value=auto
+          }
+          label "Auto follows the system setting." dim wrap
+        }
+        row gap=3 align=center {
+          label "Theme" w=180
+          select "Theme" id=theme-sel w=240 {
+            item "Neutral" sel value=neutral
+            item "Alternate" value=alternate
+          }
+        }
+        row gap=3 align=center {
+          label "Font" w=180
+          radio "Tok Mono" sel name=font value=tok-mono id=font-tok-mono
+          radio "Sightline" name=font value=sightline id=font-sightline
+        }
+        row gap=3 align=center {
+          label "Font size" w=180
+          slider 40 id=font-size w=320
+          label "14 px" id=font-size-label
+        }
+        label "Preview: the quick brown fox jumps over the lazy dog." id=font-preview wrap
+      }
+      panel gap=3 pad=3 {
+        label "Behaviour" bold
+        toggle "Notifications" on id=notifications-toggle
+        toggle "Reduced motion" id=reduced-motion-toggle
+      }
+      panel gap=3 pad=3 {
+        label "Profile" bold
+        row gap=3 align=center {
+          label "Display name" w=180
+          input "Display name" id=display-name value="" w=360
+        }
+        row gap=3 align=center {
+          label "Homepage" w=180
+          input "Homepage" id=homepage value="" w=360
+        }
+        row gap=3 align=center {
+          label "Download folder" w=180
+          input "Download folder" id=download-dir value="" w=360
+        }
+      }
+      row gap=3 align=center {
+        button "Save" primary icon=save id=save-btn
+        button "Reset defaults" danger icon=refresh id=reset-btn
+      }
+      label "Changes apply immediately." dim wrap id=status-text
+      label "Configuration file: ~/.config/tok-ui/settings.conf" dim wrap id=config-path
+    }
+  }
+  dialog "Reset settings?" id=reset-dialog modal {
+    label "Reset every setting to its default value? The configuration file is rewritten." wrap
+    row gap=2 {
+      button "Cancel" id=reset-cancel
+      button "Reset defaults" danger id=reset-confirm
+    }
+  }
+  dialog "Settings error" id=error-dialog modal {
+    label "The configuration file could not be written." id=error-text wrap
+    row gap=2 {
+      button "Close" primary id=error-close
+    }
+  }
+}

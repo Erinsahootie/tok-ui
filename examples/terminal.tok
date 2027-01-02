@@ -1,0 +1,4418 @@
+use "../tokui.tok"
+
+// Terminal (stage 4) as a real native Tok program: no
+// browser, no HTML. This .tok app owns the logic;
+// tokui.tok (the library, in-process) compiles a
+// generated source in the shape of
+// examples/terminal.tui, lays it out, paints RGBA, and
+// runs live interaction. The thin C shim in
+// terminal_host.c owns the Wayland window via
+// hosts/linux_wayland.c, the shell sessions, the
+// clipboard seams, the bell, link opening, the
+// preferences file, and the optional assistant endpoint
+// request. Full documentation, including the feature
+// comparison with xfce4-terminal and the honest gaps,
+// is in docs/terminal.md.
+//
+// Up to eight tabs, each a real shell process ($SHELL
+// when executable, otherwise /bin/sh) on a
+// pseudo-terminal when forkpty is available, otherwise
+// on plain pipes; the session line in the window states
+// which one is in use, because a pipe session is not a
+// terminal. It is a command-at-a-time terminal, not a
+// full terminal emulator: one command line runs at a
+// time, ANSI escape sequences are stripped from output
+// (OSC title/directory and BEL are captured as shell
+// integration), full-screen and interactive programs
+// are not supported, and a command that runs past the
+// 20 second timeout is interrupted (the session is
+// restarted, and labelled, if it does not recover).
+// Per tab: scrollback with literal case-insensitive
+// search and highlighting, line selection by mouse drag
+// or keyboard with copy and paste (paste is inserted,
+// never run; multi-line paste is cut to its first
+// line), command history with Up/Down recall, the
+// shell-reported working directory and window title,
+// and the last exit status. Font family (Tok Mono or
+// Sightline), font size (glyph scale 1..4), six colour
+// schemes, and visual/audible bell toggles persist to
+// the preferences file. Resize rewraps scrollback,
+// keeps the scroll fraction, and reports columns/rows
+// to the pseudo-terminal. Shortcuts: Ctrl+Shift+T/W
+// tabs, Ctrl+PageUp/PageDown switch, Ctrl+Shift+F find,
+// Ctrl+Shift+C/V copy/paste, Ctrl+Shift+A select all,
+// Ctrl+Shift+Up/Down extend selection, Ctrl+L clear,
+// Ctrl+C clear line. Right-click opens the context
+// menu; Ctrl+click opens a detected http/https/mailto
+// link. Transparency is not offered: the host buffer is
+// opaque, and the preferences panel says so. Built-in
+// commands: clear, history, help, and exit (closes the
+// tab when another remains). Everything else, including
+// cd, runs in the shell, so directory and environment
+// changes persist per tab.
+//
+// Assistant (local-first): explain the last error,
+// suggest a command, summarize the last output, and
+// draft a command from a plain-language request. With no
+// endpoint configured these are deterministic local
+// heuristics and are labelled as such; nothing is sent
+// anywhere. Setting TOK_UI_AI_URL (and optionally
+// TOK_UI_AI_KEY, a bearer token read from the environment
+// only, never compiled in, displayed, or logged) enables
+// an endpoint the host shim posts to only when the user
+// explicitly asks the assistant for help; the panel
+// states the endpoint host and that rule. If the
+// endpoint fails or is unsupported, the local heuristic
+// result is shown and labelled with the failure. A
+// suggestion is never run automatically: reviewing or
+// drafting one opens a confirmation dialog showing the
+// exact command (with a warning for destructive-looking
+// commands), and only its Run button executes it. Edit
+// fills the input without running; Cancel does nothing.
+//
+//   Tok -> C   tm_host_run / tm_host_quit / tm_memcpy
+//              tm_shell_start / tm_shell_run /
+//              tm_shell_mode / tm_shell_name /
+//              tm_shell_stop / tm_shell_select /
+//              tm_shell_tab_mode / tm_shell_stop_all /
+//              tm_shell_resize / tm_clipboard_set /
+//              tm_clipboard_get / tm_bell /
+//              tm_open_url / tm_prefs_path /
+//              tm_prefs_load / tm_prefs_save /
+//              tm_ai_status / tm_ai_label /
+//              tm_ai_has_key / tm_ai_request /
+//              tm_ai_disable / tm_home
+//   C -> Tok   tm_app_render / tm_app_event /
+//              tm_app_resize (export fn)
+//
+// Build + run (Linux/Wayland):
+//   sh examples/build-terminal.sh, then ./terminal
+// Headless wiring proof (real shells, local heuristics
+// forced, scratch preferences, no endpoint contacted,
+// no browser opened):
+//   ./terminal --selftest
+// Run one command without a window:
+//   ./terminal --run "echo hello"
+// Draft a command without running it:
+//   ./terminal --draft "list files"
+// Session, assistant and preference configuration:
+//   ./terminal --show
+// Headless render: ./terminal --ppm /tmp/terminal.ppm
+// An optional path argument is the starting directory.
+
+extern fn tm_host_run(title:[]u8, w:i64, h:i64) -> i64 !io
+extern fn tm_host_quit() -> i64 !io
+extern fn tm_host_minimize() -> i64 !io
+extern fn tm_host_maximize_toggle() -> i64 !io
+extern fn tm_memcpy(dst:i64, src:[]u8) -> i64 !io
+extern fn tm_shell_start(dir:[]u8) -> i64 !io
+extern fn tm_shell_run(cmd:[]u8, timeout_ms:i64,
+                       buf:[]u8) -> i64 !io
+extern fn tm_shell_mode() -> i64 !io
+extern fn tm_shell_name(buf:[]u8) -> i64 !io
+extern fn tm_shell_stop() -> i64 !io
+extern fn tm_clipboard_set(text:[]u8) -> i64 !io
+extern fn tm_ai_status() -> i64 !io
+extern fn tm_ai_label(buf:[]u8) -> i64 !io
+extern fn tm_ai_has_key() -> i64 !io
+extern fn tm_ai_request(kind:[]u8, prompt:[]u8,
+                        buf:[]u8) -> i64 !io
+extern fn tm_ai_disable() -> i64 !io
+extern fn tm_home(buf:[]u8) -> i64 !io
+extern fn tm_shell_select(tab:i64) -> i64 !io
+extern fn tm_shell_tab_mode(tab:i64) -> i64 !io
+extern fn tm_shell_stop_all() -> i64 !io
+extern fn tm_shell_resize(cols:i64, rows:i64) -> i64 !io
+extern fn tm_clipboard_get(buf:[]u8) -> i64 !io
+extern fn tm_bell(audible:i64) -> i64 !io
+extern fn tm_open_url(url:[]u8) -> i64 !io
+extern fn tm_set_no_open(on:i64) -> i64 !io
+extern fn tm_prefs_path(buf:[]u8) -> i64 !io
+extern fn tm_prefs_load(buf:[]u8) -> i64 !io
+extern fn tm_prefs_save(text:[]u8) -> i64 !io
+extern fn tm_prefs_set_path(path:[]u8) -> i64 !io
+
+tm_w := 1280
+tm_h := 800
+tm_compiled := false
+tm_selftest_mode := false
+tm_last_control := 0
+tm_light := false
+tm_timeout_ms := 20000
+
+// Session state. mode: 0 none, 1 pseudo-terminal,
+// 2 pipes (mirrors terminal_host.c).
+tm_mode := 0
+tm_shell_buf := alloc(u8, 512)
+tm_shell_len := 0
+tm_cwd_buf := alloc(u8, 2048)
+tm_cwd_len := 0
+tm_start_buf := alloc(u8, 2048)
+tm_start_len := 0
+tm_last_exit := 0
+tm_have_last := false
+tm_last_cmd_buf := alloc(u8, 1024)
+tm_last_cmd_len := 0
+tm_last_out_buf := alloc(u8, 32768)
+tm_last_out_len := 0
+tm_run_buf := alloc(u8, 65536)
+
+// Scrollback: lines in a pool, oldest dropped in halves
+// when the pool or line table fills (stated in the
+// status line when it happens).
+tm_sb_pool := alloc(u8, 131072)
+tm_sb_pool_n := 0
+tm_sb_off := alloc(i64, 1024)
+tm_sb_len := alloc(i64, 1024)
+tm_sb_n := 0
+tm_sb_trimmed := false
+
+// Command history, most recent last.
+tm_hist_pool := alloc(u8, 16384)
+tm_hist_pool_n := 0
+tm_hist_off := alloc(i64, 128)
+tm_hist_len := alloc(i64, 128)
+tm_hist_n := 0
+tm_hist_nav := -1
+tm_hist_saved_buf := alloc(u8, 1024)
+tm_hist_saved_len := 0
+
+// Widget state preserved across recompiles.
+tm_cmd_buf := alloc(u8, 1024)
+tm_cmd_len := 0
+tm_nl_buf := alloc(u8, 1024)
+tm_nl_len := 0
+tm_focus_buf := alloc(u8, 128)
+tm_focus_len := 0
+tm_status_buf := alloc(u8, 512)
+tm_status_len := 0
+tm_down_buf := alloc(u8, 128)
+tm_down_len := 0
+
+// Assistant state.
+tm_ai_buf := alloc(u8, 8192)
+tm_ai_len := 0
+tm_ai_source_buf := alloc(u8, 512)
+tm_ai_source_len := 0
+tm_suggest_buf := alloc(u8, 1024)
+tm_suggest_len := 0
+tm_pending_buf := alloc(u8, 1024)
+tm_pending_len := 0
+tm_want_confirm := false
+tm_ai_resp_buf := alloc(u8, 8192)
+tm_prompt_buf := alloc(u8, 8192)
+tm_prompt_n := 0
+
+tm_copy_buf := alloc(u8, 65536)
+tm_copy_len := 0
+tm_src := alloc(u8, 131072)
+tm_src_n := 0
+tm_scratch := alloc(u8, 8192)
+tm_b_n := 0
+tm_num_buf := alloc(u8, 24)
+tm_num_tmp := alloc(u8, 24)
+tm_ch_buf := alloc(u8, 8)
+tm_gen_tmp := alloc(u8, 2048)
+tm_label_buf := alloc(u8, 600)
+tm_keep_buf := alloc(u8, 8192)
+tm_cmd_copy := alloc(u8, 1024)
+tm_first_buf := alloc(u8, 256)
+tm_last_line_buf := alloc(u8, 256)
+tm_dist_prev := alloc(i64, 32)
+tm_dist_cur := alloc(i64, 32)
+tm_source_copy := alloc(u8, 512)
+
+// ---- small string helpers (tm_ prefix: one namespace) ----
+
+// tm_shell: terminal — returns the shell program name for new
+// sessions.
+fn tm_shell() -> []u8 {
+  ret sub(tm_shell_buf, 0, tm_shell_len)
+}
+// tm_cwd: terminal — returns the current directory.
+fn tm_cwd() -> []u8 { ret sub(tm_cwd_buf, 0, tm_cwd_len) }
+// tm_start_dir: terminal — returns the starting directory for new
+// sessions.
+fn tm_start_dir() -> []u8 {
+  ret sub(tm_start_buf, 0, tm_start_len)
+}
+// tm_last_cmd: terminal — returns the last command run.
+fn tm_last_cmd() -> []u8 {
+  ret sub(tm_last_cmd_buf, 0, tm_last_cmd_len)
+}
+// tm_last_out: terminal — returns the output of the last command.
+fn tm_last_out() -> []u8 {
+  ret sub(tm_last_out_buf, 0, tm_last_out_len)
+}
+// tm_cmd_text: terminal — returns the command text.
+fn tm_cmd_text() -> []u8 { ret sub(tm_cmd_buf, 0, tm_cmd_len) }
+// tm_nl_text: terminal — returns the newline text.
+fn tm_nl_text() -> []u8 { ret sub(tm_nl_buf, 0, tm_nl_len) }
+// tm_status: terminal — returns the status-bar text.
+fn tm_status() -> []u8 {
+  ret sub(tm_status_buf, 0, tm_status_len)
+}
+// tm_ai_text: terminal — returns the assistant text.
+fn tm_ai_text() -> []u8 { ret sub(tm_ai_buf, 0, tm_ai_len) }
+// tm_ai_source: terminal — builds the interface source for the
+// assistant.
+fn tm_ai_source() -> []u8 {
+  ret sub(tm_ai_source_buf, 0, tm_ai_source_len)
+}
+// tm_suggestion: terminal — returns the suggestion.
+fn tm_suggestion() -> []u8 {
+  ret sub(tm_suggest_buf, 0, tm_suggest_len)
+}
+// tm_pending: terminal — returns the pending command.
+fn tm_pending() -> []u8 {
+  ret sub(tm_pending_buf, 0, tm_pending_len)
+}
+
+// tm_set_buf: terminal — sets the buffer.
+fn tm_set_buf(buf:[]u8, s:[]u8) -> i64 {
+  n := len(s)
+  if n > len(buf) { n = len(buf) }
+  for i in 0..n { buf[i] = s[i] }
+  ret n
+}
+// tm_set_status: terminal — sets the status.
+fn tm_set_status(s:[]u8) {
+  tm_status_len = tm_set_buf(tm_status_buf, s)
+  if tm_compiled { tu_set_text("status-text", tm_status()) }
+}
+// tm_set_focus_id: terminal — sets the focus id.
+// UI: focus elements.
+fn tm_set_focus_id(s:[]u8) {
+  tm_focus_len = tm_set_buf(tm_focus_buf, s)
+}
+// tm_focus_id: terminal — focuses the id.
+// UI: focus elements.
+fn tm_focus_id() -> []u8 {
+  if tm_focus_len == 0 { ret "cmd-input" }
+  ret sub(tm_focus_buf, 0, tm_focus_len)
+}
+// tm_trim: terminal — returns text with surrounding whitespace
+// trimmed.
+fn tm_trim(s:[]u8) -> []u8 {
+  a := 0
+  b := len(s)
+  for a < b && (s[a] == ' ' || s[a] == '\t' ||
+                s[a] == '\r' || s[a] == '\n') { a += 1 }
+  for b > a && (s[b - 1] == ' ' || s[b - 1] == '\t' ||
+                s[b - 1] == '\r' || s[b - 1] == '\n') {
+    b -= 1
+  }
+  ret sub(s, a, b)
+}
+// tm_lower: terminal — returns the lowercase form of a byte.
+fn tm_lower(c:u8) -> u8 {
+  if c >= 'A' && c <= 'Z' { ret u8(i64(c) + 32) }
+  ret c
+}
+// Case-insensitive substring search; needle is lowercase.
+fn tm_find_ci(hay:[]u8, needle:[]u8) -> i64 {
+  if len(needle) == 0 { ret 0 }
+  if len(needle) > len(hay) { ret -1 }
+  for i in 0..len(hay) - len(needle) + 1 {
+    ok := true
+    for j in 0..len(needle) {
+      if tm_lower(hay[i + j]) != needle[j] { ok = false }
+    }
+    if ok { ret i }
+  }
+  ret -1
+}
+// tm_contains_ci: terminal — returns the contains ci.
+fn tm_contains_ci(hay:[]u8, needle:[]u8) -> bool {
+  ret tm_find_ci(hay, needle) >= 0
+}
+// tm_contains: terminal — returns the contains.
+fn tm_contains(hay:[]u8, needle:[]u8) -> bool {
+  if len(needle) == 0 { ret true }
+  if len(needle) > len(hay) { ret false }
+  for i in 0..len(hay) - len(needle) + 1 {
+    ok := true
+    for j in 0..len(needle) {
+      if hay[i + j] != needle[j] { ok = false }
+    }
+    if ok { ret true }
+  }
+  ret false
+}
+// tm_starts: terminal — returns the prefix.
+fn tm_starts(s:[]u8, prefix:[]u8) -> bool {
+  if len(prefix) > len(s) { ret false }
+  for i in 0..len(prefix) {
+    if s[i] != prefix[i] { ret false }
+  }
+  ret true
+}
+// tm_i64_text: terminal — formats an integer into a buffer and returns
+// it as text.
+fn tm_i64_text(buf:[]u8, n:i64) -> []u8 {
+  if n == 0 { buf[0] = '0'; ret sub(buf, 0, 1) }
+  neg := false
+  if n < 0 { neg = true; n = 0 - n }
+  tmp := tm_num_tmp
+  k := 0
+  for n > 0 {
+    tmp[k] = u8(48 + n % 10)
+    k += 1
+    n = n / 10
+  }
+  m := 0
+  if neg { buf[m] = '-'; m += 1 }
+  for k > 0 { k -= 1; buf[m] = tmp[k]; m += 1 }
+  ret sub(buf, 0, m)
+}
+// Builder into tm_scratch; copy the result out before
+// building anything else.
+fn tm_b_reset() { tm_b_n = 0 }
+// tm_b_add: terminal — appends text to the byte buffer being built.
+fn tm_b_add(s:[]u8) {
+  for i in 0..len(s) {
+    if tm_b_n < 8192 {
+      tm_scratch[tm_b_n] = s[i]
+      tm_b_n += 1
+    }
+  }
+}
+// tm_b_addi: terminal — appends an integer to the byte buffer being
+// built.
+fn tm_b_addi(n:i64) {
+  tm_b_add(tm_i64_text(tm_num_buf, n))
+}
+// tm_b_text: terminal — returns the byte buffer text.
+fn tm_b_text() -> []u8 { ret sub(tm_scratch, 0, tm_b_n) }
+
+// tm_mode_text: terminal — returns the mode text.
+fn tm_mode_text() -> []u8 {
+  if tm_mode == 1 { ret "PTY shell session: " }
+  if tm_mode == 2 {
+    ret "Pipe shell session (not a terminal): "
+  }
+  ret "No shell session: "
+}
+// tm_session_label: terminal — returns the session label.
+// UI: session label elements.
+fn tm_session_label() -> []u8 {
+  tm_b_reset()
+  tm_b_add(tm_mode_text())
+  tm_b_add(tm_shell())
+  ret tm_b_text()
+}
+
+// ---- scrollback ----
+
+// tm_sb_line: terminal — returns one scrollback line.
+fn tm_sb_line(i:i64) -> []u8 {
+  ret sub(tm_sb_pool, tm_sb_off[i],
+          tm_sb_off[i] + tm_sb_len[i])
+}
+// tm_sb_trim: terminal — trims the scrollback.
+fn tm_sb_trim() {
+  // Drop the oldest half and compact the pool in place;
+  // destinations are always before sources.
+  drop := tm_sb_n / 2
+  if drop <= 0 { drop = 1 }
+  used := 0
+  i := drop
+  for i < tm_sb_n {
+    line := tm_sb_line(i)
+    off := used
+    for j in 0..len(line) {
+      tm_sb_pool[used] = line[j]
+      used += 1
+    }
+    tm_sb_off[i - drop] = off
+    tm_sb_len[i - drop] = len(line)
+    i += 1
+  }
+  tm_sb_n -= drop
+  tm_sb_pool_n = used
+  tm_sb_trimmed = true
+}
+// tm_sb_add: terminal — appends text to the scrollback.
+fn tm_sb_add(s:[]u8) {
+  line := s
+  if len(line) > 1024 { line = sub(line, 0, 1024) }
+  if tm_sb_n >= 1024 || tm_sb_pool_n + len(line) > 131072 {
+    tm_sb_trim()
+  }
+  if tm_sb_n >= 1024 { ret }
+  tm_sb_off[tm_sb_n] = tm_sb_pool_n
+  tm_sb_len[tm_sb_n] = len(line)
+  for i in 0..len(line) {
+    tm_sb_pool[tm_sb_pool_n] = line[i]
+    tm_sb_pool_n += 1
+  }
+  tm_sb_n += 1
+}
+// Append multi-line output, capping appended lines so one
+// huge command cannot flood the transcript.
+fn tm_sb_add_output(out:[]u8) {
+  pos := 0
+  added := 0
+  for pos < len(out) {
+    start := pos
+    for pos < len(out) && out[pos] != '\n' { pos += 1 }
+    if added >= 1000 {
+      tm_sb_add("[further output lines omitted from scrollback]")
+      ret
+    }
+    tm_sb_add(sub(out, start, pos))
+    added += 1
+    pos += 1
+  }
+}
+// tm_sb_contains: terminal — reports whether the scrollback contains
+// text.
+fn tm_sb_contains(needle:[]u8) -> bool {
+  for i in 0..tm_sb_n {
+    if tm_contains(tm_sb_line(i), needle) { ret true }
+  }
+  ret false
+}
+// tm_sb_clear: terminal — clears the scrollback.
+fn tm_sb_clear() {
+  tm_sb_n = 0
+  tm_sb_pool_n = 0
+  tm_sb_trimmed = false
+}
+
+// ---- history ----
+
+// tm_hist_line: terminal — returns one command-history line.
+fn tm_hist_line(i:i64) -> []u8 {
+  ret sub(tm_hist_pool, tm_hist_off[i],
+          tm_hist_off[i] + tm_hist_len[i])
+}
+// tm_hist_add: terminal — appends a command to the command history.
+fn tm_hist_add(cmd:[]u8) {
+  if len(cmd) == 0 { ret }
+  if tm_hist_n > 0 && eq(tm_hist_line(tm_hist_n - 1), cmd) {
+    ret
+  }
+  line := cmd
+  if len(line) > 512 { line = sub(line, 0, 512) }
+  if tm_hist_n >= 128 ||
+     tm_hist_pool_n + len(line) > 16384 {
+    // Drop the oldest half, compacting like scrollback.
+    drop := tm_hist_n / 2
+    if drop <= 0 { drop = 1 }
+    used := 0
+    i := drop
+    for i < tm_hist_n {
+      entry := tm_hist_line(i)
+      off := used
+      for j in 0..len(entry) {
+        tm_hist_pool[used] = entry[j]
+        used += 1
+      }
+      tm_hist_off[i - drop] = off
+      tm_hist_len[i - drop] = len(entry)
+      i += 1
+    }
+    tm_hist_n -= drop
+    tm_hist_pool_n = used
+  }
+  if tm_hist_n >= 128 { ret }
+  tm_hist_off[tm_hist_n] = tm_hist_pool_n
+  tm_hist_len[tm_hist_n] = len(line)
+  for i in 0..len(line) {
+    tm_hist_pool[tm_hist_pool_n] = line[i]
+    tm_hist_pool_n += 1
+  }
+  tm_hist_n += 1
+}
+
+
+// ---- preferences, colour schemes, tabs, search,
+// selection and links (stage 4) ----
+//
+// Preferences persist to the host preferences file
+// (key=value text; the host owns the path and the atomic
+// write). Colour schemes drive the tok-ui token ramp;
+// font family is the two house fonts and font size is the
+// glyph scale (size= on scrollback labels). Transparency
+// is deliberately absent: the host paints an opaque
+// buffer, and the preferences panel says so.
+
+tm_scheme := 0
+tm_font_id := 0
+tm_font_scale := 2
+tm_bell_visual := true
+tm_bell_audible := false
+tm_bell_flash := false
+tm_last_bell := 0
+tm_prefs_open := false
+tm_search_open := false
+tm_search_buf := alloc(u8, 256)
+tm_search_len := 0
+tm_search_cur := -1
+tm_sel_anchor := -1
+tm_sel_end := -1
+tm_selecting := false
+tm_title_buf := alloc(u8, 512)
+tm_title_len := 0
+tm_link_buf := alloc(u8, 2048)
+tm_link_len := 0
+tm_paste_buf := alloc(u8, 8192)
+tm_prefs_buf := alloc(u8, 4096)
+tm_scroll_target := -2
+tm_keep_scroll := false
+tm_keep_frac := 1000
+tm_last_cols := 0
+tm_last_rows := 0
+
+// Scheme table: bg surface hover border text dim accent
+// deep sel search link, plus light flag. Index order is
+// the preferences select order; names persist.
+tm_sc_bg := alloc(i64, 6)
+tm_sc_surface := alloc(i64, 6)
+tm_sc_hover := alloc(i64, 6)
+tm_sc_border := alloc(i64, 6)
+tm_sc_text := alloc(i64, 6)
+tm_sc_dim := alloc(i64, 6)
+tm_sc_accent := alloc(i64, 6)
+tm_sc_deep := alloc(i64, 6)
+tm_sc_sel := alloc(i64, 6)
+tm_sc_search := alloc(i64, 6)
+tm_sc_link := alloc(i64, 6)
+tm_sc_light := alloc(i64, 6)
+tm_sc_ready := false
+
+// tm_schemes_init: terminal — initialises the colour schemes.
+fn tm_schemes_init() {
+  if tm_sc_ready { ret }
+  tm_sc_ready = true
+  // 0 Midnight (dark)
+  tm_sc_bg[0] = 0x10131A; tm_sc_surface[0] = 0x171B24
+  tm_sc_hover[0] = 0x222938; tm_sc_border[0] = 0x2E3648
+  tm_sc_text[0] = 0xE6E9F0; tm_sc_dim[0] = 0x9AA3B2
+  tm_sc_accent[0] = 0x5B8CFF; tm_sc_deep[0] = 0x0A0C10
+  tm_sc_sel[0] = 0x2B4A8A; tm_sc_search[0] = 0x6B5A1E
+  tm_sc_link[0] = 0x7FD4FF; tm_sc_light[0] = 0
+  // 1 Daylight (light)
+  tm_sc_bg[1] = 0xF7F7F2; tm_sc_surface[1] = 0xFFFFFF
+  tm_sc_hover[1] = 0xE8E8E0; tm_sc_border[1] = 0xC9C9BE
+  tm_sc_text[1] = 0x1F2430; tm_sc_dim[1] = 0x5A6270
+  tm_sc_accent[1] = 0x2563EB; tm_sc_deep[1] = 0xFFFFFF
+  tm_sc_sel[1] = 0xB9D2F7; tm_sc_search[1] = 0xF7E08A
+  tm_sc_link[1] = 0x0B5FA5; tm_sc_light[1] = 1
+  // 2 Solarized Dark
+  tm_sc_bg[2] = 0x002B36; tm_sc_surface[2] = 0x073642
+  tm_sc_hover[2] = 0x0E4453; tm_sc_border[2] = 0x155263
+  tm_sc_text[2] = 0xA8B8B8; tm_sc_dim[2] = 0x657B83
+  tm_sc_accent[2] = 0x268BD2; tm_sc_deep[2] = 0x00212B
+  tm_sc_sel[2] = 0x14586E; tm_sc_search[2] = 0x6E5A14
+  tm_sc_link[2] = 0x2AA198; tm_sc_light[2] = 0
+  // 3 Solarized Light
+  tm_sc_bg[3] = 0xFDF6E3; tm_sc_surface[3] = 0xEEE8D5
+  tm_sc_hover[3] = 0xE4DCC4; tm_sc_border[3] = 0xD3C8A8
+  tm_sc_text[3] = 0x42565E; tm_sc_dim[3] = 0x7A8A8F
+  tm_sc_accent[3] = 0x268BD2; tm_sc_deep[3] = 0xFDF6E3
+  tm_sc_sel[3] = 0xBFE0EA; tm_sc_search[3] = 0xF2D06B
+  tm_sc_link[3] = 0x0E6E8C; tm_sc_light[3] = 1
+  // 4 Forest (dark)
+  tm_sc_bg[4] = 0x0E1A12; tm_sc_surface[4] = 0x16261B
+  tm_sc_hover[4] = 0x1F3526; tm_sc_border[4] = 0x2C4A35
+  tm_sc_text[4] = 0xDDE8DC; tm_sc_dim[4] = 0x93A894
+  tm_sc_accent[4] = 0x3FA46A; tm_sc_deep[4] = 0x08110B
+  tm_sc_sel[4] = 0x245C3A; tm_sc_search[4] = 0x6B5A1E
+  tm_sc_link[4] = 0x8FE3B0; tm_sc_light[4] = 0
+  // 5 Amber (dark)
+  tm_sc_bg[5] = 0x1A1206; tm_sc_surface[5] = 0x261A0A
+  tm_sc_hover[5] = 0x37260F; tm_sc_border[5] = 0x4A3517
+  tm_sc_text[5] = 0xFFC46B; tm_sc_dim[5] = 0xB98A4A
+  tm_sc_accent[5] = 0xFF9F1C; tm_sc_deep[5] = 0x120C04
+  tm_sc_sel[5] = 0x6E4510; tm_sc_search[5] = 0x7A6214
+  tm_sc_link[5] = 0xFFD98A; tm_sc_light[5] = 0
+}
+
+// tm_scheme_name: terminal — returns the colour scheme name.
+// UI: scheme elements.
+fn tm_scheme_name(i:i64) -> []u8 {
+  if i == 1 { ret "daylight" }
+  if i == 2 { ret "solarized-dark" }
+  if i == 3 { ret "solarized-light" }
+  if i == 4 { ret "forest" }
+  if i == 5 { ret "amber" }
+  ret "midnight"
+}
+// tm_scheme_label: terminal — returns the colour scheme label.
+// UI: scheme label elements.
+fn tm_scheme_label(i:i64) -> []u8 {
+  if i == 1 { ret "Daylight" }
+  if i == 2 { ret "Solarized Dark" }
+  if i == 3 { ret "Solarized Light" }
+  if i == 4 { ret "Forest" }
+  if i == 5 { ret "Amber" }
+  ret "Midnight"
+}
+// tm_scheme_index: terminal — returns the colour scheme index.
+fn tm_scheme_index(name:[]u8) -> i64 {
+  for i in 0..6 {
+    if eq(name, tm_scheme_name(i)) { ret i }
+  }
+  ret -1
+}
+// tm_hex6: terminal — formats a colour as six hex digits into a
+// buffer.
+fn tm_hex6(buf:[]u8, v:i64) -> []u8 {
+  digits := "0123456789ABCDEF"
+  buf[0] = '#'
+  for i in 0..6 {
+    shift := 20 - i * 4
+    buf[1 + i] = digits[(v / (1 << shift)) % 16]
+  }
+  ret sub(buf, 0, 7)
+}
+// tm_apply_scheme: terminal — applies the colour scheme.
+// UI: scheme elements.
+fn tm_apply_scheme() {
+  tm_schemes_init()
+  i := tm_scheme
+  if i < 0 || i > 5 { i = 0 }
+  tu_mode(tm_sc_light[i])
+  tu_token("bg", tm_sc_bg[i])
+  tu_token("surface", tm_sc_surface[i])
+  tu_token("hover", tm_sc_hover[i])
+  tu_token("border", tm_sc_border[i])
+  tu_token("divider", tm_sc_border[i])
+  tu_token("text", tm_sc_text[i])
+  tu_token("dim", tm_sc_dim[i])
+  tu_token("accent", tm_sc_accent[i])
+  tu_token("secondary", tm_sc_accent[i])
+  tu_token("highlight", tm_sc_link[i])
+  tu_token("link", tm_sc_link[i])
+  tu_token("deep", tm_sc_deep[i])
+  tm_light = tm_sc_light[i] == 1
+  tu_set_font(tm_font_id)
+}
+
+// Preferences text: one key=value per line. Unknown keys
+// are ignored on load so newer files stay readable.
+fn tm_prefs_persist() !io {
+  tm_b_reset()
+  tm_b_add("# tok-ui terminal preferences\nscheme=")
+  tm_b_add(tm_scheme_name(tm_scheme))
+  tm_b_add("\nfont=")
+  if tm_font_id == 1 { tm_b_add("sightline") }
+  else { tm_b_add("tok-mono") }
+  tm_b_add("\nsize=")
+  tm_b_addi(tm_font_scale)
+  tm_b_add("\nbell_visual=")
+  if tm_bell_visual { tm_b_add("1") } else { tm_b_add("0") }
+  tm_b_add("\nbell_audible=")
+  if tm_bell_audible { tm_b_add("1") } else { tm_b_add("0") }
+  tm_b_add("\n")
+  if tm_prefs_save(tm_b_text()) != 0 {
+    tm_set_status("Preferences could not be written; the change applies to this session only.")
+  }
+}
+// tm_pref_value: terminal — returns the preference value.
+fn tm_pref_value(text:[]u8, key:[]u8) -> []u8 {
+  pos := 0
+  for pos < len(text) {
+    start := pos
+    for pos < len(text) && text[pos] != '\n' { pos += 1 }
+    line := sub(text, start, pos)
+    pos += 1
+    if tm_starts(line, key) && len(line) > len(key) &&
+       line[len(key)] == '=' {
+      ret tm_trim(sub(line, len(key) + 1, len(line)))
+    }
+  }
+  ret ""
+}
+// tm_prefs_read: terminal — reads the preferences.
+fn tm_prefs_read() !io {
+  n := tm_prefs_load(tm_prefs_buf)
+  if n <= 0 { ret }
+  text := sub(tm_prefs_buf, 0, n)
+  v := tm_pref_value(text, "scheme")
+  idx := tm_scheme_index(v)
+  if idx >= 0 { tm_scheme = idx }
+  v = tm_pref_value(text, "font")
+  if eq(v, "sightline") { tm_font_id = 1 }
+  else if eq(v, "tok-mono") { tm_font_id = 0 }
+  v = tm_pref_value(text, "size")
+  if len(v) == 1 && v[0] >= '1' && v[0] <= '4' {
+    tm_font_scale = i64(v[0] - '0')
+  }
+  v = tm_pref_value(text, "bell_visual")
+  if eq(v, "0") { tm_bell_visual = false }
+  else if eq(v, "1") { tm_bell_visual = true }
+  v = tm_pref_value(text, "bell_audible")
+  if eq(v, "1") { tm_bell_audible = true }
+  else if eq(v, "0") { tm_bell_audible = false }
+}
+
+// ---- tabs: eight slots, each with its own shell
+// session in the host and its own scrollback, history,
+// directory, title and last command here. The active
+// tab's state lives in the tm_* globals above; switching
+// saves and loads whole slots. ----
+
+tm_tab := 0
+tm_tab_alive := alloc(i64, 8)
+tm_tab_mode := alloc(i64, 8)
+tm_tab_exit := alloc(i64, 8)
+tm_tab_have := alloc(i64, 8)
+tm_tab_sb_pool := alloc(u8, 1048576)
+tm_tab_sb_off := alloc(i64, 8192)
+tm_tab_sb_len := alloc(i64, 8192)
+tm_tab_sb_n := alloc(i64, 8)
+tm_tab_sb_pool_n := alloc(i64, 8)
+tm_tab_hist_pool := alloc(u8, 131072)
+tm_tab_hist_off := alloc(i64, 1024)
+tm_tab_hist_len := alloc(i64, 1024)
+tm_tab_hist_n := alloc(i64, 8)
+tm_tab_hist_pool_n := alloc(i64, 8)
+tm_tab_cwd := alloc(u8, 16384)
+tm_tab_cwd_len := alloc(i64, 8)
+tm_tab_title := alloc(u8, 4096)
+tm_tab_title_len := alloc(i64, 8)
+tm_tab_cmd := alloc(u8, 8192)
+tm_tab_cmd_len := alloc(i64, 8)
+tm_tab_lastcmd := alloc(u8, 8192)
+tm_tab_lastcmd_len := alloc(i64, 8)
+tm_tab_lastout := alloc(u8, 262144)
+tm_tab_lastout_len := alloc(i64, 8)
+
+// tm_copy_into: terminal — copies the into.
+fn tm_copy_into(dst:[]u8, off:i64, src:[]u8) {
+  for i in 0..len(src) { dst[off + i] = src[i] }
+}
+// tm_tab_save: terminal — saves the current terminal tab state.
+// UI: tab elements.
+fn tm_tab_save() {
+  i := tm_tab
+  tm_tab_alive[i] = 1
+  tm_tab_mode[i] = tm_mode
+  tm_tab_exit[i] = tm_last_exit
+  if tm_have_last { tm_tab_have[i] = 1 }
+  else { tm_tab_have[i] = 0 }
+  tm_tab_sb_n[i] = tm_sb_n
+  tm_tab_sb_pool_n[i] = tm_sb_pool_n
+  tm_copy_into(tm_tab_sb_pool, i * 131072,
+               sub(tm_sb_pool, 0, tm_sb_pool_n))
+  for j in 0..1024 {
+    tm_tab_sb_off[i * 1024 + j] = tm_sb_off[j]
+    tm_tab_sb_len[i * 1024 + j] = tm_sb_len[j]
+  }
+  tm_tab_hist_n[i] = tm_hist_n
+  tm_tab_hist_pool_n[i] = tm_hist_pool_n
+  tm_copy_into(tm_tab_hist_pool, i * 16384,
+               sub(tm_hist_pool, 0, tm_hist_pool_n))
+  for j in 0..128 {
+    tm_tab_hist_off[i * 128 + j] = tm_hist_off[j]
+    tm_tab_hist_len[i * 128 + j] = tm_hist_len[j]
+  }
+  tm_tab_cwd_len[i] = tm_cwd_len
+  tm_copy_into(tm_tab_cwd, i * 2048, tm_cwd())
+  tm_tab_title_len[i] = tm_title_len
+  tm_copy_into(tm_tab_title, i * 512,
+               sub(tm_title_buf, 0, tm_title_len))
+  tm_tab_cmd_len[i] = tm_cmd_len
+  tm_copy_into(tm_tab_cmd, i * 1024, tm_cmd_text())
+  tm_tab_lastcmd_len[i] = tm_last_cmd_len
+  tm_copy_into(tm_tab_lastcmd, i * 1024, tm_last_cmd())
+  tm_tab_lastout_len[i] = tm_last_out_len
+  tm_copy_into(tm_tab_lastout, i * 32768, tm_last_out())
+}
+// tm_tab_load: terminal — loads a saved terminal tab state.
+// UI: tab elements.
+fn tm_tab_load(i:i64) {
+  tm_tab = i
+  tm_mode = tm_tab_mode[i]
+  tm_last_exit = tm_tab_exit[i]
+  tm_have_last = tm_tab_have[i] == 1
+  tm_sb_n = tm_tab_sb_n[i]
+  tm_sb_pool_n = tm_tab_sb_pool_n[i]
+  tm_copy_into(tm_sb_pool, 0,
+               sub(tm_tab_sb_pool, i * 131072,
+                   i * 131072 + tm_sb_pool_n))
+  for j in 0..1024 {
+    tm_sb_off[j] = tm_tab_sb_off[i * 1024 + j]
+    tm_sb_len[j] = tm_tab_sb_len[i * 1024 + j]
+  }
+  tm_hist_n = tm_tab_hist_n[i]
+  tm_hist_pool_n = tm_tab_hist_pool_n[i]
+  tm_hist_nav = -1
+  tm_copy_into(tm_hist_pool, 0,
+               sub(tm_tab_hist_pool, i * 16384,
+                   i * 16384 + tm_hist_pool_n))
+  for j in 0..128 {
+    tm_hist_off[j] = tm_tab_hist_off[i * 128 + j]
+    tm_hist_len[j] = tm_tab_hist_len[i * 128 + j]
+  }
+  tm_cwd_len = tm_tab_cwd_len[i]
+  tm_copy_into(tm_cwd_buf, 0,
+               sub(tm_tab_cwd, i * 2048,
+                   i * 2048 + tm_cwd_len))
+  tm_title_len = tm_tab_title_len[i]
+  tm_copy_into(tm_title_buf, 0,
+               sub(tm_tab_title, i * 512,
+                   i * 512 + tm_title_len))
+  tm_cmd_len = tm_tab_cmd_len[i]
+  tm_copy_into(tm_cmd_buf, 0,
+               sub(tm_tab_cmd, i * 1024,
+                   i * 1024 + tm_cmd_len))
+  tm_last_cmd_len = tm_tab_lastcmd_len[i]
+  tm_copy_into(tm_last_cmd_buf, 0,
+               sub(tm_tab_lastcmd, i * 1024,
+                   i * 1024 + tm_last_cmd_len))
+  tm_last_out_len = tm_tab_lastout_len[i]
+  tm_copy_into(tm_last_out_buf, 0,
+               sub(tm_tab_lastout, i * 32768,
+                   i * 32768 + tm_last_out_len))
+  tm_sel_anchor = -1
+  tm_sel_end = -1
+  tm_search_cur = -1
+  tm_scroll_target = -2
+}
+// tm_tab_count: terminal — returns the tab count.
+// UI: tab elements.
+fn tm_tab_count() -> i64 {
+  n := 0
+  for i in 0..8 { if tm_tab_alive[i] == 1 { n += 1 } }
+  ret n
+}
+// tm_tab_label: terminal — returns the tab label.
+// UI: tab label elements.
+fn tm_tab_label(i:i64) -> []u8 {
+  tm_b_reset()
+  tm_b_addi(i + 1)
+  tm_b_add(": ")
+  if i == tm_tab {
+    if tm_title_len > 0 {
+      tm_b_add(sub(tm_title_buf, 0, tm_title_len))
+    } else if tm_cwd_len > 0 {
+      tm_b_add(tm_basename(tm_cwd()))
+    } else { tm_b_add("shell") }
+    if tm_have_last && tm_last_exit != 0 {
+      tm_b_add(" [exit ")
+      tm_b_addi(tm_last_exit)
+      tm_b_add("]")
+    }
+  } else {
+    if tm_tab_title_len[i] > 0 {
+      tm_b_add(sub(tm_tab_title, i * 512,
+                   i * 512 + tm_tab_title_len[i]))
+    } else if tm_tab_cwd_len[i] > 0 {
+      tm_b_add(tm_basename(sub(tm_tab_cwd, i * 2048,
+                               i * 2048 +
+                               tm_tab_cwd_len[i])))
+    } else { tm_b_add("shell") }
+    if tm_tab_have[i] == 1 && tm_tab_exit[i] != 0 {
+      tm_b_add(" [exit ")
+      tm_b_addi(tm_tab_exit[i])
+      tm_b_add("]")
+    }
+  }
+  ret tm_b_text()
+}
+// tm_basename: terminal — returns the final component of a path.
+fn tm_basename(path:[]u8) -> []u8 {
+  if len(path) == 0 { ret "shell" }
+  if eq(path, "/") { ret "/" }
+  at := -1
+  for i in 0..len(path) {
+    if path[i] == '/' { at = i }
+  }
+  if at >= 0 && at + 1 < len(path) {
+    ret sub(path, at + 1, len(path))
+  }
+  ret path
+}
+
+// ---- scrollback search ----
+
+// tm_search_text: terminal — returns the search text.
+// UI: search elements.
+fn tm_search_text() -> []u8 {
+  ret sub(tm_search_buf, 0, tm_search_len)
+}
+// tm_search_count: terminal — returns the search count.
+// UI: search elements.
+fn tm_search_count() -> i64 {
+  if tm_search_len == 0 { ret 0 }
+  n := 0
+  for i in 0..tm_sb_n {
+    if tm_contains_ci(tm_sb_line(i), tm_search_text()) {
+      n += 1
+    }
+  }
+  ret n
+}
+// tm_search_line_at: terminal — returns the search protocol line at
+// the given position.
+// UI: search elements.
+fn tm_search_line_at(ord:i64) -> i64 {
+  if tm_search_len == 0 { ret -1 }
+  n := 0
+  for i in 0..tm_sb_n {
+    if tm_contains_ci(tm_sb_line(i), tm_search_text()) {
+      if n == ord { ret i }
+      n += 1
+    }
+  }
+  ret -1
+}
+// tm_search_jump: terminal — searches the jump.
+// UI: search elements.
+fn tm_search_jump(dir:i64) {
+  count := tm_search_count()
+  if count == 0 {
+    tm_search_cur = -1
+    tm_set_status("No matches in scrollback.")
+    ret
+  }
+  if tm_search_cur < 0 {
+    if dir < 0 { tm_search_cur = count - 1 }
+    else { tm_search_cur = 0 }
+  } else {
+    tm_search_cur += dir
+    if tm_search_cur >= count { tm_search_cur = 0 }
+    if tm_search_cur < 0 { tm_search_cur = count - 1 }
+  }
+  line := tm_search_line_at(tm_search_cur)
+  tm_scroll_target = line * 9 * tm_font_scale
+  if tm_scroll_target > 120 {
+    tm_scroll_target -= 120
+  } else { tm_scroll_target = 0 }
+  tm_b_reset()
+  tm_b_add("Match ")
+  tm_b_addi(tm_search_cur + 1)
+  tm_b_add(" of ")
+  tm_b_addi(count)
+  tm_b_add(" (line ")
+  tm_b_addi(line + 1)
+  tm_b_add(").")
+  tm_status_len = tm_set_buf(tm_status_buf, tm_b_text())
+}
+
+// ---- selection ----
+
+// tm_sel_lo: terminal — returns the selection low end.
+fn tm_sel_lo() -> i64 {
+  if tm_sel_anchor < 0 || tm_sel_end < 0 { ret -1 }
+  if tm_sel_anchor < tm_sel_end { ret tm_sel_anchor }
+  ret tm_sel_end
+}
+// tm_sel_hi: terminal — returns the selection high end.
+fn tm_sel_hi() -> i64 {
+  if tm_sel_anchor < 0 || tm_sel_end < 0 { ret -1 }
+  if tm_sel_anchor > tm_sel_end { ret tm_sel_anchor }
+  ret tm_sel_end
+}
+// tm_copy_selection: terminal — copies the selection.
+fn tm_copy_selection() !io {
+  lo := tm_sel_lo()
+  hi := tm_sel_hi()
+  if lo < 0 {
+    tm_copy_scrollback()
+    ret
+  }
+  used := 0
+  i := lo
+  for i <= hi && i < tm_sb_n {
+    line := tm_sb_line(i)
+    for j in 0..len(line) {
+      if used < 65536 {
+        tm_copy_buf[used] = line[j]
+        used += 1
+      }
+    }
+    if i < hi && used < 65536 {
+      tm_copy_buf[used] = '\n'
+      used += 1
+    }
+    i += 1
+  }
+  tm_copy_len = used
+  if tm_clipboard_set(sub(tm_copy_buf, 0, used)) == 0 {
+    tm_b_reset()
+    tm_b_add("Copied ")
+    tm_b_addi(hi - lo + 1)
+    tm_b_add(" selected line(s) to the clipboard.")
+    tm_status_len = tm_set_buf(tm_status_buf, tm_b_text())
+  } else {
+    tm_set_status("Clipboard is unavailable in this host; the selection was copied internally only.")
+  }
+}
+// tm_paste: terminal — pastes the clipboard into the command input.
+fn tm_paste() !io {
+  n := tm_clipboard_get(tm_paste_buf)
+  source := "clipboard"
+  if n < 0 {
+    n = tm_copy_len
+    tm_copy_into(tm_paste_buf, 0,
+                 sub(tm_copy_buf, 0, tm_copy_len))
+    source = "internal copy (clipboard unavailable)"
+  }
+  if n <= 0 {
+    tm_set_status("Nothing to paste.")
+    ret
+  }
+  // First line only, and it is inserted, never run:
+  // a multi-line paste must not execute by accident.
+  end := n
+  multi := false
+  for i in 0..n {
+    if tm_paste_buf[i] == '\n' || tm_paste_buf[i] == '\r' {
+      if end == n { end = i }
+      if i + 1 < n { multi = true }
+    }
+  }
+  if end == 0 {
+    tm_set_status("Paste held only a newline; nothing inserted.")
+    ret
+  }
+  if !tm_compiled { ret }
+  tu_focus_set_id("cmd-input")
+  tm_set_focus_id("cmd-input")
+  tu_edit_insert("cmd-input", sub(tm_paste_buf, 0, end))
+  tm_cmd_len = tm_set_buf(tm_cmd_buf, tu_value("cmd-input"))
+  tm_b_reset()
+  tm_b_add("Pasted from ")
+  tm_b_add(source)
+  tm_b_add(". It has not run.")
+  if multi {
+    tm_b_add(" Multi-line paste was cut to its first line.")
+  }
+  tm_status_len = tm_set_buf(tm_status_buf, tm_b_text())
+}
+
+// ---- link detection ----
+
+// tm_line_link: terminal — returns the link target in a transcript
+// line, if any.
+fn tm_line_link(line:[]u8) -> []u8 {
+  starts := -1
+  at := tm_find_ci(line, "https://")
+  if at >= 0 { starts = at }
+  at = tm_find_ci(line, "http://")
+  if at >= 0 && (starts < 0 || at < starts) { starts = at }
+  at = tm_find_ci(line, "mailto:")
+  if at >= 0 && (starts < 0 || at < starts) { starts = at }
+  if starts < 0 { ret "" }
+  end := starts
+  for end < len(line) {
+    c := line[end]
+    if c <= ' ' || c == '"' || c == '\'' || c == '<' ||
+       c == '>' || c == '|' { break }
+    end += 1
+  }
+  for end > starts {
+    c := line[end - 1]
+    if c == '.' || c == ',' || c == ';' || c == ':' ||
+       c == '!' || c == '?' || c == ')' || c == ']' ||
+       c == '}' {
+      end -= 1
+    } else { break }
+  }
+  if end - starts < 8 { ret "" }
+  ret sub(line, starts, end)
+}
+// tm_open_line_link: terminal — opens the protocol line link.
+fn tm_open_line_link(i:i64) -> bool !io {
+  if i < 0 || i >= tm_sb_n { ret false }
+  link := tm_line_link(tm_sb_line(i))
+  if len(link) == 0 {
+    tm_set_status("No link on that line.")
+    ret false
+  }
+  tm_link_len = tm_set_buf(tm_link_buf, link)
+  r := tm_open_url(sub(tm_link_buf, 0, tm_link_len))
+  tm_b_reset()
+  if r == 0 { tm_b_add("Opening ") }
+  else if r == 1 { tm_b_add("Link validated (opening disabled): ") }
+  else { tm_b_add("Refused link: ") }
+  tm_b_add(sub(tm_link_buf, 0, tm_link_len))
+  tm_status_len = tm_set_buf(tm_status_buf, tm_b_text())
+  ret r >= 0
+}
+// tm_cols: terminal — returns the column count.
+fn tm_cols() -> i64 {
+  w := tm_w * 66 / 100 - 40
+  c := w / (6 * tm_font_scale)
+  if c < 20 { c = 20 }
+  if c > 500 { c = 500 }
+  ret c
+}
+// tm_rows: terminal — returns the row count.
+fn tm_rows() -> i64 {
+  h := tm_h - 260
+  r := h / (9 * tm_font_scale)
+  if r < 5 { r = 5 }
+  if r > 200 { r = 200 }
+  ret r
+}
+// tm_report_size: terminal — reports the terminal size to the shell
+// session.
+// UI: host seam — tm_shell_resize.
+fn tm_report_size() !io {
+  cols := tm_cols()
+  rows := tm_rows()
+  if cols == tm_last_cols && rows == tm_last_rows { ret }
+  tm_last_cols = cols
+  tm_last_rows = rows
+  tm_shell_resize(cols, rows)
+}
+
+// ---- shell session ----
+
+// tm_session_start: terminal — starts a shell session in a directory.
+// UI: host seam — tm_shell_name, tm_shell_start.
+fn tm_session_start(dir:[]u8) -> bool !io {
+  n := tm_shell_name(tm_shell_buf)
+  if n > 0 { tm_shell_len = n }
+  mode := tm_shell_start(dir)
+  tm_mode = mode
+  if mode <= 0 {
+    tm_mode = 0
+    ret false
+  }
+  // The handshake reported the starting directory through
+  // the first command header; until then show the
+  // requested directory or the home directory.
+  if len(dir) > 0 {
+    tm_cwd_len = tm_set_buf(tm_cwd_buf, dir)
+  } else {
+    hn := tm_home(tm_cwd_buf)
+    if hn > 0 { tm_cwd_len = hn }
+    else { tm_cwd_len = tm_set_buf(tm_cwd_buf, "~") }
+  }
+  ret true
+}
+
+// Parse the host header: "exit=<n> truncated=<0|1>
+// restarted=<0|1> bell=<n> cwd=<path>" then a
+// "title=<window title>" line (shell integration: OSC
+// 0/2 title, OSC 7 directory already folded into cwd,
+// BEL count). Returns the output slice and sets the
+// tm_parse_* globals plus the tab title when reported.
+tm_parse_exit := 0
+tm_parse_truncated := false
+tm_parse_restarted := false
+tm_parse_bell := 0
+// tm_parse_header: terminal — parses the header.
+fn tm_parse_header(data:[]u8) -> []u8 {
+  tm_parse_exit = -3
+  tm_parse_truncated = false
+  tm_parse_restarted = false
+  nl := -1
+  for i in 0..len(data) {
+    if nl < 0 && data[i] == '\n' { nl = i }
+  }
+  if nl < 0 { ret "" }
+  head := sub(data, 0, nl)
+  // exit value after "exit="
+  at := tm_find_ci(head, "exit=")
+  if at >= 0 {
+    i := at + 5
+    neg := false
+    if i < len(head) && head[i] == '-' { neg = true; i += 1 }
+    v := 0
+    digits := 0
+    for i < len(head) && head[i] >= '0' && head[i] <= '9' {
+      v = v * 10 + i64(head[i] - '0')
+      i += 1
+      digits += 1
+    }
+    if digits > 0 {
+      tm_parse_exit = v
+      if neg { tm_parse_exit = 0 - v }
+    }
+  }
+  tm_parse_truncated = tm_contains(head, "truncated=1")
+  tm_parse_restarted = tm_contains(head, "restarted=1")
+  tm_parse_bell = 0
+  bat := tm_find_ci(head, "bell=")
+  if bat >= 0 {
+    i := bat + 5
+    v := 0
+    for i < len(head) && head[i] >= '0' && head[i] <= '9' {
+      v = v * 10 + i64(head[i] - '0')
+      i += 1
+    }
+    tm_parse_bell = v
+  }
+  cat := tm_find_ci(head, "cwd=")
+  if cat >= 0 && cat + 4 < len(head) {
+    tm_cwd_len = tm_set_buf(tm_cwd_buf,
+                            sub(head, cat + 4, len(head)))
+  }
+  rest := sub(data, nl + 1, len(data))
+  if tm_starts(rest, "title=") {
+    tnl := -1
+    for i in 0..len(rest) {
+      if tnl < 0 && rest[i] == '\n' { tnl = i }
+    }
+    if tnl >= 0 {
+      title := sub(rest, 6, tnl)
+      if len(title) > 0 {
+        tm_title_len = tm_set_buf(tm_title_buf, title)
+      }
+      ret sub(rest, tnl + 1, len(rest))
+    }
+  }
+  ret rest
+}
+
+// tm_set_last: terminal — sets the last.
+fn tm_set_last(cmd:[]u8, out:[]u8, exit_code:i64) {
+  tm_last_cmd_len = tm_set_buf(tm_last_cmd_buf, cmd)
+  tm_last_out_len = tm_set_buf(tm_last_out_buf, out)
+  tm_last_exit = exit_code
+  tm_have_last = true
+}
+
+// Run one command through the shell session and record
+// it. Built-ins are handled by the application. Returns
+// the exit status (-2 timeout, -3 session ended).
+// UI: host seam — tm_shell_run.
+fn tm_run_command(raw:[]u8, timeout_ms:i64) -> i64 !io {
+  cmd := tm_trim(raw)
+  if len(cmd) == 0 { ret tm_last_exit }
+  tm_hist_add(cmd)
+  tm_hist_nav = -1
+  if eq(cmd, "clear") {
+    tm_sb_clear()
+    tm_set_last(cmd, "", 0)
+    tm_set_status("Scrollback cleared.")
+    ret 0
+  }
+  if eq(cmd, "history") {
+    tm_sb_add("$ history")
+    out_b := tm_keep_buf
+    used := 0
+    for i in 0..tm_hist_n {
+      tm_b_reset()
+      tm_b_addi(i + 1)
+      tm_b_add("  ")
+      tm_b_add(tm_hist_line(i))
+      line := tm_b_text()
+      tm_sb_add(line)
+      for j in 0..len(line) {
+        if used < 8192 { out_b[used] = line[j]; used += 1 }
+      }
+      if used < 8192 { out_b[used] = '\n'; used += 1 }
+    }
+    tm_set_last(cmd, sub(out_b, 0, used), 0)
+    tm_set_status("History shown. Up and Down recall entries.")
+    ret 0
+  }
+  if eq(cmd, "help") {
+    tm_sb_add("$ help")
+    lines := "Built-ins: clear, history, help, exit (closes the tab when another tab remains). Everything else runs in the shell session, including cd.\nEnter runs a command. Up and Down recall history. Ctrl-C clears the input line; Ctrl-L clears scrollback.\nTabs: Ctrl+Shift+T new, Ctrl+Shift+W close, Ctrl+PageUp/PageDown switch. Search: Ctrl+Shift+F.\nCopy: Ctrl+Shift+C (selection, else scrollback). Paste: Ctrl+Shift+V (inserted, never run). Select all: Ctrl+Shift+A.\nDrag over scrollback lines to select; Ctrl+click a link line to open it; right-click for the menu.\nCommands time out after 20 seconds and are interrupted. Full-screen programs are not supported.\nAssistant: explain, suggest, summarize, and draft never run anything without the confirmation dialog."
+    tm_sb_add_output(lines)
+    tm_set_last(cmd, lines, 0)
+    tm_set_status("Help shown.")
+    ret 0
+  }
+  if eq(cmd, "exit") || eq(cmd, "logout") ||
+     eq(cmd, "quit") {
+    if tm_tab_count() > 1 {
+      tm_close_tab(tm_tab)
+      ret 0
+    }
+    tm_sb_add("$ exit")
+    note := "This is the only tab, so the shell session stays open; use the window close control to end it, Ctrl+Shift+T for another tab, or Restart shell for a fresh session."
+    tm_sb_add(note)
+    tm_set_last(cmd, note, 0)
+    tm_set_status(note)
+    ret 0
+  }
+  if tm_mode == 0 {
+    dir := tm_cwd()
+    if tm_cwd_len == 0 { dir = tm_start_dir() }
+    if !tm_session_start(dir) {
+      tm_sb_add("$ ")
+      tm_set_last(cmd, "No shell session could be started.", -3)
+      tm_set_status("No shell session. Restart shell could not start one.")
+      ret -3
+    }
+  }
+  tm_b_reset()
+  tm_b_add("$ ")
+  tm_b_add(cmd)
+  tm_sb_add(tm_b_text())
+  n := tm_shell_run(cmd, timeout_ms, tm_run_buf)
+  if n < 0 {
+    tm_mode = 0
+    note := "[no shell session; use Restart shell]"
+    tm_sb_add(note)
+    tm_set_last(cmd, note, -3)
+    tm_set_status("No shell session. Use Restart shell.")
+    ret -3
+  }
+  out := tm_parse_header(sub(tm_run_buf, 0, n))
+  exit_code := tm_parse_exit
+  tm_last_bell = tm_parse_bell
+  if tm_parse_bell > 0 {
+    if tm_bell_visual { tm_bell_flash = true }
+    if tm_bell_audible { tm_bell(1) }
+  }
+  if len(out) > 0 { tm_sb_add_output(out) }
+  if tm_parse_truncated {
+    tm_sb_add("[output truncated in the transcript]")
+  }
+  if exit_code == -2 {
+    tm_b_reset()
+    tm_b_add("[timed out after ")
+    tm_b_addi(timeout_ms / 1000)
+    tm_b_add("s; command interrupted")
+    if tm_parse_restarted {
+      tm_b_add("; shell session restarted")
+    }
+    tm_b_add("]")
+    tm_sb_add(tm_b_text())
+  }
+  if exit_code == -3 {
+    tm_mode = 0
+    tm_sb_add("[shell session ended; use Restart shell]")
+  }
+  tm_set_last(cmd, out, exit_code)
+  tm_tab_mode[tm_tab] = tm_mode
+  tm_tab_exit[tm_tab] = exit_code
+  tm_tab_have[tm_tab] = 1
+  if tm_parse_bell > 0 && tm_bell_visual {
+    tm_set_status("Bell (visual). The command rang the terminal bell.")
+  } else if tm_sb_trimmed {
+    tm_set_status("Done. Oldest scrollback lines were dropped to stay within limits.")
+    tm_sb_trimmed = false
+  } else if exit_code == 0 {
+    tm_set_status("Done.")
+  } else if exit_code == -2 {
+    tm_set_status("Command timed out and was interrupted.")
+  } else if exit_code == -3 {
+    tm_set_status("Shell session ended. Use Restart shell.")
+  } else {
+    tm_b_reset()
+    tm_b_add("Command exited with status ")
+    tm_b_addi(exit_code)
+    tm_b_add(". Explain last error can help.")
+    tm_status_len = tm_set_buf(tm_status_buf, tm_b_text())
+    if tm_compiled {
+      tu_set_text("status-text", tm_status())
+    }
+  }
+  ret exit_code
+}
+
+// ---- assistant: source labelling and endpoint ----
+
+// tm_ai_mode_label: terminal — returns the assistant mode label.
+fn tm_ai_mode_label() -> []u8 !io {
+  st := tm_ai_status()
+  tm_b_reset()
+  if st == 1 {
+    ln := tm_ai_label(tm_label_buf)
+    tm_b_add("Assistant: endpoint ")
+    if ln > 0 { tm_b_add(sub(tm_label_buf, 0, ln)) }
+    if tm_ai_has_key() == 1 {
+      tm_b_add(" (key configured)")
+    } else {
+      tm_b_add(" (no key configured)")
+    }
+    tm_b_add(". A request is sent only when you ask the assistant for help, and includes the relevant command and output excerpt.")
+  } else if st == 2 {
+    ln := tm_ai_label(tm_label_buf)
+    tm_b_add("Assistant: endpoint ")
+    if ln > 0 { tm_b_add(sub(tm_label_buf, 0, ln)) }
+    tm_b_add(" is configured but unsupported by this build, so local heuristics are used and labelled. Nothing is sent anywhere.")
+  } else {
+    tm_b_add("Assistant: local heuristics (no endpoint configured). Nothing is sent anywhere.")
+  }
+  ret tm_b_text()
+}
+
+// tm_set_ai: terminal — sets the assistant.
+fn tm_set_ai(text:[]u8, source:[]u8) {
+  tm_ai_len = tm_set_buf(tm_ai_buf, text)
+  tm_ai_source_len = tm_set_buf(tm_ai_source_buf, source)
+}
+// tm_set_suggestion: terminal — sets the suggestion.
+fn tm_set_suggestion(cmd:[]u8) {
+  tm_suggest_len = tm_set_buf(tm_suggest_buf, cmd)
+}
+
+// tm_prompt_reset: terminal — resets the prompt being built.
+fn tm_prompt_reset() { tm_prompt_n = 0 }
+// tm_prompt_add: terminal — appends text to the prompt being built.
+fn tm_prompt_add(s:[]u8) {
+  for i in 0..len(s) {
+    if tm_prompt_n < 8192 {
+      tm_prompt_buf[tm_prompt_n] = s[i]
+      tm_prompt_n += 1
+    }
+  }
+}
+// tm_prompt_addi: terminal — appends an integer to the prompt being
+// built.
+fn tm_prompt_addi(n:i64) {
+  tm_prompt_add(tm_i64_text(tm_num_buf, n))
+}
+// tm_prompt_text: terminal — returns the prompt text.
+fn tm_prompt_text() -> []u8 {
+  ret sub(tm_prompt_buf, 0, tm_prompt_n)
+}
+
+// Try the configured endpoint. On success the response
+// text is in tm_ai_resp_buf and true is returned. On any
+// failure tm_ai_fail_msg explains why, so the caller can
+// label its local fallback honestly.
+tm_ai_resp_len := 0
+tm_ai_fail_buf := alloc(u8, 256)
+tm_ai_fail_len := 0
+// tm_ai_fail_msg: terminal — handles the message for the assistant
+// failure.
+fn tm_ai_fail_msg() -> []u8 {
+  ret sub(tm_ai_fail_buf, 0, tm_ai_fail_len)
+}
+// tm_ai_try: terminal — tries an assistant request of the given kind.
+fn tm_ai_try(kind:[]u8) -> bool !io {
+  tm_ai_fail_len = 0
+  if tm_ai_status() != 1 { ret false }
+  n := tm_ai_request(kind, tm_prompt_text(), tm_ai_resp_buf)
+  if n < 0 {
+    m := 0
+    for m < 256 && tm_ai_resp_buf[m] != 0 { m += 1 }
+    if m == 0 {
+      tm_ai_fail_len = tm_set_buf(tm_ai_fail_buf,
+                                  "endpoint request failed")
+    } else {
+      tm_ai_fail_len = tm_set_buf(tm_ai_fail_buf,
+                                  sub(tm_ai_resp_buf, 0, m))
+    }
+    ret false
+  }
+  // Keep the response length in a global the caller reads
+  // before anything else reuses the buffer.
+  tm_ai_resp_len = n
+  ret true
+}
+// tm_ai_response: terminal — returns the assistant response.
+fn tm_ai_response() -> []u8 {
+  ret sub(tm_ai_resp_buf, 0, tm_ai_resp_len)
+}
+// Source label for a result: endpoint, plain local, or
+// local after an endpoint failure.
+// UI: label elements.
+fn tm_source_label(from_endpoint:bool) -> []u8 !io {
+  if from_endpoint {
+    ln := tm_ai_label(tm_label_buf)
+    tm_b_reset()
+    tm_b_add("endpoint ")
+    if ln > 0 { tm_b_add(sub(tm_label_buf, 0, ln)) }
+    ret tm_b_text()
+  }
+  if tm_ai_fail_len > 0 {
+    tm_b_reset()
+    tm_b_add("local heuristics (endpoint failed: ")
+    tm_b_add(tm_ai_fail_msg())
+    tm_b_add(")")
+    ret tm_b_text()
+  }
+  ret "local heuristics"
+}
+// tm_ai_with_source: terminal — records an assistant response with its
+// source label.
+fn tm_ai_with_source(body:[]u8, source:[]u8) {
+  // body may live in tm_scratch or the response buffer;
+  // copy it before building the labelled text.
+  keep_len := tm_set_buf(tm_keep_buf, body)
+  // body and source may both be slices of the builder
+  // scratch; copy both out before rebuilding in it.
+  source_len := tm_set_buf(tm_source_copy, source)
+  tm_b_reset()
+  tm_b_add("[")
+  tm_b_add(sub(tm_source_copy, 0, source_len))
+  tm_b_add("] ")
+  tm_b_add(sub(tm_keep_buf, 0, keep_len))
+  tm_set_ai(tm_b_text(), sub(tm_source_copy, 0, source_len))
+}
+
+// First word of a command line.
+fn tm_first_word(cmd:[]u8) -> []u8 {
+  s := tm_trim(cmd)
+  i := 0
+  for i < len(s) && s[i] != ' ' && s[i] != '\t' { i += 1 }
+  ret sub(s, 0, i)
+}
+// tm_rest_after_first: terminal — returns the part of a command after
+// its first word.
+fn tm_rest_after_first(cmd:[]u8) -> []u8 {
+  s := tm_trim(cmd)
+  i := 0
+  for i < len(s) && s[i] != ' ' && s[i] != '\t' { i += 1 }
+  ret tm_trim(sub(s, i, len(s)))
+}
+
+// Levenshtein distance, capped inputs.
+fn tm_edit_distance(a:[]u8, b:[]u8) -> i64 {
+  la := len(a)
+  lb := len(b)
+  if la > 31 { la = 31 }
+  if lb > 31 { lb = 31 }
+  prev := tm_dist_prev
+  cur := tm_dist_cur
+  for j in 0..lb + 1 { prev[j] = j }
+  for i in 1..la + 1 {
+    cur[0] = i
+    for j in 1..lb + 1 {
+      cost := 1
+      if a[i - 1] == b[j - 1] { cost = 0 }
+      del := prev[j] + 1
+      ins := cur[j - 1] + 1
+      sub_cost := prev[j - 1] + cost
+      best := del
+      if ins < best { best = ins }
+      if sub_cost < best { best = sub_cost }
+      cur[j] = best
+    }
+    for j in 0..lb + 1 { prev[j] = cur[j] }
+  }
+  ret prev[lb]
+}
+// Closest known command within distance 2, or "".
+fn tm_typo_fix(word:[]u8) -> []u8 {
+  known := "ls cd pwd echo cat grep find git cargo make python3 pip3 npm node sh bash zsh mkdir rmdir rm cp mv touch head tail less more which whoami date df du free ps kill top tar zip unzip curl wget ssh scp rsync chmod chown ln env export source history clear exit sudo apt dnf pacman systemctl journalctl ip ping dig host nslookup"
+  best := ""
+  best_d := 3
+  pos := 0
+  for pos < len(known) {
+    start := pos
+    for pos < len(known) && known[pos] != ' ' { pos += 1 }
+    cand := sub(known, start, pos)
+    pos += 1
+    if eq(cand, word) { ret "" }
+    d := tm_edit_distance(word, cand)
+    if d < best_d {
+      best_d = d
+      best = cand
+    }
+  }
+  if best_d <= 2 { ret best }
+  ret ""
+}
+
+// Destructive-looking command warning, or "".
+fn tm_danger_warning(cmd:[]u8) -> []u8 {
+  if tm_contains_ci(cmd, "rm -rf") ||
+     tm_contains_ci(cmd, "rm -fr") ||
+     tm_contains_ci(cmd, "mkfs") ||
+     tm_contains_ci(cmd, "> /dev/") ||
+     tm_contains_ci(cmd, "dd if=") ||
+     tm_contains_ci(cmd, "shutdown") ||
+     tm_contains_ci(cmd, "reboot") ||
+     tm_contains_ci(cmd, "chmod -r 777") ||
+     (tm_contains_ci(cmd, "curl") &&
+      (tm_contains(cmd, "| sh") ||
+       tm_contains(cmd, "|sh") ||
+       tm_contains(cmd, "| bash") ||
+       tm_contains(cmd, "|bash"))) {
+    ret "Warning: this looks destructive or runs downloaded code. Read it carefully before running."
+  }
+  if tm_contains_ci(cmd, "rm ") ||
+     tm_contains_ci(cmd, "sudo ") ||
+     tm_contains_ci(cmd, "kill ") {
+    ret "Warning: this deletes files or needs elevated privileges. Read it carefully before running."
+  }
+  ret ""
+}
+
+// ---- assistant actions (never run anything) ----
+
+// tm_explain_local: terminal — builds a local explanation of the last
+// command.
+fn tm_explain_local() -> []u8 {
+  if !tm_have_last {
+    ret "No command has run yet, so there is no error to explain. Run a command first."
+  }
+  out := tm_last_out()
+  cmd := tm_last_cmd()
+  word := tm_first_word(cmd)
+  if tm_last_exit == -2 {
+    ret "The command timed out and was interrupted. It may have been waiting for input (interactive prompts are not supported here), running a long task, or stuck. Try a shorter form of the command, or run it in a full terminal if it needs interaction."
+  }
+  if tm_last_exit == -3 {
+    ret "The shell session ended while running this command, so no exit status was reported. Use Restart shell for a fresh session."
+  }
+  if tm_contains_ci(out, "command not found") ||
+     tm_last_exit == 127 {
+    fix := tm_typo_fix(word)
+    tm_b_reset()
+    tm_b_add("The shell could not find a program named \"")
+    tm_b_add(word)
+    tm_b_add("\" (exit 127). It may be misspelled, not installed, or not on PATH.")
+    if len(fix) > 0 {
+      tm_b_add(" Did you mean \"")
+      tm_b_add(fix)
+      tm_b_add("\"? Suggest command drafts the corrected line for your confirmation.")
+    } else {
+      tm_b_add(" Check the spelling, or check whether it is installed.")
+    }
+    ret tm_b_text()
+  }
+  if tm_contains_ci(out, "permission denied") ||
+     tm_last_exit == 126 {
+    ret "Permission was denied. The file may not be executable, or the directory may not be readable or writable by this user. ls -la shows permissions; chmod +x makes a script executable. Avoid sudo until you know why permission was denied."
+  }
+  if tm_contains_ci(out, "no such file or directory") {
+    ret "A named file or directory does not exist at that path. Check the spelling and the current directory (pwd), then list what is here with ls -la. Paths are case-sensitive."
+  }
+  if tm_contains_ci(out, "is a directory") {
+    ret "The command was given a directory where it expected a file. Use ls to look inside it, or cd to move into it."
+  }
+  if tm_contains_ci(out, "not a directory") {
+    ret "Part of the path is a file, not a directory, so nothing can be inside it. Check each part of the path with ls -la."
+  }
+  if tm_contains_ci(out, "syntax error") {
+    ret "The shell could not parse the command line. Common causes are an unclosed quote, a stray parenthesis, or a missing separator between commands. Simplify the line and add pieces back one at a time."
+  }
+  if tm_contains_ci(out, "connection refused") {
+    ret "The connection was refused: nothing is listening on that host and port, or a firewall rejected it. Check the service is running and the port is right."
+  }
+  if tm_contains_ci(out, "could not resolve") ||
+     tm_contains_ci(out, "name or service not known") ||
+     tm_contains_ci(out, "temporary failure in name resolution") {
+    ret "The host name could not be resolved to an address. Check the spelling and the network connection; DNS may be unavailable."
+  }
+  if tm_contains_ci(out, "no space left") {
+    ret "The disk is full. df -h shows which filesystem filled up; du -sh on large folders finds what to remove."
+  }
+  if tm_contains_ci(out, "address already in use") {
+    ret "Another process is already using that network port. Stop it, or choose a different port."
+  }
+  if tm_contains_ci(out, "file exists") {
+    ret "The target already exists, so the command refused to overwrite it. Pick another name, or remove the existing entry first if that is really intended."
+  }
+  if tm_contains_ci(out, "directory not empty") {
+    ret "The directory still contains entries, so it cannot be removed as-is. List it with ls -la first; recursive deletion is destructive and should be a deliberate choice."
+  }
+  if tm_contains_ci(out, "operation not permitted") {
+    ret "The operation is not permitted for this user or on this filesystem. It may need elevated privileges, or the filesystem may be read-only."
+  }
+  if tm_last_exit == 139 ||
+     tm_contains_ci(out, "segmentation fault") {
+    ret "The program crashed with a segmentation fault (exit 139). That is a bug in the program, not in the command line; note the exact command and input that triggered it."
+  }
+  if tm_last_exit == 137 {
+    ret "The process was killed (exit 137), often by the out-of-memory killer. free -h shows memory; try again with less load or a smaller input."
+  }
+  if tm_last_exit == 0 {
+    ret "The last command succeeded (exit 0), so there is no error to explain. Summarize output describes what it printed."
+  }
+  tm_b_reset()
+  tm_b_add("The command exited with status ")
+  tm_b_addi(tm_last_exit)
+  tm_b_add(", which means it reported failure, but the output does not match a known error pattern. Read the last lines of the output for the program's own message, and check its manual page with man ")
+  tm_b_add(word)
+  tm_b_add(".")
+  ret tm_b_text()
+}
+
+// tm_explain: terminal — explains the last command, locally or via the
+// assistant seam.
+fn tm_explain() !io {
+  tm_prompt_reset()
+  tm_prompt_add("Explain this terminal error in plain language and say what to try next. Do not run anything.\nCommand: ")
+  tm_prompt_add(tm_last_cmd())
+  tm_prompt_add("\nExit status: ")
+  tm_prompt_addi(tm_last_exit)
+  tm_prompt_add("\nWorking directory: ")
+  tm_prompt_add(tm_cwd())
+  tm_prompt_add("\nOutput:\n")
+  out := tm_last_out()
+  if len(out) > 3000 { out = sub(out, 0, 3000) }
+  tm_prompt_add(out)
+  if tm_ai_try("explain") {
+    body := tm_ai_response()
+    source := tm_source_label(true)
+    tm_ai_with_source(body, source)
+  } else {
+    body := tm_explain_local()
+    source := tm_source_label(false)
+    tm_ai_with_source(body, source)
+  }
+  tm_set_status("Explanation shown in the assistant panel.")
+}
+
+// tm_suggest_local: terminal — builds a local command suggestion.
+fn tm_suggest_local() -> []u8 {
+  // Sets tm_suggestion and returns the reason text.
+  if !tm_have_last {
+    tm_set_suggestion("ls -la")
+    ret "Nothing has run yet. Listing the current directory is a safe first look around."
+  }
+  cmd := tm_last_cmd()
+  word := tm_first_word(cmd)
+  out := tm_last_out()
+  if tm_last_exit != 0 {
+    fix := tm_typo_fix(word)
+    if len(fix) > 0 &&
+       (tm_last_exit == 127 ||
+        tm_contains_ci(out, "command not found")) {
+      tm_b_reset()
+      tm_b_add(fix)
+      rest := tm_rest_after_first(cmd)
+      if len(rest) > 0 {
+        tm_b_add(" ")
+        tm_b_add(rest)
+      }
+      tm_set_suggestion(tm_b_text())
+      tm_b_reset()
+      tm_b_add("\"")
+      tm_b_add(word)
+      tm_b_add("\" was not found; \"")
+      tm_b_add(fix)
+      tm_b_add("\" is the closest known command. Review it before running.")
+      ret tm_b_text()
+    }
+    if tm_contains_ci(out, "permission denied") {
+      tm_set_suggestion("ls -la")
+      ret "Permission was denied. Listing with permissions shows what is blocking access before changing anything."
+    }
+    if eq(word, "cd") {
+      tm_set_suggestion("pwd")
+      ret "The directory change failed. Confirm where the session currently is, then list folders with ls -la."
+    }
+    if eq(word, "git") {
+      tm_set_suggestion("git status")
+      ret "The git command failed. Repository status is the safest way to see the current state."
+    }
+    tm_set_suggestion("pwd")
+    ret "The last command failed. Confirming the working directory rules out path mistakes before retrying."
+  }
+  if eq(word, "ls") {
+    tm_set_suggestion("ls -la")
+    ret "The listing worked. The long form adds permissions, sizes, dates, and hidden entries."
+  }
+  if eq(word, "pwd") || eq(word, "cd") {
+    tm_set_suggestion("ls -la")
+    ret "You are in a known directory now. Listing it shows what can be worked on here."
+  }
+  if eq(cmd, "git status") {
+    tm_set_suggestion("git diff --stat")
+    ret "Status is clean or understood. A diff summary shows the size of uncommitted changes without printing them all."
+  }
+  if eq(word, "echo") {
+    tm_set_suggestion("pwd")
+    ret "Echo worked, so the session is responsive. Printing the working directory confirms where commands run."
+  }
+  if eq(word, "cat") {
+    tm_set_suggestion("ls -l")
+    ret "The file printed. A long listing shows neighbouring files and sizes."
+  }
+  tm_set_suggestion("ls -la")
+  ret "The last command succeeded. Listing the current directory is a safe next look around."
+}
+
+// tm_suggest: terminal — suggests a command, locally or via the
+// assistant seam.
+fn tm_suggest() !io {
+  tm_prompt_reset()
+  tm_prompt_add("Suggest exactly one safe next shell command, on one line, with no explanation and no code fences. It will be shown to the user for confirmation and never run automatically.\nLast command: ")
+  tm_prompt_add(tm_last_cmd())
+  tm_prompt_add("\nExit status: ")
+  tm_prompt_addi(tm_last_exit)
+  tm_prompt_add("\nWorking directory: ")
+  tm_prompt_add(tm_cwd())
+  tm_prompt_add("\nRecent output:\n")
+  out := tm_last_out()
+  if len(out) > 2000 { out = sub(out, 0, 2000) }
+  tm_prompt_add(out)
+  if tm_ai_try("suggest") {
+    cmd := tm_sanitize_command(tm_ai_response())
+    if len(cmd) > 0 {
+      tm_set_suggestion(cmd)
+      source := tm_source_label(true)
+      tm_b_reset()
+      tm_b_add("Suggested command is ready for review. It has not run.")
+      body := tm_b_text()
+      tm_ai_with_source(body, source)
+      tm_set_status("Suggestion ready. Review suggestion opens the confirmation dialog.")
+      ret
+    }
+    tm_ai_fail_len = tm_set_buf(tm_ai_fail_buf,
+                                "endpoint returned no command")
+  }
+  reason := tm_suggest_local()
+  source := tm_source_label(false)
+  tm_ai_with_source(reason, source)
+  tm_set_status("Suggestion ready. Review suggestion opens the confirmation dialog.")
+}
+
+// One line only, no code fences or surrounding quotes.
+fn tm_sanitize_command(raw:[]u8) -> []u8 {
+  s := tm_trim(raw)
+  // Drop a leading code fence line.
+  if tm_starts(s, "```") {
+    nl := -1
+    for i in 0..len(s) {
+      if nl < 0 && s[i] == '\n' { nl = i }
+    }
+    if nl >= 0 { s = tm_trim(sub(s, nl + 1, len(s))) }
+    else { ret "" }
+  }
+  // First non-empty line.
+  pos := 0
+  for pos < len(s) {
+    start := pos
+    for pos < len(s) && s[pos] != '\n' { pos += 1 }
+    line := tm_trim(sub(s, start, pos))
+    pos += 1
+    if len(line) == 0 { continue }
+    if eq(line, "```") { continue }
+    if len(line) >= 2 && line[0] == '`' &&
+       line[len(line) - 1] == '`' {
+      line = tm_trim(sub(line, 1, len(line) - 1))
+    }
+    if tm_starts(line, "$ ") {
+      line = tm_trim(sub(line, 2, len(line)))
+    }
+    ret line
+  }
+  ret ""
+}
+
+// tm_summarize_local: terminal — builds a local summary of the
+// transcript.
+fn tm_summarize_local() -> []u8 {
+  if !tm_have_last {
+    ret "No command has run yet, so there is no output to summarize."
+  }
+  out := tm_last_out()
+  if len(tm_trim(out)) == 0 {
+    tm_b_reset()
+    tm_b_add("The last command (")
+    tm_b_add(tm_last_cmd())
+    tm_b_add(") produced no output and exited with status ")
+    tm_b_addi(tm_last_exit)
+    tm_b_add(".")
+    ret tm_b_text()
+  }
+  lines := 0
+  errors := 0
+  warnings := 0
+  longest := 0
+  first_len := 0
+  last_len := 0
+  pos := 0
+  for pos < len(out) {
+    start := pos
+    for pos < len(out) && out[pos] != '\n' { pos += 1 }
+    line := sub(out, start, pos)
+    pos += 1
+    if len(tm_trim(line)) == 0 { continue }
+    lines += 1
+    if len(line) > longest { longest = len(line) }
+    if tm_contains_ci(line, "error") ||
+       tm_contains_ci(line, "failed") ||
+       tm_contains_ci(line, "denied") ||
+       tm_contains_ci(line, "not found") {
+      errors += 1
+    }
+    if tm_contains_ci(line, "warning") ||
+       tm_contains_ci(line, "warn") {
+      warnings += 1
+    }
+    if first_len == 0 {
+      first_len = tm_set_buf(tm_first_buf, tm_trim(line))
+    }
+    last_len = tm_set_buf(tm_last_line_buf, tm_trim(line))
+  }
+  tm_b_reset()
+  tm_b_add("Output of \"")
+  tm_b_add(tm_last_cmd())
+  tm_b_add("\": ")
+  tm_b_addi(lines)
+  tm_b_add(" non-empty lines, ")
+  tm_b_addi(len(out))
+  tm_b_add(" bytes, exit status ")
+  tm_b_addi(tm_last_exit)
+  tm_b_add(". ")
+  tm_b_addi(errors)
+  tm_b_add(" error-like lines, ")
+  tm_b_addi(warnings)
+  tm_b_add(" warning-like lines, longest line ")
+  tm_b_addi(longest)
+  tm_b_add(" characters. First line: \"")
+  tm_b_add(sub(tm_first_buf, 0, first_len))
+  tm_b_add("\". Last line: \"")
+  tm_b_add(sub(tm_last_line_buf, 0, last_len))
+  tm_b_add("\".")
+  ret tm_b_text()
+}
+
+// tm_summarize: terminal — summarises the transcript, locally or via
+// the assistant seam.
+fn tm_summarize() !io {
+  tm_prompt_reset()
+  tm_prompt_add("Summarize this terminal output briefly: what happened, anything that failed, and the key numbers. Do not run anything.\nCommand: ")
+  tm_prompt_add(tm_last_cmd())
+  tm_prompt_add("\nExit status: ")
+  tm_prompt_addi(tm_last_exit)
+  tm_prompt_add("\nOutput:\n")
+  out := tm_last_out()
+  if len(out) > 4000 { out = sub(out, 0, 4000) }
+  tm_prompt_add(out)
+  if tm_ai_try("summarize") {
+    body := tm_ai_response()
+    source := tm_source_label(true)
+    tm_ai_with_source(body, source)
+  } else {
+    body := tm_summarize_local()
+    source := tm_source_label(false)
+    tm_ai_with_source(body, source)
+  }
+  tm_set_status("Summary shown in the assistant panel.")
+}
+
+// ---- plain-language drafting (local rules) ----
+
+// Token after the first occurrence of marker, skipping
+// filler words. "" when there is none.
+fn tm_token_after(text:[]u8, marker:[]u8) -> []u8 {
+  at := tm_find_ci(text, marker)
+  if at < 0 { ret "" }
+  i := at + len(marker)
+  // Skip spaces and filler words, repeatedly.
+  for i < len(text) {
+    for i < len(text) && text[i] == ' ' { i += 1 }
+    word_end := i
+    for word_end < len(text) && text[word_end] != ' ' {
+      word_end += 1
+    }
+    word := sub(text, i, word_end)
+    if eq(word, "a") || eq(word, "an") || eq(word, "the") ||
+       eq(word, "to") || eq(word, "named") ||
+       eq(word, "called") || eq(word, "file") ||
+       eq(word, "folder") || eq(word, "directory") {
+      i = word_end
+      continue
+    }
+    ret word
+  }
+  ret ""
+}
+// Characters allowed in a drafted path or name token, so
+// a request cannot smuggle shell syntax into a command.
+fn tm_safe_token(s:[]u8) -> bool {
+  if len(s) == 0 || len(s) > 200 { ret false }
+  for i in 0..len(s) {
+    c := s[i]
+    ok := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+          (c >= '0' && c <= '9') || c == '.' || c == '_' ||
+          c == '-' || c == '/' || c == '~' || c == ':' ||
+          c == '+' || c == '@' || c == '%'
+    if !ok { ret false }
+  }
+  ret true
+}
+// tm_draft_with_arg: terminal — drafts a command from a prefix and
+// argument for confirmation.
+fn tm_draft_with_arg(prefix:[]u8, arg:[]u8) -> bool {
+  if !tm_safe_token(arg) { ret false }
+  tm_b_reset()
+  tm_b_add(prefix)
+  tm_b_add(arg)
+  tm_set_suggestion(tm_b_text())
+  ret true
+}
+
+// Local drafting rules. Sets tm_suggestion on success and
+// returns the reason; returns "" when no rule matches.
+fn tm_draft_local(request:[]u8) -> []u8 {
+  text := tm_trim(request)
+  if len(text) == 0 {
+    ret ""
+  }
+  if tm_contains_ci(text, "delete") ||
+     tm_contains_ci(text, "remove") {
+    arg := tm_token_after(text, "delete")
+    if len(arg) == 0 { arg = tm_token_after(text, "remove") }
+    if tm_draft_with_arg("rm -i -- ", arg) {
+      ret "Drafted an interactive delete, which asks before removing. Review it carefully; nothing has run."
+    }
+    ret ""
+  }
+  if tm_contains_ci(text, "copy") &&
+     tm_contains_ci(text, " to ") {
+    src := tm_token_after(text, "copy")
+    dst := tm_token_after(text, " to ")
+    if tm_safe_token(src) && tm_safe_token(dst) {
+      tm_b_reset()
+      tm_b_add("cp -i -- ")
+      tm_b_add(src)
+      tm_b_add(" ")
+      tm_b_add(dst)
+      tm_set_suggestion(tm_b_text())
+      ret "Drafted an interactive copy, which asks before overwriting. Nothing has run."
+    }
+    ret ""
+  }
+  if (tm_contains_ci(text, "move") ||
+      tm_contains_ci(text, "rename")) &&
+     tm_contains_ci(text, " to ") {
+    src := tm_token_after(text, "move")
+    if len(src) == 0 { src = tm_token_after(text, "rename") }
+    dst := tm_token_after(text, " to ")
+    if tm_safe_token(src) && tm_safe_token(dst) {
+      tm_b_reset()
+      tm_b_add("mv -i -- ")
+      tm_b_add(src)
+      tm_b_add(" ")
+      tm_b_add(dst)
+      tm_set_suggestion(tm_b_text())
+      ret "Drafted an interactive move, which asks before overwriting. Nothing has run."
+    }
+    ret ""
+  }
+  if tm_contains_ci(text, "make") ||
+     tm_contains_ci(text, "create") ||
+     tm_contains_ci(text, "mkdir") {
+    if tm_contains_ci(text, "folder") ||
+       tm_contains_ci(text, "directory") ||
+       tm_contains_ci(text, "mkdir") {
+      arg := tm_token_after(text, "folder")
+      if len(arg) == 0 {
+        arg = tm_token_after(text, "directory")
+      }
+      if len(arg) == 0 { arg = tm_token_after(text, "mkdir") }
+      if tm_draft_with_arg("mkdir -p -- ", arg) {
+        ret "Drafted a folder creation command. Nothing has run."
+      }
+      ret ""
+    }
+  }
+  if tm_contains_ci(text, "search for") ||
+     tm_contains_ci(text, "grep") {
+    arg := tm_token_after(text, "search for")
+    if len(arg) == 0 { arg = tm_token_after(text, "grep") }
+    if tm_safe_token(arg) {
+      tm_b_reset()
+      tm_b_add("grep -rn -- ")
+      tm_b_add(arg)
+      tm_b_add(" .")
+      tm_set_suggestion(tm_b_text())
+      ret "Drafted a recursive text search in the current directory. Nothing has run."
+    }
+    ret ""
+  }
+  if tm_contains_ci(text, "find file") ||
+     tm_contains_ci(text, "locate file") ||
+     tm_contains_ci(text, "find a file") {
+    arg := tm_token_after(text, "file")
+    if tm_draft_with_arg("find . -name ", arg) {
+      ret "Drafted a file search below the current directory. Nothing has run."
+    }
+    ret ""
+  }
+  if tm_contains_ci(text, "show file") ||
+     tm_contains_ci(text, "read file") ||
+     tm_contains_ci(text, "display file") ||
+     tm_contains_ci(text, "cat ") {
+    arg := tm_token_after(text, "file")
+    if len(arg) == 0 { arg = tm_token_after(text, "cat ") }
+    if tm_draft_with_arg("cat -- ", arg) {
+      ret "Drafted a command to print the file. Nothing has run."
+    }
+    ret ""
+  }
+  if tm_contains_ci(text, "change directory") ||
+     tm_contains_ci(text, "go to") ||
+     tm_contains_ci(text, "cd to") ||
+     tm_contains_ci(text, "open folder") {
+    arg := tm_token_after(text, "change directory")
+    if len(arg) == 0 { arg = tm_token_after(text, "go to") }
+    if len(arg) == 0 { arg = tm_token_after(text, "cd to") }
+    if len(arg) == 0 {
+      arg = tm_token_after(text, "open folder")
+    }
+    if eq(arg, "home") { arg = "~" }
+    if tm_draft_with_arg("cd ", arg) {
+      ret "Drafted a directory change. Nothing has run."
+    }
+    ret ""
+  }
+  if tm_contains_ci(text, "download") {
+    arg := tm_token_after(text, "download")
+    if tm_safe_token(arg) &&
+       (tm_starts(arg, "http://") ||
+        tm_starts(arg, "https://")) {
+      tm_b_reset()
+      tm_b_add("curl -O ")
+      tm_b_add(arg)
+      tm_set_suggestion(tm_b_text())
+      ret "Drafted a download to the current directory. Nothing has run."
+    }
+    ret ""
+  }
+  if tm_contains_ci(text, "list") &&
+     (tm_contains_ci(text, "file") ||
+      tm_contains_ci(text, "folder") ||
+      tm_contains_ci(text, "director") ||
+      tm_contains_ci(text, "here")) {
+    tm_set_suggestion("ls -la")
+    ret "Drafted a long listing of the current directory, including hidden entries. Nothing has run."
+  }
+  if tm_contains_ci(text, "where am i") ||
+     tm_contains_ci(text, "current directory") ||
+     tm_contains_ci(text, "working directory") {
+    tm_set_suggestion("pwd")
+    ret "Drafted a command to print the working directory. Nothing has run."
+  }
+  if tm_contains_ci(text, "disk space") ||
+     tm_contains_ci(text, "free space") ||
+     tm_contains_ci(text, "disk usage") {
+    tm_set_suggestion("df -h")
+    ret "Drafted a filesystem space report. Nothing has run."
+  }
+  if tm_contains_ci(text, "memory") ||
+     tm_contains_ci(text, "ram") {
+    tm_set_suggestion("free -h")
+    ret "Drafted a memory report. Nothing has run."
+  }
+  if tm_contains_ci(text, "process") {
+    tm_set_suggestion("ps aux | head -20")
+    ret "Drafted a process list, limited to the first 20 lines. Nothing has run."
+  }
+  if tm_contains_ci(text, "git status") ||
+     tm_contains_ci(text, "repository status") ||
+     tm_contains_ci(text, "repo status") {
+    tm_set_suggestion("git status")
+    ret "Drafted a repository status command. Nothing has run."
+  }
+  if tm_contains_ci(text, "recent commit") ||
+     tm_contains_ci(text, "commit history") ||
+     tm_contains_ci(text, "git log") {
+    tm_set_suggestion("git log --oneline -10")
+    ret "Drafted a short recent-commit list. Nothing has run."
+  }
+  if tm_contains_ci(text, "ip address") ||
+     tm_contains_ci(text, "network address") {
+    tm_set_suggestion("ip -brief address")
+    ret "Drafted a network address report. Nothing has run."
+  }
+  if tm_contains_ci(text, "who am i") ||
+     tm_contains_ci(text, "current user") {
+    tm_set_suggestion("whoami")
+    ret "Drafted a command to print the current user. Nothing has run."
+  }
+  if tm_contains_ci(text, "clear") {
+    tm_set_suggestion("clear")
+    ret "Drafted the clear built-in. Nothing has run."
+  }
+  if tm_contains_ci(text, "history") {
+    tm_set_suggestion("history")
+    ret "Drafted the history built-in. Nothing has run."
+  }
+  if tm_contains_ci(text, "date") ||
+     tm_contains_ci(text, "what time") {
+    tm_set_suggestion("date")
+    ret "Drafted a date and time command. Nothing has run."
+  }
+  ret ""
+}
+
+// Draft from a plain-language request. Returns true when
+// a suggestion is ready for the confirmation dialog.
+fn tm_draft(request:[]u8) -> bool !io {
+  text := tm_trim(request)
+  if len(text) == 0 {
+    tm_set_ai("Describe the command first, for example: list files, show file notes.txt, or go to Documents.",
+              "local heuristics")
+    tm_set_status("Type a request in the assistant panel first.")
+    ret false
+  }
+  tm_prompt_reset()
+  tm_prompt_add("Turn this request into exactly one shell command, on one line, with no explanation and no code fences. It will be shown to the user for confirmation and never run automatically. Working directory: ")
+  tm_prompt_add(tm_cwd())
+  tm_prompt_add("\nRequest: ")
+  tm_prompt_add(text)
+  if tm_ai_try("draft") {
+    cmd := tm_sanitize_command(tm_ai_response())
+    if len(cmd) > 0 {
+      tm_set_suggestion(cmd)
+      source := tm_source_label(true)
+      tm_ai_with_source(
+        "Drafted a command from your request. Review it in the confirmation dialog; nothing has run.",
+        source)
+      tm_set_status("Draft ready for confirmation. Nothing has run.")
+      ret true
+    }
+    tm_ai_fail_len = tm_set_buf(tm_ai_fail_buf,
+                                "endpoint returned no command")
+  }
+  reason := tm_draft_local(text)
+  if len(reason) == 0 {
+    tm_set_suggestion("")
+    source := tm_source_label(false)
+    tm_ai_with_source(
+      "No local rule matched that request, so no command was drafted. Try phrasing like: list files, disk space, show file NAME, go to FOLDER, search for TEXT, make folder NAME, or delete NAME.",
+      source)
+    tm_set_status("No command drafted for that request.")
+    ret false
+  }
+  source := tm_source_label(false)
+  tm_ai_with_source(reason, source)
+  tm_set_status("Draft ready for confirmation. Nothing has run.")
+  ret true
+}
+
+// ---- generated .tui source (shape of terminal.tui) ----
+
+// tm_out: terminal — appends text to the interface source being built.
+fn tm_out(s:[]u8) {
+  for i in 0..len(s) {
+    if tm_src_n < 131072 {
+      tm_src[tm_src_n] = s[i]
+      tm_src_n += 1
+    }
+  }
+}
+// tm_outi: terminal — appends an integer to the interface source being
+// built.
+fn tm_outi(n:i64) {
+  tm_out(tm_i64_text(tm_num_buf, n))
+}
+// tm_out_esc: terminal — appends escaped text to the interface source
+// being built.
+fn tm_out_esc(s:[]u8) {
+  for i in 0..len(s) {
+    c := s[i]
+    if c == '"' { tm_out("\\\"") }
+    else if c == '\\' { tm_out("\\\\") }
+    else if i64(c) < 32 { tm_out(" ") }
+    else {
+      if tm_src_n < 131072 {
+        tm_src[tm_src_n] = c
+        tm_src_n += 1
+      }
+    }
+  }
+}
+// tm_outq: terminal — appends quoted text to the interface source
+// being built.
+fn tm_outq(s:[]u8) {
+  tm_out("\"")
+  tm_out_esc(s)
+  tm_out("\"")
+}
+
+// tm_out_hex: terminal — appends a colour in hex to the interface
+// source being built.
+fn tm_out_hex(v:i64) {
+  tm_out(tm_hex6(tm_ch_buf, v))
+}
+// tm_generate: terminal — builds the full interface source for the
+// current state.
+// UI: links to new-tab-btn, find-btn, copy-btn, paste-btn, clear-btn, restart-btn.
+fn tm_generate() !io {
+  tm_schemes_init()
+  tm_src_n = 0
+  tm_out("window \"Terminal\" icon=term {")
+  // Toolbar.
+  tm_out(" row gap=2 pad=2 h=48 {")
+  tm_out(" button \"New tab\" icon=plus id=new-tab-btn")
+  tm_out(" button \"Find\" icon=search id=find-btn")
+  tm_out(" button \"Copy\" icon=copy id=copy-btn")
+  tm_out(" button \"Paste\" icon=paste id=paste-btn")
+  tm_out(" button \"Clear\" icon=x id=clear-btn")
+  tm_out(" button \"Restart shell\" icon=refresh")
+  tm_out(" id=restart-btn")
+  tm_out(" button \"Preferences\" icon=properties")
+  tm_out(" id=prefs-btn spacer")
+  tm_out(" select \"Colour scheme\" id=scheme-sel {")
+  for i in 0..6 {
+    tm_out(" item ")
+    tm_outq(tm_scheme_label(i))
+    tm_out(" value=")
+    tm_out(tm_scheme_name(i))
+    if i == tm_scheme { tm_out(" sel") }
+  }
+  tm_out(" } }")
+  // Tab bar: one button per live tab plus its close
+  // control. The active tab is primary.
+  tm_out(" row gap=2 pad=2 h=44 {")
+  for i in 0..8 {
+    if tm_tab_alive[i] == 1 {
+      label_len := tm_set_buf(tm_gen_tmp, tm_tab_label(i))
+      tm_out(" button ")
+      tm_outq(sub(tm_gen_tmp, 0, label_len))
+      if i == tm_tab { tm_out(" primary") }
+      tm_out(" id=tab-")
+      tm_outi(i)
+      tm_out(" button \"x\" id=tabx-")
+      tm_outi(i)
+    }
+  }
+  tm_out(" button \"+\" id=new-tab2-btn spacer")
+  tm_out(" label ")
+  tm_b_reset()
+  tm_b_addi(tm_cols())
+  tm_b_add("x")
+  tm_b_addi(tm_rows())
+  size_len := tm_set_buf(tm_gen_tmp, tm_b_text())
+  tm_outq(sub(tm_gen_tmp, 0, size_len))
+  tm_out(" dim id=size-label }")
+  // Session line: directory, shell title, session kind,
+  // last exit, bell indicator.
+  tm_out(" row gap=2 pad=2 h=40 { label ")
+  tm_outq(tm_cwd())
+  tm_out(" bold id=cwd-label")
+  if tm_title_len > 0 {
+    tm_out(" label ")
+    tm_outq(sub(tm_title_buf, 0, tm_title_len))
+    tm_out(" id=title-label")
+  }
+  tm_out(" spacer label ")
+  session_len := tm_set_buf(tm_gen_tmp, tm_session_label())
+  tm_outq(sub(tm_gen_tmp, 0, session_len))
+  tm_out(" dim id=session-label label ")
+  tm_b_reset()
+  tm_b_add("last exit: ")
+  tm_b_addi(tm_last_exit)
+  exit_len := tm_set_buf(tm_gen_tmp, tm_b_text())
+  tm_outq(sub(tm_gen_tmp, 0, exit_len))
+  tm_out(" dim id=exit-label")
+  if tm_bell_flash {
+    tm_out(" label \"BELL\" bold id=bell-label bg=")
+    tm_out_hex(tm_sc_accent[tm_scheme])
+    tm_out(" fg=")
+    tm_out_hex(tm_sc_bg[tm_scheme])
+  }
+  tm_out(" }")
+  // Search bar.
+  if tm_search_open {
+    tm_out(" row gap=2 pad=2 h=48 align=center {")
+    tm_out(" label \"Find\" bold id=find-label")
+    tm_out(" input \"Search scrollback\" id=search-input")
+    tm_out(" value=")
+    tm_outq(tm_search_text())
+    tm_out(" grow=1")
+    tm_out(" button \"Previous\" id=search-prev-btn")
+    tm_out(" button \"Next\" primary id=search-next-btn")
+    tm_out(" label ")
+    tm_b_reset()
+    count := tm_search_count()
+    if tm_search_len == 0 {
+      tm_b_add("type to search")
+    } else {
+      if tm_search_cur >= 0 {
+        tm_b_addi(tm_search_cur + 1)
+        tm_b_add(" of ")
+      }
+      tm_b_addi(count)
+      tm_b_add(" match(es)")
+    }
+    count_len := tm_set_buf(tm_gen_tmp, tm_b_text())
+    tm_outq(sub(tm_gen_tmp, 0, count_len))
+    tm_out(" dim id=search-count")
+    tm_out(" button \"Close\" id=search-close-btn }")
+  }
+  tm_out(" split ratio=66 id=main-split grow=1 {")
+  tm_out(" col gap=2 pad=2 {")
+  tm_out(" scroll grow=1 id=term-scroll {")
+  tm_out(" col id=scrollback {")
+  first := tm_sb_n - 220
+  if first < 0 { first = 0 }
+  lo := tm_sel_lo()
+  hi := tm_sel_hi()
+  cur_line := -1
+  if tm_search_open && tm_search_cur >= 0 {
+    cur_line = tm_search_line_at(tm_search_cur)
+  }
+  i := first
+  for i < tm_sb_n {
+    line := tm_sb_line(i)
+    if len(line) == 0 { line = " " }
+    tm_out(" label ")
+    tm_outq(line)
+    tm_out(" wrap size=")
+    tm_outi(tm_font_scale)
+    tm_out(" id=line-")
+    tm_outi(i)
+    if lo >= 0 && i >= lo && i <= hi {
+      tm_out(" bg=")
+      tm_out_hex(tm_sc_sel[tm_scheme])
+      tm_out(" fg=")
+      tm_out_hex(tm_sc_text[tm_scheme])
+    } else if tm_search_open && tm_search_len > 0 &&
+              tm_contains_ci(line, tm_search_text()) {
+      tm_out(" bg=")
+      if i == cur_line {
+        tm_out_hex(tm_sc_accent[tm_scheme])
+      } else {
+        tm_out_hex(tm_sc_search[tm_scheme])
+      }
+      tm_out(" fg=")
+      tm_out_hex(tm_sc_bg[tm_scheme])
+    } else if len(tm_line_link(line)) > 0 {
+      tm_out(" fg=")
+      tm_out_hex(tm_sc_link[tm_scheme])
+    }
+    i += 1
+  }
+  if tm_sb_n == 0 {
+    tm_out(" label \"Type a command below and press")
+    tm_out(" Enter.\" size=")
+    tm_outi(tm_font_scale)
+    tm_out(" id=line-0")
+  }
+  tm_out(" } }")
+  tm_out(" row gap=2 align=center {")
+  tm_out(" label \"$\" bold id=prompt-label")
+  tm_out(" input \"Command\" id=cmd-input value=")
+  tm_outq(tm_cmd_text())
+  tm_out(" grow=1")
+  tm_out(" button \"Run\" primary icon=term id=run-btn }")
+  tm_out(" label \"Enter runs. Up and Down recall")
+  tm_out(" history. Ctrl+Shift+T/W tabs, Ctrl+Shift+F")
+  tm_out(" find, Ctrl+Shift+C/V copy and paste. Drag")
+  tm_out(" lines to select; Ctrl+click opens a link;")
+  tm_out(" right-click for the menu. Commands time out")
+  tm_out(" after 20 seconds.\" dim wrap")
+  tm_out(" id=hint-label label ")
+  tm_outq(tm_status())
+  tm_out(" dim wrap id=status-text }")
+  tm_out(" col gap=2 pad=2 {")
+  if tm_prefs_open {
+    tm_out(" panel gap=3 pad=3 {")
+    tm_out(" label \"Preferences\" bold")
+    tm_out(" label \"Changes apply at once and are")
+    tm_out(" saved to the preferences file.\" dim wrap")
+    tm_out(" select \"Font\" id=font-sel {")
+    tm_out(" item \"Tok Mono\" value=tok-mono")
+    if tm_font_id == 0 { tm_out(" sel") }
+    tm_out(" item \"Sightline\" value=sightline")
+    if tm_font_id == 1 { tm_out(" sel") }
+    tm_out(" }")
+    tm_out(" select \"Font size\" id=size-sel {")
+    tm_out(" item \"Small\" value=1")
+    if tm_font_scale == 1 { tm_out(" sel") }
+    tm_out(" item \"Medium\" value=2")
+    if tm_font_scale == 2 { tm_out(" sel") }
+    tm_out(" item \"Large\" value=3")
+    if tm_font_scale == 3 { tm_out(" sel") }
+    tm_out(" item \"Extra large\" value=4")
+    if tm_font_scale == 4 { tm_out(" sel") }
+    tm_out(" }")
+    tm_out(" checkbox \"Visual bell\" id=bell-visual")
+    if tm_bell_visual { tm_out(" on") }
+    tm_out(" checkbox \"Audible bell\" id=bell-audible")
+    if tm_bell_audible { tm_out(" on") }
+    tm_out(" label \"Transparency: not available in")
+    tm_out(" this host. The window buffer is opaque, so")
+    tm_out(" no transparency setting is offered.\"")
+    tm_out(" dim wrap id=transparency-label")
+    tm_out(" label \"Shortcuts: Ctrl+Shift+T new tab,")
+    tm_out(" Ctrl+Shift+W close tab, Ctrl+PageUp and")
+    tm_out(" Ctrl+PageDown switch tab, Ctrl+Shift+F")
+    tm_out(" find, Ctrl+Shift+C copy, Ctrl+Shift+V")
+    tm_out(" paste, Ctrl+Shift+A select all,")
+    tm_out(" Ctrl+Shift+Up and Down extend selection,")
+    tm_out(" Ctrl+L clear, Ctrl+C clear line.\" dim wrap")
+    tm_out(" label ")
+    pn := tm_prefs_path(tm_label_buf)
+    if pn > 0 {
+      tm_b_reset()
+      tm_b_add("Preferences file: ")
+      tm_b_add(sub(tm_label_buf, 0, pn))
+      path_len := tm_set_buf(tm_gen_tmp, tm_b_text())
+      tm_outq(sub(tm_gen_tmp, 0, path_len))
+    } else {
+      tm_outq("Preferences file: unavailable")
+    }
+    tm_out(" dim wrap id=prefs-path")
+    tm_out(" }")
+  } else {
+  tm_out(" panel gap=3 pad=3 {")
+  tm_out(" label \"Assistant (local-first)\" bold")
+  tm_out(" label ")
+  ai_mode_len := tm_set_buf(tm_gen_tmp, tm_ai_mode_label())
+  tm_outq(sub(tm_gen_tmp, 0, ai_mode_len))
+  tm_out(" dim wrap id=ai-mode")
+  tm_out(" row gap=2 {")
+  tm_out(" button \"Explain\" id=explain-btn")
+  tm_out(" button \"Suggest\" id=suggest-btn")
+  tm_out(" button \"Summarize\" id=summarize-btn")
+  tm_out(" }")
+  tm_out(" input \"Describe a command, for example:")
+  tm_out(" list files\" id=nl-input value=")
+  tm_outq(tm_nl_text())
+  tm_out(" button \"Draft command\" primary id=draft-btn")
+  tm_out(" label ")
+  if tm_ai_len > 0 { tm_outq(tm_ai_text()) }
+  else { tm_outq("Assistant output appears here.") }
+  tm_out(" wrap id=ai-output label ")
+  if tm_suggest_len > 0 {
+    tm_b_reset()
+    tm_b_add("Suggestion: ")
+    tm_b_add(tm_suggestion())
+    sugg_len := tm_set_buf(tm_gen_tmp, tm_b_text())
+    tm_outq(sub(tm_gen_tmp, 0, sugg_len))
+  } else {
+    tm_outq("No suggestion yet.")
+  }
+  tm_out(" wrap id=suggestion-label")
+  tm_out(" button \"Review suggestion\" id=review-btn")
+  tm_out(" label \"Suggestions never run automatically.")
+  tm_out(" Review opens a confirmation dialog showing")
+  tm_out(" the exact command.\" dim wrap }")
+  tm_out(" panel gap=3 pad=3 { label \"History\" bold")
+  tm_out(" list id=history-list {")
+  hfirst := tm_hist_n - 12
+  if hfirst < 0 { hfirst = 0 }
+  hi2 := hfirst
+  for hi2 < tm_hist_n {
+    tm_out(" item ")
+    tm_outq(tm_hist_line(hi2))
+    tm_out(" icon=term id=hist-")
+    tm_outi(hi2)
+    hi2 += 1
+  }
+  if tm_hist_n == 0 {
+    tm_out(" item \"No commands yet\" icon=term id=hist-0")
+  }
+  tm_out(" }")
+  tm_out(" label \"Selecting a history entry fills the")
+  tm_out(" input; it does not run it.\" dim wrap }")
+  }
+  tm_out(" } }")
+  tm_out(" contextmenu w=260 id=term-ctx for=term-scroll {")
+  tm_out(" item \"Copy\" icon=copy id=ctx-copy")
+  tm_out(" item \"Paste\" icon=paste id=ctx-paste")
+  tm_out(" item \"Select all\" id=ctx-select-all")
+  tm_out(" sep item \"Find\" icon=search id=ctx-find")
+  tm_out(" item \"Open link on selected line\"")
+  tm_out(" id=ctx-open-link")
+  tm_out(" sep item \"New tab\" icon=plus id=ctx-new-tab")
+  tm_out(" item \"Close tab\" icon=x id=ctx-close-tab")
+  tm_out(" item \"Clear scrollback\" id=ctx-clear }")
+  tm_out(" dialog \"Run this command?\"")
+  tm_out(" id=confirm-dialog modal {")
+  tm_out(" label \"The assistant drafted this command.")
+  tm_out(" It has not run yet.\" wrap")
+  tm_out(" label ")
+  tm_outq(tm_pending())
+  tm_out(" bold wrap id=confirm-cmd label ")
+  tm_outq(tm_danger_warning(tm_pending()))
+  tm_out(" wrap id=confirm-warning")
+  tm_out(" row gap=2 {")
+  tm_out(" button \"Run\" primary id=confirm-run")
+  tm_out(" button \"Edit in input\" id=confirm-edit")
+  tm_out(" button \"Cancel\" id=confirm-cancel")
+  tm_out(" } }")
+  tm_out(" }")
+}
+
+
+
+// ---- tab operations ----
+
+// tm_new_tab: terminal — opens a new terminal tab.
+// UI: host seam — tm_shell_select.
+fn tm_new_tab() !io {
+  slot := -1
+  for i in 0..8 {
+    if slot < 0 && tm_tab_alive[i] == 0 { slot = i }
+  }
+  if slot < 0 {
+    tm_set_status("All eight tabs are open. Close one before opening another.")
+    tm_compile()
+    ret
+  }
+  tm_sync_inputs()
+  tm_tab_save()
+  dir_len := tm_set_buf(tm_gen_tmp, tm_cwd())
+  tm_tab_alive[slot] = 1
+  tm_tab_mode[slot] = 0
+  tm_tab_exit[slot] = 0
+  tm_tab_have[slot] = 0
+  tm_tab_sb_n[slot] = 0
+  tm_tab_sb_pool_n[slot] = 0
+  tm_tab_hist_n[slot] = 0
+  tm_tab_hist_pool_n[slot] = 0
+  tm_tab_cwd_len[slot] = 0
+  tm_tab_title_len[slot] = 0
+  tm_tab_cmd_len[slot] = 0
+  tm_tab_lastcmd_len[slot] = 0
+  tm_tab_lastout_len[slot] = 0
+  tm_tab_load(slot)
+  tm_shell_select(slot)
+  tm_last_cols = 0
+  if tm_session_start(sub(tm_gen_tmp, 0, dir_len)) {
+    tm_sb_add("New tab. Type a command below and press Enter.")
+    tm_set_status("New tab opened in the same directory, with its own shell session.")
+  } else {
+    tm_set_status("New tab opened, but no shell session could be started.")
+  }
+  tm_tab_save()
+  tm_set_focus_id("cmd-input")
+  tm_compile()
+}
+// tm_switch_tab: terminal — switches to another terminal tab.
+// UI: host seam — tm_shell_select, tm_shell_tab_mode.
+fn tm_switch_tab(i:i64) !io {
+  if i < 0 || i > 7 || tm_tab_alive[i] == 0 { ret }
+  if i == tm_tab { ret }
+  tm_sync_inputs()
+  tm_tab_save()
+  tm_tab_load(i)
+  tm_shell_select(i)
+  tm_mode = tm_shell_tab_mode(i)
+  tm_tab_mode[i] = tm_mode
+  tm_last_cols = 0
+  tm_b_reset()
+  tm_b_add("Tab ")
+  tm_b_addi(i + 1)
+  tm_b_add(" selected.")
+  tm_status_len = tm_set_buf(tm_status_buf, tm_b_text())
+  tm_set_focus_id("cmd-input")
+  tm_compile()
+}
+// tm_close_tab: terminal — closes the tab.
+// UI: host seam — tm_shell_select, tm_shell_stop, tm_shell_tab_mode.
+fn tm_close_tab(i:i64) !io {
+  if i < 0 || i > 7 || tm_tab_alive[i] == 0 { ret }
+  if tm_tab_count() <= 1 {
+    tm_set_status("This is the only tab. Use the window close control to end the session.")
+    tm_compile()
+    ret
+  }
+  was_active := i == tm_tab
+  if !was_active { tm_sync_inputs() }
+  tm_shell_select(i)
+  tm_shell_stop()
+  tm_tab_alive[i] = 0
+  tm_tab_mode[i] = 0
+  if was_active {
+    next := -1
+    j := i + 1
+    for j < 8 {
+      if next < 0 && tm_tab_alive[j] == 1 { next = j }
+      j += 1
+    }
+    if next < 0 {
+      j = i - 1
+      for j >= 0 {
+        if next < 0 && tm_tab_alive[j] == 1 { next = j }
+        j -= 1
+      }
+    }
+    tm_tab_load(next)
+    tm_shell_select(next)
+    tm_mode = tm_shell_tab_mode(next)
+    tm_last_cols = 0
+    tm_set_status("Tab closed. Its shell session was ended.")
+    tm_set_focus_id("cmd-input")
+  } else {
+    tm_shell_select(tm_tab)
+    tm_set_status("Tab closed. Its shell session was ended.")
+  }
+  tm_compile()
+}
+// tm_cycle_tab: terminal — cycles to the next or previous terminal
+// tab.
+// UI: tab elements.
+fn tm_cycle_tab(dir:i64) !io {
+  if tm_tab_count() <= 1 { ret }
+  i := tm_tab
+  for step in 0..8 {
+    i += dir
+    if i > 7 { i = 0 }
+    if i < 0 { i = 7 }
+    if tm_tab_alive[i] == 1 {
+      tm_switch_tab(i)
+      ret
+    }
+  }
+}
+// tm_id_num: terminal — returns the numeric suffix of an element id
+// with a prefix.
+fn tm_id_num(id:[]u8, prefix:[]u8) -> i64 {
+  if !tm_starts(id, prefix) { ret -1 }
+  if len(id) <= len(prefix) { ret -1 }
+  v := 0
+  for i in len(prefix)..len(id) {
+    if id[i] < '0' || id[i] > '9' { ret -1 }
+    v = v * 10 + i64(id[i] - '0')
+  }
+  ret v
+}
+
+
+// tm_compile: terminal — compiles.
+fn tm_compile() -> bool !io {
+  tm_generate()
+  code := tu_compile(sub(tm_src, 0, tm_src_n),
+                     "terminal.tui", tm_w, tm_h)
+  if code != 0 {
+    eprint("terminal: compile error line ")
+    eprint(tu_error_line())
+    eprint(": ")
+    eprint(tu_error())
+    eprint("\n")
+    tm_compiled = false
+    ret false
+  }
+  tm_compiled = true
+  tm_apply_scheme()
+  tu_overlay_close("confirm-dialog")
+  if tm_want_confirm {
+    tm_want_confirm = false
+    tu_overlay_open("confirm-dialog")
+  } else {
+    tu_focus_set_id(tm_focus_id())
+  }
+  if tm_scroll_target >= 0 {
+    tu_scroll_to("term-scroll", tm_scroll_target)
+  } else if tm_keep_scroll {
+    // Resize reflow: keep the same fraction of the
+    // scrollback in view instead of jumping to the end.
+    max_y := tu_scroll_max("term-scroll")
+    tu_scroll_to("term-scroll",
+                 max_y * tm_keep_frac / 1000)
+    tm_keep_scroll = false
+  } else {
+    tu_scroll_by("term-scroll", 1000000)
+  }
+  tm_report_size()
+  ret true
+}
+
+// Read widget values into state before a recompile, so
+// typed text survives it.
+fn tm_sync_inputs() {
+  if !tm_compiled { ret }
+  tm_cmd_len = tm_set_buf(tm_cmd_buf, tu_value("cmd-input"))
+  tm_nl_len = tm_set_buf(tm_nl_buf, tu_value("nl-input"))
+  if tm_search_open {
+    tm_search_len = tm_set_buf(tm_search_buf,
+                               tu_value("search-input"))
+  }
+}
+// Replace an input's value in place (selection + insert),
+// keeping focus where it is.
+// UI: links to cmd-input, nl-input, search-input.
+fn tm_set_input(id:[]u8, text:[]u8) {
+  if !tm_compiled { ret }
+  cur := tu_value(id)
+  tu_caret_set(id, len(cur), 0, len(cur))
+  tu_edit_insert(id, text)
+  if eq(id, "cmd-input") {
+    tm_cmd_len = tm_set_buf(tm_cmd_buf, text)
+  }
+  if eq(id, "nl-input") {
+    tm_nl_len = tm_set_buf(tm_nl_buf, text)
+  }
+  if eq(id, "search-input") {
+    tm_search_len = tm_set_buf(tm_search_buf, text)
+  }
+}
+
+// Open the confirmation dialog for a drafted or suggested
+// command. This is the only path from assistant output to
+// execution, and it runs nothing by itself.
+fn tm_open_confirm(cmd:[]u8) {
+  tm_pending_len = tm_set_buf(tm_pending_buf, cmd)
+  if !tm_compiled { ret }
+  tu_set_text("confirm-cmd", tm_pending())
+  tu_set_text("confirm-warning",
+              tm_danger_warning(tm_pending()))
+  tu_overlay_open("confirm-dialog")
+  tm_set_status("Review the exact command. Run executes it; Edit fills the input; Cancel does nothing.")
+}
+
+// tm_copy_scrollback: terminal — copies the scrollback.
+fn tm_copy_scrollback() !io {
+  used := 0
+  for i in 0..tm_sb_n {
+    line := tm_sb_line(i)
+    for j in 0..len(line) {
+      if used < 65536 {
+        tm_copy_buf[used] = line[j]
+        used += 1
+      }
+    }
+    if used < 65536 {
+      tm_copy_buf[used] = '\n'
+      used += 1
+    }
+  }
+  tm_copy_len = used
+  if tm_clipboard_set(sub(tm_copy_buf, 0, used)) == 0 {
+    tm_set_status("Scrollback copied to the clipboard.")
+  } else {
+    tm_set_status("Clipboard is unavailable in this host; scrollback was copied internally only.")
+  }
+}
+
+// tm_restart_shell: terminal — restarts the shell session in the
+// current tab.
+// UI: host seam — tm_shell_stop.
+fn tm_restart_shell() !io {
+  tm_title_len = 0
+  tm_bell_flash = false
+  dir := tm_cwd()
+  if tm_cwd_len == 0 { dir = tm_start_dir() }
+  keep_len := tm_set_buf(tm_gen_tmp, dir)
+  tm_shell_stop()
+  if tm_session_start(sub(tm_gen_tmp, 0, keep_len)) {
+    // Prove the directory with a real pwd through the
+    // session, so the cwd label is shell-reported.
+    tm_run_command("pwd", tm_timeout_ms)
+    tm_set_status("Shell session restarted.")
+  } else {
+    tm_set_status("Could not start a shell session.")
+  }
+}
+
+// Run the typed command, then refresh the scene.
+fn tm_run_typed() !io {
+  tm_bell_flash = false
+  tm_scroll_target = -2
+  tm_sync_inputs()
+  cmd_len := tm_set_buf(tm_cmd_copy, tm_cmd_text())
+  tm_cmd_len = 0
+  tm_set_focus_id("cmd-input")
+  tm_run_command(sub(tm_cmd_copy, 0, cmd_len), tm_timeout_ms)
+  tm_compile()
+}
+
+// tm_activate: terminal — activates the control with the given element
+// id.
+// UI: links to new-tab-btn, new-tab2-btn, ctx-new-tab, ctx-close-tab, find-btn, ctx-find.
+fn tm_activate(id:[]u8) -> bool !io {
+  if eq(id, "new-tab-btn") || eq(id, "new-tab2-btn") ||
+     eq(id, "ctx-new-tab") {
+    tm_new_tab()
+    ret true
+  }
+  if eq(id, "ctx-close-tab") {
+    tm_close_tab(tm_tab)
+    ret true
+  }
+  tab_i := tm_id_num(id, "tabx-")
+  if tab_i >= 0 {
+    tm_close_tab(tab_i)
+    ret true
+  }
+  tab_i = tm_id_num(id, "tab-")
+  if tab_i >= 0 {
+    tm_switch_tab(tab_i)
+    ret true
+  }
+  if eq(id, "find-btn") || eq(id, "ctx-find") {
+    tm_sync_inputs()
+    tm_search_open = true
+    tm_search_cur = -1
+    tm_set_focus_id("search-input")
+    tm_set_status("Search scrollback. Enter or Next jumps to a match; Escape closes search.")
+    tm_compile()
+    ret true
+  }
+  if eq(id, "search-close-btn") {
+    tm_sync_inputs()
+    tm_search_open = false
+    tm_search_cur = -1
+    tm_scroll_target = -2
+    tm_set_focus_id("cmd-input")
+    tm_compile()
+    ret true
+  }
+  if eq(id, "search-next-btn") {
+    tm_sync_inputs()
+    tm_search_jump(1)
+    tm_compile()
+    ret true
+  }
+  if eq(id, "search-prev-btn") {
+    tm_sync_inputs()
+    tm_search_jump(-1)
+    tm_compile()
+    ret true
+  }
+  if eq(id, "paste-btn") || eq(id, "ctx-paste") {
+    tm_sync_inputs()
+    tm_paste()
+    tm_compile()
+    ret true
+  }
+  if eq(id, "ctx-copy") {
+    tm_sync_inputs()
+    tm_copy_selection()
+    tm_compile()
+    ret true
+  }
+  if eq(id, "ctx-select-all") {
+    tm_sync_inputs()
+    if tm_sb_n > 0 {
+      tm_sel_anchor = 0
+      tm_sel_end = tm_sb_n - 1
+      tm_set_status("All scrollback lines selected. Ctrl+Shift+C copies them.")
+    }
+    tm_compile()
+    ret true
+  }
+  if eq(id, "ctx-open-link") {
+    tm_sync_inputs()
+    line := tm_sel_lo()
+    if line < 0 { line = tm_sb_n - 1 }
+    // Fall back to the newest line that carries a link.
+    found := false
+    j := line
+    for j >= 0 {
+      if len(tm_line_link(tm_sb_line(j))) > 0 {
+        line = j
+        found = true
+        break
+      }
+      j -= 1
+    }
+    if found { tm_open_line_link(line) }
+    else { tm_set_status("No link found in scrollback.") }
+    tm_compile()
+    ret true
+  }
+  if eq(id, "ctx-clear") {
+    tm_sync_inputs()
+    tm_sb_clear()
+    tm_sel_anchor = -1
+    tm_sel_end = -1
+    tm_set_status("Scrollback cleared.")
+    tm_compile()
+    ret true
+  }
+  if eq(id, "prefs-btn") {
+    tm_sync_inputs()
+    tm_prefs_open = !tm_prefs_open
+    tm_compile()
+    ret true
+  }
+  if eq(id, "run-btn") {
+    tm_run_typed()
+    ret true
+  }
+  if eq(id, "clear-btn") {
+    tm_sync_inputs()
+    tm_sb_clear()
+    tm_sel_anchor = -1
+    tm_sel_end = -1
+    tm_set_status("Scrollback cleared.")
+    tm_compile()
+    ret true
+  }
+  if eq(id, "copy-btn") {
+    tm_sync_inputs()
+    tm_copy_selection()
+    tm_compile()
+    ret true
+  }
+  if eq(id, "restart-btn") {
+    tm_sync_inputs()
+    tm_restart_shell()
+    tm_compile()
+    ret true
+  }
+  if eq(id, "explain-btn") {
+    tm_sync_inputs()
+    tm_explain()
+    tm_compile()
+    ret true
+  }
+  if eq(id, "suggest-btn") {
+    tm_sync_inputs()
+    tm_suggest()
+    tm_compile()
+    ret true
+  }
+  if eq(id, "summarize-btn") {
+    tm_sync_inputs()
+    tm_summarize()
+    tm_compile()
+    ret true
+  }
+  if eq(id, "draft-btn") {
+    tm_sync_inputs()
+    if tm_draft(tm_nl_text()) {
+      tm_want_confirm = true
+      tm_pending_len = tm_set_buf(tm_pending_buf,
+                                  tm_suggestion())
+    }
+    tm_compile()
+    ret true
+  }
+  if eq(id, "review-btn") {
+    tm_sync_inputs()
+    if tm_suggest_len == 0 {
+      tm_set_status("No suggestion yet. Use Suggest command or Draft command first.")
+      tm_compile()
+    } else {
+      tm_open_confirm(tm_suggestion())
+    }
+    ret true
+  }
+  if eq(id, "confirm-run") {
+    tu_overlay_close("confirm-dialog")
+    cmd_len := tm_set_buf(tm_cmd_copy, tm_pending())
+    tm_sync_inputs()
+    tm_cmd_len = 0
+    tm_set_focus_id("cmd-input")
+    tm_run_command(sub(tm_cmd_copy, 0, cmd_len), tm_timeout_ms)
+    tm_compile()
+    ret true
+  }
+  if eq(id, "confirm-edit") {
+    tu_overlay_close("confirm-dialog")
+    tm_set_input("cmd-input", tm_pending())
+    tm_set_focus_id("cmd-input")
+    tu_focus_set_id("cmd-input")
+    tm_set_status("Suggestion placed in the input. It has not run; press Enter to run it.")
+    ret true
+  }
+  if eq(id, "confirm-cancel") {
+    tu_overlay_close("confirm-dialog")
+    tm_set_status("Cancelled. The suggested command did not run.")
+    ret true
+  }
+  if tm_starts(id, "hist-") {
+    // History selection fills the input; it never runs.
+    idx := 0
+    digits := 0
+    for i in 5..len(id) {
+      if id[i] >= '0' && id[i] <= '9' {
+        idx = idx * 10 + i64(id[i] - '0')
+        digits += 1
+      }
+    }
+    if digits > 0 && idx < tm_hist_n {
+      tm_set_input("cmd-input", tm_hist_line(idx))
+      tm_set_focus_id("cmd-input")
+      tu_focus_set_id("cmd-input")
+      tm_set_status("History entry placed in the input. It has not run.")
+      ret true
+    }
+    ret false
+  }
+  ret false
+}
+
+// Preference controls apply live after pointer or
+// keyboard use, and persist at once. Returns true when
+// anything changed (the caller then repaints).
+fn tm_commit_prefs() -> bool !io {
+  if !tm_compiled { ret false }
+  changed := false
+  idx := tm_scheme_index(tu_select_value("scheme-sel"))
+  if idx >= 0 && idx != tm_scheme {
+    tm_scheme = idx
+    changed = true
+  }
+  if tm_prefs_open {
+    fv := tu_select_value("font-sel")
+    if eq(fv, "sightline") && tm_font_id != 1 {
+      tm_font_id = 1
+      changed = true
+    } else if eq(fv, "tok-mono") && tm_font_id != 0 {
+      tm_font_id = 0
+      changed = true
+    }
+    sv := tu_select_value("size-sel")
+    if len(sv) == 1 && sv[0] >= '1' && sv[0] <= '4' {
+      want := i64(sv[0] - '0')
+      if want != tm_font_scale {
+        tm_font_scale = want
+        tm_last_cols = 0
+        changed = true
+      }
+    }
+    bv := tu_checked("bell-visual") == 1
+    if bv != tm_bell_visual {
+      tm_bell_visual = bv
+      changed = true
+    }
+    ba := tu_checked("bell-audible") == 1
+    if ba != tm_bell_audible {
+      tm_bell_audible = ba
+      changed = true
+    }
+  }
+  if !changed { ret false }
+  tm_sync_inputs()
+  tm_prefs_persist()
+  tm_b_reset()
+  tm_b_add("Preferences saved: ")
+  tm_b_add(tm_scheme_label(tm_scheme))
+  tm_b_add(" scheme, ")
+  if tm_font_id == 1 { tm_b_add("Sightline") }
+  else { tm_b_add("Tok Mono") }
+  tm_b_add(" font, size ")
+  tm_b_addi(tm_font_scale)
+  tm_b_add(".")
+  tm_status_len = tm_set_buf(tm_status_buf, tm_b_text())
+  tm_compile()
+  ret true
+}
+
+// ---- host event path ----
+
+// tm_app_render: terminal — host seam: renders the current frame into
+// the host pixel buffer.
+// UI: host seam — window events and frame rendering.
+export fn tm_app_render(w:i64, h:i64, rgba:i64,
+                        stride:i64) -> i64 !io {
+  if w != tm_w || h != tm_h || !tm_compiled {
+    tm_w = w
+    tm_h = h
+    if !tm_compile() { ret 1 }
+  }
+  tu_paint()
+  y := 0
+  for y < tm_h {
+    rows := tm_h - y
+    if rows > 64 { rows = 64 }
+    data := tu_rgba_rows(y, rows)
+    r := 0
+    for r < rows {
+      tm_memcpy(rgba + (y + r) * stride,
+                sub(data, r * tm_w * 4, (r + 1) * tm_w * 4))
+      r += 1
+    }
+    y += rows
+  }
+  ret 0
+}
+
+// Host event types mirror hosts/tokui_host.h:
+// 1 quit 2 resize 3 move 4 down 5 up 6 scroll
+// 7 key-down 8 key-up 9 text. Keys mirror TOKUI_KEY_*:
+// 1 escape 2 enter 3 tab 4 backspace 5 delete
+// 6 left 7 right 8 up 9 down 14 space, 15..40 letters
+// A..Z (C is 17, L is 26, U is 35). Mods: shift 1,
+// ctrl 2, alt 4, super 8.
+// Packed to fit Tok's 6-register export limit:
+// a = button + mods*256 + key*65536
+// b = dy for scroll, codepoint for text, else 0
+// UI: host seam — window events and frame rendering.
+export fn tm_app_resize(w:i64, h:i64) -> i64 !io {
+  // Reflow: the next compile rewraps every scrollback
+  // line at the new width, keeps the same scroll
+  // fraction in view, and reports the new column/row
+  // count to the pseudo-terminal.
+  if tm_compiled {
+    max_y := tu_scroll_max("term-scroll")
+    if max_y > 0 {
+      tm_keep_frac = tu_scroll_y("term-scroll") * 1000 /
+                     max_y
+      tm_keep_scroll = true
+    }
+  }
+  tm_w = w
+  tm_h = h
+  tm_last_cols = 0
+  tm_compiled = false
+  ret 1
+}
+
+// tm_history_nav: terminal — moves through command history in the
+// input.
+// UI: history elements.
+fn tm_history_nav(dir:i64) {
+  if tm_hist_n == 0 { ret }
+  if tm_hist_nav < 0 {
+    if dir > 0 { ret }
+    tm_hist_saved_len = tm_set_buf(tm_hist_saved_buf,
+                                   tu_value("cmd-input"))
+    tm_hist_nav = tm_hist_n - 1
+  } else {
+    tm_hist_nav += dir
+    if tm_hist_nav >= tm_hist_n {
+      tm_hist_nav = -1
+      tm_set_input("cmd-input",
+                   sub(tm_hist_saved_buf, 0,
+                       tm_hist_saved_len))
+      ret
+    }
+    if tm_hist_nav < 0 { tm_hist_nav = 0 }
+  }
+  tm_set_input("cmd-input", tm_hist_line(tm_hist_nav))
+}
+
+// tm_app_event: terminal — host seam: handles one host event and
+// reports whether a repaint is needed.
+// UI: host seam — window events and frame rendering.
+export fn tm_app_event(etype:i64, x:i64, y:i64,
+                       a:i64, b:i64) -> i64 !io {
+  button := a % 256
+  mods := (a / 256) % 256
+  key := a / 65536
+  dy := b
+  ch := b
+  if !tm_compiled {
+    if !tm_compile() { ret 0 }
+  }
+  if etype == 3 {
+    if tm_selecting {
+      if tu_hit_test(x, y) {
+        line := tm_id_num(tu_hit_id(), "line-")
+        if line >= 0 && line != tm_sel_end {
+          tm_sel_end = line
+          tm_sync_inputs()
+          tm_compile()
+          ret 1
+        }
+      }
+      ret 0
+    }
+    if tu_pointer_move(x, y) { ret 1 }
+    ret 0
+  }
+  if etype == 4 {
+    tm_bell_flash = false
+    if button == 1 {
+      // Right-click: select the line under the pointer
+      // when it is outside the current selection, then
+      // open the context menu there.
+      if tu_hit_test(x, y) {
+        line := tm_id_num(tu_hit_id(), "line-")
+        if line >= 0 &&
+           (tm_sel_lo() < 0 || line < tm_sel_lo() ||
+            line > tm_sel_hi()) {
+          tm_sel_anchor = line
+          tm_sel_end = line
+          tm_sync_inputs()
+          tm_compile()
+        }
+      }
+      tu_contextmenu_show("term-ctx", x, y)
+      ret 1
+    }
+    if button == 2 {
+      // Middle-click paste, inserted and never run.
+      tm_sync_inputs()
+      tm_paste()
+      tm_compile()
+      ret 1
+    }
+    tm_down_len = 0
+    if tu_hit_test(x, y) {
+      line := tm_id_num(tu_hit_id(), "line-")
+      if line >= 0 {
+        if (mods / 2) % 2 == 1 {
+          // Ctrl+click opens a detected link.
+          tm_sync_inputs()
+          tm_open_line_link(line)
+          tm_compile()
+          ret 1
+        }
+        tm_sel_anchor = line
+        tm_sel_end = line
+        tm_selecting = true
+        tm_sync_inputs()
+        tm_compile()
+        ret 1
+      }
+      tm_down_len = tm_set_buf(tm_down_buf, tu_hit_id())
+      ctl := tu_hit_control()
+      if ctl > 0 {
+        tm_last_control = ctl
+        down := sub(tm_down_buf, 0, tm_down_len)
+        if eq(down, "confirm-dialog") {
+          if ctl == 3 { tu_overlay_close(down) }
+        } else if tm_selftest_mode {
+          // recorded only; no window to minimize
+        } else if ctl == 1 {
+          tm_host_minimize()
+        } else if ctl == 2 {
+          tm_host_maximize_toggle()
+        } else if ctl == 3 {
+          tm_shell_stop_all()
+          tm_host_quit()
+        }
+        ret 1
+      }
+    }
+    tu_pointer_down(x, y)
+    ret 1
+  }
+  if etype == 5 {
+    if tm_selecting {
+      tm_selecting = false
+      if tu_hit_test(x, y) {
+        line := tm_id_num(tu_hit_id(), "line-")
+        if line >= 0 { tm_sel_end = line }
+      }
+      tm_b_reset()
+      tm_b_add("Selected ")
+      tm_b_addi(tm_sel_hi() - tm_sel_lo() + 1)
+      tm_b_add(" line(s). Ctrl+Shift+C copies them.")
+      tm_status_len = tm_set_buf(tm_status_buf, tm_b_text())
+      tm_sync_inputs()
+      tm_compile()
+      ret 1
+    }
+    dirty := tu_pointer_up(x, y)
+    if tm_down_len > 0 && tu_hit_test(x, y) &&
+       eq(tu_hit_id(), sub(tm_down_buf, 0, tm_down_len)) {
+      if tm_activate(sub(tm_down_buf, 0, tm_down_len)) {
+        dirty = true
+      }
+    }
+    tm_down_len = 0
+    if tm_commit_prefs() { dirty = true }
+    fid := tu_focused_id()
+    if len(fid) > 0 { tm_set_focus_id(fid) }
+    if dirty { ret 1 }
+    ret 0
+  }
+  if etype == 6 {
+    if tu_pointer_scroll(x, y, dy) { ret 1 }
+    tu_scroll_by("term-scroll", dy)
+    ret 1
+  }
+  if etype == 7 {
+    ctrl := (mods / 2) % 2 == 1
+    shift := mods % 2 == 1
+    if ctrl && shift {
+      // Terminal shortcuts. Letters: A15 C17 F20 T34
+      // V36 W37. These win over text input, as in
+      // xfce4-terminal.
+      if key == 34 { tm_new_tab(); ret 1 }
+      if key == 37 { tm_close_tab(tm_tab); ret 1 }
+      if key == 20 {
+        tm_sync_inputs()
+        tm_search_open = true
+        tm_search_cur = -1
+        tm_set_focus_id("search-input")
+        tm_set_status("Search scrollback. Enter or Next jumps to a match; Escape closes search.")
+        tm_compile()
+        ret 1
+      }
+      if key == 17 {
+        tm_sync_inputs()
+        tm_copy_selection()
+        tm_compile()
+        ret 1
+      }
+      if key == 36 {
+        tm_sync_inputs()
+        tm_paste()
+        tm_compile()
+        ret 1
+      }
+      if key == 15 {
+        tm_sync_inputs()
+        if tm_sb_n > 0 {
+          tm_sel_anchor = 0
+          tm_sel_end = tm_sb_n - 1
+          tm_set_status("All scrollback lines selected. Ctrl+Shift+C copies them.")
+        }
+        tm_compile()
+        ret 1
+      }
+      if key == 8 || key == 9 {
+        // Extend the line selection by keyboard.
+        if tm_sb_n > 0 {
+          if tm_sel_anchor < 0 {
+            tm_sel_anchor = tm_sb_n - 1
+            tm_sel_end = tm_sb_n - 1
+          } else if key == 8 {
+            // Grow the top edge upward.
+            if tm_sel_anchor <= tm_sel_end {
+              if tm_sel_anchor > 0 { tm_sel_anchor -= 1 }
+            } else if tm_sel_end > 0 {
+              tm_sel_end -= 1
+            }
+          } else if key == 9 {
+            // Grow the bottom edge downward.
+            if tm_sel_anchor <= tm_sel_end {
+              if tm_sel_end < tm_sb_n - 1 {
+                tm_sel_end += 1
+              }
+            } else if tm_sel_anchor < tm_sb_n - 1 {
+              tm_sel_anchor += 1
+            }
+          }
+          tm_b_reset()
+          tm_b_add("Selected ")
+          tm_b_addi(tm_sel_hi() - tm_sel_lo() + 1)
+          tm_b_add(" line(s). Ctrl+Shift+C copies them.")
+          tm_status_len = tm_set_buf(tm_status_buf,
+                                     tm_b_text())
+          tm_sync_inputs()
+          tm_compile()
+        }
+        ret 1
+      }
+    }
+    if ctrl && key == 12 { tm_cycle_tab(-1); ret 1 }
+    if ctrl && key == 13 { tm_cycle_tab(1); ret 1 }
+    if ctrl && key == 17 {
+      // Ctrl-C clears the input line (the running-command
+      // interrupt is the timeout path; commands run
+      // synchronously in this stage).
+      fid := tu_focused_id()
+      if eq(fid, "cmd-input") || eq(fid, "nl-input") {
+        tm_set_input(fid, "")
+        tm_hist_nav = -1
+        tm_set_status("Input line cleared.")
+      }
+      ret 1
+    }
+    if ctrl && key == 26 {
+      tm_sync_inputs()
+      tm_sb_clear()
+      tm_sel_anchor = -1
+      tm_sel_end = -1
+      tm_set_status("Scrollback cleared.")
+      tm_compile()
+      ret 1
+    }
+    if ctrl && key == 35 {
+      fid := tu_focused_id()
+      if eq(fid, "cmd-input") || eq(fid, "nl-input") {
+        tm_set_input(fid, "")
+      }
+      ret 1
+    }
+    if key == 1 {
+      if len(tu_escape()) > 0 { ret 1 }
+      if tm_search_open {
+        tm_sync_inputs()
+        tm_search_open = false
+        tm_search_cur = -1
+        tm_scroll_target = -2
+        tm_set_focus_id("cmd-input")
+        tm_compile()
+        ret 1
+      }
+      if tm_sel_anchor >= 0 {
+        tm_sel_anchor = -1
+        tm_sel_end = -1
+        tm_sync_inputs()
+        tm_compile()
+        ret 1
+      }
+      if !tm_selftest_mode {
+        tm_shell_stop_all()
+        tm_host_quit()
+      }
+      ret 0
+    }
+    if key == 3 {
+      if mods % 2 == 1 { tu_key("shift+tab") }
+      else { tu_key("tab") }
+      fid := tu_focused_id()
+      if len(fid) > 0 { tm_set_focus_id(fid) }
+      ret 1
+    }
+    if key == 4 {
+      fid := tu_focused_id()
+      if len(fid) > 0 { tu_edit_backspace(fid) }
+      if eq(fid, "search-input") {
+        tm_search_len = tm_set_buf(tm_search_buf,
+                                   tu_value(fid))
+        tm_search_cur = -1
+        tm_sync_inputs()
+        tm_compile()
+        tu_focus_set_id("search-input")
+      }
+      ret 1
+    }
+    if key == 5 {
+      fid := tu_focused_id()
+      if len(fid) > 0 { tu_edit_delete(fid) }
+      ret 1
+    }
+    if key == 2 {
+      fid := tu_focused_id()
+      if eq(fid, "cmd-input") {
+        tm_run_typed()
+      } else if eq(fid, "nl-input") {
+        tm_activate("draft-btn")
+      } else if eq(fid, "search-input") {
+        tm_sync_inputs()
+        tm_search_cur = -1
+        tm_search_jump(1)
+        tm_compile()
+      } else if eq(fid, "scheme-sel") ||
+                eq(fid, "font-sel") ||
+                eq(fid, "size-sel") {
+        tu_key("enter")
+        tm_commit_prefs()
+      } else if len(fid) > 0 {
+        // Buttons and list items activate on Enter.
+        if !tm_activate(fid) { tu_key("enter") }
+      }
+      ret 1
+    }
+    if key == 8 || key == 9 {
+      fid := tu_focused_id()
+      if eq(fid, "cmd-input") {
+        if key == 8 { tm_history_nav(-1) }
+        else { tm_history_nav(1) }
+        ret 1
+      }
+      if len(fid) > 0 {
+        if key == 8 { tu_key("up") }
+        else { tu_key("down") }
+      }
+      ret 1
+    }
+    if key == 6 || key == 7 || key == 14 {
+      fid := tu_focused_id()
+      if len(fid) > 0 {
+        if key == 6 { tu_key("left") }
+        else if key == 7 { tu_key("right") }
+        else { tu_key("space") }
+      }
+      ret 1
+    }
+    ret 0
+  }
+  if etype == 9 {
+    fid := tu_focused_id()
+    if len(fid) > 0 && ch >= 32 && ch != 127 {
+      // Encode the codepoint as UTF-8 for the edit seam.
+      n := 0
+      if ch < 128 {
+        tm_ch_buf[0] = u8(ch)
+        n = 1
+      } else if ch < 2048 {
+        tm_ch_buf[0] = u8(192 + ch / 64)
+        tm_ch_buf[1] = u8(128 + ch % 64)
+        n = 2
+      } else if ch < 65536 {
+        tm_ch_buf[0] = u8(224 + ch / 4096)
+        tm_ch_buf[1] = u8(128 + (ch / 64) % 64)
+        tm_ch_buf[2] = u8(128 + ch % 64)
+        n = 3
+      } else {
+        tm_ch_buf[0] = u8(240 + ch / 262144)
+        tm_ch_buf[1] = u8(128 + (ch / 4096) % 64)
+        tm_ch_buf[2] = u8(128 + (ch / 64) % 64)
+        tm_ch_buf[3] = u8(128 + ch % 64)
+        n = 4
+      }
+      tu_edit_insert(fid, sub(tm_ch_buf, 0, n))
+      if eq(fid, "search-input") {
+        tm_search_len = tm_set_buf(tm_search_buf,
+                                   tu_value(fid))
+        tm_search_cur = -1
+        tm_sync_inputs()
+        tm_compile()
+        tu_focus_set_id("search-input")
+      }
+      ret 1
+    }
+    ret 0
+  }
+  ret 0
+}
+
+// ---- headless self-test: same event path, real shell ----
+
+tm_pass := 0
+tm_fail := 0
+// tm_check: terminal — checks.
+fn tm_check(name:[]u8, ok:bool) !io {
+  if ok {
+    tm_pass += 1
+    print("selftest PASS ")
+  } else {
+    tm_fail += 1
+    print("selftest FAIL ")
+  }
+  print(name)
+  print("\n")
+}
+// tm_find_step: terminal — finds the stepper.
+fn tm_find_step(id:[]u8, sx:i64, sy:i64) -> i64 {
+  y := 2
+  for y < tm_h {
+    x := 2
+    for x < tm_w {
+      if tu_hit_test(x, y) && eq(tu_hit_id(), id) {
+        ret x * 100000 + y
+      }
+      x += sx
+    }
+    y += sy
+  }
+  ret -1
+}
+// tm_find: terminal — finds.
+fn tm_find(id:[]u8) -> i64 {
+  p := tm_find_step(id, 16, 8)
+  if p >= 0 { ret p }
+  ret tm_find_step(id, 6, 6)
+}
+// tm_click: terminal — routes a click on an element id to its action.
+// UI: routes element-id clicks to application actions.
+fn tm_click(id:[]u8) -> bool !io {
+  p := tm_find(id)
+  if p < 0 { ret false }
+  x := p / 100000
+  y := p % 100000
+  tm_app_event(4, x, y, 0, 0)
+  tm_app_event(5, x, y, 0, 0)
+  ret true
+}
+// tm_click_control: terminal — routes a click on a window control to
+// its action.
+// UI: routes element-id clicks to application actions.
+fn tm_click_control(ctl:i64) -> bool !io {
+  y := 2
+  for y < 44 {
+    x := tm_w - 180
+    for x < tm_w {
+      if tu_hit_test(x, y) && tu_hit_control() == ctl {
+        tm_app_event(4, x, y, 0, 0)
+        tm_app_event(5, x, y, 0, 0)
+        ret true
+      }
+      x += 4
+    }
+    y += 2
+  }
+  ret false
+}
+// Clear a text field and type into it; optionally Enter.
+fn tm_type_field(id:[]u8, text:[]u8,
+                 enter:bool) -> bool !io {
+  if !tm_click(id) { ret false }
+  if !eq(tu_focused_id(), id) {
+    tu_focus_set_id(id)
+  }
+  if !eq(tu_focused_id(), id) { ret false }
+  tu_caret_set(id, len(tu_value(id)), -1, -1)
+  for i in 0..120 {
+    tm_app_event(7, 0, 0, 4 * 65536, 0)
+  }
+  for ch in text {
+    tm_app_event(9, 0, 0, 0, i64(ch))
+  }
+  if enter {
+    tm_app_event(7, 0, 0, 2 * 65536, 0)
+  }
+  ret true
+}
+// tm_pick_select: terminal — picks a row in a select element by
+// element id.
+// UI: select elements.
+fn tm_pick_select(id:[]u8, row:i64) -> bool !io {
+  if !tm_click(id) { ret false }
+  if !eq(tu_focused_id(), id) { ret false }
+  cur := tu_select_index(id)
+  for cur < row {
+    tm_app_event(7, 0, 0, 9 * 65536, 0)
+    cur += 1
+  }
+  for cur > row {
+    tm_app_event(7, 0, 0, 8 * 65536, 0)
+    cur -= 1
+  }
+  tm_app_event(7, 0, 0, 2 * 65536, 0)
+  ret tu_select_index(id) == row
+}
+// tm_hist_contains: terminal — reports whether the command history
+// contains a command.
+fn tm_hist_contains(cmd:[]u8) -> bool {
+  for i in 0..tm_hist_n {
+    if eq(tm_hist_line(i), cmd) { ret true }
+  }
+  ret false
+}
+
+tm_fixture_buf := alloc(u8, 2048)
+tm_fixture_len := 0
+// tm_fixture: terminal — returns the deterministic self-test fixture
+// source.
+fn tm_fixture() -> []u8 {
+  ret sub(tm_fixture_buf, 0, tm_fixture_len)
+}
+
+// tm_selftest: terminal — runs the built-in self-test and returns the
+// failure count.
+fn tm_selftest() -> i64 !io {
+  tm_selftest_mode = true
+  // Isolation: scratch preferences file, link opening
+  // validation-only. A self-test must never rewrite the
+  // user's configuration or open a browser.
+  tm_prefs_set_path("/tmp/tok-ui-terminal-selftest.conf")
+  tm_set_no_open(1)
+  // Deterministic and offline: never contact a configured
+  // endpoint from the self-test.
+  tm_ai_disable()
+  tm_w = 1280
+  tm_h = 800
+  tm_check("session-started", tm_mode == 1 || tm_mode == 2)
+  tm_check("shell-named", tm_shell_len > 0)
+  tm_check("ai-local-forced", tm_ai_status() == 0)
+  if tm_fixture_len == 0 {
+    // Standalone run: create the fixture through the
+    // shell itself, then work inside it.
+    tm_run_command(
+      "mkdir -p /tmp/tok-ui-terminal-selftest/sub && printf 'fixture\\n' > /tmp/tok-ui-terminal-selftest/notes.txt && cd /tmp/tok-ui-terminal-selftest",
+      tm_timeout_ms)
+    tm_fixture_len = tm_set_buf(
+      tm_fixture_buf, "/tmp/tok-ui-terminal-selftest")
+  }
+  tm_sb_clear()
+  tm_set_status("Ready.")
+  tm_set_focus_id("cmd-input")
+  tm_check("compile", tm_compile())
+  tu_paint()
+  tm_check("paint", len(tu_ppm()) > 1000)
+  html := tu_html()
+  tm_check("html-kinds",
+           tm_contains(html, "data-kind=\"window\"") &&
+           tm_contains(html, "data-kind=\"split\"") &&
+           tm_contains(html, "data-kind=\"scroll\"") &&
+           tm_contains(html, "data-kind=\"panel\"") &&
+           tm_contains(html, "data-kind=\"input\"") &&
+           tm_contains(html, "data-kind=\"dialog\"") &&
+           tm_contains(html, "data-kind=\"contextmenu\"") &&
+           tm_contains(html, "Assistant (local-first)") &&
+           tm_contains(html, "Suggestions never run") &&
+           tm_contains(html, "local heuristics"))
+  tm_check("session-label-honest",
+           tm_contains(tm_session_label(), "shell session"))
+  tm_check("ai-mode-local",
+           tm_contains(tm_ai_mode_label(),
+                       "local heuristics"))
+
+  // Real shell through the typed input path: echo, pwd,
+  // cd there and back.
+  tm_check("type-echo",
+           tm_type_field("cmd-input",
+                         "echo hello-terminal", true))
+  tm_check("echo-output",
+           tm_sb_contains("hello-terminal") &&
+           tm_last_exit == 0)
+  tm_check("echo-history", tm_hist_contains("echo hello-terminal"))
+  tm_check("type-pwd",
+           tm_type_field("cmd-input", "pwd", true))
+  tm_check("pwd-fixture",
+           tm_contains(tm_last_out(), tm_fixture()) &&
+           eq(tm_cwd(), tm_fixture()))
+  tm_check("type-cd-sub",
+           tm_type_field("cmd-input", "cd sub", true))
+  tm_b_reset()
+  tm_b_add(tm_fixture())
+  tm_b_add("/sub")
+  want_sub_len := tm_set_buf(tm_gen_tmp, tm_b_text())
+  tm_check("cwd-updated",
+           eq(tm_cwd(), sub(tm_gen_tmp, 0, want_sub_len)))
+  tm_check("type-cd-back",
+           tm_type_field("cmd-input", "cd ..", true))
+  tm_check("cwd-back", eq(tm_cwd(), tm_fixture()))
+
+  // Errors: exit status, explanation, suggestion.
+  tm_check("type-false",
+           tm_type_field("cmd-input", "false", true))
+  tm_check("false-exit", tm_last_exit == 1)
+  tm_check("type-missing",
+           tm_type_field("cmd-input",
+                         "tokui-no-such-command-xyz", true))
+  tm_check("missing-exit-127", tm_last_exit == 127)
+  tm_check("click-explain", tm_click("explain-btn"))
+  tm_check("explain-not-found",
+           tm_contains_ci(tm_ai_text(), "could not find") &&
+           tm_contains(tm_ai_text(), "local heuristics"))
+  tm_check("type-typo",
+           tm_type_field("cmd-input", "gti status", true))
+  tm_check("typo-exit-127", tm_last_exit == 127)
+  tm_check("click-suggest", tm_click("suggest-btn"))
+  tm_check("suggest-typo-fix",
+           eq(tm_suggestion(), "git status"))
+  tm_check("suggestion-not-run",
+           !tm_sb_contains("$ git status"))
+  tm_check("click-review", tm_click("review-btn"))
+  tm_check("confirm-dialog-open",
+           tu_overlay_is_open("confirm-dialog") == 1)
+  tm_check("click-confirm-cancel",
+           tm_click("confirm-cancel"))
+  tm_check("confirm-dialog-closed",
+           tu_overlay_is_open("confirm-dialog") == 0)
+  tm_check("cancel-did-not-run",
+           !tm_sb_contains("$ git status") &&
+           !tm_hist_contains("git status"))
+  tm_check("click-review-again", tm_click("review-btn"))
+  tm_check("click-confirm-edit", tm_click("confirm-edit"))
+  tm_check("edit-fills-input",
+           eq(tu_value("cmd-input"), "git status") &&
+           !tm_sb_contains("$ git status"))
+  // Ctrl-C clears the edited line without running it.
+  tm_app_event(7, 0, 0, 2 * 256 + 17 * 65536, 0)
+  tm_check("ctrl-c-clears",
+           len(tu_value("cmd-input")) == 0 &&
+           !tm_sb_contains("$ git status"))
+
+  // Plain-language draft: confirm gate before any run.
+  tm_check("type-nl-list",
+           tm_type_field("nl-input", "list files", false))
+  tm_check("click-draft", tm_click("draft-btn"))
+  tm_check("draft-pending-ls",
+           eq(tm_pending(), "ls -la") &&
+           tu_overlay_is_open("confirm-dialog") == 1)
+  tm_check("draft-not-run-yet",
+           !tm_sb_contains("$ ls -la"))
+  tm_check("click-confirm-run", tm_click("confirm-run"))
+  tm_check("draft-ran-after-confirm",
+           tm_sb_contains("$ ls -la") &&
+           tm_sb_contains("notes.txt") &&
+           tm_last_exit == 0 &&
+           tu_overlay_is_open("confirm-dialog") == 0)
+
+  // Destructive draft carries a warning and cancel keeps
+  // the file.
+  tm_check("type-nl-delete",
+           tm_type_field("nl-input",
+                         "delete file notes.txt", false))
+  tm_check("click-draft-delete", tm_click("draft-btn"))
+  tm_check("delete-draft-pending",
+           eq(tm_pending(), "rm -i -- notes.txt") &&
+           tm_contains(tm_danger_warning(tm_pending()),
+                       "Warning"))
+  tm_check("click-delete-cancel",
+           tm_click("confirm-cancel"))
+  tm_check("file-survives-cancel",
+           tm_run_command("test -f notes.txt",
+                          tm_timeout_ms) == 0)
+  tm_compile()
+
+  // Unknown request drafts nothing and opens no dialog.
+  tm_check("type-nl-unknown",
+           tm_type_field("nl-input",
+                         "flibberty gibbet the widget",
+                         false))
+  tm_check("click-draft-unknown", tm_click("draft-btn"))
+  tm_check("unknown-no-draft",
+           tm_suggest_len == 0 &&
+           tu_overlay_is_open("confirm-dialog") == 0 &&
+           tm_contains(tm_ai_text(), "No local rule"))
+
+  // Summarize deterministic output.
+  tm_check("type-printf",
+           tm_type_field(
+             "cmd-input",
+             "printf 'one\\ntwo\\nerror here\\n'", true))
+  tm_check("click-summarize", tm_click("summarize-btn"))
+  tm_check("summary-counts",
+           tm_contains(tm_ai_text(), "3 non-empty lines") &&
+           tm_contains(tm_ai_text(), "1 error-like") &&
+           tm_contains(tm_ai_text(), "local heuristics"))
+
+  // ANSI sequences are stripped from the transcript.
+  tm_run_command("printf '\\033[31mred-plain\\033[0m\\n'",
+                 tm_timeout_ms)
+  tm_ch_buf[0] = 27
+  tm_check("ansi-stripped",
+           tm_sb_contains("red-plain") &&
+           !tm_sb_contains(sub(tm_ch_buf, 0, 1)))
+  tm_compile()
+
+  // History recall with Up and Down.
+  tm_click("cmd-input")
+  tu_focus_set_id("cmd-input")
+  tm_app_event(7, 0, 0, 8 * 65536, 0)
+  recalled_len := tm_set_buf(tm_cmd_copy,
+                             tu_value("cmd-input"))
+  tm_check("history-up-recalls", recalled_len > 0)
+  tm_app_event(7, 0, 0, 9 * 65536, 0)
+  tm_check("history-down-returns",
+           len(tu_value("cmd-input")) == 0)
+
+  // Copy scrollback: internal copy always, clipboard
+  // status honest either way.
+  tm_run_command("echo copy-me-marker", tm_timeout_ms)
+  tm_compile()
+  tm_check("click-copy", tm_click("copy-btn"))
+  tm_check("copy-internal",
+           tm_contains(sub(tm_copy_buf, 0, tm_copy_len),
+                       "copy-me-marker"))
+  tm_check("copy-status-honest",
+           tm_contains(tm_status(), "copied") ||
+           tm_contains(tm_status(), "unavailable"))
+
+  // Clear button and clear built-in.
+  tm_check("click-clear", tm_click("clear-btn"))
+  tm_check("scrollback-cleared", tm_sb_n == 0)
+  tm_run_command("echo before-clear", tm_timeout_ms)
+  tm_compile()
+  tm_check("type-clear-builtin",
+           tm_type_field("cmd-input", "clear", true))
+  tm_check("clear-builtin-works", tm_sb_n == 0)
+
+  // Timeout interrupts and the session survives.
+  tm_check("timeout-exit",
+           tm_run_command("sleep 5", 1200) == -2)
+  tm_check("session-survives-timeout",
+           tm_run_command("echo after-timeout",
+                          tm_timeout_ms) == 0 &&
+           tm_sb_contains("after-timeout"))
+  tm_compile()
+
+  // Colour scheme select applies live, then back.
+  tm_check("pick-scheme-daylight",
+           tm_pick_select("scheme-sel", 1))
+  tm_check("scheme-daylight-live",
+           tm_scheme == 1 && tm_light &&
+           tu_mode_id() == 1)
+  tm_check("pick-scheme-midnight",
+           tm_pick_select("scheme-sel", 0))
+  tm_check("scheme-midnight-live",
+           tm_scheme == 0 && !tm_light &&
+           tu_mode_id() == 0)
+
+  // Session end is reported, restart recovers.
+  tm_check("session-end-reported",
+           tm_run_command("exec true", tm_timeout_ms) == -3)
+  tm_compile()
+  tm_check("click-restart", tm_click("restart-btn"))
+  tm_check("restart-works",
+           tm_mode == 1 || tm_mode == 2)
+  tm_check("restart-pwd",
+           tm_contains(tm_last_out(), tm_fixture()))
+
+
+  // ---- stage 4: preferences panel, font, bell toggles --
+  tm_check("click-prefs", tm_click("prefs-btn"))
+  tm_check("prefs-open", tm_prefs_open)
+  html = tu_html()
+  tm_check("prefs-transparency-honest",
+           tm_contains(html, "Transparency: not available"))
+  tm_check("pick-font-sightline",
+           tm_pick_select("font-sel", 1))
+  tm_check("font-sightline-live",
+           tm_font_id == 1 && tu_font() == 1)
+  tm_check("pick-size-large", tm_pick_select("size-sel", 2))
+  tm_check("size-large-live", tm_font_scale == 3)
+  tm_check("click-bell-audible", tm_click("bell-audible"))
+  tm_check("bell-audible-on", tm_bell_audible)
+  tm_check("click-bell-audible-off",
+           tm_click("bell-audible"))
+  tm_check("bell-audible-off", !tm_bell_audible)
+  tm_check("bell-visual-default-on", tm_bell_visual)
+  tm_check("pick-font-mono", tm_pick_select("font-sel", 0))
+  tm_check("pick-size-medium", tm_pick_select("size-sel", 1))
+  tm_check("font-size-restored",
+           tm_font_id == 0 && tm_font_scale == 2)
+  // Every scheme compiles and sets the right mode.
+  scheme_ok := true
+  for i in 0..6 {
+    tm_scheme = i
+    if !tm_compile() { scheme_ok = false }
+    if tu_mode_id() != tm_sc_light[i] { scheme_ok = false }
+  }
+  tm_check("all-schemes-compile", scheme_ok)
+  tm_scheme = 4
+  tm_prefs_persist()
+  tm_scheme = 0
+  tm_prefs_read()
+  tm_check("prefs-persist-reload", tm_scheme == 4)
+  tm_scheme = 0
+  tm_prefs_persist()
+  tm_compile()
+  pn2 := tm_prefs_load(tm_prefs_buf)
+  tm_check("prefs-file-written",
+           pn2 > 0 &&
+           tm_contains(sub(tm_prefs_buf, 0, pn2),
+                       "scheme=midnight") &&
+           tm_contains(sub(tm_prefs_buf, 0, pn2),
+                       "bell_visual=1"))
+  tm_check("click-prefs-close", tm_click("prefs-btn"))
+  tm_check("prefs-closed", !tm_prefs_open)
+
+  // ---- stage 4: search ----
+  tm_run_command("echo needle-one", tm_timeout_ms)
+  tm_run_command("echo plain-other", tm_timeout_ms)
+  tm_run_command("echo needle-two", tm_timeout_ms)
+  tm_compile()
+  tm_app_event(7, 0, 0, 3 * 256 + 20 * 65536, 0)
+  tm_check("ctrl-shift-f-opens-search", tm_search_open)
+  tm_check("type-search",
+           tm_type_field("search-input", "needle", false))
+  tm_check("search-count", tm_search_count() == 4)
+  tm_check("click-search-next", tm_click("search-next-btn"))
+  tm_check("search-first-match",
+           tm_search_cur == 0 &&
+           tm_contains(tm_status(), "Match 1 of 4"))
+  tm_check("click-search-next2", tm_click("search-next-btn"))
+  tm_check("search-second-match", tm_search_cur == 1)
+  tm_check("click-search-prev", tm_click("search-prev-btn"))
+  tm_check("search-prev-match", tm_search_cur == 0)
+  tm_app_event(7, 0, 0, 1 * 65536, 0)
+  tm_check("escape-closes-search", !tm_search_open)
+
+  // ---- stage 4: selection, copy, paste ----
+  tm_app_event(7, 0, 0, 3 * 256 + 15 * 65536, 0)
+  tm_check("ctrl-shift-a-selects-all",
+           tm_sel_lo() == 0 &&
+           tm_sel_hi() == tm_sb_n - 1)
+  tm_app_event(7, 0, 0, 3 * 256 + 17 * 65536, 0)
+  tm_check("ctrl-shift-c-copies-selection",
+           tm_contains(sub(tm_copy_buf, 0, tm_copy_len),
+                       "needle-two"))
+  tm_app_event(7, 0, 0, 1 * 65536, 0)
+  tm_check("escape-clears-selection", tm_sel_anchor < 0)
+  // Mouse drag across lines.
+  drag_a := tm_sb_n - 3
+  drag_b := tm_sb_n - 1
+  tm_b_reset()
+  tm_b_add("line-")
+  tm_b_addi(drag_a)
+  drag_id_len := tm_set_buf(tm_gen_tmp, tm_b_text())
+  pa := tm_find(sub(tm_gen_tmp, 0, drag_id_len))
+  tm_b_reset()
+  tm_b_add("line-")
+  tm_b_addi(drag_b)
+  drag_id_len = tm_set_buf(tm_gen_tmp, tm_b_text())
+  pb := tm_find(sub(tm_gen_tmp, 0, drag_id_len))
+  tm_check("drag-lines-found", pa >= 0 && pb >= 0)
+  if pa >= 0 && pb >= 0 {
+    tm_app_event(4, pa / 100000, pa % 100000, 0, 0)
+    tm_app_event(3, pb / 100000, pb % 100000, 0, 0)
+    tm_app_event(5, pb / 100000, pb % 100000, 0, 0)
+  }
+  tm_check("mouse-drag-selects",
+           tm_sel_lo() == drag_a && tm_sel_hi() == drag_b)
+  // Keyboard extend: Ctrl+Shift+Up grows the selection.
+  tm_app_event(7, 0, 0, 3 * 256 + 8 * 65536, 0)
+  tm_check("ctrl-shift-up-extends",
+           tm_sel_hi() - tm_sel_lo() == 3)
+  tm_app_event(7, 0, 0, 1 * 65536, 0)
+  // Paste inserts the first line only and runs nothing.
+  tm_click("cmd-input")
+  tu_focus_set_id("cmd-input")
+  tm_app_event(7, 0, 0, 3 * 256 + 36 * 65536, 0)
+  tm_check("ctrl-shift-v-pastes",
+           len(tu_value("cmd-input")) > 0 &&
+           tm_contains(tm_status(), "has not run"))
+  tm_app_event(7, 0, 0, 2 * 256 + 17 * 65536, 0)
+  tm_check("paste-cleared-not-run",
+           len(tu_value("cmd-input")) == 0)
+
+  // ---- stage 4: links and context menu ----
+  tm_run_command("echo see https://example.com/docs.",
+                 tm_timeout_ms)
+  tm_compile()
+  link_line := tm_sb_n - 1
+  tm_check("link-detected",
+           eq(tm_line_link(tm_sb_line(link_line)),
+              "https://example.com/docs"))
+  tm_b_reset()
+  tm_b_add("line-")
+  tm_b_addi(link_line)
+  drag_id_len = tm_set_buf(tm_gen_tmp, tm_b_text())
+  pl := tm_find(sub(tm_gen_tmp, 0, drag_id_len))
+  tm_check("link-line-found", pl >= 0)
+  if pl >= 0 {
+    tm_app_event(4, pl / 100000, pl % 100000, 1, 0)
+  }
+  tm_check("right-click-opens-menu",
+           tu_contextmenu_open("term-ctx") == 1)
+  tm_check("click-ctx-open-link",
+           tm_click("ctx-open-link"))
+  tm_check("ctx-link-validated",
+           tm_contains(tm_status(), "example.com/docs"))
+  if pl >= 0 {
+    tm_app_event(4, pl / 100000, pl % 100000,
+                 2 * 256, 0)
+  }
+  tm_check("ctrl-click-link",
+           tm_contains(tm_status(), "example.com/docs"))
+  tm_check("bad-link-refused",
+           tm_open_url("javascript:alert(1)") < 0)
+
+  // ---- stage 4: bell and shell integration ----
+  tm_run_command("printf 'ding\\a\\n'", tm_timeout_ms)
+  tm_check("bell-captured",
+           tm_last_bell == 1 && tm_bell_flash)
+  tm_compile()
+  html = tu_html()
+  tm_check("bell-visual-shown", tm_contains(html, "BELL"))
+  tm_b_reset()
+  tm_b_add("printf '\\033]2;Stage Four\\a\\033]7;file://host")
+  tm_b_add(tm_fixture())
+  tm_b_add("/sub\\a\\n'")
+  osc_len := tm_set_buf(tm_cmd_copy, tm_b_text())
+  tm_run_command(sub(tm_cmd_copy, 0, osc_len),
+                 tm_timeout_ms)
+  tm_check("osc-title-captured",
+           eq(sub(tm_title_buf, 0, tm_title_len),
+              "Stage Four"))
+  tm_b_reset()
+  tm_b_add(tm_fixture())
+  tm_b_add("/sub")
+  want_sub_len = tm_set_buf(tm_gen_tmp, tm_b_text())
+  tm_check("osc7-cwd-captured",
+           eq(tm_cwd(), sub(tm_gen_tmp, 0, want_sub_len)))
+  tm_b_reset()
+  tm_b_add("cd ")
+  tm_b_add(tm_fixture())
+  osc_len = tm_set_buf(tm_cmd_copy, tm_b_text())
+  tm_run_command(sub(tm_cmd_copy, 0, osc_len),
+                 tm_timeout_ms)
+  tm_check("cwd-back-after-osc7",
+           eq(tm_cwd(), tm_fixture()))
+  tm_compile()
+
+  // ---- stage 4: tabs with independent shells ----
+  tm_app_event(7, 0, 0, 3 * 256 + 34 * 65536, 0)
+  tm_check("ctrl-shift-t-new-tab",
+           tm_tab_count() == 2 && tm_tab == 1)
+  tm_check("new-tab-same-dir", eq(tm_cwd(), tm_fixture()))
+  tm_check("type-tab-two",
+           tm_type_field("cmd-input",
+                         "echo tab-two-marker", true))
+  tm_check("tab-two-output",
+           tm_sb_contains("tab-two-marker"))
+  tm_check("type-tab-two-cd",
+           tm_type_field("cmd-input", "cd sub", true))
+  tm_check("click-tab-0", tm_click("tab-0"))
+  tm_check("tab-0-state-kept",
+           tm_tab == 0 && eq(tm_cwd(), tm_fixture()) &&
+           tm_sb_contains("needle-two") &&
+           !tm_sb_contains("tab-two-marker"))
+  tm_app_event(7, 0, 0, 2 * 256 + 13 * 65536, 0)
+  tm_check("ctrl-pagedown-switches",
+           tm_tab == 1 &&
+           tm_sb_contains("tab-two-marker"))
+  tm_app_event(7, 0, 0, 2 * 256 + 12 * 65536, 0)
+  tm_check("ctrl-pageup-switches", tm_tab == 0)
+  tm_check("click-tabx-1", tm_click("tabx-1"))
+  tm_check("tab-closed",
+           tm_tab_count() == 1 && tm_tab == 0)
+  tm_check("click-new-tab-btn", tm_click("new-tab-btn"))
+  tm_check("button-new-tab", tm_tab_count() == 2)
+  tm_app_event(7, 0, 0, 3 * 256 + 37 * 65536, 0)
+  tm_check("ctrl-shift-w-closes-tab",
+           tm_tab_count() == 1 && tm_tab == 0)
+
+  // ---- stage 4: resize reflow + PTY size ----
+  cols_before := tm_cols()
+  tm_app_resize(900, 600)
+  tm_check("resize-compiles", tm_compile())
+  tm_check("resize-reflows-cols",
+           tm_cols() < cols_before)
+  if tm_mode == 1 {
+    tm_run_command("stty size", tm_timeout_ms)
+    tm_b_reset()
+    tm_b_addi(tm_rows())
+    tm_b_add(" ")
+    tm_b_addi(tm_cols())
+    size_want_len := tm_set_buf(tm_gen_tmp, tm_b_text())
+    tm_check("pty-size-reported",
+             tm_contains(tm_last_out(),
+                         sub(tm_gen_tmp, 0, size_want_len)))
+  } else {
+    tm_check("pty-size-reported", tm_mode == 2)
+  }
+  tm_app_resize(1280, 800)
+  tm_compile()
+  tm_check("resize-back", tm_cols() == cols_before)
+
+  // Window controls hit + record (no window in selftest).
+  tm_check("click-minimize-control",
+           tm_click_control(1) && tm_last_control == 1)
+  tm_check("click-maximize-control",
+           tm_click_control(2) && tm_last_control == 2)
+  tm_check("click-close-control",
+           tm_click_control(3) && tm_last_control == 3)
+  tm_shell_stop_all()
+  print("selftest: ")
+  print(tm_pass)
+  print(" passed, ")
+  print(tm_fail)
+  print(" failed\n")
+  if tm_fail > 0 { ret 1 }
+  ret 0
+}
+
+// ---- command line ----
+
+// tm_welcome: terminal — shows the welcome text in the transcript.
+fn tm_welcome() {
+  // Session label uses the builder scratch; copy it out
+  // before building the welcome line in the same scratch.
+  session_len := tm_set_buf(tm_gen_tmp, tm_session_label())
+  tm_b_reset()
+  tm_b_add("tok-ui terminal. ")
+  tm_b_add(sub(tm_gen_tmp, 0, session_len))
+  tm_b_add(".")
+  tm_sb_add(tm_b_text())
+  tm_sb_add("Type a command below and press Enter. Ctrl+Shift+T opens a tab; Ctrl+Shift+F searches scrollback. Assistant suggestions never run without confirmation.")
+  tm_set_status("Ready.")
+}
+
+// tm_mode_name: terminal — returns the mode name.
+fn tm_mode_name() -> []u8 {
+  if tm_mode == 1 { ret "pty" }
+  if tm_mode == 2 { ret "pipes" }
+  ret "none"
+}
+
+// main: program entry point.
+// UI: host seam — tm_shell_select, tm_shell_stop_all.
+fn main() -> i64 !io {
+  tu_init()
+  tm_schemes_init()
+  tm_prefs_read()
+  tm_tab_alive[0] = 1
+  tm_shell_select(0)
+  selftest := false
+  show := false
+  ppm_out := ""
+  run_cmd := ""
+  draft_text := ""
+  explain_cmd := ""
+  path_arg := ""
+  i := 1
+  for i < nargs() {
+    a := arg(i)
+    if eq(a, "--selftest") { selftest = true }
+    else if eq(a, "--show") { show = true }
+    else if eq(a, "--ppm") && i + 1 < nargs() {
+      i += 1
+      ppm_out = arg(i)
+    } else if eq(a, "--run") && i + 1 < nargs() {
+      i += 1
+      run_cmd = arg(i)
+    } else if eq(a, "--draft") && i + 1 < nargs() {
+      i += 1
+      draft_text = arg(i)
+    } else if eq(a, "--explain") && i + 1 < nargs() {
+      i += 1
+      explain_cmd = arg(i)
+    } else if len(path_arg) == 0 { path_arg = a }
+    i += 1
+  }
+  tm_start_len = tm_set_buf(tm_start_buf, path_arg)
+  if len(draft_text) > 0 {
+    // Drafting needs no shell session and runs nothing.
+    hn := tm_home(tm_cwd_buf)
+    if hn > 0 { tm_cwd_len = hn }
+    ok := tm_draft(draft_text)
+    print("suggestion=")
+    print(tm_suggestion())
+    print("\nsource=")
+    print(tm_ai_source())
+    print("\nmessage=")
+    print(tm_ai_text())
+    print("\nran=false\n")
+    if ok { ret 0 }
+    ret 2
+  }
+  if !tm_session_start(path_arg) {
+    eprint("terminal: could not start a shell session\n")
+    ret 1
+  }
+  if selftest {
+    if len(path_arg) > 0 {
+      tm_fixture_len = tm_set_buf(tm_fixture_buf, path_arg)
+    }
+    ret tm_selftest()
+  }
+  if show {
+    tm_run_command("pwd", tm_timeout_ms)
+    print("mode=")
+    print(tm_mode_name())
+    print("\nshell=")
+    print(tm_shell())
+    print("\ncwd=")
+    print(tm_cwd())
+    print("\nai_status=")
+    st := tm_ai_status()
+    if st == 1 { print("endpoint") }
+    else if st == 2 { print("unsupported") }
+    else { print("local") }
+    print("\nai_label=")
+    ln := tm_ai_label(tm_label_buf)
+    if ln > 0 { print(sub(tm_label_buf, 0, ln)) }
+    print("\nai_key=")
+    if tm_ai_has_key() == 1 { print("configured") }
+    else { print("absent") }
+    print("\nscheme=")
+    print(tm_scheme_name(tm_scheme))
+    print("\nfont=")
+    if tm_font_id == 1 { print("sightline") }
+    else { print("tok-mono") }
+    print("\nsize=")
+    print(tm_font_scale)
+    print("\nbell_visual=")
+    if tm_bell_visual { print("1") } else { print("0") }
+    print("\nbell_audible=")
+    if tm_bell_audible { print("1") } else { print("0") }
+    print("\ntabs_max=8\ntransparency=unavailable")
+    print("\nprefs=")
+    pn := tm_prefs_path(tm_label_buf)
+    if pn > 0 { print(sub(tm_label_buf, 0, pn)) }
+    else { print("unavailable") }
+    print("\n")
+    tm_shell_stop_all()
+    ret 0
+  }
+  if len(run_cmd) > 0 {
+    code := tm_run_command(run_cmd, tm_timeout_ms)
+    print(tm_last_out())
+    if tm_last_out_len > 0 &&
+       tm_last_out_buf[tm_last_out_len - 1] != '\n' {
+      print("\n")
+    }
+    print("exit=")
+    print(code)
+    print("\nbell=")
+    print(tm_last_bell)
+    print("\ntitle=")
+    print(sub(tm_title_buf, 0, tm_title_len))
+    print("\ncwd=")
+    print(tm_cwd())
+    print("\nmode=")
+    print(tm_mode_name())
+    print("\n")
+    tm_shell_stop_all()
+    if code < 0 { ret 1 }
+    ret code
+  }
+  if len(explain_cmd) > 0 {
+    tm_run_command(explain_cmd, tm_timeout_ms)
+    print(tm_last_out())
+    tm_explain()
+    print("explanation=")
+    print(tm_ai_text())
+    print("\nsource=")
+    print(tm_ai_source())
+    print("\n")
+    tm_shell_stop_all()
+    ret 0
+  }
+  tm_welcome()
+  if len(ppm_out) > 0 {
+    if !tm_compile() { ret 1 }
+    tu_paint()
+    if !writefile(ppm_out, tu_ppm()) {
+      eprint("terminal: cannot write ")
+      eprint(ppm_out)
+      eprint("\n")
+      ret 1
+    }
+    print("wrote ")
+    print(ppm_out)
+    print("\n")
+    tm_shell_stop_all()
+    ret 0
+  }
+  code := tm_host_run("Terminal (tok-ui native)", 1280, 800)
+  tm_shell_stop_all()
+  ret code
+}

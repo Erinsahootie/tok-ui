@@ -92,6 +92,7 @@ static int g_destroying;
 static TokuiHostCursor g_cursor = TOKUI_CURSOR_ARROW;
 static int32_t g_prev_buttons;
 
+/* wake_host: wakes the host thread. */
 static void wake_host(void) {
   if (g_wake_w >= 0) {
     char b = 1;
@@ -122,12 +123,17 @@ static void post_and_wait(unsigned seq) {
   pthread_mutex_unlock(&g_lock);
 }
 
+/* bump_seq_locked: bumps the posted-frame sequence number under the
+ * lock. */
 static unsigned bump_seq_locked(void) { return ++g_post_seq; }
 
+/* send_event: sends one host event to the application. */
+/* UI: host seam — window events and frame rendering. */
 static void send_event(TokuiHostEvent *ev) {
   if (g_app && g_app->event(g_app->user, ev)) g_dirty = 1;
 }
 
+/* read_scale: reads the display density scale. */
 static double read_scale(void) {
   if (!g_activity || !g_activity->assetManager) return 1.0;
   AConfiguration *cfg = AConfiguration_new();
@@ -139,6 +145,8 @@ static double read_scale(void) {
   return dpi / 160.0;
 }
 
+/* maybe_resize: reports a resize to the application when the size
+ * changed. */
 static void maybe_resize(int force) {
   if (!g_window) return;
   int w = ANativeWindow_getWidth(g_window);
@@ -218,6 +226,7 @@ static void apply_pending(void) {
   pthread_mutex_unlock(&g_lock);
 }
 
+/* blit: blits the application frame to the native window. */
 static void blit(void) {
   if (!g_window || !g_app) return;
   maybe_resize(0);
@@ -290,6 +299,7 @@ static int dispatch_key(AInputEvent *ev) {
   return 0; /* MULTIPLE: IME batches, stage 2 */
 }
 
+/* dispatch_motion: dispatches a motion input event to the application. */
 static int dispatch_motion(AInputEvent *ev) {
   int32_t action = AMotionEvent_getAction(ev);
   int32_t masked = action & AMOTION_EVENT_ACTION_MASK;
@@ -378,6 +388,7 @@ static int dispatch_motion(AInputEvent *ev) {
   return 0;
 }
 
+/* drain_input: drains pending input events to the application. */
 static void drain_input(void) {
   if (!g_queue) return;
   AInputEvent *ev = NULL;
@@ -453,16 +464,23 @@ int tokui_host_run(const char *title, int w, int h,
   return 0;
 }
 
+/* tokui_host_quit: asks the host event loop to quit. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 void tokui_host_quit(void) {
   g_quit = 1;
   wake_host();
 }
 
+/* tokui_host_set_cursor: sets the named host cursor. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 void tokui_host_set_cursor(TokuiHostCursor cursor) {
   g_cursor = cursor; /* touch first; PointerIcon is stage 2 */
   (void)g_cursor;
 }
 
+/* tokui_host_android_show_keyboard: shows or hides the Android soft
+ * keyboard. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 void tokui_host_android_show_keyboard(int show) {
   if (!g_activity) return;
   if (show)
@@ -491,11 +509,13 @@ static JNIEnv *jni_env(int *attached) {
   return env;
 }
 
+/* jni_detach: detaches the thread from the JVM when it attached. */
 static void jni_detach(int attached) {
   if (attached && g_activity && g_activity->vm)
     (*g_activity->vm)->DetachCurrentThread(g_activity->vm);
 }
 
+/* jni_failed: reports whether a JNI call failed with an exception. */
 static int jni_failed(JNIEnv *env) {
   if ((*env)->ExceptionCheck(env)) {
     (*env)->ExceptionClear(env);
@@ -522,6 +542,9 @@ static jobject clipboard_manager(JNIEnv *env) {
   return cm;
 }
 
+/* tokui_host_clipboard_get: reads the host clipboard text into a
+ * buffer. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 long tokui_host_clipboard_get(char *buf, long cap) {
   int attached;
   JNIEnv *env = jni_env(&attached);
@@ -586,6 +609,8 @@ long tokui_host_clipboard_get(char *buf, long cap) {
   return need;
 }
 
+/* tokui_host_clipboard_set: sets the host clipboard text. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 int tokui_host_clipboard_set(const char *utf8, long len) {
   if (!utf8 || len < 0) return -1;
   long units = tokui_utf16_from_utf8(utf8, len, NULL, 0);
@@ -642,6 +667,7 @@ static void on_destroy(ANativeActivity *activity) {
   post_and_wait(seq);
 }
 
+/* on_resume: platform lifecycle callback: resume notification. */
 static void on_resume(ANativeActivity *activity) {
   (void)activity;
   pthread_mutex_lock(&g_lock);
@@ -650,6 +676,8 @@ static void on_resume(ANativeActivity *activity) {
   wake_host();
 }
 
+/* on_window_focus: platform lifecycle callback: window focus
+ * notification. */
 static void on_window_focus(ANativeActivity *activity, int focused) {
   (void)activity;
   pthread_mutex_lock(&g_lock);
@@ -659,6 +687,8 @@ static void on_window_focus(ANativeActivity *activity, int focused) {
   wake_host();
 }
 
+/* on_window_created: platform lifecycle callback: window created
+ * notification. */
 static void on_window_created(ANativeActivity *activity,
                               ANativeWindow *window) {
   (void)activity;
@@ -675,6 +705,8 @@ static void on_window_created(ANativeActivity *activity,
   post_and_wait(seq);
 }
 
+/* on_window_resized: platform lifecycle callback: window resized
+ * notification. */
 static void on_window_resized(ANativeActivity *activity,
                               ANativeWindow *window) {
   (void)activity; (void)window;
@@ -684,6 +716,8 @@ static void on_window_resized(ANativeActivity *activity,
   wake_host();
 }
 
+/* on_native_window_destroyed: platform lifecycle callback: native
+ * window destroyed notification. */
 static void on_native_window_destroyed(ANativeActivity *activity,
                                        ANativeWindow *window) {
   (void)activity; (void)window;
@@ -698,6 +732,8 @@ static void on_native_window_destroyed(ANativeActivity *activity,
   post_and_wait(seq);
 }
 
+/* on_input_queue_created: platform lifecycle callback: input queue
+ * created notification. */
 static void on_input_queue_created(ANativeActivity *activity,
                                    AInputQueue *queue) {
   (void)activity;
@@ -709,6 +745,8 @@ static void on_input_queue_created(ANativeActivity *activity,
   post_and_wait(seq);
 }
 
+/* on_input_queue_destroyed: platform lifecycle callback: input queue
+ * destroyed notification. */
 static void on_input_queue_destroyed(ANativeActivity *activity,
                                      AInputQueue *queue) {
   (void)activity; (void)queue;
@@ -720,6 +758,8 @@ static void on_input_queue_destroyed(ANativeActivity *activity,
   post_and_wait(seq);
 }
 
+/* on_configuration_changed: platform lifecycle callback: configuration
+ * changed notification. */
 static void on_configuration_changed(ANativeActivity *activity) {
   (void)activity;
   pthread_mutex_lock(&g_lock);
@@ -728,6 +768,7 @@ static void on_configuration_changed(ANativeActivity *activity) {
   wake_host();
 }
 
+/* entry_thread: host thread entry: runs the application entry point. */
 static void *entry_thread(void *unused) {
   (void)unused;
   int rc = tokui_android_entry();
@@ -735,6 +776,8 @@ static void *entry_thread(void *unused) {
   return NULL;
 }
 
+/* ANativeActivity_onCreate: nativeActivity creation callback: starts
+ * the host thread. */
 void ANativeActivity_onCreate(ANativeActivity *activity,
                               void *saved_state,
                               size_t saved_state_size) {
@@ -784,6 +827,8 @@ int tokui_host_capabilities(void) {
          TOKUI_HOST_CAP_PLACEMENT;
 }
 
+/* tokui_host_fullscreen_set: requests host full-screen on an output. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 int tokui_host_fullscreen_set(int on, int output_id) {
   if (!g_activity) return TOKUI_HOST_NOT_READY;
   if (output_id < -1 || output_id > 0)
@@ -804,9 +849,13 @@ int tokui_host_fullscreen_set(int on, int output_id) {
   return TOKUI_HOST_OK;
 }
 
+/* tokui_host_output_count: returns how many host outputs there are. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 int tokui_host_output_count(void) {
   return g_window ? 1 : 0;
 }
+/* tokui_host_output_get: reads one host output description. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 int tokui_host_output_get(int index,
                           TokuiHostOutput *out) {
   if (!out || index != 0) return TOKUI_HOST_INVALID;
@@ -824,6 +873,8 @@ int tokui_host_output_get(int index,
   memcpy(out->name, "display", 8);
   return TOKUI_HOST_OK;
 }
+/* tokui_host_window_placement: reads the host window placement. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 int tokui_host_window_placement(TokuiHostPlacement *out) {
   if (!out) return TOKUI_HOST_INVALID;
   if (!g_window) return TOKUI_HOST_NOT_READY;
@@ -841,6 +892,8 @@ int tokui_host_window_placement(TokuiHostPlacement *out) {
   return TOKUI_HOST_OK;
 }
 
+/* tokui_host_file_dialog: requests a native host file dialog. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 int tokui_host_file_dialog(
     const TokuiHostFileDialogRequest *req,
     int *request_id_out) {
@@ -852,4 +905,10 @@ int tokui_host_file_dialog(
 
 /* Window controls: not wired on this host yet. */
 int tokui_host_minimize(void) { return -1; }
+/* tokui_host_maximize_toggle: toggles the host window between
+ * maximised and restored. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
 int tokui_host_maximize_toggle(void) { return -1; }
+/* tokui_host_window_op: performs a host window operation. */
+/* UI: host seam — window, clipboard, cursor, and dialog services. */
+int tokui_host_window_op(int op) { (void)op; return -1; }

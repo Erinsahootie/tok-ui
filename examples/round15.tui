@@ -18,9 +18,9 @@ window "tok-ui Round 15" {
     panel {
       col gap=2 pad=3 {
         label "header: 3 rows" bold id=head
-        button "0: violet (Erin)" id=pick-0
-        button "1: turquoise (Joel)" id=pick-1
-        button "2: vibrant blue (Erin)" id=pick-2
+        button "0: violet (Alpha)" id=pick-0
+        button "1: turquoise (Beta)" id=pick-1
+        button "2: vibrant blue (Alpha)" id=pick-2
       }
     }
     label "picked row 1" dim id=status

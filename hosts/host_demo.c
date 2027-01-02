@@ -30,6 +30,8 @@ typedef struct {
   char last[64];
 } Demo;
 
+/* demo_render: demo render callback: paints the demo frame. */
+/* UI: host seam — window events and frame rendering. */
 static int demo_render(void *user, uint8_t *rgba, int w, int h,
                        int stride) {
   Demo *d = (Demo *)user;
@@ -81,6 +83,8 @@ static int demo_render(void *user, uint8_t *rgba, int w, int h,
   return 0;
 }
 
+/* demo_event: demo event callback: handles host events for the demo. */
+/* UI: host seam — window events and frame rendering. */
 static int demo_event(void *user, const TokuiHostEvent *ev) {
   Demo *d = (Demo *)user;
   switch (ev->type) {
@@ -195,6 +199,7 @@ static int demo_event(void *user, const TokuiHostEvent *ev) {
   }
 }
 
+/* demo_main: runs the host demo application. */
 static int demo_main(void) {
   /* Static, not stack: the iOS host's tokui_host_run returns
    * immediately (UIKit owns the loop), so app/user must
@@ -222,5 +227,6 @@ int tokui_android_entry(void) { return demo_main(); }
  * on iOS (screen decides). */
 int tokui_ios_entry(void) { return demo_main(); }
 #else
+/* main: program entry point. */
 int main(void) { return demo_main(); }
 #endif

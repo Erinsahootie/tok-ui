@@ -3,7 +3,7 @@ window "tok-ui Round 4" {
     heading "colspan + momentum + clipboard/IME"
     table id=people {
       row head { cell "Name" colspan=2 cell "Age" w=70 }
-      row { cell "Erin" cell "Joel" cell "42" }
+      row { cell "Alpha" cell "Beta" cell "42" }
       row { cell "both builders" colspan=3 }
     }
     input value="hello bright world" caret=5 sel-start=0 sel-end=5 focused id=who
