@@ -332,6 +332,20 @@ def main():
           and 'data-full="+" title=' not in html
           and "measureText" in html,
           f"texts={texts}")
+    # Window drag fast path: the move request flushes
+    # immediately, return 2 does not repaint, and
+    # pointer motion coalesces so a press is not stuck
+    # behind a motion flood.
+    host_src = open(os.path.join(
+        ROOT, "hosts", "linux_wayland.c")).read()
+    check("titlebar/drag-fast-path",
+          "xdg_toplevel_move(xdg_toplevel, seat, s);"
+          in host_src
+          and "wl_display_flush(display);" in host_src
+          and "if (r == 1) dirty = 1;" in host_src
+          and "motion_pending = 1;" in host_src
+          and "flush_motion();" in host_src,
+          "host drag fast path missing")
     check("all-elements/html-window-controls",
           'class="t-ctl min"' in ae_html_src
           and 'class="t-ctl max' in ae_html_src
@@ -409,26 +423,35 @@ def main():
     check("file-manager/static-compiles",
           fm_r.returncode == 0
           and os.path.getsize(fm_ppm) > 0
-          and {"window", "panel", "tree",
-               "tnode", "list", "item", "table", "cell",
-               "contextmenu", "dialog", "radio",
-               "checkbox", "input"} <= fm_kinds
+          and {"window", "panel", "grid", "button",
+               "item", "icon", "scroll",
+               "contextmenu"} <= fm_kinds
           and "notes.txt" in fm_html_src
-          and 'id="bm-add"' in fm_html_src
-          and "Pinned" in fm_html_src
-          and "Cloud Drives" in fm_html_src
-          and "Date modified" in fm_html_src
+          and 'id="mb-bm-add"' in fm_html_src
+          and "Places" in fm_html_src
+          and "Remote" in fm_html_src
+          and "Recent Locations" in fm_html_src
+          and "Devices" in fm_html_src
           and "Extract" in fm_html_src
           and "Move to Trash" in fm_html_src
           and "Open With" in fm_html_src
-          and "theme-light" in fm_html_src
+          and "Open Terminal Here" in fm_html_src
+          and "Run in Terminal" in fm_html_src
+          # Dolphin layout: no File/Edit/View menu bar,
+          # no toolbar above the folder view, hamburger
+          # is the only menu
+          and 'id="menu-file"' not in fm_html_src
+          and 'id="menu-edit"' not in fm_html_src
+          and 'id="menu-view"' not in fm_html_src
+          and 'id="toolbar"' not in fm_html_src
+          and 'id="menu-burger"' in fm_html_src
           and "dataset.mode" in fm_html_src
-          # sidebar is an inset well like the view panes,
-          # not raised chrome sticking out
           and 't-drawer-600' in fm_html_src
           and 'data-drawer-for="sidebar"' in fm_html_src
           and 'id="sidebar"' in fm_html_src
-          and "panel inset w=236" in open(os.path.join(
+          and fm_html_src.count(
+              "justify-content:flex-start") >= 13
+          and "panel pad=0 w=268" in open(os.path.join(
               ROOT, "examples", "file-manager.tok")).read(),
           f"rc={fm_r.returncode} kinds={sorted(fm_kinds)} "
           f"err={fm_r.stderr.strip()}")
@@ -2085,6 +2108,21 @@ console.log(JSON.stringify(calls));
     r, scene, _, _ = run('col align=start { label "hi" w=120 align=end }')
     t = ops(scene, "text", text="hi")
     check("wrap/align-end", t and t[0]["x"] == 96, str(t))
+    # button align=start pins icon+text to the left edge
+    # (sidebar rows line up regardless of label length);
+    # nowrap keeps the label on one line in HTML too
+    r, scene, html, _ = run(
+        'col pad=0 align=start {'
+        ' button "Home" icon=home w=256 h=32 align=start nowrap'
+        ' button "Recent Locations" icon=folder w=256 h=32'
+        ' align=start nowrap }')
+    t = ops(scene, "text", text="Home")
+    t2 = ops(scene, "text", text="Recent Locations")
+    check("button/align-start-icon-column",
+          t and t2 and t[0]["x"] == 38 and t2[0]["x"] == 38
+          and html.count("justify-content:flex-start") >= 2
+          and ".t-button{white-space:nowrap" in html,
+          f"{t} {t2}")
     r, scene, _, _ = run('col { panel w=200 { label "one two three four '
                           'five six seven" label "next" } }')
     bord = ops(scene, "border")[0]

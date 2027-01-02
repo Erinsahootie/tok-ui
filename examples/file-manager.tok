@@ -30,13 +30,22 @@ use "../tokui.tok"
 // An optional path argument starts in that folder; with
 // --selftest it names an existing fixture folder instead
 // (see fm_selftest).
-// Layout: folder tabs, breadcrumb bar with search,
-// sectioned sidebar, one toolbar, and a single pane by
-// default (details list, Name / Tag / Date modified).
-// The Split menu adds a second independent pane
-// (thumbnails, list or details) behind a draggable
-// divider; the Info toggle adds a details pane with a
-// preview and metadata for the selection. Preview
+// Layout (Dolphin-style): no text menu bar and no
+// toolbar row above the folder view; every action is
+// under the hamburger menu (with submenus), plus the
+// right-click context menu and keyboard shortcuts.
+// One location row (back, forward, view mode, location
+// bar, Split, search, hamburger), Places/Remote/
+// Recent/Devices sidebar, icon grid by default over a
+// slim status bar, single pane by default. Right-click
+// carries Copy, Paste, Find, Open Terminal Here and
+// Run in Terminal. Properties has General, Sharing &
+// Security (Run as program executable toggle) and
+// Customize tabs. The Split menu adds a second
+// independent pane (thumbnails, list or details)
+// behind a draggable divider; Show Panels adds a
+// details pane with preview and metadata for the
+// selection. Preview
 // renders accept --size 1440x900, --view
 // details|list|icons, --split thumbnails|list|details,
 // --info and --select <name>.
@@ -64,6 +73,8 @@ extern fn fm_fs_restore(trashed:[]u8, orig:[]u8,
                         buf:[]u8) -> i64 !io
 extern fn fm_fs_trash_dir(buf:[]u8) -> i64 !io
 extern fn fm_fs_props(path:[]u8, buf:[]u8) -> i64 !io
+extern fn fm_fs_chmod_exec(path:[]u8, on:i64,
+                           buf:[]u8) -> i64 !io
 extern fn fm_fs_apps(buf:[]u8) -> i64 !io
 extern fn fm_fs_open(path:[]u8, app:[]u8, buf:[]u8) -> i64 !io
 extern fn fm_fs_bookmarks_load(buf:[]u8) -> i64 !io
@@ -97,22 +108,15 @@ fm_hist_n := 0
 fm_hist_i := -1
 
 // View state: 0 details table, 1 list, 2 icon grid.
-fm_view := 0
+fm_view := 2  // Dolphin-style default: icon grid
 fm_sort := 0          // 0 name, 1 size, 2 date, 3 type
 fm_sort_desc := false
 fm_hidden := false
-fm_toolbar_labels := false
+fm_zoom := 1  // icon-grid zoom 0 small 1 normal 2 large
 fm_drawer_open := false
-fm_tb_id := ""
-fm_tb_icon := ""
-fm_tb_label := ""
-fm_tb_extra := ""
-// fm_tb: file manager — appends an icon-only toolbar button to the
-// interface source.
-fn fm_tb(id:[]u8, icon:[]u8) {
-  fm_tb_id = id
-  fm_tb_icon = icon
-}
+fm_search_open := false
+fm_filter_open := false
+fm_props_tab := 0  // 0 general, 1 sharing & security, 2 customize
 fm_light := false
 fm_filter_buf := alloc(u8, 256)
 fm_filter_len := 0
@@ -201,6 +205,7 @@ fm_bm_len := alloc(i64, 32)
 // Installed applications for Open With.
 fm_apps_buf := alloc(u8, 65536)
 fm_apps_n := 0
+fm_apps_loaded := false
 fm_app_noff := alloc(i64, 96)
 fm_app_nlen := alloc(i64, 96)
 fm_app_eoff := alloc(i64, 96)
@@ -295,7 +300,7 @@ fm_p2_crumb_len := alloc(i64, 32)
 fm_p2_path_len := 0
 fm_p2_hist_n := 0
 fm_p2_hist_i := -1
-fm_p2_view := 0
+fm_p2_view := 2
 fm_p2_sort := 0
 fm_p2_sort_desc := false
 fm_p2_hidden := false
@@ -1552,12 +1557,14 @@ fn fm_gen_entry_views(prefix:[]u8) !io {
     // thumbnail grid: image files show a real preview
     // (lazy, cached; first 48 to bound the image pool),
     // everything else its icon
-    cols := fm_pane_width() / 132
+    cell_w := 132 + fm_zoom * 24
+    icon_sz := 48 + fm_zoom * 16
+    cols := fm_pane_width() / (cell_w + 8)
     if cols < 2 { cols = 2 }
     if cols > 8 { cols = 8 }
     fm_out(" grid cols=")
     fm_outi(cols)
-    fm_out(" gap=3 id=")
+    fm_out(" gap=4 pad=6 id=")
     fm_out(prefix)
     fm_out("files-grid {")
     thumbs_shown := 0
@@ -1568,39 +1575,50 @@ fn fm_gen_entry_views(prefix:[]u8) !io {
         thumb = fm_thumb_for(e)
         if len(thumb) > 0 { thumbs_shown += 1 }
       }
+      fm_out(" col gap=2 pad=4 align=center w=")
+      fm_outi(cell_w)
+      fm_out(" h=")
+      fm_outi(icon_sz + 72)
+      if fm_sel_mask[v] == 1 && !fm_light {
+        fm_out(" bg=#1d5fa8")
+      }
+      fm_out(" id=")
+      fm_out(prefix)
+      fm_out("g-")
+      fm_outi(v)
+      fm_out(" {")
       if len(thumb) > 0 {
-        fm_out(" col gap=1 pad=2 id=")
-        fm_out(prefix)
-        fm_out("g-")
-        fm_outi(v)
-        fm_out(" { image ")
+        fm_out(" image ")
         fm_outq(fm_e_name(e))
         fm_out(" src=")
         fm_outq(thumb)
-        fm_out(" w=112 h=80 fit=contain id=")
-        fm_out(prefix)
-        fm_out("gi-")
-        fm_outi(v)
-        fm_out(" label ")
-        fm_outq(fm_e_name(e))
-        if fm_sel_mask[v] == 1 { fm_out(" bold") }
-        fm_out(" id=")
-        fm_out(prefix)
-        fm_out("gl-")
-        fm_outi(v)
-        fm_out(" }")
+        fm_out(" w=")
+        fm_outi(icon_sz + 24)
+        fm_out(" h=")
+        fm_outi(icon_sz)
+        fm_out(" fit=contain id=")
       } else {
-        fm_out(" button ")
-        fm_outq(fm_e_name(e))
-        fm_out(" icon=")
+        fm_out(" icon ")
         fm_out(fm_icon_for(fm_e_name(e), fm_e_kind[e]))
+        fm_out(" w=")
+        fm_outi(icon_sz)
+        fm_out(" h=")
+        fm_outi(icon_sz)
         fm_out(" id=")
-        fm_out(prefix)
-        fm_out("g-")
-        fm_outi(v)
-        if fm_sel_mask[v] == 1 { fm_out(" primary") }
       }
-      fm_out("\n")
+      fm_out(prefix)
+      fm_out("gi-")
+      fm_outi(v)
+      fm_out(" label ")
+      fm_outq(fm_e_name(e))
+      fm_out(" wrap w=")
+      fm_outi(cell_w - 12)
+      if fm_sel_mask[v] == 1 { fm_out(" bold") }
+      fm_out(" id=")
+      fm_out(prefix)
+      fm_out("gl-")
+      fm_outi(v)
+      fm_out(" }\n")
     }
     fm_out(" }")
   } else {
@@ -1697,241 +1715,73 @@ fn fm_gen_place(id:[]u8) {
   } else if eq(id, "place-trash") {
     label = "Trash"; icon = "trash"; key = "trash"
   } else if eq(id, "place-root") {
-    label = "Root"; icon = "drive"; key = "root"
+    label = "Root (/)"; icon = "drive"; key = "root"
+  } else if eq(id, "place-applications") {
+    label = "Applications"; icon = "app"
+    key = "Applications"
+  } else if eq(id, "place-recent-files") {
+    label = "Recent Files"; icon = "documents"
+    key = "recent-files"
+  } else if eq(id, "place-recent-locations") {
+    label = "Recent Locations"; icon = "folder"
+    key = "recent-locations"
   }
-  fm_out(" item ")
+  fm_out(" button ")
   fm_outq(label)
   fm_out(" icon=")
   fm_out(icon)
-  fm_out(" id=")
+  fm_out(" w=256 h=32 shrink=0 align=start nowrap id=")
   fm_out(id)
-  if fm_place_sel(key) { fm_out(" sel") }
+  if fm_place_sel(key) { fm_out(" primary") }
+  else { fm_out(" ghost") }
   fm_out("\n")
 }
-// fm_gen_icon_action: file manager — generates the icon action.
-// UI: links to act-cut, act-copy, act-paste, act-rename, act-share, act-openwith.
-fn fm_gen_icon_action(id:[]u8, enabled:bool) {
-  icon := "app"
-  if eq(id, "act-cut") { icon = "cut" }
-  else if eq(id, "act-copy") { icon = "copy" }
-  else if eq(id, "act-paste") { icon = "paste" }
-  else if eq(id, "act-rename") { icon = "rename" }
-  else if eq(id, "act-share") { icon = "share" }
-  else if eq(id, "act-openwith") { icon = "app" }
-  else if eq(id, "act-trash") { icon = "trash" }
-  else if eq(id, "act-delete") { icon = "x" }
-  else if eq(id, "act-undo") { icon = "undo" }
-  label := "Action"
-  if eq(id, "act-cut") { label = "Cut" }
-  else if eq(id, "act-copy") { label = "Copy" }
-  else if eq(id, "act-paste") { label = "Paste" }
-  else if eq(id, "act-rename") { label = "Rename" }
-  else if eq(id, "act-share") { label = "Share" }
-  else if eq(id, "act-openwith") { label = "Open With" }
-  else if eq(id, "act-trash") { label = "Move to Trash" }
-  else if eq(id, "act-delete") { label = "Delete" }
-  else if eq(id, "act-undo") { label = "Undo" }
-  fm_out(" tooltip ")
-  fm_outq(label)
-  fm_out(" delay=400 { button ")
-  if fm_toolbar_labels {
-    fm_outq(label)
-    fm_out(" w=")
-    fm_outi(len(label) * 12 + 52)
-  } else {
-    fm_out("\"\" w=40")
-  }
-  fm_out(" shrink=0 icon=")
-  fm_out(icon)
-  fm_out(" ghost id=")
-  fm_out(id)
-  fm_out(" aria=")
-  fm_outq(label)
-  if !enabled { fm_out(" disabled") }
-  fm_out(" }")
-}
-// fm_sel_is_archive: file manager — reports whether the selection is a
-// single archive.
-fn fm_sel_is_archive() -> bool {
-  if fm_sel_count() != 1 { ret false }
-  if fm_sel < 0 || fm_sel >= fm_vis_n { ret false }
-  e := fm_vis[fm_sel]
-  ret eq(fm_icon_for(fm_e_name(e), fm_e_kind[e]),
-         "archive")
-}
-// Toolbar for the active pane: New menu, file actions,
-// Extract, then sort / view / split / details controls.
-// One toolbar button: icon-only with tooltip by
-// default; View > Toolbar labels shows the text too.
-fn fm_toolbar_btn(label:[]u8) {
-  fm_out(" tooltip ")
-  fm_outq(label)
-  fm_out(" delay=400 { button ")
-  if fm_toolbar_labels {
-    fm_outq(label)
-    fm_out(" w=")
-    fm_outi(len(label) * 12 + 52)
-  } else {
-    fm_out("\"\" w=40")
-  }
-  fm_out(" shrink=0 icon=")
-  fm_out(fm_tb_icon)
-  fm_out(" id=")
-  fm_out(fm_tb_id)
-  fm_out(" aria=")
-  fm_outq(label)
-  fm_out(fm_tb_extra)
-  fm_out(" }")
-}
-// fm_gen_toolbar: file manager — generates the toolbar.
-// UI: links to toolbar.
-fn fm_gen_toolbar(sc:i64) {
-  tw := fm_w - 252
-  if fm_split { tw = tw / 2 }
-  if fm_info_pane { tw -= 316 }
-  fm_out(" row gap=1 pad=2 flex-wrap shrink=0 h=")
-  if tw < 1120 || fm_toolbar_labels { fm_outi(100) } else { fm_outi(56) }
-  fm_out(" id=toolbar {")
-  fm_tb("act-new", "plus")
-  fm_tb_extra = ""
-  fm_toolbar_btn("New")
-  fm_gen_icon_action("act-cut", sc > 0)
-  fm_gen_icon_action("act-copy", sc > 0)
-  fm_gen_icon_action("act-paste", fm_clip_n > 0)
-  fm_gen_icon_action("act-rename", sc == 1)
-  fm_gen_icon_action("act-share", sc > 0)
-  fm_gen_icon_action("act-openwith", sc > 0)
-  fm_gen_icon_action("act-trash", sc > 0)
-  ex := " disabled"
-  if fm_sel_is_archive() { ex = "" }
-  fm_tb("act-extract", "archive")
-  fm_tb_extra = ex
-  fm_toolbar_btn("Extract")
-  fm_tb("act-sort", "sort")
-  fm_tb_extra = " ghost"
-  fm_toolbar_btn("Sort")
-  fm_tb("act-view", "eye")
-  fm_tb_extra = " ghost"
-  fm_toolbar_btn("View")
-  ex = " ghost"
-  if fm_view == 0 { ex = "" }
-  fm_tb("tab-details", "documents")
-  fm_tb_extra = ex
-  fm_toolbar_btn("Details view")
-  ex = " ghost"
-  if fm_view == 1 { ex = "" }
-  fm_tb("tab-list", "hamburger")
-  fm_tb_extra = ex
-  fm_toolbar_btn("List view")
-  ex = " ghost"
-  if fm_view == 2 { ex = "" }
-  fm_tb("tab-icons", "app")
-  fm_tb_extra = ex
-  fm_toolbar_btn("Icons view")
-  fm_tb("open-btn", "folder")
-  fm_tb_extra = " primary"
-  fm_toolbar_btn("Open")
-  fm_tb("props-btn", "properties")
-  fm_tb_extra = " ghost"
-  fm_toolbar_btn("Properties")
-  ex = " ghost"
-  if fm_split { ex = "" }
-  fm_tb("act-split", "split-right")
-  fm_tb_extra = ex
-  fm_toolbar_btn("Split")
-  ex = " ghost"
-  if fm_info_pane { ex = "" }
-  fm_tb("act-info", "info")
-  fm_tb_extra = ex
-  fm_toolbar_btn("Info")
-  fm_out(" }")
-}
-// Sidebar: Home, Pinned places, Drives with the folder
-// tree, bookmarks, cloud/network/tags entries, and
-// Settings pinned at the bottom. It acts on the
-// active pane.
-// UI: links to sidebar, places, side-pinned, pinned, side-drives, drives.
+// Sidebar, Dolphin order: Places (Home, Desktop,
+// Applications, Pictures, Videos, Trash, Downloads,
+// Music, Documents), Remote (Network), Recent
+// (Recent Files, Recent Locations, bookmarks), and
+// Devices (Root). Flat panel, no boxed sections, no
+// folder tree, no settings/cloud/tags buttons: those
+// actions live under the hamburger menu.
+// UI: links to sidebar, side-places, places, pinned,
+// side-remote, side-network, side-recent, recent,
+// side-devices, drives.
 fn fm_gen_sidebar() {
-  fm_out(" panel inset w=236 shrink=0 min-h=0 drawer-under=600")
+  fm_out(" panel pad=0 w=268 shrink=0 min-h=0 drawer-under=600")
   if fm_drawer_open { fm_out(" open") }
+  if !fm_light { fm_out(" bg=#1b1b20") }
   fm_out(" h=")
-  fm_outi(fm_h - 168)
-  fm_out(" id=sidebar { col gap=1 pad=2 grow=1 min-h=0 {")
-  fm_out(" list id=places {")
+  fm_outi(fm_h - 128)
+  fm_out(" id=sidebar { col gap=1 pad=6 grow=1 min-h=0 {")
+  fm_out(" label \"Places\" h=24 dim nowrap id=side-places")
   fm_gen_place("place-home")
-  fm_out(" } label \"Pinned\" icon=pin bold dim")
-  fm_out(" id=side-pinned list id=pinned {")
   fm_gen_place("place-desktop")
-  fm_gen_place("place-downloads")
-  fm_gen_place("place-documents")
+  fm_gen_place("place-applications")
   fm_gen_place("place-pictures")
   fm_gen_place("place-videos")
-  fm_gen_place("place-music")
   fm_gen_place("place-trash")
-  fm_out(" } label \"Drives\" icon=drive bold dim")
-  fm_out(" id=side-drives list id=drives {")
+  fm_gen_place("place-downloads")
+  fm_gen_place("place-music")
+  fm_gen_place("place-documents")
+  fm_out(" label \"Remote\" h=24 dim nowrap id=side-remote")
+  fm_out(" button \"Network\" icon=network w=256 h=32 align=start nowrap")
+  fm_out(" shrink=0 ghost id=side-network")
+  fm_out(" label \"Recent\" h=24 dim nowrap id=side-recent")
+  fm_gen_place("place-recent-files")
+  fm_gen_place("place-recent-locations")
+  for i in 0..fm_bm_n {
+    bpath := fm_pool_path(5, i)
+    fm_out(" button ")
+    fm_outq(fm_basename(bpath))
+    fm_out(" icon=star w=256 h=32 shrink=0 align=start nowrap id=bm-")
+    fm_outi(i)
+    if eq(bpath, fm_path()) { fm_out(" primary") }
+    else { fm_out(" ghost") }
+    fm_out("\n")
+  }
+  fm_out(" label \"Devices\" h=24 dim nowrap id=side-devices")
   fm_gen_place("place-root")
-  fm_out(" } scroll h=128 shrink=1 min-h=32 id=tree-scroll {")
-  fm_out(" tree grow=1 id=folder-tree { tnode ")
-  fm_outq(fm_basename(fm_path()))
-  fm_out(" open icon=")
-  if eq(fm_path(), fm_home()) { fm_out("home") }
-  else if eq(fm_path(), "/") { fm_out("drive") }
-  else { fm_out("folder") }
-  fm_out(" id=tree-root {")
-  shown := 0
-  if !fm_search_mode {
-    for e in 0..fm_e_n {
-      if fm_e_kind[e] != 0 { continue }
-      name := fm_e_name(e)
-      if !fm_hidden && len(name) > 0 && name[0] == '.' {
-        continue
-      }
-      if shown >= 32 { break }
-      fm_out(" tnode ")
-      fm_outq(name)
-      fm_out(" icon=folder id=tree-")
-      fm_outi(e)
-      fm_out("\n")
-      shown += 1
-    }
-  }
-  fm_out(" } } }")
-  fm_out(" row gap=1 { label \"Bookmarks\"")
-  fm_out(" grow=1 bold dim nowrap")
-  fm_out(" button \"\" w=28 shrink=0 icon=plus")
-  fm_out(" ghost id=bm-add")
-  fm_out(" button \"\" w=28 shrink=0 icon=remove")
-  fm_out(" ghost id=bm-remove")
-  if fm_bookmark_index(fm_path()) < 0 {
-    fm_out(" disabled")
-  }
-  fm_out(" }")
-  if fm_bm_n == 0 {
-    fm_out(" label \"No bookmarks yet\" dim id=bm-none")
-  } else {
-    fm_out(" scroll h=68 id=bookmarks-scroll {")
-    fm_out(" list id=bookmarks {")
-    for i in 0..fm_bm_n {
-      bpath := fm_pool_path(5, i)
-      fm_out(" item ")
-      fm_outq(fm_basename(bpath))
-      fm_out(" icon=star id=bm-")
-      fm_outi(i)
-      if eq(bpath, fm_path()) { fm_out(" sel") }
-      fm_out("\n")
-    }
-    fm_out(" } }")
-  }
-  fm_out(" button \"Cloud Drives\" w=212 shrink=0")
-  fm_out(" icon=cloud ghost id=side-cloud")
-  fm_out(" button \"Network\" w=212 shrink=0")
-  fm_out(" icon=network ghost id=side-network")
-  fm_out(" button \"Tags\" w=212 shrink=0")
-  fm_out(" icon=star ghost id=side-tags")
-  fm_out(" spacer")
-  fm_out(" button \"Settings\" w=212 shrink=0 icon=gear ghost")
-  fm_out(" id=side-settings } }")
+  fm_out(" spacer } }")
 }
 // One pane column: optional header (split mode, with
 // the active indicator and the close-split control),
@@ -1942,13 +1792,17 @@ fn fm_gen_sidebar() {
 fn fm_gen_pane(pos:i64, active_pos:i64) !io {
   prefix := ""
   if pos == 1 { prefix = "p2-" }
-  fm_out(" panel inset pad=1 grow=1 min-h=0 h=")
-  ph := fm_h - 300
+  fm_out(" panel pad=0 grow=1 min-h=0")
+  if !fm_light { fm_out(" bg=#101013") }
+  fm_out(" h=")
+  ph := fm_h - 92
+  if fm_search_open || fm_filter_open { ph -= 44 }
+  if fm_tab_n > 1 { ph -= 36 }
   if ph < 240 { ph = 240 }
   fm_outi(ph)
   fm_out(" id=")
   fm_out(prefix)
-  fm_out("pane { col gap=2 pad=2 grow=1 min-h=0 {")
+  fm_out("pane { col gap=0 pad=0 grow=1 min-h=0 {")
   if fm_split {
     fm_out(" row gap=1 h=36 { button ")
     fm_outq(fm_basename(fm_path()))
@@ -1975,15 +1829,17 @@ fn fm_gen_pane(pos:i64, active_pos:i64) !io {
     fm_out(" }")
   }
   fm_out(" scroll grow=1 min-h=0 h=")
-  sh := fm_h - 348
-  if fm_split { sh -= 44 }
+  sh := fm_h - 168
+  if fm_search_open || fm_filter_open { sh -= 44 }
+  if fm_tab_n > 1 { sh -= 36 }
+  if fm_split { sh -= 40 }
   if sh < 160 { sh = 160 }
   fm_outi(sh)
   fm_out(" id=")
   fm_out(prefix)
   fm_out("main-scroll {")
   fm_gen_entry_views(prefix)
-  fm_out(" } row gap=2 h=36 { label ")
+  fm_out(" } row gap=2 pad=2 h=32 shrink=0 { label ")
   fm_outq(fm_status())
   fm_out(" grow=1 id=")
   fm_out(prefix)
@@ -2016,12 +1872,12 @@ fn fm_gen_info_lines() {
 // UI: links to info-pane, info-close, info-scroll, info-name, info-size, info-hint.
 fn fm_gen_info(sc:i64) !io {
   fm_out(" panel w=300 shrink=0 min-h=0 h=")
-  fm_outi(fm_h - 168)
+  fm_outi(fm_h - 128)
   fm_out(" id=info-pane { col gap=2 pad=2 grow=1 min-h=0 {")
   fm_out(" row gap=2 { label \"Details\" bold spacer")
   fm_out(" button \"\" icon=x ghost id=info-close }")
   fm_out(" scroll grow=1 min-h=0 h=")
-  fm_outi(fm_h - 240)
+  fm_outi(fm_h - 276)
   fm_out(" id=info-scroll { col gap=2 {")
   if sc > 1 {
     fm_out(" label ")
@@ -2098,9 +1954,245 @@ fn fm_gen_info(sc:i64) !io {
   }
   fm_out(" } } } }")
 }
+
+// Hamburger menu only: there is no text menu bar and
+// no toolbar row. Every action is here, in Dolphin
+// order, grouped into submenus (Create New, Edit,
+// Open, Sort By, View Mode, Zoom, Show Panels, Go)
+// so the menu fits the window. Item ids carry an mb-
+// prefix over the canonical action id and fm_activate
+// strips it, so one handler serves the hamburger, the
+// context menu and the keyboard.
+// UI: links to menu-burger, burger-menu, create-menu,
+// edit-menu, open-menu, sort-menu, view-mode-menu,
+// zoom-menu, panels-menu, go-menu.
+fm_mi_prefix := ""
+fm_mi_label := ""
+fm_mi_icon := ""
+fn fm_menu_item(action:[]u8) {
+  fm_out(" item ")
+  fm_outq(fm_mi_label)
+  fm_out(" icon=")
+  fm_out(fm_mi_icon)
+  fm_out(" id=")
+  fm_out(fm_mi_prefix)
+  fm_out(action)
+}
+fn fm_mi(prefix:[]u8, label:[]u8, icon:[]u8) {
+  fm_mi_prefix = prefix
+  fm_mi_label = label
+  fm_mi_icon = icon
+}
+// LibreOffice items appear only when the matching
+// desktop entry is installed (name or Exec match).
+fn fm_has_lo(flag:[]u8, name:[]u8) -> bool {
+  for i in 0..fm_apps_n {
+    aname := sub(fm_apps_buf, fm_app_noff[i],
+                 fm_app_noff[i] + fm_app_nlen[i])
+    aexec := sub(fm_apps_buf, fm_app_eoff[i],
+                 fm_app_eoff[i] + fm_app_elen[i])
+    if fm_contains_ci(aname, name) { ret true }
+    if fm_contains_ci(aexec, "soffice") &&
+       fm_contains_ci(aexec, flag) { ret true }
+    if fm_contains_ci(aexec, "libreoffice") &&
+       fm_contains_ci(aexec, flag) { ret true }
+  }
+  ret false
+}
+fn fm_gen_lo_items(prefix:[]u8) {
+  if fm_has_lo("--writer", "LibreOffice Writer") {
+    fm_mi(prefix, "LibreOffice Writer", "documents")
+    fm_menu_item("menu-lo-writer")
+  }
+  if fm_has_lo("--calc", "LibreOffice Calc") {
+    fm_mi(prefix, "LibreOffice Calc", "table")
+    fm_menu_item("menu-lo-calc")
+  }
+  if fm_has_lo("--impress", "LibreOffice Impress") {
+    fm_mi(prefix, "LibreOffice Impress", "image")
+    fm_menu_item("menu-lo-impress")
+  }
+  if fm_has_lo("--draw", "LibreOffice Draw") {
+    fm_mi(prefix, "LibreOffice Draw", "edit")
+    fm_menu_item("menu-lo-draw")
+  }
+}
+fn fm_gen_menus(sc:i64) {
+  // Hamburger, Dolphin order.
+  fm_out(" contextmenu w=320 id=burger-menu")
+  fm_out(" for=menu-burger {")
+  fm_mi("", "Create New", "plus")
+  fm_menu_item("sub-create")
+  fm_mi("mb-", "Select All", "check")
+  fm_menu_item("menu-select-all")
+  fm_mi("", "Edit", "edit")
+  fm_menu_item("sub-edit")
+  fm_mi("mb-", "Undo Trash", "undo")
+  fm_menu_item("act-undo")
+  fm_mi("mb-", "Filter...", "filter")
+  fm_menu_item("menu-filter")
+  fm_out(" sep")
+  fm_mi("mb-", "New Tab", "plus")
+  fm_menu_item("tab-new")
+  fm_mi("mb-", "Open Terminal", "term")
+  fm_menu_item("menu-terminal")
+  fm_out(" sep")
+  fm_mi("mb-", "Show Hidden Files", "eye")
+  fm_menu_item("view-hidden-item")
+  if fm_hidden { fm_out(" sel") }
+  fm_mi("", "Sort By", "filter")
+  fm_menu_item("sub-sort")
+  fm_mi("", "View Mode", "app")
+  fm_menu_item("sub-view")
+  fm_mi("", "Zoom", "search")
+  fm_menu_item("sub-zoom")
+  fm_mi("", "Show Panels", "split-right")
+  fm_menu_item("sub-panels")
+  fm_mi("", "Open", "folder")
+  fm_menu_item("sub-open")
+  fm_mi("", "Go", "forward")
+  fm_menu_item("sub-go")
+  fm_out(" sep")
+  fm_mi("mb-", "Configure", "gear")
+  fm_menu_item("side-settings")
+  fm_mi("mb-", "Help", "info")
+  fm_menu_item("menu-help")
+  fm_mi("mb-", "Quit", "x")
+  fm_menu_item("menu-quit")
+  fm_out(" }")
+  // Create New submenu.
+  fm_out(" contextmenu w=300 id=create-menu")
+  fm_out(" for=sub-create {")
+  fm_mi("mb-", "Folder...", "new-folder")
+  fm_menu_item("act-new-folder")
+  fm_mi("mb-", "Text File...", "text")
+  fm_menu_item("act-new-file")
+  fm_gen_lo_items("mb-")
+  fm_out(" }")
+  // Edit submenu.
+  fm_out(" contextmenu w=280 id=edit-menu")
+  fm_out(" for=sub-edit {")
+  fm_mi("mb-", "Cut", "cut")
+  fm_menu_item("act-cut")
+  fm_mi("mb-", "Copy", "copy")
+  fm_menu_item("act-copy")
+  fm_mi("mb-", "Paste", "paste")
+  fm_menu_item("act-paste")
+  fm_out(" sep")
+  fm_mi("mb-", "Rename", "rename")
+  fm_menu_item("act-rename")
+  fm_mi("mb-", "Move to Trash", "trash")
+  fm_menu_item("act-trash")
+  fm_mi("mb-", "Delete Permanently", "x")
+  fm_menu_item("act-delete")
+  fm_out(" }")
+  // Open submenu.
+  fm_out(" contextmenu w=300 id=open-menu")
+  fm_out(" for=sub-open {")
+  fm_mi("mb-", "Open", "folder")
+  fm_menu_item("open-btn")
+  fm_mi("mb-", "Open With...", "app")
+  fm_menu_item("act-openwith")
+  fm_mi("mb-", "Share (copy path)", "share")
+  fm_menu_item("act-share")
+  fm_mi("mb-", "Extract", "archive")
+  fm_menu_item("act-extract")
+  fm_out(" sep")
+  fm_mi("mb-", "Add Bookmark", "star")
+  fm_menu_item("bm-add")
+  fm_mi("mb-", "Remove Bookmark", "star")
+  fm_menu_item("bm-remove")
+  fm_mi("mb-", "Properties", "properties")
+  fm_menu_item("props-btn")
+  fm_out(" }")
+  // Sort By submenu.
+  fm_out(" contextmenu w=280 id=sort-menu")
+  fm_out(" for=sub-sort {")
+  fm_mi("mb-", "Name", "filter")
+  fm_menu_item("sort-name-item")
+  if fm_sort == 0 { fm_out(" sel") }
+  fm_mi("mb-", "Size", "filter")
+  fm_menu_item("sort-size-item")
+  if fm_sort == 1 { fm_out(" sel") }
+  fm_mi("mb-", "Date", "filter")
+  fm_menu_item("sort-date-item")
+  if fm_sort == 2 { fm_out(" sel") }
+  fm_mi("mb-", "Type", "filter")
+  fm_menu_item("sort-type-item")
+  if fm_sort == 3 { fm_out(" sel") }
+  fm_out(" sep")
+  fm_mi("mb-", "Reverse Order", "filter")
+  fm_menu_item("sort-reverse-item")
+  if fm_sort_desc { fm_out(" sel") }
+  fm_out(" }")
+  // View Mode submenu.
+  fm_out(" contextmenu w=280 id=view-mode-menu")
+  fm_out(" for=sub-view {")
+  fm_mi("mb-", "Icons View", "app")
+  fm_menu_item("view-icons-item")
+  if fm_view == 2 { fm_out(" sel") }
+  fm_mi("mb-", "List View", "hamburger")
+  fm_menu_item("view-list-item")
+  if fm_view == 1 { fm_out(" sel") }
+  fm_mi("mb-", "Details View", "documents")
+  fm_menu_item("view-details-item")
+  if fm_view == 0 { fm_out(" sel") }
+  fm_out(" }")
+  // Zoom submenu.
+  fm_out(" contextmenu w=240 id=zoom-menu")
+  fm_out(" for=sub-zoom {")
+  fm_mi("mb-", "Zoom In", "plus")
+  fm_menu_item("menu-zoom-in")
+  fm_mi("mb-", "Zoom Out", "remove")
+  fm_menu_item("menu-zoom-out")
+  fm_out(" }")
+  // Show Panels submenu.
+  fm_out(" contextmenu w=300 id=panels-menu")
+  fm_out(" for=sub-panels {")
+  fm_mi("mb-", "Details Pane", "info")
+  fm_menu_item("act-info")
+  if fm_info_pane { fm_out(" sel") }
+  fm_out(" sep")
+  fm_mi("mb-", "Split: Thumbnails", "app")
+  fm_menu_item("split-thumbs")
+  fm_mi("mb-", "Split: List", "hamburger")
+  fm_menu_item("split-list")
+  fm_mi("mb-", "Split: Details", "documents")
+  fm_menu_item("split-details")
+  if fm_split {
+    fm_mi("mb-", "Close Split", "x")
+    fm_menu_item("split-close-item")
+  }
+  fm_out(" }")
+  // Go submenu.
+  fm_out(" contextmenu w=280 id=go-menu")
+  fm_out(" for=sub-go {")
+  fm_mi("mb-", "Up", "up")
+  fm_menu_item("nav-up")
+  fm_mi("mb-", "Home", "home")
+  fm_menu_item("nav-home")
+  fm_mi("mb-", "Refresh", "refresh")
+  fm_menu_item("nav-refresh")
+  fm_out(" sep")
+  fm_mi("mb-", "Cloud Drives", "cloud")
+  fm_menu_item("side-cloud")
+  fm_mi("mb-", "Tags", "star")
+  fm_menu_item("side-tags")
+  fm_out(" }")
+}
+
 // fm_generate: file manager — builds the full interface source for the
-// current state.
-// UI: links to path-label, tab-bar, tab-new, crumb-row, drawer-btn, nav-back.
+// current state. Dolphin shape: centred title in the
+// titlebar, one location row (back, forward, view
+// mode, location bar, Split, search, hamburger), a
+// tab row only when more than one tab is open, then
+// sidebar | folder view | details pane. No text menu
+// bar, no toolbar row above the folder view: every
+// other control is under the hamburger menu.
+// UI: links to path-label, tab-bar, tab-new, crumb-row,
+// drawer-btn, nav-back, nav-forward, act-view-mode,
+// crumb-bar, act-split-top, search-toggle, menu-burger,
+// main-row, centre, pane-split.
 fn fm_generate() !io {
   fm_src_n = 0
   fm_compute_crumbs()
@@ -2118,36 +2210,29 @@ fn fm_generate() !io {
     ret
   }
   fm_out("window \"Files\" icon=folder {")
-  // folder tabs at the very top (per pane)
+  // Titlebar: centred "<folder> - Files", empty band
+  // drags the window. Folder tabs get their own row
+  // below the location bar, and only when open.
   fm_out(" row titlebar gap=2 pad=2 id=tab-bar {")
-  for i in 0..fm_tab_n {
-    label := fm_basename(fm_tab_path(i))
-    if len(label) > 24 { label = sub(label, 0, 24) }
-    fm_out(" button ")
-    fm_outq(label)
-    fm_out(" icon=folder id=tabf-")
-    fm_outi(i)
-    if i != fm_tab_active { fm_out(" ghost") }
-    if fm_tab_n > 1 {
-      fm_out(" button \"x\" ghost id=tabx-")
-      fm_outi(i)
-    }
-  }
-  fm_out(" button \"+\" ghost id=tab-new }")
-  // breadcrumb bar: navigation, breadcrumb pill (or a
-  // path entry with Ctrl+L), filter and search
-  fm_out(" row gap=2 pad=2 shrink=0 wrap-under=900 id=crumb-row {")
-  fm_out(" button \"\" w=44 shrink=0 icon=hamburger ghost drawer-for=sidebar hide-over=599 id=drawer-btn aria=\"Places\"")
-  fm_out(" button \"\" w=40 shrink=0 icon=back ghost id=nav-back")
+  fm_out(" spacer label ")
+  title := fm_basename(fm_path())
+  if len(title) == 0 { title = "/" }
+  fm_outq(fm_cat2(title, " - Files"))
+  fm_out(" id=window-title spacer }")
+  // Location row.
+  fm_out(" row gap=2 pad=2 shrink=0 id=crumb-row {")
+  fm_out(" button \"\" w=36 shrink=0 icon=hamburger ghost drawer-for=sidebar hide-over=599 id=drawer-btn aria=\"Places\"")
+  fm_out(" button \"\" w=36 shrink=0 icon=back ghost id=nav-back")
   if fm_hist_i <= 0 { fm_out(" disabled") }
-  fm_out(" button \"\" w=40 shrink=0 icon=forward ghost")
+  fm_out(" button \"\" w=36 shrink=0 icon=forward ghost")
   fm_out(" id=nav-forward")
   if fm_hist_i >= fm_hist_n - 1 { fm_out(" disabled") }
-  fm_out(" button \"\" w=40 shrink=0 icon=up ghost id=nav-up")
-  if eq(fm_path(), "/") { fm_out(" disabled") }
-  fm_out(" button \"\" w=40 shrink=0 icon=home ghost id=nav-home")
-  fm_out(" button \"\" w=40 shrink=0 icon=refresh ghost")
-  fm_out(" id=nav-refresh")
+  vm_icon := "app"
+  if fm_view == 1 { vm_icon = "hamburger" }
+  if fm_view == 0 { vm_icon = "documents" }
+  fm_out(" button \"\" w=40 shrink=0 icon=")
+  fm_out(vm_icon)
+  fm_out(" ghost id=act-view-mode aria=\"View mode\"")
   if fm_path_edit {
     fm_out(" input \"Path\" grow=1 id=path-input value=")
     fm_outq(sub(fm_path_input, 0, fm_path_input_len))
@@ -2155,15 +2240,16 @@ fn fm_generate() !io {
     fm_out(" id=path-go")
     fm_out(" button \"Cancel\" icon=x id=path-cancel")
   } else {
-    fm_out(" panel inset grow=1 pad=0 id=crumb-bar {")
-    fm_out(" row gap=1 pad=1 {")
+    fm_out(" panel inset grow=1 pad=0 h=36 id=crumb-bar {")
+    fm_out(" row gap=0 pad=2 {")
     first := 0
     if fm_crumb_n > 4 { first = fm_crumb_n - 2 }
     for i in 0..fm_crumb_n {
       if i > 0 && i < first {
-        if i == 1 { fm_out(" label \"...\" dim") }
+        if i == 1 { fm_out(" label \"> ...\" dim") }
         continue
       }
+      if i > 0 { fm_out(" label \">\" dim") }
       fm_out(" button ")
       clen := 1
       if i == 0 { fm_outq("/") }
@@ -2173,40 +2259,71 @@ fn fm_generate() !io {
                     fm_crumb_off[i] + fm_crumb_len[i]))
       }
       fm_out(" w=")
-      fm_outi(clen * 12 + 64)
-      fm_out(" shrink=0 id=crumb-")
+      fm_outi(clen * 11 + 36)
+      fm_out(" shrink=0 ghost id=crumb-")
       fm_outi(i)
-      if i == fm_crumb_n - 1 { fm_out(" primary") }
+      if i == fm_crumb_n - 1 { fm_out(" bold") }
     }
-    fm_out(" spacer button \"\" icon=edit ghost")
-    fm_out(" id=path-edit } }")
+    fm_out(" spacer } }")
   }
-  fm_out(" input \"Filter\" w=120 shrink=0 id=filter value=")
-  fm_outq(fm_filter())
-  fm_out(" button \"\" w=40 shrink=0 icon=filter")
-  fm_out(" ghost id=filter-apply")
-  fm_out(" button \"\" w=40 shrink=0 icon=x ghost")
-  fm_out(" id=filter-clear")
-  fm_out(" input \"Search\" w=170 shrink=0 id=search value=")
-  fm_outq(sub(fm_search_input, 0, fm_search_input_len))
-  fm_out(" button \"\" w=40 shrink=0 icon=search")
-  fm_out(" ghost id=search-apply")
-  if fm_search_mode {
-    fm_out(" button \"Clear search\" icon=x")
-    fm_out(" id=search-clear")
-  }
+  fm_out(" button \"Split\" w=128 shrink=0 hide-under=600 icon=split-right")
+  fm_out(" ghost id=act-split-top")
+  fm_out(" button \"\" w=40 shrink=0 icon=search ghost")
+  fm_out(" id=search-toggle aria=\"Search\"")
+  fm_out(" button \"\" w=44 shrink=0 icon=hamburger primary")
+  fm_out(" id=menu-burger aria=\"Menu\"")
   fm_out(" }")
-  // sidebar | centre (toolbar + pane(s)) | details
-  fm_out(" row gap=2 pad=2 grow=1 min-h=0 id=main-row {")
+  // Search / filter row, only while open (Dolphin
+  // shows it on demand, not as permanent chrome).
+  if fm_search_open {
+    fm_out(" row gap=2 pad=2 shrink=0 id=search-row {")
+    fm_out(" input \"Search\" grow=1 id=search value=")
+    fm_outq(sub(fm_search_input, 0, fm_search_input_len))
+    fm_out(" button \"Search\" primary icon=search")
+    fm_out(" id=search-apply")
+    if fm_search_mode {
+      fm_out(" button \"Clear search\" icon=x")
+      fm_out(" id=search-clear")
+    }
+    fm_out(" }")
+  }
+  if fm_filter_open {
+    fm_out(" row gap=2 pad=2 shrink=0 id=filter-row {")
+    fm_out(" input \"Filter\" grow=1 id=filter value=")
+    fm_outq(fm_filter())
+    fm_out(" button \"Filter\" primary icon=filter")
+    fm_out(" id=filter-apply")
+    fm_out(" button \"Clear\" icon=x id=filter-clear")
+    fm_out(" }")
+  }
+  // Tab row, only with more than one tab open.
+  if fm_tab_n > 1 {
+    fm_out(" row gap=2 pad=2 shrink=0 id=tab-row {")
+    for i in 0..fm_tab_n {
+      label := fm_basename(fm_tab_path(i))
+      if len(label) > 24 { label = sub(label, 0, 24) }
+      fm_out(" button ")
+      fm_outq(label)
+      fm_out(" icon=folder id=tabf-")
+      fm_outi(i)
+      if i != fm_tab_active { fm_out(" ghost") }
+      fm_out(" button \"x\" ghost id=tabx-")
+      fm_outi(i)
+    }
+    fm_out(" button \"+\" ghost id=tab-new }")
+  }
+  // sidebar | folder view | details pane
+  fm_out(" row gap=0 pad=0 grow=1 min-h=0 id=main-row {")
   fm_gen_sidebar()
-  fm_out(" col gap=2 grow=1 min-h=0 id=centre {")
-  fm_gen_toolbar(sc)
+  fm_out(" col gap=0 grow=1 min-h=0 id=centre {")
   if fm_split {
     orig_active := fm_active_pane
     fm_out(" split ratio=")
     fm_outi(fm_split_ratio)
     fm_out(" stack-under=600 id=pane-split grow=1 min-h=0 h=")
-    sh := fm_h - 300
+    sh := fm_h - 128
+    if fm_search_open || fm_filter_open { sh -= 44 }
+    if fm_tab_n > 1 { sh -= 36 }
     if sh < 240 { sh = 240 }
     fm_outi(sh)
     fm_out(" {")
@@ -2222,7 +2339,8 @@ fn fm_generate() !io {
   fm_out(" }")
   if fm_info_pane { fm_gen_info(sc) }
   fm_out(" }")
-  // menus
+  // hamburger menu and its submenus
+  fm_gen_menus(sc)
   fm_out(" contextmenu w=260 id=file-ctx")
   fm_out(" for=main-scroll {")
   fm_out(" item \"Open\" icon=folder id=ctx-open")
@@ -2244,15 +2362,22 @@ fn fm_generate() !io {
   fm_out(" item \"New File\" icon=text id=ctx-new-file")
   fm_out(" item \"Add Bookmark\" icon=star")
   fm_out(" id=ctx-bookmark")
+  fm_out(" sep item \"Find...\" icon=search")
+  fm_out(" id=ctx-find")
+  fm_out(" item \"Open Terminal Here\" icon=term")
+  fm_out(" id=ctx-terminal")
+  fm_out(" item \"Run in Terminal\" icon=term")
+  fm_out(" id=ctx-run-terminal")
+  if sc == 0 { fm_out(" disabled") }
   fm_out(" sep item \"Properties\" icon=properties")
   fm_out(" id=ctx-props")
   fm_out(" item \"Refresh\" icon=refresh id=ctx-refresh }")
-  fm_out(" contextmenu w=220 id=new-ctx for=act-new {")
+  fm_out(" contextmenu w=220 id=new-ctx for=menu-burger {")
   fm_out(" item \"New Folder\" icon=new-folder")
   fm_out(" id=act-new-folder")
   fm_out(" item \"New File\" icon=text id=act-new-file }")
   fm_out(" contextmenu w=260 id=split-ctx")
-  fm_out(" for=act-split {")
+  fm_out(" for=act-split-top {")
   fm_out(" item \"Split: thumbnails\" icon=app")
   fm_out(" id=split-thumbs")
   fm_out(" item \"Split: list\" icon=hamburger")
@@ -2264,36 +2389,16 @@ fn fm_generate() !io {
     fm_out(" id=split-close-item")
   }
   fm_out(" }")
-  fm_out(" contextmenu w=220 id=sort-ctx for=act-sort {")
-  fm_out(" item \"Sort by name\" icon=sort")
-  fm_out(" id=sort-name-item")
-  if fm_sort == 0 { fm_out(" sel") }
-  fm_out(" item \"Sort by size\" icon=sort")
-  fm_out(" id=sort-size-item")
-  if fm_sort == 1 { fm_out(" sel") }
-  fm_out(" item \"Sort by date\" icon=sort")
-  fm_out(" id=sort-date-item")
-  if fm_sort == 2 { fm_out(" sel") }
-  fm_out(" item \"Sort by type\" icon=sort")
-  fm_out(" id=sort-type-item")
-  if fm_sort == 3 { fm_out(" sel") }
-  fm_out(" sep item \"Reverse order\" icon=sort")
-  fm_out(" id=sort-reverse-item")
-  if fm_sort_desc { fm_out(" sel") }
-  fm_out(" }")
-  fm_out(" contextmenu w=260 id=view-ctx for=act-view {")
-  fm_out(" item \"Toolbar labels\" icon=eye")
-  fm_out(" id=view-labels-item")
-  if fm_toolbar_labels { fm_out(" sel") }
-  fm_out(" sep item \"Details view\" icon=documents")
-  fm_out(" id=view-details-item")
-  if fm_view == 0 { fm_out(" sel") }
-  fm_out(" item \"List view\" icon=hamburger")
-  fm_out(" id=view-list-item")
-  if fm_view == 1 { fm_out(" sel") }
+  fm_out(" contextmenu w=260 id=view-ctx for=act-view-mode {")
   fm_out(" item \"Icons view\" icon=app")
   fm_out(" id=view-icons-item")
   if fm_view == 2 { fm_out(" sel") }
+  fm_out(" item \"List view\" icon=hamburger")
+  fm_out(" id=view-list-item")
+  if fm_view == 1 { fm_out(" sel") }
+  fm_out(" item \"Details view\" icon=documents")
+  fm_out(" id=view-details-item")
+  if fm_view == 0 { fm_out(" sel") }
   fm_out(" sep item \"Show hidden files\" icon=eye")
   fm_out(" id=view-hidden-item")
   if fm_hidden { fm_out(" sel") }
@@ -2305,7 +2410,10 @@ fn fm_generate() !io {
   fm_out(" id=app-raise")
   fm_out(" item \"Push back\" icon=down")
   fm_out(" id=app-lower }")
-  fm_gen_dialogs(sc)
+  // Closed dialogs are not generated here: in flow
+  // they steal layout height from the folder view
+  // (massive bottom padding, squished chrome rows).
+  // An open dialog gets the modal sheet above.
   fm_out(" }")
 }
 // fm_gen_props_lines: file manager — generates the props lines.
@@ -2334,6 +2442,43 @@ fn fm_gen_dialogs(sc:i64) !io {
   if fm_dialog == 1 {
   // properties dialog: selection, else this folder
   fm_out(" dialog \"Properties\" id=props-dialog modal {")
+  fm_out(" row gap=2 pad=2 id=props-tabs {")
+  fm_out(" button \"General\" id=props-tab-general")
+  if fm_props_tab != 0 { fm_out(" ghost") }
+  fm_out(" button \"Sharing & Security\"")
+  fm_out(" id=props-tab-sharing-security")
+  if fm_props_tab != 1 { fm_out(" ghost") }
+  fm_out(" button \"Customize\" id=props-tab-customize")
+  if fm_props_tab != 2 { fm_out(" ghost") }
+  fm_out(" spacer }")
+  if fm_props_tab == 2 {
+    fm_out(" col gap=2 pad=2 id=props-customize {")
+    fm_out(" label \"Icon follows the item type.\"")
+    fm_out(" dim wrap id=props-custom-note")
+    fm_out(" label \"Rename is under the hamburger\"")
+    fm_out(" dim wrap")
+    fm_out(" label \"menu, Edit.\" dim wrap")
+    fm_out(" }")
+  } else if fm_props_tab == 1 {
+    fm_out(" col gap=2 pad=2 id=props-perms {")
+    fm_out(" label \"Sharing is not configured\"")
+    fm_out(" dim wrap id=props-share-note")
+    fm_out(" label \"for this item.\" dim wrap")
+    if sc == 1 && fm_sel >= 0 && fm_sel < fm_vis_n &&
+       fm_e_kind[fm_vis[fm_sel]] != 0 {
+      fm_out(" checkbox \"Run as program\"")
+      fm_out(" id=props-exec")
+      if fm_props_executable() { fm_out(" on") }
+      fm_out(" label \"Executable permission (chmod +x).\"")
+      fm_out(" dim wrap id=props-exec-note")
+    } else {
+      fm_out(" label \"Select one file to change\"")
+      fm_out(" dim wrap id=props-exec-note")
+      fm_out(" label \"its executable permission.\" dim wrap")
+    }
+    fm_gen_props_lines()
+    fm_out(" }")
+  } else {
   fm_out(" scroll h=340 id=props-scroll { col gap=2 {")
   if sc == 1 && fm_sel >= 0 && fm_sel < fm_vis_n {
     thumb := fm_thumb_for(fm_vis[fm_sel])
@@ -2386,6 +2531,7 @@ fn fm_gen_dialogs(sc:i64) !io {
     fm_gen_props_lines()
   }
   fm_out(" } }")
+  }
   fm_out(" row gap=2 { button \"Close\" primary")
   fm_out(" id=props-close } }")
   }
@@ -2574,6 +2720,32 @@ fn fm_capture_inputs() {
 }
 // fm_compile: file manager — compiles.
 fn fm_compile() -> bool !io {
+  // Neutral dark palette sampled from the reference
+  // file-manager screenshot: flat near-black view,
+  // slightly lighter sidebar/chrome, blue selection.
+  // Light mode keeps its own ramp.
+  if !fm_light {
+    tu_token("bg", 0x1b1b20)
+    tu_token("surface", 0x1b1b20)
+    tu_token("hover", 0x2a2d34)
+    tu_token("border", 0x262a31)
+    tu_token("divider", 0x2c2f37)
+    tu_token("text", 0xe8eaed)
+    tu_token("dim", 0x9aa0aa)
+    tu_token("accent", 0x1d5fa8)
+    tu_token("purple", 0x1d5fa8)
+    tu_token("depth", 0x2f343f)
+    tu_token("deep", 0x101013)
+    tu_token("well-top", 0x101013)
+    tu_token("well-bottom", 0x101013)
+    tu_token("raised-top", 0x23242a)
+    tu_token("raised-bottom", 0x23242a)
+    tu_token("lip", 0x23242a)
+  }
+  if !fm_apps_loaded {
+    fm_apps_loaded = true
+    fm_load_apps()
+  }
   fm_capture_inputs()
   // Close overlays in the old scene first: the new scene
   // may not contain the dialog node at all, and a stale
@@ -2950,6 +3122,25 @@ fn fm_remove_bookmark() -> bool !io {
   fm_count_status()
   ret fm_compile()
 }
+// fm_props_executable: file manager — reports whether the
+// properties target has any execute bit, from the
+// host props text ("Permissions: -rwxr--r-- ...").
+// UI: links to props-exec.
+fn fm_props_executable() -> bool {
+  props := sub(fm_props_buf, 0, fm_props_len)
+  for i in 0..fm_props_len {
+    if fm_has_prefix(sub(props, i, fm_props_len),
+                     "Permissions: ") {
+      m := i + 13
+      if m + 9 < fm_props_len {
+        ret props[m + 3] == 'x' || props[m + 6] == 'x' ||
+            props[m + 9] == 'x'
+      }
+      ret false
+    }
+  }
+  ret false
+}
 // fm_show_props: file manager — shows the props.
 // UI: host seam — fm_fs_props.
 fn fm_show_props() -> bool !io {
@@ -2965,6 +3156,7 @@ fn fm_show_props() -> bool !io {
                      fm_props_buf)
     if n > 0 { fm_props_len = n }
   }
+  fm_props_tab = 0
   fm_dialog = 1
   ret fm_compile()
 }
@@ -3633,8 +3825,124 @@ fn fm_activate(id:[]u8) -> bool !io {
   if eq(id, "split-thumbs") { ret fm_open_split(2) }
   if eq(id, "split-list") { ret fm_open_split(1) }
   if eq(id, "split-details") { ret fm_open_split(0) }
+  if fm_has_prefix(id, "mb-") {
+    ret fm_activate(sub(id, 3, len(id)))
+  }
+  if eq(id, "menu-burger") {
+    tu_contextmenu_show("burger-menu", fm_down_x,
+                        fm_down_y + 40)
+    ret true
+  }
+  if fm_has_prefix(id, "sub-") {
+    menu_id := "burger-menu"
+    if eq(id, "sub-create") { menu_id = "create-menu" }
+    if eq(id, "sub-edit") { menu_id = "edit-menu" }
+    if eq(id, "sub-open") { menu_id = "open-menu" }
+    if eq(id, "sub-sort") { menu_id = "sort-menu" }
+    if eq(id, "sub-view") { menu_id = "view-mode-menu" }
+    if eq(id, "sub-zoom") { menu_id = "zoom-menu" }
+    if eq(id, "sub-panels") { menu_id = "panels-menu" }
+    if eq(id, "sub-go") { menu_id = "go-menu" }
+    tu_contextmenu_show(menu_id, fm_down_x - 300,
+                        fm_down_y)
+    ret true
+  }
+  if eq(id, "act-view-mode") {
+    tu_contextmenu_show("view-ctx", fm_down_x,
+                        fm_down_y + 40)
+    ret true
+  }
+  if eq(id, "search-toggle") {
+    fm_search_open = !fm_search_open
+    if fm_search_open { fm_request_focus("search") }
+    ret fm_compile()
+  }
+  if eq(id, "act-split-top") {
+    tu_contextmenu_show("split-ctx", fm_down_x,
+                        fm_down_y + 40)
+    ret true
+  }
+  if eq(id, "menu-quit") {
+    if !fm_selftest_mode { fm_host_quit() }
+    ret true
+  }
+  if eq(id, "menu-select-all") {
+    for i in 0..fm_vis_n { fm_sel_mask[i] = 1 }
+    if fm_vis_n > 0 { fm_sel = 0 }
+    fm_count_status()
+    ret fm_compile()
+  }
+  if eq(id, "menu-filter") {
+    fm_filter_open = true
+    fm_request_focus("filter")
+    fm_set_status("Type to filter this folder.")
+    ret fm_compile()
+  }
+  if eq(id, "ctx-find") {
+    fm_search_open = true
+    fm_request_focus("search")
+    ret fm_compile()
+  }
+  if eq(id, "ctx-run-terminal") {
+    if fm_sel < 0 || fm_sel >= fm_vis_n {
+      fm_set_status("Select a file to run in a terminal.")
+      ret fm_compile()
+    }
+    target := fm_entry_path(fm_vis[fm_sel])
+    if fm_selftest_mode {
+      fm_set_status("Would run the selection in a terminal.")
+      ret fm_compile()
+    }
+    if !fm_launch(target, "x-terminal-emulator -e") {
+      ret false
+    }
+    fm_set_status("Running in a terminal.")
+    ret fm_compile()
+  }
+  if eq(id, "menu-terminal") || eq(id, "ctx-terminal") {
+    if fm_selftest_mode {
+      fm_set_status("Terminal would open here.")
+      ret fm_compile()
+    }
+    if !fm_launch(fm_path(), "x-terminal-emulator") {
+      ret false
+    }
+    fm_set_status("Terminal opened.")
+    ret fm_compile()
+  }
+  if eq(id, "menu-zoom-in") {
+    if fm_zoom < 2 { fm_zoom += 1 }
+    ret fm_compile()
+  }
+  if eq(id, "menu-zoom-out") {
+    if fm_zoom > 0 { fm_zoom -= 1 }
+    ret fm_compile()
+  }
+  if eq(id, "menu-help") {
+    fm_set_status(
+      "Every action is under the hamburger menu. Ctrl+H hidden, Ctrl+T new tab, Ctrl+L path.")
+    ret fm_compile()
+  }
+  if fm_has_prefix(id, "menu-lo-") {
+    flag := "--writer"
+    if eq(id, "menu-lo-calc") { flag = "--calc" }
+    if eq(id, "menu-lo-impress") { flag = "--impress" }
+    if eq(id, "menu-lo-draw") { flag = "--draw" }
+    target := fm_path()
+    if fm_sel >= 0 && fm_sel < fm_vis_n {
+      target = fm_entry_path(fm_vis[fm_sel])
+    }
+    if fm_selftest_mode {
+      fm_set_status("LibreOffice would open here.")
+      ret fm_compile()
+    }
+    cmd := fm_cat2("soffice ", flag)
+    if !fm_launch(target, cmd) { ret false }
+    fm_set_status("LibreOffice opened.")
+    ret fm_compile()
+  }
   if eq(id, "act-new") {
-    tu_contextmenu_show("new-ctx", fm_down_x,
+    tu_contextmenu_show("create-menu", fm_down_x,
                         fm_down_y + 40)
     ret true
   }
@@ -3647,10 +3955,6 @@ fn fm_activate(id:[]u8) -> bool !io {
     tu_contextmenu_show("view-ctx", fm_down_x,
                         fm_down_y + 40)
     ret true
-  }
-  if eq(id, "view-labels-item") {
-    fm_toolbar_labels = !fm_toolbar_labels
-    ret fm_compile()
   }
   if eq(id, "view-details-item") { fm_view = 0; ret fm_compile() }
   if eq(id, "view-list-item") { fm_view = 1; ret fm_compile() }
@@ -3676,7 +3980,7 @@ fn fm_activate(id:[]u8) -> bool !io {
     ret fm_compile()
   }
   if eq(id, "act-sort") {
-    tu_contextmenu_show("sort-ctx", fm_down_x,
+    tu_contextmenu_show("sort-menu", fm_down_x,
                         fm_down_y + 40)
     ret true
   }
@@ -3778,6 +4082,15 @@ fn fm_activate(id:[]u8) -> bool !io {
     ret fm_navigate(sub(fm_trash_buf, 0, n), true)
   }
   if eq(id, "place-root") { ret fm_navigate("/", true) }
+  if eq(id, "place-applications") {
+    ret fm_navigate(
+      fm_join(fm_home(), "Applications"), true)
+  }
+  if eq(id, "place-recent-files") ||
+     eq(id, "place-recent-locations") {
+    fm_set_status("Recent items are not available yet.")
+    ret fm_compile()
+  }
   if eq(id, "tab-details") { fm_view = 0; ret fm_compile() }
   if eq(id, "tab-list") { fm_view = 1; ret fm_compile() }
   if eq(id, "tab-icons") { fm_view = 2; ret fm_compile() }
@@ -3859,6 +4172,40 @@ fn fm_activate(id:[]u8) -> bool !io {
   }
   if eq(id, "props-btn") || eq(id, "ctx-props") {
     ret fm_show_props()
+  }
+  if eq(id, "props-tab-general") {
+    fm_props_tab = 0
+    ret fm_compile()
+  }
+  if eq(id, "props-tab-sharing-security") {
+    fm_props_tab = 1
+    ret fm_compile()
+  }
+  if eq(id, "props-tab-customize") {
+    fm_props_tab = 2
+    ret fm_compile()
+  }
+  if eq(id, "props-exec") {
+    if fm_sel < 0 || fm_sel >= fm_vis_n {
+      ret fm_compile()
+    }
+    target := fm_entry_path(fm_vis[fm_sel])
+    tn := fm_set_buf(fm_target_buf, target)
+    on := 0
+    if tu_checked("props-exec") == 1 { on = 1 }
+    if fm_fs_chmod_exec(sub(fm_target_buf, 0, tn), on,
+                        fm_err_buf) != 0 {
+      ret fm_op_error()
+    }
+    n := fm_fs_props(sub(fm_target_buf, 0, tn),
+                     fm_props_buf)
+    if n > 0 { fm_props_len = n }
+    if on == 1 {
+      fm_set_status("Run as program: on.")
+    } else {
+      fm_set_status("Run as program: off.")
+    }
+    ret fm_compile()
   }
   if eq(id, "props-close") || eq(id, "error-close") {
     fm_dialog = 0
@@ -4129,7 +4476,7 @@ fn fm_key_event(key:i64, mods:i64) -> i64 !io {
        tu_contextmenu_open("file-ctx") == 1 ||
        tu_contextmenu_open("new-ctx") == 1 ||
        tu_contextmenu_open("split-ctx") == 1 ||
-       tu_contextmenu_open("sort-ctx") == 1 {
+       tu_contextmenu_open("sort-menu") == 1 {
       was_dialog := fm_dialog > 0
       tu_escape()
       fm_dialog = 0
@@ -4475,8 +4822,17 @@ export fn fm_app_event(etype:i64, x:i64, y:i64,
         fm_compile()
       }
     }
-    if y < 40 && fm_down_len == 0 {
-      // empty titlebar band: host starts window move
+    if y < 40 && (fm_down_len == 0 ||
+       eq(sub(fm_down_buf, 0, fm_down_len),
+          "tab-bar") ||
+       eq(sub(fm_down_buf, 0, fm_down_len),
+          "window-title")) {
+      // Empty titlebar band: host starts window move.
+      // The titlebar row itself (id=tab-bar) spans the
+      // whole band between app icon and controls, so a
+      // press hitting only the row is empty band; tab
+      // buttons inside it hit-test as themselves and
+      // keep their clicks above.
       ret 2
     }
     if tu_pointer_down(x, y) { ret 1 }
@@ -4638,7 +4994,45 @@ fm_find_cache_len := alloc(i64, 128)
 fm_find_cache_pt := alloc(i64, 128)
 fm_find_cache_n := 0
 // fm_find: file manager — finds.
-fn fm_find(id:[]u8) -> i64 {
+fn fm_find(id:[]u8) -> i64 !io {
+  // Absent ids return at once: a full-screen hit scan
+  // for an id that was never generated is minutes of CPU.
+  // Exact token match: "id=act-new" must not match the
+  // generated "id=act-new-folder".
+  src := sub(fm_src, 0, fm_src_n)
+  needle := fm_cat2("id=", id)
+  found := false
+  for i in 0..fm_src_n - len(needle) + 1 {
+    if eq(sub(src, i, i + len(needle)), needle) {
+      after := i + len(needle)
+      if after >= fm_src_n || src[after] == ' ' ||
+         src[after] == '\n' || src[after] == '}' {
+        found = true
+      }
+    }
+  }
+  if !found { ret -1 }
+  // Fast path: centre of the element box, verified by
+  // one hit test; pixel scan only when the centre is
+  // covered by a child.
+  rc := tu_rect_center(id)
+  if rc == -2 { ret -1 }
+  if rc >= 0 {
+    cx := rc / 100000
+    cy := rc % 100000
+    for k in 0..5 {
+      px := cx
+      py := cy
+      if k == 1 { px = cx - 24 }
+      if k == 2 { px = cx + 24 }
+      if k == 3 { py = cy - 10 }
+      if k == 4 { py = cy + 10 }
+      if px >= 0 && py >= 0 &&
+         tu_hit_test(px, py) && eq(tu_hit_id(), id) {
+        ret px * 100000 + py
+      }
+    }
+  }
   for i in 0..fm_find_cache_n {
     cid := sub(fm_find_cache_ids, i * 32,
                i * 32 + fm_find_cache_len[i])
@@ -4673,17 +5067,126 @@ fn fm_find(id:[]u8) -> i64 {
   }
   ret p
 }
-// fm_click: file manager — routes a click on an element id to its
-// action.
+// fm_click_at: file manager — clicks a found point.
 // UI: routes element-id clicks to application actions.
-fn fm_click(id:[]u8) -> bool !io {
-  p := fm_find(id)
-  if p < 0 { ret false }
+fn fm_click_at(p:i64) -> bool !io {
   x := p / 100000
   y := p % 100000
   fm_app_event(4, x, y, 0, 0)
   fm_app_event(5, x, y, 0, 0)
   ret true
+}
+// fm_click_burger: file manager — opens the hamburger
+// menu, then a submenu, then clicks mb-<id> in it.
+// Every action lives there; there is no toolbar or
+// text menu bar to click instead.
+// UI: links to menu-burger and the burger submenus.
+fn fm_click_burger(submenu:[]u8, id:[]u8) -> bool !io {
+  buf := alloc(u8, 64)
+  n := fm_set_buf(buf, "mb-")
+  n += fm_set_buf(sub(buf, n, 64), id)
+  target := sub(buf, 0, n)
+  if fm_find(target) >= 0 {
+    ret fm_click_at(fm_find(target))
+  }
+  if tu_contextmenu_open("burger-menu") != 1 {
+    if !fm_click("menu-burger") { ret false }
+  }
+  if len(submenu) > 0 {
+    if fm_find(submenu) < 0 { ret false }
+    if !fm_click_at(fm_find(submenu)) { ret false }
+  }
+  p := fm_find(target)
+  if p < 0 { ret false }
+  ret fm_click_at(p)
+}
+// fm_click: file manager — routes a click on an element id to its
+// action. Ids with no visible control (they live
+// under the hamburger menu) are routed through it.
+// UI: routes element-id clicks to application actions.
+fn fm_click(id:[]u8) -> bool !io {
+  p := fm_find(id)
+  if p >= 0 { ret fm_click_at(p) }
+  if eq(id, "act-new") {
+    // Open hamburger > Create New, click nothing yet.
+    if fm_find("mb-act-new-folder") >= 0 { ret true }
+    if tu_contextmenu_open("burger-menu") != 1 {
+      if !fm_click("menu-burger") { ret false }
+    }
+    if fm_find("sub-create") < 0 { ret false }
+    if !fm_click_at(fm_find("sub-create")) { ret false }
+    ret fm_find("mb-act-new-folder") >= 0
+  }
+  if eq(id, "act-sort") {
+    if !fm_click("menu-burger") { ret false }
+    ret fm_click("sub-sort")
+  }
+  if eq(id, "act-view") { ret fm_click("act-view-mode") }
+  if eq(id, "act-split") { ret fm_click("act-split-top") }
+  if eq(id, "tab-details") {
+    ret fm_click_burger("sub-view", "view-details-item")
+  }
+  if eq(id, "tab-list") {
+    ret fm_click_burger("sub-view", "view-list-item")
+  }
+  if eq(id, "tab-icons") {
+    ret fm_click_burger("sub-view", "view-icons-item")
+  }
+  if eq(id, "filter") {
+    if !fm_click_burger("", "menu-filter") { ret false }
+    ret fm_click("filter")
+  }
+  if eq(id, "search") {
+    if !fm_click("search-toggle") { ret false }
+    ret fm_click("search")
+  }
+  e := fm_id_num(id, "tree-")
+  if e >= 0 {
+    // No folder tree in the Dolphin sidebar: opening
+    // a folder is select + open on its grid/list/
+    // details cell.
+    v := -1
+    for i in 0..fm_vis_n {
+      if fm_vis[i] == e { v = i }
+    }
+    if v < 0 { ret false }
+    prefix := "t-"
+    if fm_view == 1 { prefix = "l-" }
+    if fm_view == 2 { prefix = "g-" }
+    if !fm_click(fm_vis_id(prefix, v)) { ret false }
+    ret fm_click(fm_vis_id(prefix, v))
+  }
+  if eq(id, "act-new-folder") || eq(id, "act-new-file") ||
+     fm_has_prefix(id, "menu-lo-") {
+    ret fm_click_burger("sub-create", id)
+  }
+  if eq(id, "act-cut") || eq(id, "act-copy") ||
+     eq(id, "act-paste") || eq(id, "act-rename") ||
+     eq(id, "act-trash") || eq(id, "act-delete") {
+    ret fm_click_burger("sub-edit", id)
+  }
+  if eq(id, "open-btn") || eq(id, "act-openwith") ||
+     eq(id, "act-share") || eq(id, "act-extract") ||
+     eq(id, "props-btn") || eq(id, "bm-add") ||
+     eq(id, "bm-remove") {
+    ret fm_click_burger("sub-open", id)
+  }
+  if fm_has_prefix(id, "sort-") {
+    ret fm_click_burger("sub-sort", id)
+  }
+  if fm_has_prefix(id, "view-") {
+    ret fm_click_burger("sub-view", id)
+  }
+  if eq(id, "act-info") ||
+     fm_has_prefix(id, "split-") {
+    ret fm_click_burger("sub-panels", id)
+  }
+  if eq(id, "nav-up") || eq(id, "nav-home") ||
+     eq(id, "nav-refresh") || eq(id, "side-cloud") ||
+     eq(id, "side-tags") {
+    ret fm_click_burger("sub-go", id)
+  }
+  ret fm_click_burger("", id)
 }
 // fm_right_click: file manager — handles a right click on an element
 // id.
@@ -4856,6 +5359,11 @@ fn fm_selftest(start:[]u8) -> i64 !io {
   fm_selftest_mode = true
   fm_w = 1280
   fm_h = 800
+  // Dolphin-style default is the icon grid; the
+  // fixture stages below drive the details table, so
+  // record the default, then switch for the stages.
+  fm_check("default-icon-view", fm_view == 2)
+  fm_view = 0
   fm_check("navigate-start", fm_navigate(start, true))
   fm_check("compile", fm_compiled)
   tu_paint()
@@ -4863,16 +5371,17 @@ fn fm_selftest(start:[]u8) -> i64 !io {
   fm_check("path-is-start", eq(fm_path(), start))
   fm_check("listing-read", fm_e_n > 0 ||
            fm_find("empty-label") >= 0)
-  fm_check("tree-visible", fm_find("folder-tree") >= 0 ||
-           fm_find("tree-root") >= 0)
+  fm_check("places-visible",
+           fm_find("side-places") >= 0 &&
+           fm_find("place-home") >= 0 &&
+           fm_find("folder-tree") < 0)
   fm_check("table-visible", fm_find("files-table") >= 0 ||
            fm_vis_n == 0)
   // generated HTML compiles and carries the real listing
   html := tu_html()
   fm_check("html-kinds",
-           fm_has(html, "data-kind=\"table\"") &&
-           fm_has(html, "data-kind=\"tree\"") &&
-           fm_has(html, "data-kind=\"list\"") &&
+           fm_has(html, "data-kind=\"panel\"") &&
+           fm_has(html, "data-kind=\"button\"") &&
            fm_has(html, "data-kind=\"contextmenu\""))
   if fm_vis_n > 0 {
     fm_check("html-lists-entry",
@@ -4892,6 +5401,75 @@ fn fm_selftest(start:[]u8) -> i64 !io {
            eq(fm_size_text(512, 1), "512 B") &&
            eq(fm_size_text(1536, 1), "1.5 KiB") &&
            eq(fm_size_text(0, 0), "-"))
+  // Window drag: a press on the empty titlebar band
+  // returns 2 (host starts the compositor move) even
+  // though the tab-bar row spans the band; a press on
+  // a tab button stays a click, never a move.
+  drag_x := -1
+  scan_x := fm_w - 120
+  for scan_x > 200 && drag_x < 0 {
+    if tu_hit_test(scan_x, 20) &&
+       eq(tu_hit_id(), "tab-bar") {
+      drag_x = scan_x
+    }
+    scan_x -= 8
+  }
+  fm_check("titlebar-empty-band-drags",
+           drag_x >= 0 &&
+           fm_app_event(4, drag_x, 20, 0, 0) == 2)
+  fm_app_event(5, drag_x, 20, 0, 0)
+  // press only, no release: a press on a real control
+  // (the hamburger) stays a click, never a move
+  tab_p := fm_find("menu-burger")
+  fm_check("titlebar-control-click-not-drag",
+           tab_p >= 0 &&
+           fm_app_event(4, tab_p / 100000,
+                        tab_p % 100000, 0, 0) != 2)
+  // No text menu bar and no toolbar row: the
+  // hamburger is the only menu, and it carries every
+  // action through its submenus.
+  fm_check("no-menu-bar-no-toolbar",
+           fm_find("menu-file") < 0 &&
+           fm_find("menu-edit") < 0 &&
+           fm_find("menu-view") < 0 &&
+           fm_find("toolbar") < 0 &&
+           fm_find("act-new") < 0 &&
+           fm_find("menu-burger") >= 0)
+  fm_check("click-menu-burger", fm_click("menu-burger"))
+  fm_check("burger-menu-open",
+           tu_contextmenu_open("burger-menu") == 1 &&
+           fm_find("sub-create") >= 0 &&
+           fm_find("sub-edit") >= 0 &&
+           fm_find("mb-view-hidden-item") >= 0)
+  fm_check("burger-list-view",
+           fm_click("tab-list") && fm_view == 1)
+  fm_check("burger-back-to-details",
+           fm_click("tab-details") && fm_view == 0)
+  // LibreOffice items only when installed: inject a
+  // fake Writer desktop entry, item appears; remove
+  // it, item is gone.
+  lo_line := "LibreOffice Writer\tsoffice --writer %U\n"
+  lo_n := fm_set_buf(fm_apps_buf, lo_line)
+  fm_apps_n = 1
+  fm_app_noff[0] = 0
+  fm_app_nlen[0] = 18
+  fm_app_eoff[0] = 19
+  fm_app_elen[0] = lo_n - 20
+  fm_compile()
+  fm_check("libreoffice-item-when-installed",
+           fm_has_lo("--writer",
+                     "LibreOffice Writer") &&
+           fm_click("menu-burger") &&
+           fm_click("sub-create") &&
+           fm_find("mb-menu-lo-writer") >= 0 &&
+           fm_find("mb-menu-lo-calc") < 0)
+  fm_key(1, 0)
+  fm_apps_n = 0
+  fm_apps_loaded = false
+  fm_compile()
+  fm_check("libreoffice-item-absent-otherwise",
+           !fm_has_lo("--writer",
+                      "LibreOffice Writer"))
 
   if fm_fixture {
     // Fixture contract (tests/run_tests.py builds it):
@@ -4933,6 +5511,28 @@ fn fm_selftest(start:[]u8) -> i64 !io {
              fm_props_len > 0 &&
              fm_has(sub(fm_props_buf, 0, fm_props_len),
                     "Permissions:"))
+    fm_check("props-sharing-security-tab",
+             fm_click("props-tab-sharing-security") &&
+             fm_props_tab == 1 &&
+             fm_find("props-share-note") >= 0 &&
+             fm_find("props-exec") >= 0)
+    fm_check("props-customize-tab",
+             fm_click("props-tab-customize") &&
+             fm_props_tab == 2 &&
+             fm_find("props-custom-note") >= 0)
+    fm_check("props-sharing-security-again",
+             fm_click("props-tab-sharing-security") &&
+             fm_props_tab == 1)
+    was_exec := fm_props_executable()
+    fm_check("props-exec-toggle-on",
+             fm_click("props-exec") &&
+             fm_props_executable() != was_exec)
+    fm_check("props-exec-toggle-off",
+             fm_click("props-exec") &&
+             fm_props_executable() == was_exec)
+    fm_check("props-general-tab",
+             fm_click("props-tab-general") &&
+             fm_props_tab == 0)
     fm_check("click-props-close", fm_click("props-close"))
     fm_check("props-dialog-closed",
              tu_overlay_is_open("props-dialog") != 1)
@@ -4940,7 +5540,12 @@ fn fm_selftest(start:[]u8) -> i64 !io {
     fm_check("right-click-entry",
              fm_right_click(fm_vis_id("t-", v)))
     fm_check("context-menu-open",
-             tu_contextmenu_open("file-ctx") == 1)
+             tu_contextmenu_open("file-ctx") == 1 &&
+             fm_find("ctx-copy") >= 0 &&
+             fm_find("ctx-paste") >= 0 &&
+             fm_find("ctx-find") >= 0 &&
+             fm_find("ctx-terminal") >= 0 &&
+             fm_find("ctx-run-terminal") >= 0)
     fm_check("click-ctx-props", fm_click("ctx-props"))
     fm_check("ctx-props-dialog",
              tu_overlay_is_open("props-dialog") == 1)
@@ -5007,7 +5612,7 @@ fn fm_selftest(start:[]u8) -> i64 !io {
     // first among files (archive.zip is the big fixture)
     fm_check("click-sort-menu", fm_click("act-sort"))
     fm_check("sort-menu-open",
-             tu_contextmenu_open("sort-ctx") == 1)
+             tu_contextmenu_open("sort-menu") == 1)
     fm_check("pick-sort-size",
              fm_click("sort-size-item"))
     fm_check("sort-size-applied", fm_sort == 1 &&
@@ -5168,7 +5773,7 @@ fn fm_selftest(start:[]u8) -> i64 !io {
     // ---- new folder/file, rename ----
     fm_check("click-new-menu", fm_click("act-new"))
     fm_check("new-menu-open",
-             tu_contextmenu_open("new-ctx") == 1)
+             tu_contextmenu_open("create-menu") == 1)
     fm_check("click-new-folder", fm_click("act-new-folder"))
     fm_check("prompt-dialog-open",
              tu_overlay_is_open("prompt-dialog") == 1)
@@ -5488,12 +6093,12 @@ fn fm_selftest(start:[]u8) -> i64 !io {
     fm_check("back-at-fixture-9", eq(fm_path(), start))
     // ---- sidebar sections, share, extract ----
     fm_check("sidebar-sections",
-             fm_find("side-pinned") >= 0 &&
-             fm_find("side-drives") >= 0 &&
-             fm_find("side-cloud") >= 0 &&
+             fm_find("side-places") >= 0 &&
+             fm_find("side-remote") >= 0 &&
+             fm_find("side-recent") >= 0 &&
+             fm_find("side-devices") >= 0 &&
              fm_find("side-network") >= 0 &&
-             fm_find("side-tags") >= 0 &&
-             fm_find("side-settings") >= 0)
+             fm_find("side-settings") < 0)
     fm_check("click-cloud", fm_click("side-cloud"))
     fm_check("cloud-honest",
              fm_has(fm_status(), "No cloud drives"))

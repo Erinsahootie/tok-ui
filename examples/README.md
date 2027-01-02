@@ -36,17 +36,17 @@ Version 0.99.99. Install first (`bash build.sh install`, default
 ## File manager
 
 - `file-manager.tui` — the layout contract for the
-  default single-pane window: folder tabs, breadcrumb
-  bar with filter and search, sectioned sidebar (Home,
-  Pinned, Drives with folder tree, bookmarks, Cloud
-  Drives, Network, Tags, Settings), one toolbar (New
-  menu, file actions, Extract, sort menu, view switch,
-  Split and Info toggles), a details list (Name / Tag /
-  Date modified) over its status bar, context menus,
-  and properties, error, confirm, prompt, open-with,
-  paste-conflict and settings dialogs. It compiles to
-  HTML on its own:
-  `./tokui examples/file-manager.tui --html /tmp/file-manager.html --ppm /tmp/file-manager.ppm --w 1440 --h 900`
+  default single-pane window, Dolphin layout: centred
+  title, one location row (back, forward, view mode,
+  breadcrumb location bar, Split, search, hamburger),
+  flat Places/Remote/Recent/Devices sidebar, icon view
+  by default over a slim status bar. There is no
+  File/Edit/View menu bar and no toolbar above the
+  folder view: every action lives under the hamburger
+  menu in Dolphin order with submenus, and right-click
+  carries Copy, Paste, Find, Open Terminal Here and
+  Run in Terminal. It compiles to HTML on its own:
+  `./tokui examples/file-manager.tui --html /tmp/file-manager.html --ppm /tmp/file-manager.ppm --w 1280 --h 800`
   Previews: `file-manager.png` (native render of a
   fixture folder, single pane) and
   `file-manager-split.png` (split pane with a
@@ -69,6 +69,9 @@ Version 0.99.99. Install first (`bash build.sh install`, default
   selection and status per pane, draggable divider,
   copy/move between panes), an optional details pane
   (thumbnail preview and metadata for the selection),
+  a Properties dialog with General, Sharing & Security
+  (including the Run as program executable toggle) and
+  Customize tabs,
   picture thumbnails in the thumbnail grid, details
   pane and properties sheet (WebP lossy/lossless/
   animated, JPEG XL including `.jpegplus`, AVIF, HEIC,

@@ -35,6 +35,52 @@ the packed version encoding cannot represent
 0.99.1-0.99.99 are patch releases addressing the
 remaining 1.0 readiness items.
 
+## Unreleased — file-manager Dolphin-style layout (2027-01-02)
+
+- Dolphin layout, exact: centred title, one location
+  row (back, forward, view mode, breadcrumb location
+  bar, Split, search, hamburger), flat
+  Places/Remote/Recent/Devices sidebar, icon grid as
+  the default view, slim status bar, neutral dark
+  palette sampled from the reference screenshot (flat
+  near-black view, blue selection). There is no
+  File/Edit/View menu bar and no toolbar above the
+  folder view: the hamburger menu is the only menu and
+  carries every action in Dolphin order with submenus
+  (Create New, Select All, Edit, Undo Trash, Filter,
+  New Tab, Open Terminal, Show Hidden Files, Sort By,
+  View Mode, Zoom, Show Panels, Open, Go, Configure,
+  Help, Quit; LibreOffice Writer/Calc/Impress/Draw
+  items only when the matching desktop entry is
+  installed). Right-click carries Copy, Paste, Find,
+  Open Terminal Here (starts in the current folder)
+  and Run in Terminal. Properties has General,
+  Sharing & Security (Run as program executable
+  toggle) and Customize tabs. The details pane shows
+  preview and metadata for the selection.
+- Sidebar rows line up: Places/Remote/Recent/Devices
+  entries are left-aligned (`align=start nowrap` on
+  button/tab pins icon+text to the left edge in native
+  paint and HTML), so every icon sits in one column
+  regardless of label length and labels never wrap.
+- Layout fix: triggered contextmenus and the titlebar
+  row no longer add column gaps, so a window with many
+  menus no longer loses that height at the bottom.
+  New `tu_rect_center(id)` host API returns the centre
+  of a visible element (or -2 when present but hidden)
+  so hosts can locate controls without pixel scans.
+
+## Unreleased — file-manager window drag (2027-01-02)
+
+- Dragging the file-manager window by its titlebar
+  works again: the tab-bar row spans the whole band
+  between app icon and window controls, so a press on
+  the empty band hit-tested as the row and never
+  returned the host move code. A press hitting only
+  the row is now empty band (return 2); tab buttons
+  inside it still keep their clicks. Selftest checks
+  both.
+
 ## Unreleased — file-manager selftest fixture (2027-01-02)
 
 - `./file-manager --selftest` with no path argument now

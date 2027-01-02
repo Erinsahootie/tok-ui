@@ -46,51 +46,58 @@ isolate the trash and bookmarks during a selftest run.
 
 ## Features
 
-- Folder tabs at the top of the window, then a
-  breadcrumb location bar (back/forward history, up,
-  home, refresh, breadcrumb pill, path-entry mode with
-  Ctrl+L and `~` expansion) with filter and search at
-  the right.
-- Sectioned sidebar: Home; Pinned (Desktop, Downloads,
-  Documents, Pictures, Videos, Music, Trash); Drives
-  (Root and Home) with a folder tree; persistent
-  bookmarks; Cloud Drives, Network and Tags entries;
-  and Settings pinned at the bottom. Cloud Drives and
+- Dolphin layout: centred title (`<folder> - Files`),
+  then one location row: back, forward, view mode,
+  breadcrumb location bar (path-entry mode with Ctrl+L
+  and `~` expansion), Split, search and the hamburger
+  menu. Folder tabs appear in a tab row under the
+  location row only when more than one tab is open.
+  Search and filter rows appear only while open.
+- Flat sidebar in Dolphin order: Places (Home,
+  Desktop, Applications, Pictures, Videos, Trash,
+  Downloads, Music, Documents), Remote (Network),
+  Recent (Recent Files, Recent Locations, persistent
+  bookmarks) and Devices (Root). Recent items and
   Network have no configured locations and say so in
-  the status bar rather than showing placeholder data;
-  Tags are not implemented yet and say so (the Tag
-  column shows type and size). Settings opens a dialog
-  with the dark/light theme, hidden-file, reverse-sort
-  and thumbnail toggles.
-- One toolbar: a New menu (folder/file), cut, copy,
-  paste, rename, share, open-with, trash, delete and
-  undo, Extract, a sort menu, the view switch, Open,
-  Properties, and the Split and Info toggles. Share
-  copies the selected paths to the system clipboard as
-  text for pasting into another application. Extract
-  is enabled for a selected archive and reports that
-  archive extraction is not supported yet.
-- A single pane by default: a details list with Name /
-  Tag / Date modified columns (the Tag cell carries
-  type and size) over its status bar. Details, list
-  and thumbnail-grid views over the same entries;
-  sorting by name, size, date or type with a reverse
-  toggle (sort menu and clickable column headers);
-  name filter.
+  the status bar rather than showing placeholder data.
+- No File/Edit/View menu bar and no toolbar above the
+  folder view: the hamburger menu is the only menu and
+  carries every action in Dolphin order with submenus
+  (Create New, Select All, Edit, Undo Trash, Filter,
+  New Tab, Open Terminal, Show Hidden Files, Sort By,
+  View Mode, Zoom, Show Panels, Open, Go, Configure,
+  Help, Quit). LibreOffice items appear under Create
+  New only when the matching desktop entry is
+  installed. Share copies the selected paths to the
+  system clipboard as text. Extract is enabled for a
+  selected archive and reports that archive extraction
+  is not supported yet.
+- Right-click menu: Open, Open With, Share, Cut, Copy,
+  Paste, Rename, Undo, Move to Trash, Delete, New
+  Folder, New File, Add Bookmark, Find, Open Terminal
+  Here (starts in the current folder), Run in
+  Terminal, Properties and Refresh.
+- A single pane by default in icon view over a slim
+  status bar. Details, list and icon views over the
+  same entries; sorting by name, size, date or type
+  with a reverse toggle; name filter.
+- Properties dialog with three tabs: General,
+  Sharing & Security (owner, group, permissions and
+  the Run as program executable toggle) and Customize.
 - Optional split pane: the Split menu adds a second
   pane in thumbnails, list or details view behind a
   draggable divider. Each pane has its own folder,
   history, folder tabs, view, sort, filter, search,
   selection and status bar; the active pane is marked
   in its header, clicking a pane activates it, and the
-  sidebar, breadcrumb bar and toolbar act on the
+  sidebar, location row and hamburger menu act on the
   active pane. The clipboard, undo, bookmarks, theme
   and thumbnail cache are shared, so copy/cut in one
   pane pastes into the other, and dragging entries
   onto the other pane (or a folder in it) moves them
   there, with Ctrl to copy. Closing the split returns
   to the single pane.
-- Optional details pane (Info toggle): a right-side
+- Optional details pane (Show Panels > Details Pane): a right-side
   pane with a large thumbnail preview and metadata
   (name, type, size, modified date, path, permissions,
   owner and the remaining property lines) for the

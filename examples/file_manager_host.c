@@ -1168,6 +1168,27 @@ long fm_fs_apps(char *buf, long cap) {
  * dropped) and the path appended. No shell is involved.
  * The child is detached; spawn failure of the program
  * itself is reported through a pipe. */
+/* Run-as-program toggle: add or remove every execute
+ * bit, leaving the rest of the mode alone. */
+long fm_fs_chmod_exec(const char *path, long path_len,
+                      long on, char *buf, long cap) {
+  char target[4096];
+  if (fm_slice_path(target, sizeof target, path,
+                    path_len) != 0) {
+    errno = ENAMETOOLONG;
+    return fm_msg(buf, cap, "path too long");
+  }
+  struct stat st;
+  if (stat(target, &st) != 0)
+    return fm_msg(buf, cap, target);
+  mode_t mode = st.st_mode & 07777;
+  if (on) mode |= 0111;
+  else mode &= ~(mode_t)0111;
+  if (chmod(target, mode) != 0)
+    return fm_msg(buf, cap, target);
+  return 0;
+}
+
 long fm_fs_open(const char *path, long path_len,
                 const char *app, long app_len,
                 char *buf, long cap) {
@@ -1217,6 +1238,12 @@ long fm_fs_open(const char *path, long path_len,
   if (pid == 0) {
     close(pipefd[0]);
     setsid();
+    /* Open Terminal Here: a terminal launched on a
+     * folder starts in that folder, not with the
+     * folder as a stray argument. */
+    if (strstr(argv[0], "terminal") &&
+        argc >= 2 && chdir(target) == 0)
+      argv[--argc] = 0;
     int devnull = open("/dev/null", O_RDWR);
     if (devnull >= 0) {
       dup2(devnull, 0);

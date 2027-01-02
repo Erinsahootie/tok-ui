@@ -583,7 +583,11 @@ the native scene (the browser runs the same rules as CSS):
   measure, explicit `\n` honoured, words longer than the line
   break mid-word, multi-line height feeds layout (parents
   grow). `align=start|center|end` on the text node aligns each
-  line. Intrinsic wrap width is capped at 42 chars (label) /
+  line. On `button`/`tab`, `align=start|end` pins the
+  icon+text content to that edge (12px inset) instead of
+  centring it, so sidebar rows share one icon column;
+  button/tab labels never wrap (HTML `white-space:nowrap`,
+  native ellipsis). Intrinsic wrap width is capped at 42 chars (label) /
   28 (heading) so a long paragraph does not claim the whole
   row; `grow`/stretch expands past the limit. HTML emits the
   same pre-broken lines (one block span per line), so line

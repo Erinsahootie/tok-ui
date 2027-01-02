@@ -10946,11 +10946,18 @@ fn grow_of(node:i64) -> i64 {
   ret g
 }
 // child_count: returns the child count.
+// child_count: counts in-flow children for gap math.
+// Triggered contextmenus and the titlebar row reserve no
+// layout space, so they must not add gaps either: a window
+// with a dozen menus otherwise loses a dozen gaps of height
+// at the bottom.
+// UI: row, col, window and dialog elements.
 fn child_count(node:i64) -> i64 {
   n := 0
   c := n_first[node]
   for c >= 0 {
-    if !node_hidden(c) { n += 1 }
+    if !node_hidden(c) && !menu_triggered(c) &&
+       !is_titlebar_row(c) { n += 1 }
     c = n_next[c]
   }
   ret n
@@ -15015,7 +15022,12 @@ fn emit_node(node:i64) {
     ellipsize(node, avail)
     content := text_w(text_cells(g_ell_off, g_ell_len), 2)
     if n_ilen[node] > 0 { content += 26 }
+    // align=start/end pins content to that edge (12px
+    // inset, like item rows) so icon columns line up in
+    // sidebars; default centres the content
     sx := x + (w - content) / 2
+    if n_align[node] == 0 { sx = x + 12 }
+    else if n_align[node] == 2 { sx = x + w - content - 12 }
     if sx < x { sx = x }
     if n_ilen[node] > 0 {
       op_icon_node(node, sx, y + (h - 20) / 2 + dy, 20, fg)
@@ -15111,7 +15123,12 @@ fn emit_node(node:i64) {
     ellipsize(node, avail)
     content := text_w(text_cells(g_ell_off, g_ell_len), 2)
     if n_ilen[node] > 0 { content += 26 }
+    // align=start/end pins content to that edge (12px
+    // inset, like item rows) so icon columns line up in
+    // sidebars; default centres the content
     sx := x + (w - content) / 2
+    if n_align[node] == 0 { sx = x + 12 }
+    else if n_align[node] == 2 { sx = x + w - content - 12 }
     if sx < x { sx = x }
     if n_ilen[node] > 0 {
       op_icon_node(node, sx, y + (h - 20) / 2 + dy, 20, fg)
@@ -19169,6 +19186,15 @@ fn html_style(node:i64, is_root:bool) {
   if n_shrink[node] >= 0 && !is_root {
     out_s("flex-shrink:"); out_i(n_shrink[node]); out_c(';')
   }
+  // button/tab align=start/end: content pinned to that
+  // edge, matching native paint (sidebar icon columns)
+  if (n_kind[node] == K_BUTTON ||
+      n_kind[node] == K_TAB) && n_align[node] == 0 {
+    out_s("justify-content:flex-start;")
+  } else if (n_kind[node] == K_BUTTON ||
+      n_kind[node] == K_TAB) && n_align[node] == 2 {
+    out_s("justify-content:flex-end;")
+  }
   if node_tsize(node) > 0 {
     out_s("font-size:"); out_i(node_tsize(node) * 7)
     out_s("px;line-height:"); out_i(9 * node_tsize(node))
@@ -20548,9 +20574,9 @@ fn html_page() {
   out_s(".t-titlebar.ctl-left .t-title{order:4;margin-left:8px}.t-titlebar.ctl-left .t-ctl.close{order:1}.t-titlebar.ctl-left .t-ctl.min{order:2;margin-left:0}.t-titlebar.ctl-left .t-ctl.max{order:3}\n")
   out_s(".t-titlebar.ctl-plain .t-ctl.min{background:var(--on-hover);clip-path:none;height:2px}.t-titlebar.ctl-plain .t-ctl.min::after{display:none}.t-titlebar.ctl-plain .t-ctl.max::before{background:transparent;border:2px solid var(--on-hover);border-radius:0}.t-titlebar.ctl-plain .t-ctl.close::before{background:var(--on-hover);box-shadow:3px 3px var(--on-hover),6px 6px var(--on-hover),10px 0 var(--on-hover),7px 3px var(--on-hover),4px 6px var(--on-hover),0 10px var(--on-hover),13px 7px var(--on-hover)}\n")
   out_s(".t-winbody{flex:1;min-height:0}\n")
-  out_s(".t-button{height:36px;padding:0 14px;border:0;border-radius:var(--radius-control);background:var(--hover);color:var(--text);font:inherit;display:inline-flex;align-items:center;justify-content:center;gap:6px;cursor:pointer}\n")
+  out_s(".t-button{white-space:nowrap;height:36px;padding:0 14px;border:0;border-radius:var(--radius-control);background:var(--hover);color:var(--text);font:inherit;display:inline-flex;align-items:center;justify-content:center;gap:6px;cursor:pointer}\n")
   out_s(".t-button{border:1px solid var(--outline);background:var(--t-grad,linear-gradient(180deg,var(--raised-top),var(--raised-bottom)));box-shadow:0 2px 6px var(--shadow),inset 0 1px 0 var(--lip)}.t-button.ghost{box-shadow:none}.t-button:active:not(:disabled){box-shadow:inset 0 2px 5px var(--inset-edge)}.t-button:hover{background:var(--hover-purple);color:var(--on-hover)}.t-button.primary{background:var(--accent);color:#fff}.t-button.danger{background:var(--danger);color:var(--on-light)}.t-button.ghost{background:transparent}\n")
-  out_s(".t-tab{height:36px;padding:0 12px;border:0;background:transparent;color:var(--dim);font:inherit;display:inline-flex;align-items:center;gap:6px;cursor:pointer;border-bottom:3px solid transparent}\n")
+  out_s(".t-tab{white-space:nowrap;height:36px;padding:0 12px;border:0;background:transparent;color:var(--dim);font:inherit;display:inline-flex;align-items:center;gap:6px;cursor:pointer;border-bottom:3px solid transparent}\n")
   out_s(".t-tab.sel{color:var(--text);background:var(--hover);border-bottom-color:var(--secondary);border-radius:8px 8px 0 0}\n")
   out_s(".t-label{display:inline-flex;align-items:center;gap:6px;min-height:18px}.t-label.dim,.dim{color:var(--dim)}.bold{font-weight:700}\n")
   out_s(".t-heading{font-size:20px;margin:0;font-weight:700}\n")
@@ -23871,6 +23897,27 @@ fn tu_hit_h() -> i64 { ret g_hit_h }
 // tu_hit_depth: public API — returns the tree depth of the element
 // under the last hit test.
 fn tu_hit_depth() -> i64 { ret g_hit_depth }
+// tu_rect_center: public API — centre point of the visible
+// element with this id, packed x * 100000 + y, or -1 when
+// the id is unknown or not currently visible. Lets hosts
+// locate a control without scanning pixels with hit tests.
+// UI: any element, addressed by element id.
+fn tu_rect_center(id:[]u8) -> i64 {
+  node := find_id(id)
+  if node < 0 { ret -1 }
+  // -2: present but hidden (closed menu/dialog ancestor),
+  // so callers need not scan pixels looking for it.
+  n := node
+  for n >= 0 {
+    if menu_triggered(n) && !menu_visible(n) { ret -2 }
+    if node_hidden(n) && !pop_open(n) &&
+       !drawer_open(n) { ret -2 }
+    n = n_parent[n]
+  }
+  if n_rw[node] <= 0 || n_rh[node] <= 0 { ret -2 }
+  ret (n_x[node] + n_rw[node] / 2) * 100000 +
+      n_y[node] + n_rh[node] / 2
+}
 
 // foc_kind: reports whether an element kind can take keyboard focus.
 fn foc_kind(k:i64) -> bool {

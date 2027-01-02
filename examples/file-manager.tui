@@ -1,289 +1,166 @@
-// File manager: folder tabs at the top, breadcrumb bar
-// with search, sectioned sidebar (Home, Pinned, Drives
-// with folder tree, bookmarks, Cloud Drives, Network,
-// Tags, Settings pinned at the bottom), one toolbar
-// (New menu, cut/copy/paste/rename/share/open-with/
-// trash/delete/undo, Extract, sort menu, view switch,
-// split and details-pane toggles), and a single pane by
-// default showing a details list (Name / Tag / Date
-// modified; the Tag cell carries type and size) over
-// its status bar. The Split menu adds a second,
-// independent pane (thumbnails, list or details) with a
-// draggable divider; the Info toggle adds a details
-// pane with preview and metadata for the selection.
+// File manager, Dolphin layout: centred title, one
+// location row (back, forward, view mode, breadcrumb
+// location bar, Split, search, hamburger), flat
+// Places/Remote/Recent/Devices sidebar, icon view by
+// default, slim status bar. There is no File/Edit/View
+// menu bar and no toolbar above the folder view: every
+// action lives under the hamburger menu, in Dolphin
+// order, with submenus. Right-click carries Copy,
+// Paste, Find, Open Terminal Here and Run in Terminal.
+// Properties has three tabs: General, Sharing &
+// Security (with the Run as program executable toggle)
+// and Customize. The details pane adds preview and
+// metadata for the selection.
 // This static source is the layout contract for the
 // default single-pane window and compiles to HTML on
 // its own:
 //   ./tokui examples/file-manager.tui \
 //     --html /tmp/file-manager.html \
-//     --ppm /tmp/file-manager.ppm --w 1440 --h 900
+//     --ppm /tmp/file-manager.ppm --w 1280 --h 800
 // The native application (file-manager.tok) generates
 // this same shape from a real directory listing and
 // performs real filesystem operations.
 window "Files" icon=folder {
   row titlebar gap=2 pad=2 id=tab-bar {
-    button "Downloads" primary icon=folder id=tabf-0
-    button "Documents" ghost icon=folder id=tabf-1
-    button "x" ghost id=tabx-1
-    button "+" ghost id=tab-new
+    spacer
+    label "Downloads - Files" id=window-title
+    spacer
   }
-  row gap=2 pad=2 shrink=0 wrap-under=900 id=crumb-row {
-    button "" w=44 shrink=0 icon=hamburger ghost drawer-for=sidebar id=drawer-btn hide-over=599 aria="Places"
+  row gap=2 pad=2 shrink=0 id=crumb-row {
+    button "" w=40 shrink=0 icon=hamburger ghost drawer-for=sidebar id=drawer-btn hide-over=599 aria="Places"
     button "" w=40 shrink=0 icon=back ghost id=nav-back
     button "" w=40 shrink=0 icon=forward ghost id=nav-forward disabled
-    button "" w=40 shrink=0 icon=up ghost id=nav-up
-    button "" w=40 shrink=0 icon=home ghost id=nav-home
-    button "" w=40 shrink=0 icon=refresh ghost id=nav-refresh
-    panel inset grow=1 pad=0 id=crumb-bar {
-      row gap=1 pad=1 {
-        button "/" w=76 shrink=0 id=crumb-0
-        button "home" w=112 shrink=0 id=crumb-1
-        button "user" w=112 shrink=0 id=crumb-2
-        button "Downloads" w=172 shrink=0 primary id=crumb-3
+    button "" w=40 shrink=0 icon=app ghost id=act-view-mode aria="View mode"
+    panel inset grow=1 pad=0 h=36 id=crumb-bar {
+      row gap=0 pad=2 {
+        button "/" w=56 shrink=0 ghost id=crumb-0
+        label ">" dim id=crumb-sep-0
+        button "home" w=88 shrink=0 ghost id=crumb-1
+        label ">" dim id=crumb-sep-1
+        button "user" w=88 shrink=0 ghost id=crumb-2
+        label ">" dim id=crumb-sep-2
+        button "Downloads" w=148 shrink=0 ghost bold id=crumb-3
         spacer
-        button "" w=40 shrink=0 icon=edit ghost id=path-edit
       }
     }
-    input "Filter" w=120 shrink=0 hide-under=900 id=filter value=""
-    button "" w=40 shrink=0 icon=filter ghost id=filter-apply
-    button "" w=40 shrink=0 icon=x ghost id=filter-clear
-    input "Search" w=170 shrink=0 hide-under=600 id=search value=""
-    button "" w=40 shrink=0 icon=search ghost id=search-apply
+    button "Split" w=128 shrink=0 hide-under=600 icon=split-right ghost id=act-split-top
+    button "" w=40 shrink=0 icon=search ghost id=search-toggle aria="Search"
+    button "" w=44 shrink=0 icon=hamburger primary id=menu-burger aria="Menu"
   }
-  row gap=2 pad=2 grow=1 min-h=0 id=main-row {
-    panel inset w=236 shrink=0 min-h=0 h=732 drawer-under=600 id=sidebar {
-      col gap=1 pad=2 grow=1 min-h=0 {
-            list id=places {
-              item "Home" icon=home id=place-home
-            }
-            label "Pinned" icon=pin bold dim id=side-pinned
-            list id=pinned {
-              item "Desktop" icon=desktop id=place-desktop
-              item "Downloads" icon=downloads sel id=place-downloads
-              item "Documents" icon=documents id=place-documents
-              item "Pictures" icon=pictures id=place-pictures
-              item "Videos" icon=videos id=place-videos
-              item "Music" icon=music id=place-music
-              item "Trash" icon=trash id=place-trash
-            }
-            label "Drives" icon=drive bold dim id=side-drives
-            list id=drives {
-              item "Root (/)" icon=drive id=place-root
-            }
-            scroll h=128 shrink=1 min-h=32 id=tree-scroll {
-              tree grow=1 id=folder-tree {
-                tnode "Downloads" open icon=folder id=tree-root {
-                  tnode "Photos" icon=folder id=tree-0
-                  tnode "Wallpapers" icon=folder id=tree-1
-                }
-              }
-            }
-            row gap=1 {
-              label "Bookmarks" w=164 icon=star bold dim nowrap shrink=0
-              spacer
-              button "" w=36 shrink=0 icon=plus ghost id=bm-add
-              button "" w=36 shrink=0 icon=remove ghost id=bm-remove disabled
-            }
-            scroll h=68 id=bookmarks-scroll {
-              list id=bookmarks {
-                item "Projects" icon=star id=bm-0
-              }
-            }
-            button "Cloud Drives" w=212 shrink=0 icon=cloud ghost id=side-cloud
-            button "Network" w=212 shrink=0 icon=network ghost id=side-network
-            button "Tags" w=212 shrink=0 icon=star ghost id=side-tags
-            spacer
-            button "Settings" w=212 shrink=0 icon=gear ghost id=side-settings
+  row gap=0 pad=0 grow=1 min-h=0 id=main-row {
+    panel pad=0 w=268 shrink=0 min-h=0 h=672 drawer-under=600 bg=#1b1b20 id=sidebar {
+      col gap=1 pad=6 grow=1 min-h=0 {
+        label "Places" h=24 dim nowrap id=side-places
+        button "Home" icon=home w=256 h=32 shrink=0 align=start nowrap ghost id=place-home
+        button "Desktop" icon=desktop w=256 h=32 shrink=0 align=start nowrap ghost id=place-desktop
+        button "Applications" icon=app w=256 h=32 shrink=0 align=start nowrap ghost id=place-applications
+        button "Pictures" icon=pictures w=256 h=32 shrink=0 align=start nowrap ghost id=place-pictures
+        button "Videos" icon=videos w=256 h=32 shrink=0 align=start nowrap ghost id=place-videos
+        button "Trash" icon=trash w=256 h=32 shrink=0 align=start nowrap ghost id=place-trash
+        button "Downloads" icon=downloads w=256 h=32 shrink=0 align=start nowrap primary id=place-downloads
+        button "Music" icon=music w=256 h=32 shrink=0 align=start nowrap ghost id=place-music
+        button "Documents" icon=documents w=256 h=32 shrink=0 align=start nowrap ghost id=place-documents
+        label "Remote" h=24 dim nowrap id=side-remote
+        button "Network" icon=network w=256 h=32 shrink=0 align=start nowrap ghost id=side-network
+        label "Recent" h=24 dim nowrap id=side-recent
+        button "Recent Files" icon=documents w=256 h=32 shrink=0 align=start nowrap ghost id=place-recent-files
+        button "Recent Locations" icon=folder w=256 h=32 shrink=0 align=start nowrap ghost id=place-recent-locations
+        label "Devices" h=24 dim nowrap id=side-devices
+        button "Root (/)" icon=drive w=256 h=32 shrink=0 align=start nowrap ghost id=place-root
+        spacer
       }
     }
-    col gap=2 grow=1 min-h=0 id=centre {
-      row gap=1 pad=2 flex-wrap shrink=0 h=56 id=toolbar {
-       row gap=1 shrink=0 {
-        tooltip "New" delay=400 { button "" w=40 shrink=0 icon=plus id=act-new aria="New" }
-        tooltip "Cut" delay=400 { button "" w=40 shrink=0 icon=cut ghost id=act-cut aria="Cut" }
-        tooltip "Copy" delay=400 { button "" w=40 shrink=0 icon=copy ghost id=act-copy aria="Copy" }
-        tooltip "Paste" delay=400 { button "" w=40 shrink=0 icon=paste ghost id=act-paste disabled aria="Paste" }
-        tooltip "Rename" delay=400 { button "" w=40 shrink=0 icon=rename ghost id=act-rename aria="Rename" }
-        tooltip "Share" delay=400 { button "" w=40 shrink=0 icon=share ghost id=act-share aria="Share" }
-        tooltip "Open With" delay=400 { button "" w=40 shrink=0 icon=app ghost id=act-openwith aria="Open With" }
-        tooltip "Move to Trash" delay=400 { button "" w=40 shrink=0 icon=trash ghost id=act-trash aria="Move to Trash" }
-        tooltip "Extract" delay=400 { button "" w=40 shrink=0 icon=archive id=act-extract aria="Extract" }
-       }
-        spacer
-       row gap=1 shrink=0 {
-        tooltip "Sort" delay=400 { button "" w=40 shrink=0 icon=sort ghost id=act-sort aria="Sort" }
-        tooltip "View" delay=400 { button "" w=40 shrink=0 icon=eye ghost id=act-view aria="View" }
-        tooltip "Details view" delay=400 { button "" w=40 shrink=0 icon=documents id=tab-details aria="Details view" }
-        tooltip "List view" delay=400 { button "" w=40 shrink=0 icon=hamburger ghost id=tab-list aria="List view" }
-        tooltip "Icons view" delay=400 { button "" w=40 shrink=0 icon=app ghost id=tab-icons aria="Icons view" }
-        tooltip "Open" delay=400 { button "" w=40 shrink=0 primary icon=folder id=open-btn aria="Open" }
-        tooltip "Properties" delay=400 { button "" w=40 shrink=0 icon=properties ghost id=props-btn aria="Properties" }
-        tooltip "Split" delay=400 { button "" w=40 shrink=0 icon=split-right ghost id=act-split aria="Split" }
-        tooltip "Info" delay=400 { button "" w=40 shrink=0 icon=info ghost id=act-info aria="Info" }
-       }
-      }
-      panel inset pad=1 grow=1 min-h=0 h=600 id=pane {
-       col gap=2 pad=2 grow=1 min-h=0 {
-        scroll grow=1 min-h=0 h=552 id=main-scroll {
-          table id=files-table {
-            row head { cell "Name" w=475 id=sort-name cell "Tag" w=344 id=sort-type cell "Date modified" w=305 id=sort-date }
-            row { cell "Photos" icon=folder id=t-0 cell "Folder" cell "2027-01-01 09:00" }
-            row { cell "Wallpapers" icon=folder id=t-1 cell "Folder" cell "2026-12-28 14:10" }
-            row { cell "archive.zip" icon=archive id=t-2 sel cell "Archive - 2.4 MiB" cell "2027-01-01 10:00" }
-            row { cell "boarding-pass.pdf" icon=pdf id=t-3 cell "PDF - 96.5 KiB" cell "2026-12-30 18:20" }
-            row { cell "data.json" icon=json id=t-4 cell "JSON - 4.1 KiB" cell "2026-12-31 11:02" }
-            row { cell "main.tok" icon=tok id=t-5 cell "Tok source - 8.0 KiB" cell "2027-01-01 08:15" }
-            row { cell "movie.mp4" icon=video id=t-6 cell "Video - 48.2 MiB" cell "2026-12-28 20:41" }
-            row { cell "notes.txt" icon=text id=t-7 cell "Text - 1.2 KiB" cell "2027-01-01 09:40" }
-            row { cell "photo.webp" icon=image-file id=t-8 cell "WebP image - 812.0 KiB" cell "2026-12-29 14:33" }
-            row { cell "report.pdf" icon=pdf id=t-9 cell "PDF - 128.0 KiB" cell "2026-12-31 16:47" }
-            row { cell "script.sh" icon=script id=t-10 cell "Script - 512 B" cell "2026-12-27 09:12" }
-            row { cell "song.mp3" icon=audio id=t-11 cell "Audio - 3.9 MiB" cell "2026-12-26 21:05" }
-            row { cell "sunset.jpg" icon=image-file id=t-12 cell "JPEG image - 1.8 MiB" cell "2026-12-29 19:05" }
-            row { cell "unknown.zzz" icon=unknown id=t-13 cell "File - 17 B" cell "2026-12-25 12:00" }
+    col gap=0 grow=1 min-h=0 id=centre {
+      panel pad=0 grow=1 min-h=0 h=672 id=pane {
+        col gap=0 pad=0 grow=1 min-h=0 {
+          scroll grow=1 min-h=0 h=632 id=main-scroll {
+            grid cols=6 gap=4 pad=6 id=files-grid {
+              col gap=2 pad=4 align=center w=156 h=136 id=g-0 {
+                icon folder w=64 h=64 id=gi-0
+                label "Documents" wrap w=144 id=gl-0
+              }
+              col gap=2 pad=4 align=center w=156 h=136 id=g-1 {
+                icon folder w=64 h=64 id=gi-1
+                label "Pictures" wrap w=144 id=gl-1
+              }
+              col gap=2 pad=4 align=center w=156 h=136 id=g-2 {
+                icon documents w=64 h=64 id=gi-2
+                label "notes.txt" wrap w=144 id=gl-2
+              }
+              col gap=2 pad=4 align=center w=156 h=136 id=g-3 {
+                icon image-file w=64 h=64 id=gi-3
+                label "photo.png" wrap w=144 id=gl-3
+              }
+              col gap=2 pad=4 align=center w=156 h=136 id=g-4 {
+                icon audio w=64 h=64 id=gi-4
+                label "song.mp3" wrap w=144 id=gl-4
+              }
+            }
+          }
+          row gap=2 pad=2 h=32 shrink=0 {
+            label "5 items : 478.0 MiB free" grow=1 id=status-text nowrap
           }
         }
-        row gap=2 h=36 {
-          label "14 items | archive.zip - Archive, 2.4 MiB | 42.0 GiB free" grow=1 id=status-text nowrap
-        }
-       }
       }
     }
   }
-  contextmenu w=260 id=file-ctx for=main-scroll {
+  contextmenu w=320 id=burger-menu for=menu-burger {
+    item "Create New" icon=plus id=sub-create
+    item "Select All" icon=check id=mb-select-all
+    item "Edit" icon=edit id=sub-edit
+    item "Undo Trash" icon=undo id=mb-act-undo
+    item "Filter..." icon=filter id=mb-menu-filter
+    item "New Tab" icon=plus id=mb-tab-new
+    item "Open Terminal" icon=term id=mb-act-terminal
+    item "Show Hidden Files" icon=eye id=mb-view-hidden-item
+    item "Sort By" icon=filter id=sub-sort
+    item "View Mode" icon=app id=sub-view
+    item "Zoom" icon=search id=sub-zoom
+    item "Show Panels" icon=split-right id=sub-panels
+    item "Open" icon=folder id=sub-open
+    item "Go" icon=forward id=sub-go
+    item "Configure" icon=gear id=mb-act-settings
+    item "Help" icon=info id=mb-act-help
+    item "Quit" icon=x id=mb-act-quit
+  }
+  contextmenu w=300 id=create-menu for=sub-create {
+    item "Folder" icon=folder id=mb-act-new-folder
+    item "Text File" icon=documents id=mb-act-new-file
+  }
+  contextmenu w=300 id=edit-menu for=sub-edit {
+    item "Cut" icon=cut id=mb-act-cut
+    item "Copy" icon=copy id=mb-act-copy
+    item "Paste" icon=paste id=mb-act-paste
+    item "Rename" icon=edit id=mb-act-rename
+    item "Move to Trash" icon=trash id=mb-act-trash
+    item "Delete" icon=x id=mb-act-delete
+  }
+  contextmenu w=300 id=open-menu for=sub-open {
+    item "Open" icon=folder id=mb-open-btn
+    item "Open With..." icon=app id=mb-act-openwith
+    item "Share" icon=share id=mb-act-share
+    item "Extract" icon=archive id=mb-act-extract
+    item "Add Bookmark" icon=star id=mb-bm-add
+    item "Properties" icon=info id=mb-props-btn
+  }
+  contextmenu w=320 id=file-ctx for=main-scroll {
     item "Open" icon=folder id=ctx-open
     item "Open With..." icon=app id=ctx-openwith
-    item "Share (copy path)" icon=share id=ctx-share
-    sep
+    item "Share" icon=share id=ctx-share
     item "Cut" icon=cut id=ctx-cut
     item "Copy" icon=copy id=ctx-copy
     item "Paste" icon=paste id=ctx-paste
-    item "Rename" icon=rename id=ctx-rename
-    item "Undo trash" icon=undo id=ctx-undo
-    sep
+    item "Rename" icon=edit id=ctx-rename
+    item "Undo" icon=undo id=ctx-undo
     item "Move to Trash" icon=trash id=ctx-trash
-    item "Delete Permanently" icon=x id=ctx-delete
-    sep
-    item "New Folder" icon=new-folder id=ctx-new-folder
-    item "New File" icon=text id=ctx-new-file
+    item "Delete" icon=x id=ctx-delete
+    item "New Folder" icon=folder id=ctx-new-folder
+    item "New File" icon=documents id=ctx-new-file
     item "Add Bookmark" icon=star id=ctx-bookmark
-    sep
-    item "Properties" icon=properties id=ctx-props
+    item "Find..." icon=search id=ctx-find
+    item "Open Terminal Here" icon=term id=ctx-terminal
+    item "Run in Terminal" icon=term id=ctx-run-terminal
+    item "Properties" icon=info id=ctx-props
     item "Refresh" icon=refresh id=ctx-refresh
-  }
-  contextmenu w=220 id=new-ctx for=act-new {
-    item "New Folder" icon=new-folder id=act-new-folder
-    item "New File" icon=text id=act-new-file
-  }
-  contextmenu w=260 id=split-ctx for=act-split {
-    item "Split: thumbnails" icon=app id=split-thumbs
-    item "Split: list" icon=hamburger id=split-list
-    item "Split: details" icon=documents id=split-details
-  }
-  contextmenu w=220 id=sort-ctx for=act-sort {
-    item "Sort by name" icon=sort sel id=sort-name-item
-    item "Sort by size" icon=sort id=sort-size-item
-    item "Sort by date" icon=sort id=sort-date-item
-    item "Sort by type" icon=sort id=sort-type-item
-    sep
-    item "Reverse order" icon=sort id=sort-reverse-item
-  }
-  contextmenu w=260 id=view-ctx for=act-view {
-    item "Toolbar labels" icon=eye id=view-labels-item
-    sep
-    item "Details view" icon=documents id=view-details-item sel
-    item "List view" icon=hamburger id=view-list-item
-    item "Icons view" icon=app id=view-icons-item
-    sep
-    item "Show hidden files" icon=eye id=view-hidden-item
-  }
-  contextmenu w=240 id=app-ctx for=tab-bar {
-    item "Focus" icon=eye id=app-focus
-    item "Move" icon=expand id=app-move
-    item "Bring forward" icon=up id=app-raise
-    item "Push back" icon=down id=app-lower
-  }
-  dialog "Properties" id=props-dialog modal {
-    scroll h=340 id=props-scroll {
-      col gap=2 {
-        image w=256 h=192 id=props-thumb
-        label "archive.zip" bold id=props-name
-        label "Type: Archive" id=props-type
-        label "Size: 2.4 MiB" id=props-size
-        label "Modified: 2027-01-01 10:00" id=props-date
-        label "Path: /home/user/Downloads/archive.zip" id=props-path wrap
-        label "Permissions: -rw-r--r-- (0644)" wrap
-        label "Owner: user (1000)" wrap
-      }
-    }
-    row gap=2 {
-      button "Close" primary id=props-close
-    }
-  }
-  dialog "Error" id=error-dialog modal {
-    label "That location could not be read." id=error-text wrap
-    row gap=2 {
-      button "Close" primary id=error-close
-    }
-  }
-  dialog "Move to Trash?" id=confirm-dialog modal {
-    label "archive.zip will be moved to the trash. Ctrl+Z undoes this." id=confirm-text wrap
-    row gap=2 {
-      button "Move to Trash" primary icon=trash id=confirm-yes
-      button "Cancel" id=confirm-no
-    }
-  }
-  dialog "Rename" id=prompt-dialog modal {
-    label "New name:"
-    input "Name" id=prompt-input value="archive.zip"
-    row gap=2 {
-      button "Rename" primary icon=check id=prompt-ok
-      button "Cancel" id=prompt-cancel
-    }
-  }
-  dialog "Open With" id=openwith-dialog modal {
-    label "archive.zip" bold id=openwith-name
-    scroll h=220 id=openwith-scroll {
-      list id=openwith-apps {
-        item "Archive Manager" icon=app id=app-0
-        item "Text Editor" icon=app id=app-1
-      }
-    }
-    label "Custom command:"
-    input "Command" id=openwith-cmd value=""
-    row gap=2 {
-      button "Default (xdg-open)" icon=app id=openwith-default
-      button "Open with command" primary icon=check id=openwith-custom
-      button "Cancel" id=openwith-cancel
-    }
-  }
-  dialog "Name already exists" id=conflict-dialog modal {
-    label "An item with this name already exists:"
-    label "/home/user/Downloads/archive.zip" id=conflict-dst wrap
-    label "Copying or moving:"
-    label "/home/user/Documents/archive.zip" id=conflict-src wrap
-    row gap=2 {
-      button "Overwrite" icon=warning id=conflict-overwrite
-      button "Keep both" primary icon=copy id=conflict-rename
-      button "Skip" id=conflict-skip
-      button "Cancel" id=conflict-cancel
-    }
-  }
-  dialog "Settings" id=settings-dialog modal {
-    col gap=2 {
-      label "Theme" bold
-      radio "Dark" sel id=theme-dark
-      radio "Light" id=theme-light
-      label "Files" bold
-      checkbox "Show hidden files" id=show-hidden
-      checkbox "Reverse sort order" id=sort-desc
-      checkbox "Picture thumbnails" on id=show-thumbs
-      label "Hidden files, sort order and" dim wrap
-      label "thumbnails apply to the active" dim wrap
-      label "pane." dim wrap
-    }
-    row gap=2 {
-      button "Close" primary id=settings-close
-    }
   }
 }

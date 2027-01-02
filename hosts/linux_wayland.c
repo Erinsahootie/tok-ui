@@ -97,7 +97,10 @@ static int dev_h(void) { return tokui_scaled_size(win_h, cur_scale); }
 static int send_event(TokuiHostEvent *ev) {
   ev->scale = (double)cur_scale;
   int r = g_app ? g_app->event(g_app->user, ev) : 0;
-  if (r) dirty = 1;
+  /* 1 = repaint; 2 = start window move (no repaint:
+   * painting the whole window before the compositor
+   * grab is what made drags catch slowly). */
+  if (r == 1) dirty = 1;
   return r;
 }
 /* send_resize: sends a resize event with the current size and scale. */
@@ -755,6 +758,20 @@ static const struct wl_output_listener output_listener = {
 };
 
 /* ---- pointer ---- */
+/* Motion coalescing: a fast pointer floods motion
+ * events; processing every one (hover hit-test plus
+ * repaint) delays the button press behind them, so a
+ * titlebar drag catches late. Keep only the latest
+ * position and deliver it once per dispatch batch. */
+static int motion_pending;
+static void flush_motion(void) {
+  if (!motion_pending) return;
+  motion_pending = 0;
+  TokuiHostEvent ev; memset(&ev, 0, sizeof ev);
+  ev.type = TOKUI_EV_POINTER_MOVE;
+  ev.x = ptr_x * cur_scale; ev.y = ptr_y * cur_scale;
+  send_event(&ev);
+}
 static void ptr_enter(void *d, struct wl_pointer *p, uint32_t s,
                       struct wl_surface *sf, wl_fixed_t x,
                       wl_fixed_t y) {
@@ -778,10 +795,7 @@ static void ptr_motion(void *d, struct wl_pointer *p, uint32_t t,
                        wl_fixed_t x, wl_fixed_t y) {
   (void)d; (void)p; (void)t;
   ptr_x = wl_fixed_to_int(x); ptr_y = wl_fixed_to_int(y);
-  TokuiHostEvent ev; memset(&ev, 0, sizeof ev);
-  ev.type = TOKUI_EV_POINTER_MOVE;
-  ev.x = ptr_x * cur_scale; ev.y = ptr_y * cur_scale;
-  send_event(&ev);
+  motion_pending = 1;
 }
 /* ptr_button: wayland callback: button notification. */
 /* UI: host input event for the window. */
@@ -792,6 +806,7 @@ static void ptr_button(void *d, struct wl_pointer *p, uint32_t s,
   int button = btn == 0x110 ? 0 : btn == 0x111 ? 1 :
                btn == 0x112 ? 2 : -1;
   if (button < 0) return;
+  motion_pending = 0;
   TokuiHostEvent ev; memset(&ev, 0, sizeof ev);
   ev.type = state == WL_POINTER_BUTTON_STATE_PRESSED
                 ? TOKUI_EV_POINTER_DOWN : TOKUI_EV_POINTER_UP;
@@ -805,6 +820,10 @@ static void ptr_button(void *d, struct wl_pointer *p, uint32_t s,
       button == 0 && ptr_y < 40 && xdg_toplevel && seat &&
       !maximized) {
     xdg_toplevel_move(xdg_toplevel, seat, s);
+    /* Flush now: the grab must reach the compositor
+     * before any repaint, or the window lags the
+     * pointer and then jumps to catch up. */
+    wl_display_flush(display);
   }
 }
 static double axis_acc_x, axis_acc_y;
@@ -1093,6 +1112,7 @@ int tokui_host_run(const char *title, int w, int h,
       wl_display_cancel_read(display);
     }
     if (wl_display_dispatch_pending(display) < 0) break;
+    flush_motion();
   }
   repeat_stop();
   if (repeat_fd >= 0) close(repeat_fd);
@@ -1134,6 +1154,7 @@ int tokui_host_maximize_toggle(void) {
 int tokui_host_window_op(int op) {
   if (op == 2 && xdg_toplevel && seat && !maximized) {
     xdg_toplevel_move(xdg_toplevel, seat, last_serial);
+    if (display) wl_display_flush(display);
     return 0;
   }
   /* Focus and stacking are compositor-owned on Wayland;
