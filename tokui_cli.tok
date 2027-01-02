@@ -5,6 +5,8 @@ use "tokui.tok"
 // the library; this file only parses argv, reads/writes
 // files, and prints the historical messages/exit codes.
 
+// parse_i64: parses a signed decimal integer, or returns the error
+// sentinel.
 fn parse_i64(s:[]u8) -> i64 {
   n := 0
   neg := false
@@ -18,6 +20,7 @@ fn parse_i64(s:[]u8) -> i64 {
   if neg { ret 0 - n }
   ret n
 }
+// cli_token: applies a --token name=#RRGGBB argument.
 fn cli_token(spec:[]u8) -> bool {
   // name=#RRGGBB ; name slice via pool-free compare below
   eqpos := -1
@@ -36,6 +39,7 @@ fn cli_token(spec:[]u8) -> bool {
   }
   ret tu_token(sub(spec, 0, eqpos), v) == 1
 }
+// cli_metric: applies a --metric name=PX argument.
 fn cli_metric(spec:[]u8) -> bool {
   eqpos := -1
   for i in 0..len(spec) { if spec[i] == '=' { eqpos = i } }
@@ -44,13 +48,16 @@ fn cli_metric(spec:[]u8) -> bool {
   if v == -999999 { ret false }
   ret tu_metric(sub(spec, 0, eqpos), v) == 1
 }
+// usage: prints the command-line usage message and exits.
 fn usage() !io {
   eprint("usage: tokui --version\n")
   eprint("       tokui FILE.tui [--html OUT] [--scene OUT] [--draw OUT.json] [--drawbin OUT.tdl] [--canvas OUT.html] [--a11y OUT.json] [--a11y-bridge OUT.json] [--a11y-platform atspi|uia|ax|generic] [--font tok-mono|sightline] [--theme neutral|bright-cool] [--mode dark|light] [--token name=#RRGGBB] [--metric name=PX] [--controls right|left[,house|plain]] [--reduced-motion] [--ppm OUT] [--w N] [--h N] [--time MS] [--check] [--bench-paint N]\n")
+  eprint("       tokui --auto-ui FILE.tok [--tui OUT.tui] [--html OUT] [--ppm OUT] [--check]\n")
   eprint("       tokui --paint FILE.tdl [--reduced-motion] [--ppm OUT] [--time MS] [--check] [--bench-paint N]\n")
   eprint("       tokui --composite OUT.tdl --w W --h H --layer PATH@X,Y,W,H [--layer ...] [--rect X,Y,W,H,RRGGBB,ALPHA,RADIUS] [--ring X,Y,W,H,RRGGBB,ALPHA,RADIUS,WIDTH] [--ppm OUT] [--draw OUT.json] [--check]\n")
   exit(2)
 }
+// write_bytes: writes bytes to a file, reporting success.
 fn write_bytes(path:[]u8, data:[]u8) -> bool !io {
   if !writefile(path, data) {
     eprint("tokui: cannot write ")
@@ -171,6 +178,7 @@ fn comp_hex(s:[]u8) -> i64 {
 }
 cli_fields := alloc(i64, 16)
 cli_vals := alloc(i64, 8)
+// comp_rect_spec: parses one --rect composite specification.
 fn comp_rect_spec(ri:i64) -> bool !io {
   spec := arg(cli_r_arg[ri])
   want := 6
@@ -213,6 +221,8 @@ fn comp_rect_spec(ri:i64) -> bool !io {
   if cli_r_width[ri] < 1 || cli_r_width[ri] > 16 { ret false }
   ret true
 }
+// comp_fail_print: prints the composite failure and returns the exit
+// code.
 fn comp_fail_print() -> i64 !io {
   label := tu_comp_error_label()
   if len(label) > 0 {
@@ -234,6 +244,7 @@ g_cli_check := false
 g_cli_bench := 0
 g_cli_vw := 960
 g_cli_vh := 640
+// composite_mode: composites the mode.
 fn composite_mode(out_path:[]u8, ppm_path:[]u8,
                   draw_path:[]u8) -> i64 !io {
   vw := g_cli_vw
@@ -334,9 +345,119 @@ fn composite_mode(out_path:[]u8, ppm_path:[]u8,
   ret 0
 }
 
+// ---- auto-UI: .tok functions -> generated .tui form ----
+// Full generator (native app / Rust) is tools/autoui.py;
+// this flag covers quick form + HTML/preview in one step.
+au_buf := alloc(u8, 262144)
+au_len := 0
+// au_put: appends text to the auto-UI output being built.
+fn au_put(s:[]u8) {
+  for i in 0..len(s) {
+    if au_len < 262144 { au_buf[au_len] = s[i]; au_len += 1 }
+  }
+}
+// au_is_id: reports whether a byte can appear in an identifier.
+fn au_is_id(c:u8) -> bool {
+  ret (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+      (c >= '0' && c <= '9') || c == '_'
+}
+// au_trim: returns text with surrounding whitespace trimmed.
+fn au_trim(s:[]u8) -> []u8 {
+  a := 0; b := len(s)
+  for a < b && (s[a] == ' ' || s[a] == 9) { a += 1 }
+  for b > a && (s[b - 1] == ' ' || s[b - 1] == 9) { b -= 1 }
+  ret sub(s, a, b)
+}
+// Scan top-level fn signatures (main/extern/export skipped),
+// emit one card per function: field per parameter (bool ->
+// checkbox, else input), Run button, output label.
+// UI: links to auto-scroll.
+fn au_gen(src:[]u8, title:[]u8) -> []u8 {
+  au_len = 0
+  au_put("window \""); au_put(title); au_put("\" {\n")
+  au_put("  col pad=4 gap=3 grow=1 {\n")
+  au_put("    heading \""); au_put(title); au_put("\"\n")
+  au_put("    scroll id=auto-scroll grow=1 {\n")
+  au_put("      col gap=3 pad=2 {\n")
+  i := 0
+  for i < len(src) {
+    // line start?
+    if i == 0 || src[i - 1] == 10 {
+      if i + 3 < len(src) && src[i] == 'f' &&
+         src[i + 1] == 'n' && src[i + 2] == ' ' {
+        j := i + 3
+        for j < len(src) && src[j] == ' ' { j += 1 }
+        ns := j
+        for j < len(src) && au_is_id(src[j]) { j += 1 }
+        name := sub(src, ns, j)
+        for j < len(src) && src[j] != '(' && src[j] != 10 { j += 1 }
+        if j < len(src) && src[j] == '(' && !eq(name, "main") {
+          depth := 0; k := j
+          for k < len(src) {
+            if src[k] == '(' { depth += 1 }
+            if src[k] == ')' {
+              depth -= 1
+              if depth == 0 { break }
+            }
+            k += 1
+          }
+          params := sub(src, j + 1, k)
+          au_put("        card { col gap=2 pad=3 {\n")
+          au_put("          heading \""); au_put(name)
+          au_put("\"\n")
+          // params split on top-level commas
+          p := 0; d := 0; start := 0
+          for p <= len(params) {
+            if p < len(params) {
+              if params[p] == '[' || params[p] == '(' { d += 1 }
+              if params[p] == ']' || params[p] == ')' { d -= 1 }
+            }
+            if p == len(params) ||
+               (params[p] == ',' && d == 0) {
+              part := au_trim(sub(params, start, p))
+              start = p + 1
+              colon := -1
+              for q in 0..len(part) {
+                if part[q] == ':' && colon < 0 { colon = q }
+              }
+              if colon > 0 {
+                pn := au_trim(sub(part, 0, colon))
+                pt := au_trim(sub(part, colon + 1, len(part)))
+                if eq(pt, "bool") {
+                  au_put("          checkbox \""); au_put(pn)
+                  au_put("\" id=f-"); au_put(name); au_put("-")
+                  au_put(pn); au_put("\n")
+                } else {
+                  au_put("          input \""); au_put(pn)
+                  au_put(" ("); au_put(pt); au_put(")\" id=f-")
+                  au_put(name); au_put("-"); au_put(pn)
+                  au_put("\n")
+                }
+              }
+            }
+            p += 1
+          }
+          au_put("          button \"Run "); au_put(name)
+          au_put("\" primary id=run-"); au_put(name); au_put("\n")
+          au_put("          label \"output: \" id=out-")
+          au_put(name); au_put("\n")
+          au_put("        } }\n")
+          i = k
+        }
+      }
+    }
+    i += 1
+  }
+  au_put("      }\n    }\n  }\n}\n")
+  ret sub(au_buf, 0, au_len)
+}
+
+// main: program entry point.
 fn main() -> i64 !io {
   tu_init()
   in_path := ""
+  auto_path := ""
+  tui_path := ""
   paint_path := ""
   composite_path := ""
   html_path := ""
@@ -362,7 +483,9 @@ fn main() -> i64 !io {
   i := 1
   for i < nargs() {
     a := arg(i)
-    if eq(a, "--html") && i + 1 < nargs() { html_path = arg(i + 1); i += 2 }
+    if eq(a, "--auto-ui") && i + 1 < nargs() { auto_path = arg(i + 1); i += 2 }
+    else if eq(a, "--tui") && i + 1 < nargs() { tui_path = arg(i + 1); i += 2 }
+    else if eq(a, "--html") && i + 1 < nargs() { html_path = arg(i + 1); i += 2 }
     else if eq(a, "--scene") && i + 1 < nargs() { scene_path = arg(i + 1); i += 2 }
     else if eq(a, "--draw") && i + 1 < nargs() { draw_path = arg(i + 1); i += 2 }
     else if eq(a, "--drawbin") && i + 1 < nargs() { drawbin_path = arg(i + 1); i += 2 }
@@ -516,6 +639,7 @@ fn main() -> i64 !io {
     }
     ret 0
   }
+  if len(auto_path) > 0 { in_path = auto_path }
   if len(in_path) == 0 { usage() }
   // component regions are legitimately small (a 960x56
   // taskbar), so the compile minimum is 16x16, not 64x64
@@ -528,7 +652,7 @@ fn main() -> i64 !io {
      len(scene_path) == 0 && len(draw_path) == 0 &&
      len(drawbin_path) == 0 && len(canvas_path) == 0 &&
      len(a11y_path) == 0 && len(bridge_path) == 0 &&
-     len(ppm_path) == 0 {
+     len(ppm_path) == 0 && len(tui_path) == 0 {
     usage()
   }
   src := readfile(in_path)
@@ -537,6 +661,12 @@ fn main() -> i64 !io {
     eprint(in_path)
     eprint(": cannot read file (missing or empty)\n")
     ret 1
+  }
+  if len(auto_path) > 0 {
+    src = au_gen(src, "auto-ui")
+    if len(tui_path) > 0 {
+      if !write_bytes(tui_path, src) { ret 1 }
+    }
   }
   // set the clock before compiling too: animated
   // images (GIF, Round 23) pick their frame at decode

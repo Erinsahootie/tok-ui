@@ -11,10 +11,16 @@ use "tokui.tok"
 // into the shared out buffer, valid until the next output
 // call. Errors are values: status + tokui_error_*.
 
+// tokui_init: C ABI — initialises the library and builds the font
+// atlas.
 export fn tokui_init() -> i64 { tu_init(); ret 0 }
 // Theme: 0 neutral default, 1 Bright & Cool house (opt-in).
+// UI: theme element, addressed by element id.
 export fn tokui_theme(id:i64) -> i64 { ret tu_theme(id) }
+// tokui_theme_id: C ABI — returns the current theme id.
 export fn tokui_theme_id() -> i64 { ret tu_theme_id() }
+// tokui_token: C ABI — overrides a design token by name with an RGB
+// colour.
 export fn tokui_token(name:[]u8, rgb:i64) -> i64 {
   ret tu_token(name, rgb)
 }
@@ -23,39 +29,59 @@ export fn tokui_token(name:[]u8, rgb:i64) -> i64 {
 export fn tokui_reduced_motion(on:i64) -> i64 {
   ret tu_reduced_motion(on)
 }
+// tokui_reduced_motion_id: C ABI — returns whether reduced motion is
+// on.
 export fn tokui_reduced_motion_id() -> i64 {
   ret tu_reduced_motion_id()
 }
+// tokui_mode: C ABI — sets the mode of.
+// UI: element element, addressed by element id.
 export fn tokui_mode(id:i64) -> i64 { ret tu_mode(id) }
+// tokui_mode_id: C ABI — returns the current mode id (0 dark, 1
+// light).
 export fn tokui_mode_id() -> i64 { ret tu_mode_id() }
+// tokui_metric: C ABI — overrides a layout metric token by name, in
+// pixels.
 export fn tokui_metric(name:[]u8, px:i64) -> i64 {
   ret tu_metric(name, px)
 }
+// tokui_controls: C ABI — sets window-control side and style.
 export fn tokui_controls(side:i64, style:i64) -> i64 {
   ret tu_controls(side, style)
 }
 // Packed version: major*10000 + minor*100 + patch (9999 =
 // 0.99.99, the legacy-packed ceiling). String form at tokui_version_addr/len.
 export fn tokui_version() -> i64 { ret tu_version_packed() }
+// tokui_version_addr: C ABI — returns the address of the version text.
 export fn tokui_version_addr() -> i64 { ret addr(tu_version()) }
+// tokui_version_len: C ABI — returns the byte length of the version
+// text.
 export fn tokui_version_len() -> i64 { ret len(tu_version()) }
+// tokui_compile: C ABI — compiles.
 export fn tokui_compile(src:[]u8, label:[]u8, w:i64,
                         h:i64) -> i64 !io {
   ret tu_compile(src, label, w, h)
 }
+// tokui_scene_json: C ABI — writes the scene JSON into the shared
+// output buffer.
 export fn tokui_scene_json() -> i64 {
   tu_scene_json()
   ret g_outn
 }
+// tokui_draw_json: C ABI — returns the draw list as JSON.
 export fn tokui_draw_json() -> i64 {
   tu_draw_json()
   ret g_outn
 }
+// tokui_draw_bin: C ABI — returns the draw list in binary form.
 export fn tokui_draw_bin() -> i64 {
   tu_draw_bin()
   ret g_outn
 }
+// tokui_html: C ABI — writes the HTML into the shared output buffer.
 export fn tokui_html() -> i64 { tu_html(); ret g_outn }
+// tokui_canvas: C ABI — writes the canvas page into the shared output
+// buffer.
 export fn tokui_canvas() -> i64 { tu_canvas(); ret g_outn }
 // Round 24 accessibility tree JSON (see tu_a11y_json)
 export fn tokui_a11y_json() -> i64 {
@@ -67,23 +93,33 @@ export fn tokui_a11y_bridge_json(platform:[]u8) -> i64 {
   tu_a11y_bridge_json(platform)
   ret g_outn
 }
+// tokui_a11y_platform_role_addr: C ABI — returns the accessibility
+// platform accessibility role address.
 export fn tokui_a11y_platform_role_addr(role:[]u8,
     platform:[]u8) -> i64 {
   ret addr(tu_a11y_platform_role(role, platform))
 }
+// tokui_a11y_platform_role_len: C ABI — returns the accessibility
+// platform accessibility role length.
 export fn tokui_a11y_platform_role_len(role:[]u8,
     platform:[]u8) -> i64 {
   ret len(tu_a11y_platform_role(role, platform))
 }
+// tokui_a11y_action: C ABI — returns the accessibility action for an
+// element id.
+// UI: element element, addressed by element id.
 export fn tokui_a11y_action(id:[]u8, action:[]u8) -> i64 {
   if tu_a11y_action(id, action) { ret 1 }
   ret 0
 }
+// tokui_a11y_set_value: C ABI — sets the value of an element id from accessibility.
+// UI: element element, addressed by element id.
 export fn tokui_a11y_set_value(id:[]u8,
     text:[]u8) -> i64 {
   if tu_a11y_set_value(id, text) { ret 1 }
   ret 0
 }
+// tokui_parse_tdl: C ABI — parses the draw list.
 export fn tokui_parse_tdl(data:[]u8) -> i64 {
   if tu_parse_tdl(data) { ret 1 }
   ret 0
@@ -96,7 +132,11 @@ export fn tokui_set_time(ms:i64) -> i64 {
   tu_set_time(ms)
   ret 0
 }
+// tokui_time: C ABI — returns the current animation clock time in
+// milliseconds.
 export fn tokui_time() -> i64 { ret tu_time() }
+// tokui_paint: C ABI — paints the current component into the frame
+// buffer.
 export fn tokui_paint() -> i64 { tu_paint(); ret 0 }
 // Round 13 CPU region repaint (see tu_paint_dirty):
 // stage rects, then paint only those regions of the
@@ -106,16 +146,24 @@ export fn tokui_dirty_reset() -> i64 {
   tu_dirty_reset()
   ret 0
 }
+// tokui_dirty_add: C ABI — adds the dirty region.
 export fn tokui_dirty_add(x:i64, y:i64, w:i64, h:i64) -> i64 {
   if tu_dirty_add(x, y, w, h) { ret 1 }
   ret 0
 }
+// tokui_dirty_count: C ABI — returns the dirty region count.
 export fn tokui_dirty_count() -> i64 { ret tu_dirty_count() }
+// tokui_paint_dirty: C ABI — repaints only the dirty regions into the
+// frame buffer.
 export fn tokui_paint_dirty() -> i64 { ret tu_paint_dirty() }
+// tokui_paint_region: C ABI — repaints one region into the frame
+// buffer.
 export fn tokui_paint_region(x:i64, y:i64, w:i64,
                              h:i64) -> i64 {
   ret tu_paint_region(x, y, w, h)
 }
+// tokui_ppm: C ABI — writes the PPM image into the shared output
+// buffer.
 export fn tokui_ppm() -> i64 { tu_ppm(); ret g_outn }
 // RGBA8 row chunk of the painted frame (see tu_rgba_rows):
 // returns byte length in the out buffer.
@@ -133,44 +181,81 @@ export fn tokui_hit_test(x:i64, y:i64) -> i64 {
   if tu_hit_test(x, y) { ret 1 }
   ret 0
 }
+// tokui_hit_id_addr: C ABI — returns the hit test id address.
 export fn tokui_hit_id_addr() -> i64 { ret addr(tu_hit_id()) }
+// tokui_hit_id_len: C ABI — returns the hit test id length.
 export fn tokui_hit_id_len() -> i64 { ret len(tu_hit_id()) }
+// tokui_hit_kind_addr: C ABI — returns the hit test kind address.
 export fn tokui_hit_kind_addr() -> i64 {
   ret addr(tu_hit_kind())
 }
+// tokui_hit_kind_len: C ABI — returns the hit test kind length.
 export fn tokui_hit_kind_len() -> i64 { ret len(tu_hit_kind()) }
+// tokui_hit_node: C ABI — returns the node index under the last hit
+// test.
 export fn tokui_hit_node() -> i64 { ret tu_hit_node() }
+// tokui_hit_control: C ABI — returns the window control under the last
+// hit test.
 export fn tokui_hit_control() -> i64 { ret tu_hit_control() }
+// tokui_hit_x: C ABI — returns the x of the element under the last hit
+// test.
 export fn tokui_hit_x() -> i64 { ret tu_hit_x() }
+// tokui_hit_y: C ABI — returns the y of the element under the last hit
+// test.
 export fn tokui_hit_y() -> i64 { ret tu_hit_y() }
+// tokui_hit_w: C ABI — returns the width of the element under the last
+// hit test.
 export fn tokui_hit_w() -> i64 { ret tu_hit_w() }
+// tokui_hit_h: C ABI — returns the height of the element under the
+// last hit test.
 export fn tokui_hit_h() -> i64 { ret tu_hit_h() }
+// tokui_hit_depth: C ABI — returns the tree depth of the element under
+// the last hit test.
 export fn tokui_hit_depth() -> i64 { ret tu_hit_depth() }
+// tokui_focus_count: C ABI — returns how many elements can take
+// keyboard focus.
+// UI: focus elements.
 export fn tokui_focus_count() -> i64 { ret tu_focus_count() }
+// tokui_focus_node: C ABI — returns the node index of a focusable
+// element.
+// UI: focus elements.
 export fn tokui_focus_node(i:i64) -> i64 {
   ret tu_focus_node(i)
 }
+// tokui_focus_id_addr: C ABI — focuses the id address.
+// UI: focus elements.
 export fn tokui_focus_id_addr(i:i64) -> i64 {
   ret addr(tu_focus_id(i))
 }
+// tokui_focus_id_len: C ABI — focuses the id length.
+// UI: focus elements.
 export fn tokui_focus_id_len(i:i64) -> i64 {
   ret len(tu_focus_id(i))
 }
+// tokui_focus_kind_addr: C ABI — focuses the kind address.
+// UI: focus elements.
 export fn tokui_focus_kind_addr(i:i64) -> i64 {
   ret addr(tu_focus_kind(i))
 }
+// tokui_focus_kind_len: C ABI — focuses the kind length.
+// UI: focus elements.
 export fn tokui_focus_kind_len(i:i64) -> i64 {
   ret len(tu_focus_kind(i))
 }
 // Keyboard navigation: wrapping next/prev over the focus
 // order (cur=-1 enters at 0 / last; no focusables -> -1)
 // and focus index lookup by id= (-1 = not focusable).
+// UI: focus elements.
 export fn tokui_focus_next(cur:i64) -> i64 {
   ret tu_focus_next(cur)
 }
+// tokui_focus_prev: C ABI — returns the previous focusable index.
+// UI: focus elements.
 export fn tokui_focus_prev(cur:i64) -> i64 {
   ret tu_focus_prev(cur)
 }
+// tokui_focus_index_of_id: C ABI — focuses the index of id.
+// UI: focus element, addressed by element id.
 export fn tokui_focus_index_of_id(id:[]u8) -> i64 {
   ret tu_focus_index_of_id(id)
 }
@@ -179,15 +264,23 @@ export fn tokui_focus_index_of_id(id:[]u8) -> i64 {
 // are -1 for an unknown/non-scrollable id; scroll_to
 // re-lays-out the current tree and returns 1 ok / 0 no
 // such scrollable node.
+// UI: scroll element, addressed by element id.
 export fn tokui_scroll_max(id:[]u8) -> i64 {
   ret tu_scroll_max(id)
 }
+// tokui_scroll_y: C ABI — returns the scroll offset for an element id.
+// UI: scroll element, addressed by element id.
 export fn tokui_scroll_y(id:[]u8) -> i64 {
   ret tu_scroll_y(id)
 }
+// tokui_scroll_content: C ABI — returns the scrollable content height
+// for an element id.
+// UI: scroll element, addressed by element id.
 export fn tokui_scroll_content(id:[]u8) -> i64 {
   ret tu_scroll_content(id)
 }
+// tokui_scroll_to: C ABI — scrolls an element id to an offset.
+// UI: scroll element, addressed by element id.
 export fn tokui_scroll_to(id:[]u8, y:i64) -> i64 {
   if tu_scroll_to(id, y) { ret 1 }
   ret 0
@@ -196,37 +289,65 @@ export fn tokui_scroll_to(id:[]u8, y:i64) -> i64 {
 // scroll + thumb geometry, caret/selection, context-menu
 // trigger, tooltip hover timing, tree toggle, split
 // ratio, table sort. Unknown/wrong-kind id = -1 / 0.
+// UI: scroll element, addressed by element id.
 export fn tokui_scroll_by(id:[]u8, delta:i64) -> i64 {
   ret tu_scroll_by(id, delta)
 }
+// tokui_scroll_wheel: C ABI — scrolls an element id by mouse-wheel
+// notches.
+// UI: scroll element, addressed by element id.
 export fn tokui_scroll_wheel(id:[]u8, notches:i64) -> i64 {
   ret tu_scroll_wheel(id, notches)
 }
+// tokui_scroll_page: C ABI — scrolls an element id by one page.
+// UI: scroll element, addressed by element id.
 export fn tokui_scroll_page(id:[]u8, dir:i64) -> i64 {
   ret tu_scroll_page(id, dir)
 }
+// tokui_scroll_drag: C ABI — scrolls an element id by a drag delta.
+// UI: scroll drag element, addressed by element id.
 export fn tokui_scroll_drag(id:[]u8, dy:i64) -> i64 {
   ret tu_scroll_drag(id, dy)
 }
+// tokui_scroll_thumb_y: C ABI — returns the scroll thumb y for an
+// element id.
+// UI: scroll thumb element, addressed by element id.
 export fn tokui_scroll_thumb_y(id:[]u8) -> i64 {
   ret tu_scroll_thumb_y(id)
 }
+// tokui_scroll_thumb_h: C ABI — returns the scroll thumb height for an
+// element id.
+// UI: scroll thumb element, addressed by element id.
 export fn tokui_scroll_thumb_h(id:[]u8) -> i64 {
   ret tu_scroll_thumb_h(id)
 }
+// tokui_scroll_to_thumb: C ABI — scrolls an element id so its thumb
+// reaches a y position.
+// UI: scroll thumb element, addressed by element id.
 export fn tokui_scroll_to_thumb(id:[]u8, py:i64) -> i64 {
   ret tu_scroll_to_thumb(id, py)
 }
+// tokui_caret_set: C ABI — sets the text caret.
+// UI: caret element, addressed by element id.
 export fn tokui_caret_set(id:[]u8, caret:i64, sel0:i64,
                            sel1:i64) -> i64 {
   if tu_caret_set(id, caret, sel0, sel1) { ret 1 }
   ret 0
 }
+// tokui_caret: C ABI — returns the text caret for an element id.
+// UI: caret element, addressed by element id.
 export fn tokui_caret(id:[]u8) -> i64 { ret tu_caret(id) }
+// tokui_sel_start: C ABI — starts the selection.
+// UI: element element, addressed by element id.
 export fn tokui_sel_start(id:[]u8) -> i64 {
   ret tu_sel_start(id)
 }
+// tokui_sel_end: C ABI — ends the selection.
+// UI: element element, addressed by element id.
 export fn tokui_sel_end(id:[]u8) -> i64 { ret tu_sel_end(id) }
+// tokui_caret_at: C ABI — returns the text caret at the given
+// position.
+// UI: caret element, addressed by element id.
 export fn tokui_caret_at(id:[]u8, x:i64, y:i64) -> i64 {
   ret tu_caret_at(id, x, y)
 }
@@ -234,56 +355,87 @@ export fn tokui_caret_at(id:[]u8, x:i64, y:i64) -> i64 {
 // visual (RTL-swapped) forms; return new caret byte
 // index or -1. Indices are UTF-8 bytes snapped to
 // cluster boundaries (see tu_caret_set in tokui.tok).
+// UI: caret element, addressed by element id.
 export fn tokui_caret_move(id:[]u8, delta:i64) -> i64 {
   ret tu_caret_move(id, delta)
 }
+// tokui_caret_move_visual: C ABI — returns the text caret move visual-order text for an element id.
+// UI: caret element, addressed by element id.
 export fn tokui_caret_move_visual(id:[]u8,
                                   delta:i64) -> i64 {
   ret tu_caret_move_visual(id, delta)
 }
+// tokui_contextmenu_show: C ABI — shows the context menu.
+// UI: contextmenu element, addressed by element id.
 export fn tokui_contextmenu_show(id:[]u8, x:i64,
                                   y:i64) -> i64 {
   if tu_contextmenu_show(id, x, y) { ret 1 }
   ret 0
 }
+// tokui_contextmenu_hide: C ABI — hides the context menu.
+// UI: contextmenu element, addressed by element id.
 export fn tokui_contextmenu_hide(id:[]u8) -> i64 {
   if tu_contextmenu_hide(id) { ret 1 }
   ret 0
 }
+// tokui_contextmenu_open: C ABI — reports whether the context menu is
+// open (1 yes, 0 no, -1 unknown id).
+// UI: contextmenu element, addressed by element id.
 export fn tokui_contextmenu_open(id:[]u8) -> i64 {
   ret tu_contextmenu_open(id)
 }
+// tokui_hover_begin: C ABI — hovers the begin.
+// UI: hover element, addressed by element id.
 export fn tokui_hover_begin(id:[]u8) -> i64 {
   if tu_hover_begin(id) { ret 1 }
   ret 0
 }
+// tokui_hover_end: C ABI — hovers the end.
+// UI: hover element, addressed by element id.
 export fn tokui_hover_end(id:[]u8) -> i64 {
   if tu_hover_end(id) { ret 1 }
   ret 0
 }
+// tokui_tooltip_visible: C ABI — reports whether the tooltip is
+// visible (1 yes, 0 no, -1 unknown id).
+// UI: tooltip element, addressed by element id.
 export fn tokui_tooltip_visible(id:[]u8) -> i64 {
   ret tu_tooltip_visible(id)
 }
+// tokui_tree_toggle: C ABI — toggles the tree.
+// UI: tree toggle element, addressed by element id.
 export fn tokui_tree_toggle(id:[]u8) -> i64 {
   ret tu_tree_toggle(id)
 }
+// tokui_tree_set: C ABI — sets the tree.
+// UI: tree element, addressed by element id.
 export fn tokui_tree_set(id:[]u8, open:i64) -> i64 {
   if tu_tree_set(id, open) { ret 1 }
   ret 0
 }
+// tokui_split_ratio: C ABI — splits the ratio.
+// UI: split element, addressed by element id.
 export fn tokui_split_ratio(id:[]u8) -> i64 {
   ret tu_split_ratio(id)
 }
+// tokui_split_set: C ABI — splits the setting.
+// UI: split element, addressed by element id.
 export fn tokui_split_set(id:[]u8, ratio:i64) -> i64 {
   if tu_split_set(id, ratio) { ret 1 }
   ret 0
 }
+// tokui_split_dir: C ABI — splits the direction.
+// UI: split element, addressed by element id.
 export fn tokui_split_dir(id:[]u8) -> i64 {
   ret tu_split_dir(id)
 }
+// tokui_split_handle: C ABI — splits the handle.
+// UI: split element, addressed by element id.
 export fn tokui_split_handle(id:[]u8) -> i64 {
   ret tu_split_handle(id)
 }
+// tokui_table_sort: C ABI — sorts the table.
+// UI: table element, addressed by element id.
 export fn tokui_table_sort(id:[]u8, col:i64,
                             desc:i64) -> i64 {
   if tu_table_sort(id, col, desc) { ret 1 }
@@ -292,86 +444,139 @@ export fn tokui_table_sort(id:[]u8, col:i64,
 
 // Round 4: momentum scroll, clipboard/edit, IME seam
 // (see tokui.tok). String getters are (addr, len).
+// UI: scroll element, addressed by element id.
 export fn tokui_scroll_fling(id:[]u8, vel:i64) -> i64 {
   if tu_scroll_fling(id, vel) { ret 1 }
   ret 0
 }
+// tokui_scroll_velocity: C ABI — returns the fling velocity for an
+// element id.
+// UI: scroll element, addressed by element id.
 export fn tokui_scroll_velocity(id:[]u8) -> i64 {
   ret tu_scroll_velocity(id)
 }
+// tokui_scroll_flinging: C ABI — reports whether the scroll is
+// flinging (1 yes, 0 no, -1 unknown id).
+// UI: scroll element, addressed by element id.
 export fn tokui_scroll_flinging(id:[]u8) -> i64 {
   ret tu_scroll_flinging(id)
 }
+// tokui_scroll_stop: C ABI — stops scroll flinging for an element id.
+// UI: scroll element, addressed by element id.
 export fn tokui_scroll_stop(id:[]u8) -> i64 {
   if tu_scroll_stop(id) { ret 1 }
   ret 0
 }
+// tokui_scroll_tick: C ABI — advances scroll fling physics for an
+// element id.
+// UI: scroll element, addressed by element id.
 export fn tokui_scroll_tick(id:[]u8, dt:i64) -> i64 {
   ret tu_scroll_tick(id, dt)
 }
+// tokui_scroll_overscroll: C ABI — reports whether the scroll is
+// overscroll (1 yes, 0 no, -1 unknown id).
+// UI: scroll element, addressed by element id.
 export fn tokui_scroll_overscroll(id:[]u8) -> i64 {
   ret tu_scroll_overscroll(id)
 }
+// tokui_scroll_release: C ABI — releases a scroll drag for an element
+// id.
+// UI: scroll element, addressed by element id.
 export fn tokui_scroll_release(id:[]u8) -> i64 {
   if tu_scroll_release(id) { ret 1 }
   ret 0
 }
+// tokui_clipboard_set: C ABI — sets the clipboard.
 export fn tokui_clipboard_set(text:[]u8) -> i64 {
   ret tu_clipboard_set(text)
 }
+// tokui_clipboard_addr: C ABI — returns the clipboard address.
 export fn tokui_clipboard_addr() -> i64 {
   ret addr(tu_clipboard_get())
 }
+// tokui_clipboard_len: C ABI — returns the clipboard length.
 export fn tokui_clipboard_len() -> i64 {
   ret len(tu_clipboard_get())
 }
+// tokui_clipboard_clear: C ABI — clears the clipboard.
 export fn tokui_clipboard_clear() -> i64 {
   tu_clipboard_clear()
   ret 0
 }
+// tokui_value_addr: C ABI — returns the value address for an element
+// id.
+// UI: element element, addressed by element id.
 export fn tokui_value_addr(id:[]u8) -> i64 {
   ret addr(tu_value(id))
 }
+// tokui_value_len: C ABI — returns the value length for an element id.
+// UI: element element, addressed by element id.
 export fn tokui_value_len(id:[]u8) -> i64 {
   ret len(tu_value(id))
 }
+// tokui_edit_copy: C ABI — copies the text edit.
+// UI: edit element, addressed by element id.
 export fn tokui_edit_copy(id:[]u8) -> i64 {
   ret tu_edit_copy(id)
 }
+// tokui_edit_cut: C ABI — cuts the text edit.
+// UI: edit element, addressed by element id.
 export fn tokui_edit_cut(id:[]u8) -> i64 {
   ret tu_edit_cut(id)
 }
+// tokui_edit_paste: C ABI — pastes the text edit.
+// UI: edit element, addressed by element id.
 export fn tokui_edit_paste(id:[]u8) -> i64 {
   ret tu_edit_paste(id)
 }
+// tokui_edit_insert: C ABI — inserts the text edit.
+// UI: edit element, addressed by element id.
 export fn tokui_edit_insert(id:[]u8, text:[]u8) -> i64 {
   ret tu_edit_insert(id, text)
 }
+// tokui_edit_backspace: C ABI — deletes a character before the caret
+// in the text edit.
+// UI: edit element, addressed by element id.
 export fn tokui_edit_backspace(id:[]u8) -> i64 {
   ret tu_edit_backspace(id)
 }
+// tokui_edit_delete: C ABI — deletes the text edit.
+// UI: edit element, addressed by element id.
 export fn tokui_edit_delete(id:[]u8) -> i64 {
   ret tu_edit_delete(id)
 }
+// tokui_ime_begin: C ABI — begins the IME composition.
+// UI: ime element, addressed by element id.
 export fn tokui_ime_begin(id:[]u8) -> i64 {
   if tu_ime_begin(id) { ret 1 }
   ret 0
 }
+// tokui_ime_update: C ABI — updates the IME composition.
+// UI: ime element, addressed by element id.
 export fn tokui_ime_update(id:[]u8, text:[]u8) -> i64 {
   if tu_ime_update(id, text) { ret 1 }
   ret 0
 }
+// tokui_ime_commit: C ABI — commits the IME composition.
+// UI: ime element, addressed by element id.
 export fn tokui_ime_commit(id:[]u8, text:[]u8) -> i64 {
   ret tu_ime_commit(id, text)
 }
+// tokui_ime_cancel: C ABI — cancels the IME composition.
+// UI: ime element, addressed by element id.
 export fn tokui_ime_cancel(id:[]u8) -> i64 {
   if tu_ime_cancel(id) { ret 1 }
   ret 0
 }
+// tokui_ime_active: C ABI — reports whether the IME composition is
+// active (1 yes, 0 no, -1 unknown id).
+// UI: ime element, addressed by element id.
 export fn tokui_ime_active(id:[]u8) -> i64 {
   ret tu_ime_active(id)
 }
+// tokui_ime_addr: C ABI — returns the IME composition address.
 export fn tokui_ime_addr() -> i64 { ret addr(tu_ime_text()) }
+// tokui_ime_len: C ABI — returns the IME composition length.
 export fn tokui_ime_len() -> i64 { ret len(tu_ime_text()) }
 
 // Drag-and-drop session (see tu_drag_begin in tokui.tok):
@@ -379,81 +584,135 @@ export fn tokui_ime_len() -> i64 { ret len(tu_ime_text()) }
 // returns -1 with no session. String getters are
 // (addr, len) into the node pool / literal, valid until
 // the next compile.
+// UI: drag element, addressed by element id.
 export fn tokui_drag_begin(id:[]u8, x:i64, y:i64) -> i64 {
   if tu_drag_begin(id, x, y) { ret 1 }
   ret 0
 }
+// tokui_drag_begin_at: C ABI — returns the drag begin at the given
+// position.
+// UI: drag elements.
 export fn tokui_drag_begin_at(x:i64, y:i64) -> i64 {
   if tu_drag_begin_at(x, y) { ret 1 }
   ret 0
 }
+// tokui_drag_move: C ABI — scrolls by dragging the move.
+// UI: drag elements.
 export fn tokui_drag_move(x:i64, y:i64) -> i64 {
   ret tu_drag_move(x, y)
 }
+// tokui_drag_drop: C ABI — scrolls by dragging the drop.
+// UI: drag drop elements.
 export fn tokui_drag_drop() -> i64 {
   if tu_drag_drop() { ret 1 }
   ret 0
 }
+// tokui_drag_cancel: C ABI — scrolls by dragging the cancel.
+// UI: drag elements.
 export fn tokui_drag_cancel() -> i64 {
   if tu_drag_cancel() { ret 1 }
   ret 0
 }
+// tokui_drag_apply_reorder: C ABI — scrolls by dragging the apply
+// reorder.
+// UI: drag elements.
 export fn tokui_drag_apply_reorder() -> i64 {
   if tu_drag_apply_reorder() { ret 1 }
   ret 0
 }
+// tokui_drag_active: C ABI — reports whether the drag is active (1
+// yes, 0 no, -1 unknown id).
+// UI: drag elements.
 export fn tokui_drag_active() -> i64 {
   if tu_drag_active() { ret 1 }
   ret 0
 }
+// tokui_drag_source_id_addr: C ABI — scrolls by dragging the source id
+// address.
+// UI: drag elements.
 export fn tokui_drag_source_id_addr() -> i64 {
   ret addr(tu_drag_source_id())
 }
+// tokui_drag_source_id_len: C ABI — scrolls by dragging the source id
+// length.
+// UI: drag elements.
 export fn tokui_drag_source_id_len() -> i64 {
   ret len(tu_drag_source_id())
 }
+// tokui_drag_target_id_addr: C ABI — scrolls by dragging the target id
+// address.
+// UI: drag elements.
 export fn tokui_drag_target_id_addr() -> i64 {
   ret addr(tu_drag_target_id())
 }
+// tokui_drag_target_id_len: C ABI — scrolls by dragging the target id
+// length.
+// UI: drag elements.
 export fn tokui_drag_target_id_len() -> i64 {
   ret len(tu_drag_target_id())
 }
+// tokui_drag_type_addr: C ABI — scrolls by dragging the type address.
+// UI: drag elements.
 export fn tokui_drag_type_addr() -> i64 {
   ret addr(tu_drag_type())
 }
+// tokui_drag_type_len: C ABI — scrolls by dragging the type length.
+// UI: drag elements.
 export fn tokui_drag_type_len() -> i64 {
   ret len(tu_drag_type())
 }
+// tokui_drag_data_addr: C ABI — scrolls by dragging the data address.
+// UI: drag elements.
 export fn tokui_drag_data_addr() -> i64 {
   ret addr(tu_drag_data())
 }
+// tokui_drag_data_len: C ABI — scrolls by dragging the data length.
+// UI: drag elements.
 export fn tokui_drag_data_len() -> i64 {
   ret len(tu_drag_data())
 }
+// tokui_drag_insert_index: C ABI — returns the drag insertion index.
+// UI: drag elements.
 export fn tokui_drag_insert_index() -> i64 {
   ret tu_drag_insert_index()
 }
+// tokui_drop_source_id_addr: C ABI — completes the source id address.
+// UI: drop elements.
 export fn tokui_drop_source_id_addr() -> i64 {
   ret addr(tu_drop_source_id())
 }
+// tokui_drop_source_id_len: C ABI — completes the source id length.
+// UI: drop elements.
 export fn tokui_drop_source_id_len() -> i64 {
   ret len(tu_drop_source_id())
 }
+// tokui_drop_target_id_addr: C ABI — completes the target id address.
+// UI: drop elements.
 export fn tokui_drop_target_id_addr() -> i64 {
   ret addr(tu_drop_target_id())
 }
+// tokui_drop_target_id_len: C ABI — completes the target id length.
+// UI: drop elements.
 export fn tokui_drop_target_id_len() -> i64 {
   ret len(tu_drop_target_id())
 }
+// tokui_drop_type_addr: C ABI — completes the type address.
+// UI: drop elements.
 export fn tokui_drop_type_addr() -> i64 {
   ret addr(tu_drop_type())
 }
+// tokui_drop_type_len: C ABI — completes the type length.
+// UI: drop elements.
 export fn tokui_drop_type_len() -> i64 {
   ret len(tu_drop_type())
 }
+// tokui_drop_data_addr: C ABI — completes the data address.
+// UI: drop elements.
 export fn tokui_drop_data_addr() -> i64 {
   ret addr(tu_drop_data())
 }
+// tokui_drop_data_len: C ABI — completes the data length.
+// UI: drop elements.
 export fn tokui_drop_data_len() -> i64 {
   ret len(tu_drop_data())
 }
@@ -461,12 +720,17 @@ export fn tokui_drop_data_len() -> i64 {
 export fn tokui_text_cells(s:[]u8) -> i64 {
   ret tu_text_cells(s)
 }
+// tokui_text_dir: C ABI — returns the text direction.
 export fn tokui_text_dir(s:[]u8) -> i64 {
   ret tu_text_dir(s)
 }
+// tokui_text_visual_addr: C ABI — returns the text visual-order text
+// address.
 export fn tokui_text_visual_addr(s:[]u8) -> i64 {
   ret addr(tu_text_visual(s))
 }
+// tokui_text_visual_len: C ABI — returns the text visual-order text
+// length.
 export fn tokui_text_visual_len(s:[]u8) -> i64 {
   ret len(tu_text_visual(s))
 }
@@ -475,14 +739,19 @@ export fn tokui_text_visual_len(s:[]u8) -> i64 {
 export fn tokui_text_graphemes(s:[]u8) -> i64 {
   ret tu_text_graphemes(s)
 }
+// tokui_text_grapheme_next: C ABI — returns the text grapheme cluster
+// next.
 export fn tokui_text_grapheme_next(s:[]u8,
                                    i:i64) -> i64 {
   ret tu_text_grapheme_next(s, i)
 }
+// tokui_text_grapheme_prev: C ABI — returns the text grapheme cluster
+// previous.
 export fn tokui_text_grapheme_prev(s:[]u8,
                                    i:i64) -> i64 {
   ret tu_text_grapheme_prev(s, i)
 }
+// tokui_text_grapheme_snap: C ABI — snaps the text grapheme cluster.
 export fn tokui_text_grapheme_snap(s:[]u8,
                                    i:i64) -> i64 {
   ret tu_text_grapheme_snap(s, i)
@@ -496,32 +765,43 @@ export fn tokui_glyph_metrics(w:i64, h:i64, dx:i64,
                               dy:i64) -> i64 {
   ret tu_glyph_metrics(w, h, dx, dy)
 }
+// tokui_glyph_provider_set: C ABI — sets the glyph provider.
 export fn tokui_glyph_provider_set(cp:i64, scale:i64,
                                    metrics:i64,
                                    alpha:[]u8) -> i64 {
   ret tu_glyph_provider_set(cp, scale, metrics, alpha)
 }
+// tokui_glyph_provider_remove: C ABI — removes the glyph provider.
 export fn tokui_glyph_provider_remove(cp:i64,
                                       scale:i64) -> i64 {
   ret tu_glyph_provider_remove(cp, scale)
 }
+// tokui_glyph_provider_clear: C ABI — clears the glyph provider.
 export fn tokui_glyph_provider_clear() -> i64 {
   tu_glyph_provider_clear()
   ret 0
 }
+// tokui_glyph_provider_count: C ABI — returns the glyph provider
+// count.
 export fn tokui_glyph_provider_count() -> i64 {
   ret tu_glyph_provider_count()
 }
+// tokui_glyph_provider_has: C ABI — returns the glyph provider
+// presence.
 export fn tokui_glyph_provider_has(cp:i64,
                                    scale:i64) -> i64 {
   ret tu_glyph_provider_has(cp, scale)
 }
+// tokui_glyph_provider_hits: C ABI — returns the glyph provider hits.
 export fn tokui_glyph_provider_hits() -> i64 {
   ret tu_glyph_provider_hits()
 }
+// tokui_glyph_provider_misses: C ABI — returns the glyph provider
+// misses.
 export fn tokui_glyph_provider_misses() -> i64 {
   ret tu_glyph_provider_misses()
 }
+// tokui_glyph_provider_refresh: C ABI — refreshes the glyph provider.
 export fn tokui_glyph_provider_refresh() -> i64 {
   ret tu_glyph_provider_refresh()
 }
@@ -530,9 +810,11 @@ export fn tokui_glyph_provider_refresh() -> i64 {
 export fn tokui_missing_glyph_count() -> i64 {
   ret tu_missing_glyph_count()
 }
+// tokui_missing_glyph_cp: C ABI — returns the missing glyph codepoint.
 export fn tokui_missing_glyph_cp(i:i64) -> i64 {
   ret tu_missing_glyph_cp(i)
 }
+// tokui_missing_glyph_scale: C ABI — returns the missing glyph scale.
 export fn tokui_missing_glyph_scale(i:i64) -> i64 {
   ret tu_missing_glyph_scale(i)
 }
@@ -541,9 +823,11 @@ export fn tokui_missing_glyph_scale(i:i64) -> i64 {
 export fn tokui_glyph_supported(cp:i64) -> i64 {
   ret tu_glyph_supported(cp)
 }
+// tokui_text_missing: C ABI — returns the text missing.
 export fn tokui_text_missing(s:[]u8) -> i64 {
   ret tu_text_missing(s)
 }
+// tokui_text_shape: C ABI — returns the text shaped text.
 export fn tokui_text_shape(s:[]u8) -> i64 {
   tu_text_shape(s)
   ret g_outn
@@ -553,69 +837,97 @@ export fn tokui_ot_features() -> i64 {
   tu_ot_features()
   ret g_outn
 }
+// tokui_ot_feature_supported: C ABI — reports whether the OpenType
+// feature is supported (1 yes, 0 no, -1 unknown id).
 export fn tokui_ot_feature_supported(tag:[]u8) -> i64 {
   ret tu_ot_feature_supported(tag)
 }
+// tokui_text_kern: C ABI — returns the text kerning adjustment.
 export fn tokui_text_kern(a:i64, b:i64) -> i64 {
   ret tu_text_kern(a, b)
 }
+// tokui_text_ot: C ABI — returns the text OpenType.
 export fn tokui_text_ot(s:[]u8, features:[]u8) -> i64 {
   tu_text_ot(s, features)
   ret g_outn
 }
+// tokui_event_count: C ABI — returns the event count.
 export fn tokui_event_count() -> i64 {
   ret tu_event_count()
 }
+// tokui_event_kind_addr: C ABI — returns the event kind address.
 export fn tokui_event_kind_addr(i:i64) -> i64 {
   ret addr(tu_event_kind(i))
 }
+// tokui_event_kind_len: C ABI — returns the event kind length.
 export fn tokui_event_kind_len(i:i64) -> i64 {
   ret len(tu_event_kind(i))
 }
+// tokui_event_seq: C ABI — returns the event sequence number.
 export fn tokui_event_seq(i:i64) -> i64 {
   ret tu_event_seq(i)
 }
+// tokui_event_source_addr: C ABI — returns the event source address.
 export fn tokui_event_source_addr(i:i64) -> i64 {
   ret addr(tu_event_source(i))
 }
+// tokui_event_source_len: C ABI — returns the event source length.
 export fn tokui_event_source_len(i:i64) -> i64 {
   ret len(tu_event_source(i))
 }
+// tokui_event_target_addr: C ABI — returns the event target address.
 export fn tokui_event_target_addr(i:i64) -> i64 {
   ret addr(tu_event_target(i))
 }
+// tokui_event_target_len: C ABI — returns the event target length.
 export fn tokui_event_target_len(i:i64) -> i64 {
   ret len(tu_event_target(i))
 }
+// tokui_event_text_addr: C ABI — returns the event text address.
 export fn tokui_event_text_addr(i:i64) -> i64 {
   ret addr(tu_event_text(i))
 }
+// tokui_event_text_len: C ABI — returns the event text length.
 export fn tokui_event_text_len(i:i64) -> i64 {
   ret len(tu_event_text(i))
 }
+// tokui_event_assertive: C ABI — reports whether the event is
+// assertive (1 yes, 0 no, -1 unknown id).
 export fn tokui_event_assertive(i:i64) -> i64 {
   ret tu_event_assertive(i)
 }
+// tokui_event_clear: C ABI — clears the event.
 export fn tokui_event_clear() -> i64 {
   tu_event_clear()
   ret 0
 }
+// tokui_announce: C ABI — announces.
+// UI: announce element, addressed by element id.
 export fn tokui_announce(id:[]u8, text:[]u8) -> i64 {
   if tu_announce(id, text) { ret 1 }
   ret 0
 }
+// tokui_live_text_addr: C ABI — returns the live region text address.
 export fn tokui_live_text_addr() -> i64 {
   ret addr(tu_live_text())
 }
+// tokui_live_text_len: C ABI — returns the live region text length.
 export fn tokui_live_text_len() -> i64 {
   ret len(tu_live_text())
 }
+// tokui_live_assertive: C ABI — reports whether the live region is
+// assertive (1 yes, 0 no, -1 unknown id).
 export fn tokui_live_assertive() -> i64 {
   ret tu_live_assertive()
 }
+// tokui_focus_set: C ABI — sets keyboard focus by focusable index.
+// UI: focus elements.
 export fn tokui_focus_set(i:i64) -> i64 {
   ret tu_focus_set(i)
 }
+// tokui_focus_current: C ABI — returns the index of the currently
+// focused element.
+// UI: focus elements.
 export fn tokui_focus_current() -> i64 {
   ret tu_focus_current()
 }
@@ -623,64 +935,99 @@ export fn tokui_focus_current() -> i64 {
 // tokui.tok): pointer hover/pressed/focus paint, overlay
 // stack + Escape, accelerator registry, unified tu_key.
 // Pointer calls return 1 when the scene changed.
+// UI: pointer elements.
 export fn tokui_pointer_move(x:i64, y:i64) -> i64 {
   if tu_pointer_move(x, y) { ret 1 }
   ret 0
 }
+// tokui_pointer_down: C ABI — handles a pointer press on the pointer.
+// UI: pointer elements.
 export fn tokui_pointer_down(x:i64, y:i64) -> i64 {
   if tu_pointer_down(x, y) { ret 1 }
   ret 0
 }
+// tokui_pointer_up: C ABI — handles a pointer release on the pointer.
+// UI: pointer elements.
 export fn tokui_pointer_up(x:i64, y:i64) -> i64 {
   if tu_pointer_up(x, y) { ret 1 }
   ret 0
 }
+// tokui_pointer_leave: C ABI — handles the pointer leaving the window.
+// UI: pointer elements.
 export fn tokui_pointer_leave() -> i64 {
   if tu_pointer_leave() { ret 1 }
   ret 0
 }
+// tokui_hover_id_addr: C ABI — hovers the id address.
+// UI: hover elements.
 export fn tokui_hover_id_addr() -> i64 {
   ret addr(tu_hover_id())
 }
+// tokui_hover_id_len: C ABI — hovers the id length.
+// UI: hover elements.
 export fn tokui_hover_id_len() -> i64 {
   ret len(tu_hover_id())
 }
+// tokui_pressed_id_addr: C ABI — returns the pressed element id
+// address.
 export fn tokui_pressed_id_addr() -> i64 {
   ret addr(tu_pressed_id())
 }
+// tokui_pressed_id_len: C ABI — returns the pressed element id length.
 export fn tokui_pressed_id_len() -> i64 {
   ret len(tu_pressed_id())
 }
+// tokui_focused_id_addr: C ABI — returns the focused element id
+// address.
 export fn tokui_focused_id_addr() -> i64 {
   ret addr(tu_focused_id())
 }
+// tokui_focused_id_len: C ABI — returns the focused element id length.
 export fn tokui_focused_id_len() -> i64 {
   ret len(tu_focused_id())
 }
+// tokui_focus_set_id: C ABI — focuses the setting id.
+// UI: focus element, addressed by element id.
 export fn tokui_focus_set_id(id:[]u8) -> i64 {
   if tu_focus_set_id(id) { ret 1 }
   ret 0
 }
+// tokui_focus_advance: C ABI — moves keyboard focus forward or
+// backward.
+// UI: focus elements.
 export fn tokui_focus_advance(dir:i64) -> i64 {
   ret tu_focus_advance(dir)
 }
+// tokui_overlay_open: C ABI — reports whether the overlay is open (1
+// yes, 0 no, -1 unknown id).
+// UI: overlay element, addressed by element id.
 export fn tokui_overlay_open(id:[]u8) -> i64 {
   if tu_overlay_open(id) { ret 1 }
   ret 0
 }
+// tokui_overlay_close: C ABI — closes the overlay.
+// UI: overlay element, addressed by element id.
 export fn tokui_overlay_close(id:[]u8) -> i64 {
   if tu_overlay_close(id) { ret 1 }
   ret 0
 }
+// tokui_overlay_is_open: C ABI — reports whether the overlay is is
+// open (1 yes, 0 no, -1 unknown id).
+// UI: overlay element, addressed by element id.
 export fn tokui_overlay_is_open(id:[]u8) -> i64 {
   ret tu_overlay_is_open(id)
 }
+// tokui_overlay_count: C ABI — returns the overlay count.
 export fn tokui_overlay_count() -> i64 {
   ret tu_overlay_count()
 }
+// tokui_overlay_top_addr: C ABI — returns the overlay top element
+// address.
 export fn tokui_overlay_top_addr() -> i64 {
   ret addr(tu_overlay_top_id())
 }
+// tokui_overlay_top_len: C ABI — returns the overlay top element
+// length.
 export fn tokui_overlay_top_len() -> i64 {
   ret len(tu_overlay_top_id())
 }
@@ -690,9 +1037,13 @@ export fn tokui_escape() -> i64 {
   if len(tu_escape()) > 0 { ret 1 }
   ret 0
 }
+// tokui_last_escape_addr: C ABI — returns the last escape target
+// address.
 export fn tokui_last_escape_addr() -> i64 {
   ret addr(tu_last_escape_id())
 }
+// tokui_last_escape_len: C ABI — returns the last escape target
+// length.
 export fn tokui_last_escape_len() -> i64 {
   ret len(tu_last_escape_id())
 }
@@ -701,22 +1052,43 @@ export fn tokui_last_escape_len() -> i64 {
 // are -1 unknown/wrong kind, 0 closed, 1 open; side is
 // 0 top, 1 bottom, 2 left, 3 right (effective placed
 // side while open).
+// UI: popover element, addressed by element id.
 export fn tokui_popover_open(id:[]u8) -> i64 {
   ret tu_popover_open(id)
 }
+// tokui_popover_side: C ABI — returns the popover side for an element
+// id.
+// UI: popover element, addressed by element id.
 export fn tokui_popover_side(id:[]u8) -> i64 {
   ret tu_popover_side(id)
 }
+// tokui_popover_toggle: C ABI — toggles the popover.
+// UI: popover toggle element, addressed by element id.
 export fn tokui_popover_toggle(id:[]u8) -> i64 {
   if tu_popover_toggle(id) { ret 1 }
   ret 0
 }
+// tokui_drawer_open: C ABI — reports whether the drawer is open (1
+// yes, 0 no, -1 unknown id).
+// UI: drawer element, addressed by element id.
+export fn tokui_drawer_open(id:[]u8) -> i64 {
+  ret tu_drawer_open(id)
+}
+// tokui_drawer_toggle: C ABI — toggles the drawer.
+// UI: drawer toggle element, addressed by element id.
+export fn tokui_drawer_toggle(id:[]u8) -> i64 {
+  if tu_drawer_toggle(id) { ret 1 }
+  ret 0
+}
 // Native tab selection (for= page swaps) and in-place
 // node text replacement for status/toast lines.
+// UI: tab select element, addressed by element id.
 export fn tokui_tab_select(id:[]u8) -> i64 {
   if tu_tab_select(id) { ret 1 }
   ret 0
 }
+// tokui_set_text: C ABI — returns the setting text.
+// UI: element element, addressed by element id.
 export fn tokui_set_text(id:[]u8, text:[]u8) -> i64 {
   if tu_set_text(id, text) { ret 1 }
   ret 0
@@ -724,69 +1096,110 @@ export fn tokui_set_text(id:[]u8, text:[]u8) -> i64 {
 // Widget promotions: accordion section state/toggle,
 // integer stepper value/can/set/step/input, richtext
 // plain text/copy. Accordion ids name a section.
+// UI: accordion element, addressed by element id.
 export fn tokui_accordion_open(id:[]u8) -> i64 {
   ret tu_accordion_open(id)
 }
+// tokui_accordion_toggle: C ABI — toggles the accordion section.
+// UI: accordion toggle element, addressed by element id.
 export fn tokui_accordion_toggle(id:[]u8) -> i64 {
   if tu_accordion_toggle(id) { ret 1 }
   ret 0
 }
+// tokui_accordion_set: C ABI — sets the accordion section.
+// UI: accordion element, addressed by element id.
 export fn tokui_accordion_set(id:[]u8, open:i64) -> i64 {
   if tu_accordion_set(id, open != 0) { ret 1 }
   ret 0
 }
+// tokui_stepper_value: C ABI — returns the stepper value.
+// UI: stepper element, addressed by element id.
 export fn tokui_stepper_value(id:[]u8) -> i64 {
   ret tu_stepper_value(id)
 }
+// tokui_stepper_can: C ABI — reports whether the stepper is can (1
+// yes, 0 no, -1 unknown id).
+// UI: stepper element, addressed by element id.
 export fn tokui_stepper_can(id:[]u8, dir:i64) -> i64 {
   ret tu_stepper_can(id, dir)
 }
+// tokui_stepper_set: C ABI — sets the stepper.
+// UI: stepper element, addressed by element id.
 export fn tokui_stepper_set(id:[]u8, value:i64) -> i64 {
   if tu_stepper_set(id, value) { ret 1 }
   ret 0
 }
+// tokui_stepper_step: C ABI — steps the stepper.
+// UI: stepper element, addressed by element id.
 export fn tokui_stepper_step(id:[]u8, dir:i64) -> i64 {
   if tu_stepper_step(id, dir) { ret 1 }
   ret 0
 }
+// tokui_stepper_input: C ABI — applies typed input to the stepper.
+// UI: stepper input element, addressed by element id.
 export fn tokui_stepper_input(id:[]u8, text:[]u8) -> i64 {
   if tu_stepper_input(id, text) { ret 1 }
   ret 0
 }
+// tokui_richtext_text_addr: C ABI — returns the address of the rich-
+// text content in the output buffer.
+// UI: richtext element, addressed by element id.
 export fn tokui_richtext_text_addr(id:[]u8) -> i64 {
   ret addr(tu_richtext_text(id))
 }
+// tokui_richtext_text_len: C ABI — returns the byte length of the
+// rich-text content.
+// UI: richtext element, addressed by element id.
 export fn tokui_richtext_text_len(id:[]u8) -> i64 {
   ret len(tu_richtext_text(id))
 }
+// tokui_richtext_copy: C ABI — copies the rich text.
+// UI: richtext element, addressed by element id.
 export fn tokui_richtext_copy(id:[]u8) -> i64 {
   if tu_richtext_copy(id) { ret 1 }
   ret 0
 }
+// tokui_select_open: C ABI — reports whether the select element is
+// open (1 yes, 0 no, -1 unknown id).
+// UI: select element, addressed by element id.
 export fn tokui_select_open(id:[]u8) -> i64 {
   ret tu_select_open(id)
 }
+// tokui_select_index: C ABI — returns the selected index for a select
+// element id.
+// UI: select element, addressed by element id.
 export fn tokui_select_index(id:[]u8) -> i64 {
   ret tu_select_index(id)
 }
+// tokui_select_value_addr: C ABI — selects the value address.
+// UI: select element, addressed by element id.
 export fn tokui_select_value_addr(id:[]u8) -> i64 {
   ret addr(tu_select_value(id))
 }
+// tokui_select_value_len: C ABI — selects the value length.
+// UI: select element, addressed by element id.
 export fn tokui_select_value_len(id:[]u8) -> i64 {
   ret len(tu_select_value(id))
 }
+// tokui_select_pick: C ABI — picks an option by index in a select
+// element id.
+// UI: select element, addressed by element id.
 export fn tokui_select_pick(id:[]u8, idx:i64) -> i64 {
   if tu_select_pick(id, idx) { ret 1 }
   ret 0
 }
+// tokui_select_pick_value: C ABI — picks an option by value in a select element id.
+// UI: select element, addressed by element id.
 export fn tokui_select_pick_value(id:[]u8,
                                  value:[]u8) -> i64 {
   if tu_select_pick_value(id, value) { ret 1 }
   ret 0
 }
+// tokui_modal_id_addr: C ABI — returns the modal dialog id address.
 export fn tokui_modal_id_addr() -> i64 {
   ret addr(tu_modal_id())
 }
+// tokui_modal_id_len: C ABI — returns the modal dialog id length.
 export fn tokui_modal_id_len() -> i64 {
   ret len(tu_modal_id())
 }
@@ -796,54 +1209,86 @@ export fn tokui_accel_register(chord:[]u8,
                                action:[]u8) -> i64 {
   ret tu_accel_register(chord, action)
 }
+// tokui_accel_unregister: C ABI — unregisters the keyboard
+// accelerator.
 export fn tokui_accel_unregister(chord:[]u8) -> i64 {
   if tu_accel_unregister(chord) { ret 1 }
   ret 0
 }
+// tokui_accel_dispatch: C ABI — dispatches the keyboard accelerator.
 export fn tokui_accel_dispatch(chord:[]u8) -> i64 {
   if tu_accel_dispatch(chord) { ret 1 }
   ret 0
 }
+// tokui_accel_action_addr: C ABI — returns the keyboard accelerator
+// action address.
 export fn tokui_accel_action_addr() -> i64 {
   ret addr(tu_accel_action())
 }
+// tokui_accel_action_len: C ABI — returns the keyboard accelerator
+// action length.
 export fn tokui_accel_action_len() -> i64 {
   ret len(tu_accel_action())
 }
+// tokui_accel_count: C ABI — returns the keyboard accelerator count.
 export fn tokui_accel_count() -> i64 { ret tu_accel_count() }
+// tokui_accel_clear: C ABI — clears the keyboard accelerator.
 export fn tokui_accel_clear() -> i64 {
   tu_accel_clear()
   ret 0
 }
+// tokui_accel_chord_addr: C ABI — returns the keyboard accelerator key
+// chord address.
 export fn tokui_accel_chord_addr(i:i64) -> i64 {
   ret addr(tu_accel_chord(i))
 }
+// tokui_accel_chord_len: C ABI — returns the keyboard accelerator key
+// chord length.
 export fn tokui_accel_chord_len(i:i64) -> i64 {
   ret len(tu_accel_chord(i))
 }
+// tokui_accel_action_at_addr: C ABI — returns the keyboard accelerator
+// action position address.
 export fn tokui_accel_action_at_addr(i:i64) -> i64 {
   ret addr(tu_accel_action_at(i))
 }
+// tokui_accel_action_at_len: C ABI — returns the keyboard accelerator
+// action position length.
 export fn tokui_accel_action_at_len(i:i64) -> i64 {
   ret len(tu_accel_action_at(i))
 }
 // Unified key route: 2 overlay closed, 1 accelerator,
 // 3 focus moved, 4 select popup key, 0 unhandled,
 // -1 invalid chord.
+// UI: key elements.
 export fn tokui_key(chord:[]u8) -> i64 {
   ret tu_key(chord)
 }
+// tokui_out_addr: C ABI — appends the address to the output buffer.
 export fn tokui_out_addr() -> i64 { ret addr(g_out) }
+// tokui_error_addr: C ABI — returns the error message address.
 export fn tokui_error_addr() -> i64 { ret addr(g_tu_err) }
+// tokui_error_len: C ABI — returns the error message length.
 export fn tokui_error_len() -> i64 { ret len(g_tu_err) }
+// tokui_error_line: C ABI — returns the error message protocol line.
 export fn tokui_error_line() -> i64 { ret tu_error_line() }
+// tokui_nodes: C ABI — returns the node count for an element.
 export fn tokui_nodes() -> i64 { ret tu_nodes() }
+// tokui_scene_ops: C ABI — returns how many scene operations the
+// current frame has.
 export fn tokui_scene_ops() -> i64 { ret tu_scene_ops() }
+// tokui_draw_ops: C ABI — returns how many draw operations the current
+// frame has.
 export fn tokui_draw_ops() -> i64 { ret tu_draw_ops() }
+// tokui_atlas_glyphs: C ABI — returns the glyph atlas glyphs.
 export fn tokui_atlas_glyphs() -> i64 { ret tu_atlas_glyphs() }
+// tokui_images: C ABI — returns the image count.
 export fn tokui_images() -> i64 { ret tu_images() }
+// tokui_image_w: C ABI — returns the image width.
 export fn tokui_image_w(i:i64) -> i64 { ret tu_image_w(i) }
+// tokui_image_h: C ABI — returns the image height.
 export fn tokui_image_h(i:i64) -> i64 { ret tu_image_h(i) }
+// tokui_image_alpha: C ABI — returns the image alpha.
 export fn tokui_image_alpha(i:i64) -> i64 {
   ret tu_image_alpha(i)
 }
@@ -851,9 +1296,11 @@ export fn tokui_image_alpha(i:i64) -> i64 {
 export fn tokui_image_frames(i:i64) -> i64 {
   ret tu_image_frames(i)
 }
+// tokui_image_duration: C ABI — returns the image frame duration.
 export fn tokui_image_duration(i:i64) -> i64 {
   ret tu_image_duration(i)
 }
+// tokui_image_loop: C ABI — loops over the image.
 export fn tokui_image_loop(i:i64) -> i64 {
   ret tu_image_loop(i)
 }
@@ -865,9 +1312,11 @@ export fn tokui_image_frame(i:i64) -> i64 {
 export fn tokui_image_colour(i:i64) -> i64 {
   ret tu_image_colour(i)
 }
+// tokui_image_gamma: C ABI — returns the image gamma.
 export fn tokui_image_gamma(i:i64) -> i64 {
   ret tu_image_gamma(i)
 }
+// tokui_image_intent: C ABI — returns the image rendering intent.
 export fn tokui_image_intent(i:i64) -> i64 {
   ret tu_image_intent(i)
 }
@@ -875,72 +1324,105 @@ export fn tokui_image_intent(i:i64) -> i64 {
 export fn tokui_image_format(i:i64) -> i64 {
   ret tu_image_format(i)
 }
+// tokui_image_format_name_addr: C ABI — returns the image image format
+// name address.
 export fn tokui_image_format_name_addr(i:i64) -> i64 {
   ret addr(tu_image_format_name(i))
 }
+// tokui_image_format_name_len: C ABI — returns the image image format
+// name length.
 export fn tokui_image_format_name_len(i:i64) -> i64 {
   ret len(tu_image_format_name(i))
 }
+// tokui_viewport_w: C ABI — returns the viewport width.
 export fn tokui_viewport_w() -> i64 { ret tu_viewport_w() }
+// tokui_viewport_h: C ABI — returns the viewport height.
 export fn tokui_viewport_h() -> i64 { ret tu_viewport_h() }
+// tokui_tdl_version: C ABI — returns the version of the draw list.
 export fn tokui_tdl_version() -> i64 { ret tu_tdl_version() }
 // arena bytes in use inside the library object: hosts and
 // tests can prove long sessions do not grow it
 export fn tokui_arena_used() -> i64 { ret arena_mark() }
 
+// tokui_comp_begin: C ABI — begins the composite.
 export fn tokui_comp_begin(w:i64, h:i64) -> i64 {
   if tu_comp_begin(w, h) { ret 1 }
   ret 0
 }
+// tokui_comp_region: C ABI — sets the composite clip region.
 export fn tokui_comp_region(x:i64, y:i64, w:i64, h:i64) -> i64 {
   tu_comp_region(x, y, w, h)
   ret 0
 }
+// tokui_comp_layer: C ABI — returns the composite layer.
 export fn tokui_comp_layer(label:[]u8, data:[]u8) -> i64 {
   if tu_comp_layer(label, data) { ret 1 }
   ret 0
 }
+// tokui_comp_rect: C ABI — returns the composite rectangle.
 export fn tokui_comp_rect(kind:i64, col:i64, alpha:i64,
                           rad:i64, width:i64) -> i64 {
   if tu_comp_rect(kind, col, alpha, rad, width) { ret 1 }
   ret 0
 }
+// tokui_comp_finish: C ABI — finishes the composite.
 export fn tokui_comp_finish() -> i64 {
   if tu_comp_finish() { ret 1 }
   ret 0
 }
+// tokui_comp_out_len: C ABI — returns the composite text length.
 export fn tokui_comp_out_len() -> i64 { ret g_outn }
+// tokui_comp_error_addr: C ABI — returns the composite error message
+// address.
 export fn tokui_comp_error_addr() -> i64 { ret addr(g_cp_err) }
+// tokui_comp_error_len: C ABI — returns the composite error message
+// length.
 export fn tokui_comp_error_len() -> i64 { ret len(g_cp_err) }
+// tokui_comp_error_label_addr: C ABI — returns the composite error
+// message label address.
 export fn tokui_comp_error_label_addr() -> i64 {
   ret addr(g_cp_err_label)
 }
+// tokui_comp_error_label_len: C ABI — returns the composite error
+// message label length.
 export fn tokui_comp_error_label_len() -> i64 {
   ret len(g_cp_err_label)
 }
+// tokui_comp_layers: C ABI — returns the composite layer count.
 export fn tokui_comp_layers() -> i64 { ret tu_comp_layers() }
+// tokui_comp_ops: C ABI — returns the composite draw operations.
 export fn tokui_comp_ops() -> i64 { ret tu_comp_ops() }
+// tokui_comp_images: C ABI — returns the composite image count.
 export fn tokui_comp_images() -> i64 { ret tu_comp_images() }
+// tokui_comp_atlas_w: C ABI — returns the composite glyph atlas width.
 export fn tokui_comp_atlas_w() -> i64 { ret tu_comp_atlas_w() }
+// tokui_comp_atlas_h: C ABI — returns the composite glyph atlas
+// height.
 export fn tokui_comp_atlas_h() -> i64 { ret tu_comp_atlas_h() }
+// tokui_stage_scene: C ABI — stages the scene.
 export fn tokui_stage_scene(n:i64) -> i64 {
   if tu_stage_scene_from_out(n) { ret 1 }
   ret 0
 }
+// tokui_commit_staged: C ABI — commits the staged.
 export fn tokui_commit_staged(slot:i64, scenelen:i64,
                               tdllen:i64) -> i64 {
   if tu_commit_staged(slot, scenelen, tdllen) { ret 1 }
   ret 0
 }
+// tokui_stored_scene_addr: C ABI — returns the stored scene address.
 export fn tokui_stored_scene_addr(slot:i64) -> i64 {
   ret addr(tu_stored_scene(slot))
 }
+// tokui_stored_scene_len: C ABI — returns the stored scene length.
 export fn tokui_stored_scene_len(slot:i64) -> i64 {
   ret len(tu_stored_scene(slot))
 }
+// tokui_stored_tdl_len: C ABI — returns the stored draw list length.
 export fn tokui_stored_tdl_len(slot:i64) -> i64 {
   ret len(tu_stored_tdl(slot))
 }
+// tokui_comp_layer_stored: C ABI — returns the composite layer stored.
 export fn tokui_comp_layer_stored(slot:i64,
                                   label:[]u8) -> i64 {
   if tu_comp_layer_stored(slot, label) { ret 1 }
@@ -956,148 +1438,217 @@ export fn tokui_comp_layer_stored(slot:i64,
 export fn tokui_host_caps_set(bits:i64) -> i64 {
   ret tu_host_caps_set(bits)
 }
+// tokui_host_caps: C ABI — returns the host capabilities.
 export fn tokui_host_caps() -> i64 { ret tu_host_caps() }
+// tokui_fullscreen_request: C ABI — requests the full screen.
 export fn tokui_fullscreen_request(on:i64,
                                    output:i64) -> i64 {
   ret tu_host_fullscreen_request(on, output)
 }
+// tokui_fullscreen_state: C ABI — returns the full screen state.
 export fn tokui_fullscreen_state() -> i64 {
   ret tu_host_fullscreen_state()
 }
+// tokui_fullscreen_output: C ABI — returns the full screen output
+// display.
 export fn tokui_fullscreen_output() -> i64 {
   ret tu_host_fullscreen_output()
 }
+// tokui_fullscreen_pending: C ABI — reports whether the full screen is
+// pending (1 yes, 0 no, -1 unknown id).
 export fn tokui_fullscreen_pending() -> i64 {
   ret tu_host_fullscreen_pending()
 }
+// tokui_fullscreen_pending_output: C ABI — returns the full screen
+// pending command output display.
 export fn tokui_fullscreen_pending_output() -> i64 {
   ret tu_host_fullscreen_pending_output()
 }
+// tokui_fullscreen_report: C ABI — reports the full screen.
 export fn tokui_fullscreen_report(state:i64,
                                   output:i64) -> i64 {
   ret tu_host_fullscreen_report(state, output)
 }
+// tokui_outputs_reset: C ABI — resets the outputs.
 export fn tokui_outputs_reset() -> i64 {
   tu_host_outputs_reset()
   ret 0
 }
+// tokui_output_add: C ABI — adds the output display.
+// UI: output element, addressed by element id.
 export fn tokui_output_add(id:i64, x:i64, y:i64, w:i64,
                            h:i64,
                            scale_milli:i64) -> i64 {
   ret tu_host_output_add(id, x, y, w, h, scale_milli)
 }
+// tokui_output_flags: C ABI — returns the output display flags for an element id.
+// UI: output element, addressed by element id.
 export fn tokui_output_flags(id:i64, primary:i64,
                              current:i64) -> i64 {
   ret tu_host_output_flags(id, primary, current)
 }
+// tokui_output_work: C ABI — returns the output display work for an element id.
+// UI: output element, addressed by element id.
 export fn tokui_output_work(id:i64, x:i64, y:i64,
                             w:i64, h:i64) -> i64 {
   ret tu_host_output_work(id, x, y, w, h)
 }
+// tokui_output_name_set: C ABI — sets the output display name.
+// UI: output element, addressed by element id.
 export fn tokui_output_name_set(id:i64,
                                 name:[]u8) -> i64 {
   ret tu_host_output_name_set(id, name)
 }
+// tokui_output_count: C ABI — returns the output display count.
 export fn tokui_output_count() -> i64 {
   ret tu_host_output_count()
 }
+// tokui_output_field: C ABI — returns the output display field.
 export fn tokui_output_field(i:i64, field:i64) -> i64 {
   ret tu_host_output_field(i, field)
 }
+// tokui_output_name_addr: C ABI — returns the output display name
+// address.
 export fn tokui_output_name_addr(i:i64) -> i64 {
   ret addr(tu_host_output_name(i))
 }
+// tokui_output_name_len: C ABI — returns the output display name
+// length.
 export fn tokui_output_name_len(i:i64) -> i64 {
   ret len(tu_host_output_name(i))
 }
+// tokui_output_at: C ABI — returns the output display at the given
+// position.
 export fn tokui_output_at(x:i64, y:i64) -> i64 {
   ret tu_host_output_at(x, y)
 }
+// tokui_output_pick: C ABI — picks the output display.
+// UI: output elements.
 export fn tokui_output_pick(x:i64, y:i64, w:i64,
                             h:i64) -> i64 {
   ret tu_host_output_pick(x, y, w, h)
 }
+// tokui_placement_report: C ABI — reports the placement.
 export fn tokui_placement_report(x:i64, y:i64, w:i64,
                                  h:i64, output:i64,
                                  scale_milli:i64) -> i64 {
   ret tu_host_placement_report(x, y, w, h, output,
                                scale_milli)
 }
+// tokui_placement_flags: C ABI — returns the placement flags.
 export fn tokui_placement_flags(has_position:i64,
                                 fullscreen:i64) -> i64 {
   ret tu_host_placement_flags(has_position, fullscreen)
 }
+// tokui_placement_field: C ABI — returns the placement field.
 export fn tokui_placement_field(field:i64) -> i64 {
   ret tu_host_placement_field(field)
 }
+// tokui_window_output: C ABI — returns the window output display.
 export fn tokui_window_output() -> i64 {
   ret tu_host_window_output()
 }
+// tokui_file_dialog_stage: C ABI — stages the file dialog.
 export fn tokui_file_dialog_stage(field:i64,
                                   value:[]u8) -> i64 {
   ret tu_host_file_dialog_stage(field, value)
 }
+// tokui_file_dialog_request: C ABI — requests the file dialog.
 export fn tokui_file_dialog_request(kind:i64,
                                     multiple:i64) -> i64 {
   ret tu_host_file_dialog_request(kind, multiple)
 }
+// tokui_file_dialog_pending: C ABI — reports whether the file dialog
+// is pending (1 yes, 0 no, -1 unknown id).
 export fn tokui_file_dialog_pending() -> i64 {
   ret tu_host_file_dialog_pending()
 }
+// tokui_file_dialog_kind: C ABI — returns the file dialog kind.
 export fn tokui_file_dialog_kind() -> i64 {
   ret tu_host_file_dialog_kind()
 }
+// tokui_file_dialog_multiple: C ABI — reports whether the file dialog
+// is multiple (1 yes, 0 no, -1 unknown id).
 export fn tokui_file_dialog_multiple() -> i64 {
   ret tu_host_file_dialog_multiple()
 }
+// tokui_file_dialog_title_addr: C ABI — returns the file dialog title
+// address.
 export fn tokui_file_dialog_title_addr() -> i64 {
   ret addr(tu_host_file_dialog_title())
 }
+// tokui_file_dialog_title_len: C ABI — returns the file dialog title
+// length.
 export fn tokui_file_dialog_title_len() -> i64 {
   ret len(tu_host_file_dialog_title())
 }
+// tokui_file_dialog_dir_addr: C ABI — returns the file dialog
+// direction address.
 export fn tokui_file_dialog_dir_addr() -> i64 {
   ret addr(tu_host_file_dialog_dir())
 }
+// tokui_file_dialog_dir_len: C ABI — returns the file dialog direction
+// length.
 export fn tokui_file_dialog_dir_len() -> i64 {
   ret len(tu_host_file_dialog_dir())
 }
+// tokui_file_dialog_name_addr: C ABI — returns the file dialog name
+// address.
 export fn tokui_file_dialog_name_addr() -> i64 {
   ret addr(tu_host_file_dialog_name())
 }
+// tokui_file_dialog_name_len: C ABI — returns the file dialog name
+// length.
 export fn tokui_file_dialog_name_len() -> i64 {
   ret len(tu_host_file_dialog_name())
 }
+// tokui_file_dialog_filters_addr: C ABI — returns the file dialog file
+// filters address.
 export fn tokui_file_dialog_filters_addr() -> i64 {
   ret addr(tu_host_file_dialog_filters())
 }
+// tokui_file_dialog_filters_len: C ABI — returns the file dialog file
+// filters length.
 export fn tokui_file_dialog_filters_len() -> i64 {
   ret len(tu_host_file_dialog_filters())
 }
+// tokui_file_dialog_path_add: C ABI — adds the file dialog path.
 export fn tokui_file_dialog_path_add(path:[]u8) -> i64 {
   ret tu_host_file_dialog_path_add(path)
 }
+// tokui_file_dialog_result: C ABI — returns the file dialog result for an element id.
+// UI: file dialog element, addressed by element id.
 export fn tokui_file_dialog_result(id:i64,
                                    code:i64) -> i64 {
   ret tu_host_file_dialog_result(id, code)
 }
+// tokui_file_dialog_result_code: C ABI — returns the file dialog
+// result code.
 export fn tokui_file_dialog_result_code() -> i64 {
   ret tu_host_file_dialog_result_code()
 }
+// tokui_file_dialog_result_count: C ABI — returns the file dialog
+// result count.
 export fn tokui_file_dialog_result_count() -> i64 {
   ret tu_host_file_dialog_result_count()
 }
+// tokui_file_dialog_result_path_addr: C ABI — returns the file dialog
+// result path address.
 export fn tokui_file_dialog_result_path_addr(
     i:i64) -> i64 {
   ret addr(tu_host_file_dialog_result_path(i))
 }
+// tokui_file_dialog_result_path_len: C ABI — returns the file dialog
+// result path length.
 export fn tokui_file_dialog_result_path_len(
     i:i64) -> i64 {
   ret len(tu_host_file_dialog_result_path(i))
 }
+// tokui_file_dialog_clear: C ABI — clears the file dialog.
 export fn tokui_file_dialog_clear() -> i64 {
   ret tu_host_file_dialog_clear()
 }
+// tokui_host_seam_reset: C ABI — resets the host seam.
 export fn tokui_host_seam_reset() -> i64 {
   tu_host_seam_reset()
   ret 0

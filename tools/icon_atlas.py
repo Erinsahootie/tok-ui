@@ -29,6 +29,7 @@ LEVELS = [("wifi", [0, 25, 50, 75, 100]),
           ("signal", [0, 25, 50, 75, 100])]
 
 def entries():
+    """Returns the icon atlas entries UI: icon elements in the atlas."""
     out = [(i, n, ALIASES[n], None) for i, n in enumerate(ICONS)]
     nid = len(ICONS)
     for name, levels in LEVELS:
@@ -39,6 +40,7 @@ def entries():
     return out
 
 def glyph_alpha(tokui, name, level, size, tmp):
+    """Returns the alpha coverage of an icon glyph pixel UI: icon glyph coverage."""
     src = f"icon {name} w={size} h={size}"
     if level is not None:
         src += f" level={level}"
@@ -57,7 +59,9 @@ def glyph_alpha(tokui, name, level, size, tmp):
     return alpha
 
 def write_png(path, w, h, alpha):
+    """Writes the icon atlas as a PNG file."""
     def chunk(tag, body):
+        """Builds one PNG chunk with its CRC."""
         return (struct.pack(">I", len(body)) + tag + body
                 + struct.pack(">I",
                               zlib.crc32(tag + body) & 0xffffffff))
@@ -71,6 +75,7 @@ def write_png(path, w, h, alpha):
     open(path, "wb").write(png)
 
 def main():
+    """Program entry point."""
     ap = argparse.ArgumentParser()
     ap.add_argument("--size", type=int, default=24, choices=(20, 24))
     ap.add_argument("--pad", type=int, default=4)
